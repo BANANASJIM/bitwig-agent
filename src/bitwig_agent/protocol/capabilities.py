@@ -327,9 +327,9 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
 """By exposed method, the capabilities it does (a composer like grid.apply carries its inner methods' tags)."""
 
 PARTIAL = {
-    "notes.quantize-to-key": Partial("scope", "Launcher note clips only."),
-    "notes-audio.slice-to-sampler": Partial("scope", "Launcher audio clips only."),
-    "audio.event-tempo": Partial("fields", "Launcher audio clips only: detect the tempo or set it to the project tempo; not the project tempo from the clip."),
+    "notes.quantize-to-key": Partial("scope", "Only note clips in the Clip Launcher; clips on the timeline are not available."),
+    "notes-audio.slice-to-sampler": Partial("scope", "Only audio clips in the Clip Launcher; clips on the timeline are not available."),
+    "audio.event-tempo": Partial("fields", "Only audio clips in the Clip Launcher, and only detect the tempo or set it to the project tempo; setting the project tempo from a clip is not available."),
     "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator and category; no tags, collections or favorites."),
     "browser.sample-to-sampler": Partial("fields", "Makes a plain Sampler; the drop modifiers for other Sampler setups are not available."),
     "arranger-clips.list": Partial("scope", "The main clip lane only; automation clips and take or comp lanes are not read."),

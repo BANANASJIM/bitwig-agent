@@ -10,8 +10,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 |---|---:|
 | ● Verified | 0 |
 | ◔ Available, not yet verified | 82 |
-| ◑ Partial | 16 |
-| ○ Not supported | 18 |
+| ◑ Partial | 19 |
+| ○ Not supported | 15 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -32,10 +32,10 @@ Tasks marked † are less common and not counted above.
 | [Mix view](#mix-view) | 4 | 0 | 3 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 0 | 19 | 7 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
 | [Automation](#automation) | 6 | 0 | 4 | 1 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
-| [Audio events](#audio-events) | 3 | 0 | 0 | 0 | 3 | `○○○○○○○○○○○○○○○○○○○○` |
-| [Notes](#notes) | 8 | 0 | 7 | 0 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔○○` |
+| [Audio events](#audio-events) | 3 | 0 | 0 | 1 | 2 | `◑◑◑◑◑◑◑○○○○○○○○○○○○○` |
+| [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
-| [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 0 | 2 | `◔◔◔◔◔◔◔○○○○○○○○○○○○○` |
+| [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 1 | 1 | `◔◔◔◔◔◔◔◑◑◑◑◑◑○○○○○○○` |
 | [Projects and export](#projects-and-export) | 5 | 0 | 4 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑` |
 | [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
@@ -115,6 +115,8 @@ Tasks marked † are less common and not counted above.
 | Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, not yet verified: Launcher to arranger on the same track only; not arranger to launcher, not whole scenes. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
+| Reverse, legato, normalize, fade or gain a launcher clip † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Mix view
 
@@ -173,7 +175,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Detect an audio event's tempo, set it as the project tempo | ○ Not supported | — |
+| Detect an audio event's tempo, set it as the project tempo | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher, and only detect the tempo or set it to the project tempo; setting the project tempo from a clip is not available. | [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ○ Not supported | — |
 | Set fades and fade curves | ○ Not supported | — |
 
@@ -188,7 +190,7 @@ Tasks marked † are less common and not counted above.
 | Edit note expressions in a launcher clip, by MIDI channel too | ◔ Available, not yet verified | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Transpose a launcher clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
-| Quantize notes to the key | ○ Not supported | — |
+| Quantize notes to the key | ◑ Partial, not yet verified: Only note clips in the Clip Launcher; clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
 ## Note operators
 
@@ -203,7 +205,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Bounce in place | ◔ Available, not yet verified | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ○ Not supported | — |
-| Slice audio to a sliced Sampler | ○ Not supported | — |
+| Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; clips on the timeline are not available. | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
 ## Projects and export
 
