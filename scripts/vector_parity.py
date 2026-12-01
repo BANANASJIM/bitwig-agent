@@ -235,6 +235,7 @@ FIXUPS = {
     ("clips.import", "path"): lambda p, v: p.__setitem__("path", as_path(v)),
     ("tracks.insert", "file"): lambda p, v: p.__setitem__("file", as_path(v)),
     ("clips.set", "expect"): lambda p, v: p.__setitem__("expect", {"name": "Hook"}),
+    ("clips.split", "at"): lambda p, v: p.__setitem__("at", [64.0 + i for i in range(v)]),
     ("project.saveAs", "path"): project_path,
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),
     **{

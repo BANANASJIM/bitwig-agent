@@ -281,6 +281,7 @@ final class ArrangerEditsTest {
     @Test
     void aPointOutsideTheClipIsRefusedAndAnUnreadSplitHolds() {
         assertRpcError("invalid_params", f.startAndDrain("clips.split", params("target", verse(), "at", array(12))));
+        assertRpcError("invalid_params", f.startAndDrain("clips.split", params("target", verse(), "at", array(10, 9))));
         assertEquals(0, timeline.splits);
         timeline.applySplit = false;
         JsonObject out = f.call("clips.split", params("target", verse(), "at", array(10)));

@@ -663,8 +663,10 @@ class NotesSetArgs(AnyClipTargetArgs):
 
 class ClipSplitArgs(StatusArgs):
     target: ArrangerClipRef
-    at: Annotated[list[Beats], Field(min_length=1, max_length=MAX_SPLIT_POINTS)] = Field(
-        description="Arranger beats, increasing, each strictly inside the clip."
+    at: list[Beats] = Field(
+        min_length=1,
+        max_length=MAX_SPLIT_POINTS,
+        description="Arranger beats, increasing, each strictly inside the clip.",
     )
 
     @model_validator(mode="after")

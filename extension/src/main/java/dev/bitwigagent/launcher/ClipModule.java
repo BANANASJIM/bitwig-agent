@@ -123,6 +123,12 @@ public final class ClipModule implements HostModule {
             case "clips.transform":
                 validateTransform(p);
                 break;
+            case "clips.split":
+                JsonArray at = p.getAsJsonArray("at");
+                for (int i = 1; i < at.size(); i++)
+                    if (at.get(i).getAsDouble() <= at.get(i - 1).getAsDouble())
+                        throw Errors.invalid("at must be strictly increasing");
+                break;
             default:
         }
     }
