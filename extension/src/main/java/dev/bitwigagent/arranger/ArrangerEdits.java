@@ -1,0 +1,779 @@
+package dev.bitwigagent.arranger;
+
+import com.bitwig.extension.controller.api.Application;
+import com.bitwig.extension.controller.api.Clip;
+import com.bitwig.extension.controller.api.Track;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Batch;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.PortHandle;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.ValueMatch;
+import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.launcher.ClipCommands;
+import dev.bitwigagent.launcher.NativeNotes;
+import dev.bitwigagent.launcher.Note;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+/**
+ * Edits of one arranger clip through Bitwig's own arranger selection (S2, capability expansion §5.3). The clip is
+ * located by its ref and checked before anything changes; then it is selected alone in the arranger's clip selection
+ * and read back. Transpose, quantize and the loop and play fields go through the API's arranger cursor clip once it is
+ * observed on the clip; a Bitwig clip command is dispatched under arranger focus; Split cuts at the arranger time
+ * selection. Afterwards the user's selection (and focus, when it moved) is put back on its own short operation, which
+ * never changes the outcome; every result after the selection says what was put back ({@code selectionSideEffect},
+ * {@code focusSideEffect}).
+ */
+public final class ArrangerEdits {
+    /** The native arranger selection; every method but {@link #execute} runs on the native document thread. */
+    public interface Access {
+        void execute(Runnable work);
+
+        /** The user's arranger clip selection and time selection, in the project of the clip {@code ref} names. */
+        Object prior(Object trackProxy, JsonObject ref, Runnable check);
+
+        /** Puts {@code prior} back and reads it back: true when both selections are again what they were. */
+        boolean restore(Object prior, Runnable check);
+
+        /** The row (as arranger.list reads it) of the clip {@code ref} names, by start and name; nothing selected. */
+        JsonObject locate(Object trackProxy, JsonObject ref, Runnable check);
+
+        /** Selects the clip {@code ref} names alone in the arranger clip selection, read back; its row. */
+        JsonObject select(Object trackProxy, JsonObject ref, Runnable check);
+
+        /**
+         * Splits the clip {@code ref} names at each beat of {@code at} (increasing, inside the clip) in one undo step and
+         * reads the lane back: {clip: the first part's row, created: the other parts' rows}.
+         */
+        JsonObject split(Object trackProxy, JsonObject ref, double[] at, Runnable check, Runnable beforeWrite);
+    }
+
+    /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
+    public static final List<String> TIMING = List.of("loopEnabled", "loop", "playStart", "playStop");
+
+    private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
+    private static final long RESTORE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+    private static final double EPS = ArrangerNotes.EPS;
+    private static final Map<String, ValueMatch> EXPECT =
+            Map.of("name", ValueMatch.EXACT, "length", ValueMatch.raw(EPS));
+
+    private final Scheduler scheduler;
+    private final ArrangerModule arranger;
+    private final Application application;
+    private final Clip cursor;
+    private final Track cursorTrack;
+    private final PortHandle<Access> port;
+    private final PortHandle<ClipCommands.Access> focus;
+    private final PortHandle<NativeNotes.Access> notes;
+
+    /** {@code cursor} is the API's arranger cursor clip, made during init. */
+    public ArrangerEdits(
+            Scheduler scheduler,
+            ArrangerModule arranger,
+            Application application,
+            Clip cursor,
+            PortHandle<Access> port,
+            PortHandle<ClipCommands.Access> focus,
+            PortHandle<NativeNotes.Access> notes) {
+        this.scheduler = scheduler;
+        this.arranger = arranger;
+        this.application = application;
+        this.cursor = cursor;
+        this.port = port;
+        this.focus = focus;
+        this.notes = notes;
+        cursorTrack = cursor.getTrack();
+        cursorTrack.channelId().markInterested();
+        cursor.exists().markInterested();
+        cursor.isLoopEnabled().markInterested();
+        cursor.getLoopStart().markInterested();
+        cursor.getLoopLength().markInterested();
+        cursor.getPlayStart().markInterested();
+        cursor.getPlayStop().markInterested();
+    }
+
+    /** Whether a clip ref names an arranger clip (a lane position) rather than a launcher slot. */
+    public static boolean isArranger(JsonObject clipRef) {
+        return clipRef.has("lane");
+    }
+
+    /**
+     * What a call puts back after each step: the user's arranger selection, and keyboard focus when a command moved
+     * it, both as they were before the call's first step. One per call; a batch's entries share it.
+     */
+    public static final class Restore {
+        private volatile Object prior, focus;
+        private volatile boolean focusRead;
+    }
+
+    public Restore restore() {
+        return new Restore();
+    }
+
+    // ---- transpose and quantize ----
+
+    /** clips.transpose on an arranger clip: every note moves by semitones, read back natively. */
+    public void transpose(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        int semitones = p.get("semitones").getAsInt();
+        noteEdit(
+                op,
+                p.getAsJsonObject("target"),
+                "transpose",
+                before -> {
+                    int low = before.stream().mapToInt(n -> n.pitch).min().getAsInt(),
+                            high = before.stream().mapToInt(n -> n.pitch).max().getAsInt();
+                    if (low + semitones < 0 || high + semitones > 127)
+                        throw Errors.invalid("transpose would move a note outside MIDI 0..127 (pitch range " + low
+                                + ".." + high + ")");
+                    List<Note> expected = new ArrayList<>();
+                    for (Note n : before) expected.add(n.transposed(semitones));
+                    expected.sort(Note.ORDER);
+                    return expected::equals;
+                },
+                () -> cursor.transpose(semitones),
+                (s, before, now) -> s.unresolved(
+                        now.equals(before) ? Reason.NOT_OBSERVED : Reason.READBACK_MISMATCH,
+                        "The transpose was sent but the notes did not read back moved by " + semitones
+                                + " semitones; arranger writes are held."),
+                done);
+    }
+
+    /**
+     * clips.quantize on an arranger clip: verified by the same notes apart from their starts (by channel, pitch,
+     * velocity and duration) with at least one start moved. Amount 1 snaps to the host grid and is idempotent, so
+     * nothing moved there is not_observed without a hold.
+     */
+    public void quantize(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        double amount = p.get("amount").getAsDouble();
+        noteEdit(
+                op,
+                p.getAsJsonObject("target"),
+                "quantize",
+                before -> now -> !now.equals(before) && unplaced(now).equals(unplaced(before)),
+                () -> cursor.quantize(amount),
+                (s, before, now) -> {
+                    if (amount == 1 && now.equals(before)) {
+                        s.settled();
+                        JsonObject out = Results.unknown();
+                        out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+                        out.addProperty("note", "no start moved: already on the host quantize grid; nothing is held");
+                        return out;
+                    }
+                    return s.unresolved(
+                            now.equals(before) ? Reason.NOT_OBSERVED : Reason.READBACK_MISMATCH,
+                            "The quantize was sent but the notes did not read back as quantized; arranger writes are"
+                                    + " held.");
+                },
+                done);
+    }
+
+    /** The result of a note edit whose notes never read back as expected. */
+    private interface Unmatched {
+        JsonObject result(ArrangerModule.Session s, List<Note> before, List<Note> now);
+    }
+
+    /** Selects the note clip, sends {@code write} through the cursor clip and waits for {@code plan}'s readback. */
+    private void noteEdit(
+            HostOperation op,
+            JsonObject ref,
+            String kind,
+            Function<List<Note>, Predicate<List<Note>>> plan,
+            Runnable write,
+            Unmatched unmatched,
+            Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        NativeNotes.Access reader = notes.get(op);
+        List<Note> before = new ArrayList<>();
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                true,
+                row -> {
+                    requireNotes(row, kind);
+                    before.addAll(read(reader, s, ref));
+                    if (before.isEmpty())
+                        throw Errors.notApplied(Reason.NO_NOTES, "The clip has no notes to " + kind + ".");
+                    return plan.apply(before);
+                },
+                (step, expected, row) -> awaitCursor(step, s, row, () -> {
+                    s.beforeWrite.run();
+                    write.run();
+                    awaitNotes(
+                            step,
+                            s,
+                            ref,
+                            reader,
+                            expected,
+                            now -> {
+                                s.settled();
+                                JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                                out.add("compared", compared(before, now));
+                                return out;
+                            },
+                            now -> unmatched.result(s, before, now));
+                }),
+                out -> {
+                    out.addProperty("op", kind);
+                    out.add("ref", ref);
+                    done.accept(out);
+                });
+    }
+
+    private static void requireNotes(JsonObject row, String what) {
+        if (!"instrument".equals(row.get("kind").getAsString()))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, what + " takes a note clip; this arranger clip is not.");
+    }
+
+    /** The notes without their starts, as a multiset: what quantize must leave alone. */
+    private static Map<List<Object>, Integer> unplaced(List<Note> notes) {
+        Map<List<Object>, Integer> out = new HashMap<>();
+        for (Note n : notes)
+            out.merge(List.of(n.channel, n.pitch, n.velocity, n.duration, n.features), 1, Integer::sum);
+        return out;
+    }
+
+    // ---- loop and play fields ----
+
+    /**
+     * The TIMING fields of a clips.set on an arranger clip, written through the cursor clip and read back natively;
+     * {@code done} gets {fields: per-field results, selectionSideEffect}. {@code expect} (name, length) is compared
+     * first when no earlier step of the set compared it.
+     */
+    public void timing(HostOperation op, JsonObject ref, JsonObject p, JsonObject expect, Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                true,
+                row -> {
+                    if (expect != null) {
+                        JsonObject observed = new JsonObject();
+                        observed.add("name", row.get("name"));
+                        observed.add("length", row.get("length"));
+                        ValueMatch.requireExpected(expect, observed, EXPECT);
+                    }
+                    return row;
+                },
+                (step, located, row) -> {
+                    if (matches(p, row)) {
+                        step.result.complete(fields(p, row, Outcome.ALREADY_MATCHED));
+                        return;
+                    }
+                    awaitCursor(step, s, row, () -> {
+                        s.beforeWrite.run();
+                        writeTiming(p);
+                        awaitRow(step, s, ref, access, p, now -> {
+                            s.settled();
+                            return fields(p, now, Outcome.APPLIED);
+                        });
+                    });
+                },
+                done);
+    }
+
+    private void writeTiming(JsonObject p) {
+        if (p.has("loopEnabled"))
+            cursor.isLoopEnabled().set(p.get("loopEnabled").getAsBoolean());
+        if (p.has("loop")) {
+            JsonObject loop = p.getAsJsonObject("loop");
+            if (loop.has("start")) cursor.getLoopStart().set(loop.get("start").getAsDouble());
+            if (loop.has("length"))
+                cursor.getLoopLength().set(loop.get("length").getAsDouble());
+        }
+        if (p.has("playStart")) cursor.getPlayStart().set(p.get("playStart").getAsDouble());
+        if (p.has("playStop")) cursor.getPlayStop().set(p.get("playStop").getAsDouble());
+    }
+
+    /** Polls the clip's native row until every requested field reads back; past the deadline, each field's own outcome. */
+    private void awaitRow(
+            HostOperation step,
+            ArrangerModule.Session s,
+            JsonObject ref,
+            Access access,
+            JsonObject p,
+            Function<JsonObject, JsonObject> matched) {
+        long until = scheduler.deadlineUntil(step) - RESTORE_NANOS;
+        scheduler.afterNative(step, access::execute, () -> access.locate(s.track, ref, s.check), now -> {
+            if (matches(p, now)) step.result.complete(matched.apply(now));
+            else if (scheduler.now() >= until) step.result.complete(unmatched(s, p, now));
+            else scheduler.schedule(step, () -> awaitRow(step, s, ref, access, p, matched), Scheduler.POLL_MS);
+        });
+    }
+
+    /** Fields that read back are applied, the others unknown; arranger writes stay held when any is unknown. */
+    private static JsonObject unmatched(ArrangerModule.Session s, JsonObject p, JsonObject row) {
+        JsonObject fields = new JsonObject();
+        for (String key : TIMING)
+            if (p.has(key))
+                fields.add(
+                        key,
+                        matches(key, p.get(key), row)
+                                ? Results.field(
+                                        p.get(key),
+                                        observed(key, p.get(key), row),
+                                        Outcome.APPLIED,
+                                        null,
+                                        Verification.NATIVE_READBACK)
+                                : Results.unknownField(
+                                        p.get(key), observed(key, p.get(key), row), Reason.READBACK_MISMATCH));
+        JsonObject out = s.unresolved(
+                Reason.READBACK_MISMATCH, "Clip fields were sent but did not all read back; arranger writes are held.");
+        out.add("fields", fields);
+        return out;
+    }
+
+    /** Every requested field with {@code outcome}, compared with {@code row}. */
+    private static JsonObject fields(JsonObject p, JsonObject row, Outcome outcome) {
+        JsonObject fields = new JsonObject();
+        for (String key : TIMING)
+            if (p.has(key))
+                fields.add(
+                        key,
+                        Results.field(
+                                p.get(key),
+                                observed(key, p.get(key), row),
+                                outcome,
+                                null,
+                                Verification.NATIVE_READBACK));
+        JsonObject out = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        out.add("fields", fields);
+        return out;
+    }
+
+    private static boolean matches(JsonObject p, JsonObject row) {
+        for (String key : TIMING) if (p.has(key) && !matches(key, p.get(key), row)) return false;
+        return true;
+    }
+
+    private static boolean matches(String key, JsonElement requested, JsonObject row) {
+        if (key.equals("loopEnabled"))
+            return requested.getAsBoolean() == row.get(key).getAsBoolean();
+        if (!key.equals("loop"))
+            return near(requested.getAsDouble(), row.get(key).getAsDouble());
+        JsonObject loop = row.getAsJsonObject("loop");
+        for (Map.Entry<String, JsonElement> e : requested.getAsJsonObject().entrySet())
+            if (!near(e.getValue().getAsDouble(), loop.get(e.getKey()).getAsDouble())) return false;
+        return true;
+    }
+
+    /** The row's value of a requested field, in the request's shape (loop: only the members requested). */
+    private static JsonElement observed(String key, JsonElement requested, JsonObject row) {
+        if (!key.equals("loop")) return row.get(key);
+        JsonObject out = new JsonObject();
+        for (String member : requested.getAsJsonObject().keySet())
+            out.add(member, row.getAsJsonObject("loop").get(member));
+        return out;
+    }
+
+    // ---- Bitwig clip commands ----
+
+    /**
+     * {@code command} on the arranger clip {@code ref} names, under arranger focus; {@code method} only names the
+     * call. Note clips are verified by their notes changing, the other kinds are sent.
+     */
+    public void command(
+            HostOperation op,
+            JsonObject ref,
+            ClipCommands.Command command,
+            Restore restore,
+            Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        ClipCommands.Access commands = focus.get(op);
+        NativeNotes.Access reader = notes.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore,
+                true,
+                true,
+                row -> {
+                    ClipCommands.Verify verify = admit(command, row);
+                    return verify == ClipCommands.Verify.NOTES ? read(reader, s, ref) : null;
+                },
+                (step, before, row) -> scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> {
+                            // Focus and selection again right before the dispatch, read back.
+                            access.select(s.track, ref, s.check);
+                            return commands.focusArranger(s.check);
+                        },
+                        focused -> {
+                            if (!focused) throw notFocused();
+                            s.beforeWrite.run();
+                            for (String action : command.actions)
+                                application.getAction(action).invoke();
+                            if (before == null) {
+                                s.settled();
+                                step.result.complete(Results.sent());
+                                return;
+                            }
+                            awaitNotes(
+                                    step,
+                                    s,
+                                    ref,
+                                    reader,
+                                    now -> !now.equals(before),
+                                    now -> {
+                                        s.settled();
+                                        JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                                        out.add("compared", compared(before, now));
+                                        return out;
+                                    },
+                                    now -> s.unresolved(
+                                            Reason.NOT_OBSERVED,
+                                            "Bitwig's " + command.name
+                                                    + " was sent but its effect was not observed; arranger"
+                                                    + " writes are held."));
+                        }),
+                out -> {
+                    out.addProperty("op", command.name);
+                    out.add("ref", ref);
+                    out.add("actions", command.actionsJson());
+                    done.accept(out);
+                });
+    }
+
+    /** How {@code command} verifies the clip the row describes; refused when it does not take the clip. */
+    private static ClipCommands.Verify admit(ClipCommands.Command command, JsonObject row) {
+        if (!command.arranger)
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, command.name + " takes launcher clips only.");
+        String kind = row.get("kind").getAsString();
+        return ClipCommands.verify(
+                command,
+                kind.equals("instrument")
+                        ? ClipCommands.Kind.NOTES
+                        : kind.equals("audio") ? ClipCommands.Kind.AUDIO : null);
+    }
+
+    static RpcException notFocused() {
+        return Errors.notApplied(
+                Reason.NOT_READY,
+                "Keyboard focus did not reach the arranger timeline; nothing was sent. Show the Arrange view's "
+                        + "timeline and close any dialog, then retry.");
+    }
+
+    /**
+     * {@code command} on each arranger clip of {@code refs} in order. Every target is located and its kind checked
+     * before any is written; one that fails refuses the whole batch. Writing stops at the first entry that does not
+     * succeed, and past the deadline the entries written so far are the answer.
+     */
+    public void transform(HostOperation op, JsonArray refs, ClipCommands.Command command, Consumer<JsonObject> done) {
+        checkAll(op, refs, 0, new JsonArray(), new Reason[1], command, () -> {
+            Batch batch = new Batch(refs.size());
+            next(op, refs, 0, batch, command, restore(), done);
+        });
+    }
+
+    private void checkAll(
+            HostOperation op,
+            JsonArray refs,
+            int i,
+            JsonArray refused,
+            Reason[] first,
+            ClipCommands.Command command,
+            Runnable proceed) {
+        if (i == refs.size()) {
+            Batch.requireChecked(refused, first, refs.size());
+            proceed.run();
+            return;
+        }
+        JsonObject ref = refs.get(i).getAsJsonObject();
+        HostOperation check = op.child();
+        check.result.whenComplete((r, error) -> {
+            if (error != null) Batch.refuse(refused, first, i, Errors.cause(error));
+            scheduler.schedule(op, () -> checkAll(op, refs, i + 1, refused, first, command, proceed), 0);
+        });
+        try {
+            ArrangerModule.Session s = arranger.open(check, ref, true);
+            Access access = port.get(check);
+            scheduler.afterNative(
+                    check,
+                    access::execute,
+                    () -> admit(command, access.locate(s.track, ref, s.check)),
+                    verify -> check.result.complete(new JsonObject()));
+        } catch (RpcException failure) {
+            check.fail(failure);
+        }
+    }
+
+    private void next(
+            HostOperation op,
+            JsonArray refs,
+            int i,
+            Batch batch,
+            ClipCommands.Command command,
+            Restore restore,
+            Consumer<JsonObject> done) {
+        if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
+            done.accept(batch.result());
+            return;
+        }
+        HostOperation entry = new HostOperation(op.deadline);
+        entry.result.whenComplete((result, error) -> {
+            if (entry.dispatched()) op.markDispatched();
+            if (batch.record(error == null ? result : Errors.entryResult(error)))
+                scheduler.schedule(op, () -> next(op, refs, i + 1, batch, command, restore, done), 0);
+            else done.accept(batch.result());
+        });
+        scheduler.schedule(
+                op,
+                () -> {
+                    try {
+                        command(entry, refs.get(i).getAsJsonObject(), command, restore, entry.result::complete);
+                    } catch (RuntimeException failure) {
+                        entry.fail(failure);
+                    }
+                },
+                0);
+    }
+
+    // ---- split ----
+
+    /**
+     * clips.split: the clip cut at each beat of at with Bitwig's Split on the arranger time selection; the result's
+     * ref is the first part's and created lists the others.
+     */
+    public void split(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        JsonObject ref = p.getAsJsonObject("target");
+        JsonArray points = p.getAsJsonArray("at");
+        double[] at = new double[points.size()];
+        for (int i = 0; i < at.length; i++) at[i] = points.get(i).getAsDouble();
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                false,
+                row -> {
+                    double start = row.get("start").getAsDouble(),
+                            end = row.get("end").getAsDouble();
+                    for (double point : at)
+                        if (point <= start + EPS || point >= end - EPS)
+                            throw Errors.notApplied(
+                                    Reason.INVALID_PARAMS,
+                                    "at " + point + " is not strictly inside the clip (" + start + ".." + end
+                                            + "); nothing was split.");
+                    return row;
+                },
+                (step, located, row) -> scheduler.afterNative(
+                        step, access::execute, () -> access.split(s.track, ref, at, s.check, s.beforeWrite), result -> {
+                            s.settled();
+                            JsonObject clip = result.getAsJsonObject("clip");
+                            JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                            out.add(
+                                    "ref",
+                                    s.clipRef(
+                                            clip.get("start").getAsDouble(),
+                                            clip.get("name").getAsString()));
+                            JsonArray created = new JsonArray();
+                            for (JsonElement part : result.getAsJsonArray("created")) {
+                                JsonObject row2 = part.getAsJsonObject();
+                                created.add(s.clipRef(
+                                        row2.get("start").getAsDouble(),
+                                        row2.get("name").getAsString()));
+                            }
+                            out.add("created", created);
+                            out.addProperty("nativeUndo", true);
+                            out.addProperty("undoGroupingVerified", false);
+                            step.result.complete(out);
+                        }),
+                out -> {
+                    out.addProperty("op", "split");
+                    done.accept(out);
+                });
+    }
+
+    // ---- the shared step ----
+
+    /** What a step does once the clip is selected, on the controller thread. */
+    private interface Then<T> {
+        void run(HostOperation step, T admitted, JsonObject row);
+    }
+
+    /**
+     * One step on the clip {@code ref} names under {@code s}. On the native thread: the clip is located and {@code
+     * admit} checks its row (a refusal fails {@code op} with nothing changed); the user's selection, and focus when
+     * {@code focused}, are recorded once per call; focus moves to the arranger timeline when {@code focused}; the clip
+     * is selected alone when {@code select}. Then {@code then} runs on the controller thread. Whatever the step ends
+     * with after that, the selection (and focus) is put back before {@code done} gets the result.
+     */
+    private <T> void step(
+            HostOperation op,
+            ArrangerModule.Session s,
+            JsonObject ref,
+            Restore restore,
+            boolean focused,
+            boolean select,
+            Function<JsonObject, T> admit,
+            Then<T> then,
+            Consumer<JsonObject> done) {
+        Access access = port.get(op);
+        ClipCommands.Access commands = focused ? focus.get(op) : null;
+        HostOperation step = op.child();
+        AtomicBoolean changing = new AtomicBoolean();
+        step.result.whenComplete((result, error) -> {
+            if (!changing.get()) {
+                if (error == null) done.accept(result);
+                else op.fail(error);
+                return;
+            }
+            putBack(access, commands, restore, error == null ? result : Errors.entryResult(error), done);
+        });
+        scheduler.afterNative(
+                step,
+                access::execute,
+                () -> {
+                    JsonObject row = access.locate(s.track, ref, s.check);
+                    T admitted = admit.apply(row);
+                    if (restore.prior == null) restore.prior = access.prior(s.track, ref, s.check);
+                    if (focused) {
+                        if (!restore.focusRead) {
+                            restore.focus = commands.focused(s.check);
+                            restore.focusRead = true;
+                        }
+                        if (!commands.focusArranger(s.check)) {
+                            // A focus request that half-moved focus is undone before refusing.
+                            refocus(commands, restore, s.check);
+                            throw notFocused();
+                        }
+                    }
+                    changing.set(true);
+                    return new Selected<>(admitted, select ? access.select(s.track, ref, s.check) : row);
+                },
+                selected -> then.run(step, selected.admitted, selected.row));
+    }
+
+    /** What a step's native part hands to its controller part. */
+    private static final class Selected<T> {
+        final T admitted;
+        final JsonObject row;
+
+        Selected(T admitted, JsonObject row) {
+            this.admitted = admitted;
+            this.row = row;
+        }
+    }
+
+    /** Puts focus and the selection back on their own short operation, recording each in {@code out}. */
+    private void putBack(
+            Access access, ClipCommands.Access commands, Restore restore, JsonObject out, Consumer<JsonObject> done) {
+        HostOperation back = new HostOperation(scheduler.now() + RESTORE_NANOS);
+        back.result.whenComplete((r, e) -> {
+            if (commands != null && !out.has(FOCUS)) out.addProperty(FOCUS, "arranger");
+            if (!out.has(SELECTION)) out.addProperty(SELECTION, "replaced");
+            done.accept(out);
+        });
+        Runnable check = () -> scheduler.check(back);
+        scheduler.afterNative(
+                back,
+                access::execute,
+                () -> {
+                    boolean refocused = commands != null && refocus(commands, restore, check);
+                    boolean restored;
+                    try {
+                        restored = access.restore(restore.prior, check);
+                    } catch (RuntimeException failure) {
+                        restored = false;
+                    }
+                    return new boolean[] {refocused, restored};
+                },
+                put -> {
+                    if (commands != null) out.addProperty(FOCUS, put[0] ? "restored" : "arranger");
+                    out.addProperty(SELECTION, put[1] ? "restored" : "replaced");
+                    back.result.complete(out);
+                });
+    }
+
+    /** Moves focus back to what it was before the call; false when that is not confirmed or the binding throws. */
+    private static boolean refocus(ClipCommands.Access commands, Restore restore, Runnable check) {
+        try {
+            return commands.refocus(restore.focus, check);
+        } catch (RuntimeException failure) {
+            return false;
+        }
+    }
+
+    // ---- reading back ----
+
+    /** Waits until the arranger cursor clip is observed on the selected clip, then runs {@code write}. */
+    private void awaitCursor(HostOperation step, ArrangerModule.Session s, JsonObject row, Runnable write) {
+        scheduler.poll(step, scheduler.observeUntil(step), () -> follows(s.id, row), write, () -> {
+            throw Errors.notApplied(
+                    Reason.NOT_READY,
+                    "Bitwig's arranger cursor clip was not observed on the selected clip; nothing was sent.");
+        });
+    }
+
+    /** Whether the cursor clip is on the track and shows the row's loop and play values. */
+    private boolean follows(String trackId, JsonObject row) {
+        JsonObject loop = row.getAsJsonObject("loop");
+        return cursor.exists().get()
+                && trackId.equals(cursorTrack.channelId().get())
+                && cursor.isLoopEnabled().get() == row.get("loopEnabled").getAsBoolean()
+                && near(cursor.getLoopStart().get(), loop.get("start").getAsDouble())
+                && near(cursor.getLoopLength().get(), loop.get("length").getAsDouble())
+                && near(cursor.getPlayStart().get(), row.get("playStart").getAsDouble())
+                && near(cursor.getPlayStop().get(), row.get("playStop").getAsDouble());
+    }
+
+    /** Reads the notes natively until {@code done} holds; past the deadline, {@code unmatched}'s result. */
+    private void awaitNotes(
+            HostOperation step,
+            ArrangerModule.Session s,
+            JsonObject ref,
+            NativeNotes.Access reader,
+            Predicate<List<Note>> done,
+            Function<List<Note>, JsonObject> matched,
+            Function<List<Note>, JsonObject> unmatched) {
+        long until = scheduler.deadlineUntil(step) - RESTORE_NANOS;
+        scheduler.afterNative(step, reader::execute, () -> read(reader, s, ref), now -> {
+            if (done.test(now)) step.result.complete(matched.apply(now));
+            else if (scheduler.now() >= until) step.result.complete(unmatched.apply(now));
+            else
+                scheduler.schedule(
+                        step, () -> awaitNotes(step, s, ref, reader, done, matched, unmatched), Scheduler.POLL_MS);
+        });
+    }
+
+    private static List<Note> read(NativeNotes.Access reader, ArrangerModule.Session s, JsonObject ref) {
+        List<Note> out = new ArrayList<>(reader.readArranger(s.track, ref, s.check).notes);
+        out.sort(Note.ORDER);
+        return out;
+    }
+
+    private static JsonObject compared(List<Note> before, List<Note> after) {
+        JsonObject out = new JsonObject();
+        out.addProperty("notesBefore", before.size());
+        out.addProperty("notesAfter", after.size());
+        return out;
+    }
+
+    private static boolean near(double a, double b) {
+        return Math.abs(a - b) <= EPS;
+    }
+}

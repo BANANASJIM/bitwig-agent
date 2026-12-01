@@ -17,14 +17,16 @@ import java.util.function.UnaryOperator;
  * to it synchronously without changing selection, showing a panel or adding an Undo step (H1 probe, 6.1.7, 20/20). It
  * is silently ineffective while the widget is not shown, so focus is read back afterwards: the launcher's own focus
  * state ({@code ui.focusable.focusState}, an enum whose constant names are kept) and the deepest focused widget, which
- * a modal dialog keeps.
+ * a modal dialog keeps. The arranger timeline is reached the same way ({@code ui.arrangerWidget.timeline}, then {@code
+ * ui.timelinePanel.timeline}); whether Bitwig's clip commands run on the arranger clip selection under that focus is
+ * proven only natively.
  */
 public final class NativeClipCommandAccess implements ClipCommands.Access {
     private static final String FOCUSED = "FOCUSED";
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
     private final Class<?> instrumentClip, audioClip, arrangerPanel, arrangerKind;
-    private final Method application, mainWindow, view, panel, arrangerWidget, launcherWidget;
+    private final Method application, mainWindow, view, panel, arrangerWidget, launcherWidget, timelinePanel, timeline;
     private final Method requestFocus, focusState, focusedWidget, isInside;
 
     public NativeClipCommandAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -41,6 +43,8 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         panel = a.exactMethod("ui.mainView.panel", a.type("ui.panel"), false, Class.class);
         arrangerWidget = a.exactMethod("ui.arrangerPanel.widget", a.type("ui.arrangerWidget"), false);
         launcherWidget = a.exactMethod("ui.arrangerWidget.launcher", a.type("ui.launcherWidget"), false);
+        timelinePanel = a.exactMethod("ui.arrangerWidget.timeline", a.type("ui.timelinePanel"), false);
+        timeline = a.exactMethod("ui.timelinePanel.timeline", a.type("ui.timeline"), false);
         requestFocus = a.exactMethod("ui.widget.requestFocus", void.class, false);
         focusState = a.exactMethod("ui.focusable.focusState", a.type("ui.focusState"), false);
         focusedWidget = a.exactMethod("ui.windowRoot.focusedWidget", widget, false);
@@ -69,17 +73,33 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
 
     @Override
     public boolean focusLauncher(Runnable check) {
+        return focusInArranger(check, w -> a.invoke(launcherWidget, w));
+    }
+
+    /**
+     * The arranger timeline is the timeline panel's own timeline widget: the panel's focus request forwards to it, so
+     * focus is requested on it and read back on it.
+     */
+    @Override
+    public boolean focusArranger(Runnable check) {
+        return focusInArranger(check, w -> a.invoke(timelinePanel, w), p -> a.invoke(timeline, p));
+    }
+
+    /** Focuses the Arrange panel's sub-widget the links reach from its arranger widget, and reads it back. */
+    @SafeVarargs
+    private boolean focusInArranger(Runnable check, UnaryOperator<Object>... links) {
         a.documentThread();
         check.run();
         Object window = window();
-        // Every link can be null: no Arrange panel in the layout, or (6.1.4) a launcher field not bound yet.
-        Object clipLauncher = follow(
-                window,
-                w -> a.invoke(view, w),
-                v -> a.invoke(panel, v, arrangerKind),
-                p -> arrangerPanel.isInstance(p) ? a.invoke(arrangerWidget, p) : null,
-                w -> a.invoke(launcherWidget, w));
-        return focusIfPresent(clipLauncher, w -> focus(w, window));
+        // Every link can be null: no Arrange panel in the layout, or (6.1.4) a sub-widget field not bound yet.
+        Object widget = follow(
+                follow(
+                        window,
+                        w -> a.invoke(view, w),
+                        v -> a.invoke(panel, v, arrangerKind),
+                        p -> arrangerPanel.isInstance(p) ? a.invoke(arrangerWidget, p) : null),
+                links);
+        return focusIfPresent(widget, w -> focus(w, window));
     }
 
     @Override

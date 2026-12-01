@@ -2,6 +2,7 @@ package dev.bitwigagent.launcher;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
+import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
@@ -45,7 +46,8 @@ public final class ClipModule implements HostModule {
             "clips.duplicate",
             "clips.slice",
             "clips.stretch",
-            "clips.gain");
+            "clips.gain",
+            "clips.split");
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
@@ -69,6 +71,7 @@ public final class ClipModule implements HostModule {
     private final LauncherSettingsModule settings;
     private final ArrangerModule arranger;
     private final ClipCommands commands;
+    private final ArrangerEdits edits;
 
     public ClipModule(
             LauncherState state,
@@ -76,7 +79,8 @@ public final class ClipModule implements HostModule {
             NoteModule notes,
             LauncherSettingsModule settings,
             ArrangerModule arranger,
-            ClipCommands commands) {
+            ClipCommands commands,
+            ArrangerEdits edits) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -86,6 +90,7 @@ public final class ClipModule implements HostModule {
         this.settings = settings;
         this.arranger = arranger;
         this.commands = commands;
+        this.edits = edits;
     }
 
     @Override
@@ -115,8 +120,24 @@ public final class ClipModule implements HostModule {
             case "clips.gain":
                 if (p.get("deltaDb").getAsInt() == 0) throw Errors.invalid("deltaDb must be nonzero");
                 break;
+            case "clips.transform":
+                validateTransform(p);
+                break;
             default:
         }
+    }
+
+    /** Targets are all launcher clips or all arranger clips; arranger clips take the ops Bitwig runs on them. */
+    private void validateTransform(JsonObject p) {
+        JsonArray targets = p.getAsJsonArray("targets");
+        boolean arrangerTargets = isArranger(targets.get(0).getAsJsonObject());
+        for (JsonElement target : targets)
+            if (isArranger(target.getAsJsonObject()) != arrangerTargets)
+                throw Errors.invalid("targets are all launcher clips or all arranger clips");
+        ClipCommands.Command command = commands.op(p.get("op").getAsString());
+        if (arrangerTargets && (command == null || !command.arranger))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE, p.get("op").getAsString() + " takes launcher clips only.");
     }
 
     private static boolean isSlot(JsonObject destination) {
@@ -124,7 +145,7 @@ public final class ClipModule implements HostModule {
     }
 
     private static boolean isArranger(JsonObject clip) {
-        return clip.has("lane");
+        return ArrangerEdits.isArranger(clip);
     }
 
     private static void validateInsert(JsonObject p) {
@@ -151,20 +172,27 @@ public final class ClipModule implements HostModule {
 
     private static void validateSet(JsonObject p) {
         boolean arranger = isArranger(p.getAsJsonObject("target"));
-        List<String> launcherOnly = new ArrayList<>(List.of("color", "loop"));
+        List<String> launcherOnly = new ArrayList<>(List.of("color"));
         launcherOnly.addAll(NEXT_ACTION);
         launcherOnly.addAll(LAUNCH_FIELDS);
-        for (String key : arranger ? launcherOnly : List.of("length")) {
+        List<String> arrangerOnly = new ArrayList<>(List.of("length"));
+        arrangerOnly.addAll(ArrangerEdits.TIMING);
+        arrangerOnly.remove("loop");
+        for (String key : arranger ? launcherOnly : arrangerOnly)
             if (p.has(key))
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE,
                         key + " cannot be set on " + (arranger ? "an arranger" : "a launcher") + " clip");
+        List<String> uncompared = arranger ? new ArrayList<>(launcherOnly) : List.of("length");
+        if (arranger) uncompared.add("loop");
+        for (String key : uncompared)
             if (p.has("expect") && p.getAsJsonObject("expect").has(key))
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE,
                         "expect." + key + " cannot be compared on " + (arranger ? "an arranger" : "a launcher")
                                 + " clip");
-        }
+        if (!arranger && p.has("loop") && !p.getAsJsonObject("loop").keySet().equals(Set.of("length")))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "a launcher clip takes loop:{length}");
         if (p.keySet().stream()
                 .allMatch(key -> Set.of("target", "expect", "timeoutMs").contains(key)))
             throw Errors.invalid("supply at least one clip setting");
@@ -210,8 +238,17 @@ public final class ClipModule implements HostModule {
                 record(op, p.getAsJsonObject("target"));
                 break;
             case "clips.transform":
-                transform(
-                        op, p.getAsJsonArray("targets"), commands.op(p.get("op").getAsString()));
+                if (isArranger(p.getAsJsonArray("targets").get(0).getAsJsonObject()))
+                    edits.transform(
+                            op,
+                            p.getAsJsonArray("targets"),
+                            commands.op(p.get("op").getAsString()),
+                            op.result::complete);
+                else
+                    transform(
+                            op,
+                            p.getAsJsonArray("targets"),
+                            commands.op(p.get("op").getAsString()));
                 break;
             case "clips.duplicate":
                 command(
@@ -227,10 +264,25 @@ public final class ClipModule implements HostModule {
                 command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));
                 break;
             case "clips.gain":
-                command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
+                if (isArranger(p.getAsJsonObject("target")))
+                    edits.command(
+                            op,
+                            p.getAsJsonObject("target"),
+                            ClipCommands.gain(p.get("deltaDb").getAsInt()),
+                            edits.restore(),
+                            op.result::complete);
+                else command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
+                break;
+            case "clips.split":
+                edits.split(op, p, op.result::complete);
+                break;
+            case "clips.transpose":
+                if (isArranger(p.getAsJsonObject("target"))) edits.transpose(op, p, op.result::complete);
+                else gridOp(op, "transpose", p);
                 break;
             default:
-                gridOp(op, method.substring("clips.".length()), p);
+                if (isArranger(p.getAsJsonObject("target"))) edits.quantize(op, p, op.result::complete);
+                else gridOp(op, "quantize", p);
         }
     }
 
@@ -670,12 +722,15 @@ public final class ClipModule implements HostModule {
         Deque<String> keys = new ArrayDeque<>();
         for (String key : List.of("length", "name")) if (p.has(key)) keys.add(key);
         List<String> order = new ArrayList<>(keys);
+        for (String key : ArrangerEdits.TIMING) if (p.has(key)) order.add(key);
         JsonObject[] last = new JsonObject[1];
         Runnable[] next = new Runnable[1];
         next[0] = () -> {
             String key = keys.poll();
             if (key == null) {
-                finishSet(op, fields, order, last[0].get("ref"), null, nativeEvidence(last[0]));
+                JsonElement current = last[0] == null ? ref : last[0].get("ref");
+                if (order.size() == fields.size()) finishSet(op, fields, order, current, null, nativeEvidence(last[0]));
+                else timing(op, current.getAsJsonObject(), p, expect, fields, order);
                 return;
             }
             JsonObject args = new JsonObject();
@@ -697,6 +752,36 @@ public final class ClipModule implements HostModule {
             });
         };
         next[0].run();
+    }
+
+    /**
+     * The loop and play fields of an arranger clips.set, after its name and length: as the first step a refusal is
+     * the call's error, after an earlier field it is these fields' result.
+     */
+    private void timing(
+            HostOperation op, JsonObject ref, JsonObject p, JsonObject expect, JsonObject fields, List<String> order) {
+        boolean first = fields.size() == 0;
+        HostOperation timed = op.child();
+        timed.result.whenComplete((result, error) -> {
+            if (error != null && first) {
+                op.fail(error);
+                return;
+            }
+            JsonObject out = error == null ? result : Errors.entryResult(error);
+            for (String key : ArrangerEdits.TIMING)
+                if (p.has(key))
+                    fields.add(
+                            key,
+                            out.has("fields") ? out.getAsJsonObject("fields").get(key) : out.deepCopy());
+            JsonObject effect = new JsonObject();
+            if (out.has("selectionSideEffect")) effect.add("selectionSideEffect", out.get("selectionSideEffect"));
+            finishSet(op, fields, order, ref, null, effect);
+        });
+        try {
+            edits.timing(timed, ref, p, first ? expect : null, timed.result::complete);
+        } catch (RuntimeException failure) {
+            timed.fail(failure);
+        }
     }
 
     private void setLauncher(HostOperation op, JsonObject p) {
@@ -835,6 +920,8 @@ public final class ClipModule implements HostModule {
                 }
             }
         if (outcome == Outcome.APPLIED) merge(out, evidence);
+        else if (evidence.has("selectionSideEffect"))
+            out.add("selectionSideEffect", evidence.get("selectionSideEffect"));
         out.add("ref", ref);
         out.add("fields", fields);
         if (options != null) out.add("options", options);
@@ -1117,22 +1204,13 @@ public final class ClipModule implements HostModule {
             ClipCommands.Command command,
             Runnable proceed) {
         if (i == refs.size()) {
-            if (refused.size() > 0)
-                throw Errors.entries(
-                        first[0],
-                        refused.size() + " of " + refs.size() + " entries failed their checks; nothing was written.",
-                        refused);
+            Batch.requireChecked(refused, first, refs.size());
             proceed.run();
             return;
         }
         JsonObject ref = refs.get(i).getAsJsonObject();
         Consumer<RpcException> next = failure -> {
-            if (failure != null) {
-                if (first[0] == null) first[0] = failure.reason;
-                JsonObject entry = Errors.error(failure);
-                entry.addProperty("index", i);
-                refused.add(entry);
-            }
+            if (failure != null) Batch.refuse(refused, first, i, failure);
             checkAll(op, refs, i + 1, refused, first, command, proceed);
         };
         int offset;
@@ -1168,9 +1246,7 @@ public final class ClipModule implements HostModule {
             ClipCommands.Restore restore) {
         // Past the deadline the entries written so far are the answer; the rest are not_reached.
         if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
-            JsonObject out = Results.ofEntries(batch.entries());
-            out.add("entries", batch.entries());
-            op.result.complete(out);
+            op.result.complete(batch.result());
             return;
         }
         JsonObject ref = refs.get(i).getAsJsonObject();
@@ -1179,11 +1255,7 @@ public final class ClipModule implements HostModule {
             if (child.dispatched()) op.markDispatched();
             JsonObject entry = error == null ? result : Errors.entryResult(error);
             if (batch.record(entry)) transformNext(op, refs, i + 1, batch, command, restore);
-            else {
-                JsonObject out = Results.ofEntries(batch.entries());
-                out.add("entries", batch.entries());
-                op.result.complete(out);
-            }
+            else op.result.complete(batch.result());
         });
         // The entry's window settles as the entry, so a window that never settles is that entry's result.
         scheduler.schedule(

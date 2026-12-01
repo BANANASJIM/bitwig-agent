@@ -2,6 +2,7 @@ package dev.bitwigagent;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationModule;
@@ -198,7 +199,7 @@ public final class TestServices {
 
     /** {@code access} null: the bindings are tried on the test host, which fails closed to the public setters. */
     public NoteModule notes(NativeNotes.Access access) {
-        return new NoteModule(launcherState(), new NativeNotes(port(access, natives.noteWrites())));
+        return new NoteModule(launcherState(), new NativeNotes(port(access, natives.noteWrites())), arranger(null));
     }
 
     public ClipModule clips(LauncherSettingsModule.Access settings, ArrangerModule.Access arranger) {
@@ -210,25 +211,46 @@ public final class TestServices {
         return clips(settings, arranger, notes, null);
     }
 
-    /** {@code commands} and {@code notes} null: their bindings are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
             NativeNotes.Access notes,
             ClipCommands.Access commands) {
+        return clips(settings, arranger, notes, commands, null);
+    }
+
+    /**
+     * {@code commands}, {@code notes} and {@code edits} null: their bindings are tried on the test host, which fails
+     * closed; the host must then still make the arranger cursor clip.
+     */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits) {
+        ArrangerModule lanes = arranger(arranger);
         return new ClipModule(
                 launcherState(),
                 trackRefs,
                 notes(notes),
                 launcherSettings(settings),
-                arranger(arranger),
+                lanes,
                 new ClipCommands(
                         launcherState(),
                         trackRefs,
                         application,
                         port(commands, natives.clipCommands()),
                         port(notes, natives.noteWrites()),
-                        HostFixture.SPECS.clipOps()));
+                        HostFixture.SPECS.clipOps()),
+                new ArrangerEdits(
+                        scheduler,
+                        lanes,
+                        application,
+                        host.createArrangerCursorClip(1, 1),
+                        port(edits, natives.arrangerEdits()),
+                        port(commands, natives.clipCommands()),
+                        port(notes, natives.noteWrites())));
     }
 
     public ContextModule context(MixModule mix, TransportModule transport) {

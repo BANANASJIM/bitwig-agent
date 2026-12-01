@@ -2,6 +2,8 @@ package dev.bitwigagent.launcher;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.ArrangerEdits;
+import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
@@ -16,9 +18,11 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
- * Note reads and writes of one launcher clip, in one record shape and one range rule. With the exact native binding a
+ * Note reads and writes of one clip, in one record shape and one range rule. Arranger clips are read and written
+ * through the native binding only. With the exact native binding a
  * read sees every note without selecting anything and a write is one Undo step read back natively; without it the
  * public note grid is read and written window by window ({@link PublicNotes}).
  */
@@ -42,12 +46,14 @@ public final class NoteModule implements HostModule {
     private final LauncherState state;
     private final Scheduler scheduler;
     private final PublicNotes publicNotes;
+    private final ArrangerModule arranger;
     final NativeNotes natives;
 
-    public NoteModule(LauncherState state, NativeNotes natives) {
+    public NoteModule(LauncherState state, NativeNotes natives, ArrangerModule arranger) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.natives = natives;
+        this.arranger = arranger;
         this.publicNotes = new PublicNotes(state);
     }
 
@@ -72,6 +78,10 @@ public final class NoteModule implements HostModule {
         boolean write = method.equals("notes.set");
         NoteRange range = NoteRange.of(p);
         List<NotePlan.Listed> listed = write ? NotePlan.listed(p.getAsJsonArray("notes")) : null;
+        if (ArrangerEdits.isArranger(p.getAsJsonObject("target"))) {
+            arrangerNotes(op, p.getAsJsonObject("target"), range, listed);
+            return;
+        }
         state.targets.enterClip(op, p.getAsJsonObject("target"), false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
@@ -117,6 +127,48 @@ public final class NoteModule implements HostModule {
                         + ". Nothing was written.");
     }
 
+    // ---- arranger clips: native only ----
+
+    /**
+     * notes.get or notes.set ({@code listed} non-null) on an arranger clip, located by start and name on its track's
+     * main lane: the same native read and one-transaction write as a launcher clip; there is no public path.
+     */
+    private void arrangerNotes(HostOperation op, JsonObject ref, NoteRange range, List<NotePlan.Listed> listed) {
+        NativeNotes.Access access = natives.require(op);
+        if (listed != null) refuseUnread(listed, access.unread(), true);
+        ArrangerModule.Session s = arranger.open(op, ref, listed != null);
+        if (listed == null) {
+            scheduler.afterNative(
+                    op,
+                    access::execute,
+                    () -> access.readArranger(s.track, ref, s.check),
+                    clip -> op.result.complete(nativeRead(ref, range, clip, access.unread())));
+            return;
+        }
+        NotePlan plan = new NotePlan(listed, range, true);
+        List<Note> before = new ArrayList<>();
+        scheduler.afterNative(
+                op,
+                access::execute,
+                () -> access.editArranger(
+                        s.track,
+                        ref,
+                        s.check,
+                        observed -> {
+                            before.addAll(observed.notes);
+                            return plan.plan(observed.notes, observed.loopEnd());
+                        },
+                        s.beforeWrite),
+                after -> op.result.complete(nativeWritten(
+                        ref,
+                        range,
+                        plan,
+                        before,
+                        after,
+                        s::settled,
+                        () -> s.unresolved(Reason.READBACK_MISMATCH, "The notes did not read back as planned."))));
+    }
+
     // ---- native ----
 
     private void readNative(HostOperation op, LauncherState.Target target, NoteRange range, NativeNotes.Access access) {
@@ -126,13 +178,13 @@ public final class NoteModule implements HostModule {
                 op,
                 access::execute,
                 () -> access.read(target.slot.api, id, expected, check),
-                clip -> op.result.complete(nativeRead(target, range, clip, access.unread())));
+                clip -> op.result.complete(nativeRead(state.clipRef(target), range, clip, access.unread())));
     }
 
-    private JsonObject nativeRead(
-            LauncherState.Target target, NoteRange range, NativeNotes.Observed clip, List<String> unread) {
+    private static JsonObject nativeRead(
+            JsonObject ref, NoteRange range, NativeNotes.Observed clip, List<String> unread) {
         JsonObject out = new JsonObject();
-        out.add("ref", state.clipRef(target));
+        out.add("ref", ref);
         out.add("loop", loop(clip.loopStart, clip.loopLength));
         listing(out, range, clip.notes);
         unreadFields(out, unread);
@@ -168,16 +220,31 @@ public final class NoteModule implements HostModule {
                             op.markDispatched();
                             hold[0] = state.hold(target, "notes.set");
                         }),
-                after -> op.result.complete(nativeWritten(target, range, plan, before, after, hold[0])));
+                after -> op.result.complete(nativeWritten(
+                        state.clipRef(target),
+                        range,
+                        plan,
+                        before,
+                        after,
+                        () -> state.release(hold[0]),
+                        () -> state.unresolved(
+                                new JsonObject(),
+                                Reason.READBACK_MISMATCH,
+                                "The notes did not read back as planned."))));
     }
 
-    private JsonObject nativeWritten(
-            LauncherState.Target target,
+    /**
+     * The result of a native write: {@code release} lifts the write's hold when the readback matches the plan, and
+     * {@code unresolved} makes the unknown result (its hold kept) when it does not.
+     */
+    private static JsonObject nativeWritten(
+            JsonObject ref,
             NoteRange range,
             NotePlan plan,
             List<Note> before,
             NativeNotes.Observed after,
-            Object hold) {
+            Runnable release,
+            Supplier<JsonObject> unresolved) {
         RangeEdit.Change<Note> change = plan.change;
         JsonObject out;
         if (change.isEmpty()) out = Results.outcome(Outcome.ALREADY_MATCHED, Verification.NATIVE_READBACK);
@@ -186,14 +253,13 @@ public final class NoteModule implements HostModule {
             JsonObject mismatch = mismatch(expected, after.notes);
             if (mismatch == null) {
                 out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
-                state.release(hold);
+                release.run();
             } else {
-                out = state.unresolved(
-                        new JsonObject(), Reason.READBACK_MISMATCH, "The notes did not read back as planned.");
+                out = unresolved.get();
                 out.add("mismatch", mismatch);
             }
         }
-        written(out, target, range, change, NativeNotes.undo(true, change.isEmpty() ? 0 : 1), true);
+        written(out, ref, range, change, NativeNotes.undo(true, change.isEmpty() ? 0 : 1), true);
         out.addProperty("count", after.notes.size());
         return out;
     }
@@ -250,7 +316,7 @@ public final class NoteModule implements HostModule {
             out.addProperty("reason", Reason.READBACK_MISMATCH.wire());
             out.add("mismatch", mismatch);
         }
-        written(out, target, range, change, publicUndo(change, dispatched), false);
+        written(out, state.clipRef(target), range, change, publicUndo(change, dispatched), false);
         return out;
     }
 
@@ -283,7 +349,7 @@ public final class NoteModule implements HostModule {
             out.add("mismatch", mismatch);
         }
         RangeEdit.Change<Note> change = RangeEdit.plan(List.of(), requested, null, Note.KIND);
-        written(out, target, null, change, NativeNotes.ONE_STEP, true);
+        written(out, state.clipRef(target), null, change, NativeNotes.ONE_STEP, true);
         out.addProperty("count", created.notes.size());
         return out;
     }
@@ -303,14 +369,14 @@ public final class NoteModule implements HostModule {
 
     // ---- results ----
 
-    private void written(
+    private static void written(
             JsonObject out,
-            LauncherState.Target target,
+            JsonObject ref,
             NoteRange range,
             RangeEdit.Change<Note> change,
             String undo,
             boolean exact) {
-        out.add("ref", state.clipRef(target));
+        out.add("ref", ref);
         if (range != null) out.add("range", range.json());
         JsonObject summary = new JsonObject();
         summary.addProperty("inserted", change.insert.size());

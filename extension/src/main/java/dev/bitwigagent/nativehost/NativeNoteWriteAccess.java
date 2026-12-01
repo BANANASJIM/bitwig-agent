@@ -1,5 +1,6 @@
 package dev.bitwigagent.nativehost;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.RangeEdit;
 import dev.bitwigagent.core.Reason;
@@ -16,6 +17,9 @@ import java.util.function.Function;
  * project.begin(label, false)}, makes the same model calls those events end in, and closes it with {@code
  * project.end(false)}: the transaction manager reports only the outermost begin and end to the undo recorder (depth
  * counter), so the inner transactions merge.
+ *
+ * <p>Launcher clips are resolved from their slot proxy, arranger clips by start and name on their track's main lane
+ * ({@link NativeArrangerAccess#locate}); everything after the resolution is the same for both.
  *
  * <p>Read: the clip's row table ({@code note.rowOwner.rows}) is a polyphonic note timeline in both supported hosts
  * (its only implementation extends {@code note.polyTimeline}), so {@code note.polyTimeline.rows} lists every row; each
@@ -36,6 +40,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
 
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
+    private final NativeArrangerAccess arranger;
     private final NativeClipTiming timing;
     private final NativeNoteFeatures features;
     private final Class<?> noteClip, rowOwner, polyTimeline;
@@ -45,6 +50,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
     public NativeNoteWriteAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         launcher = new NativeLauncherClip(a);
+        arranger = new NativeArrangerAccess(a);
         timing = new NativeClipTiming(a);
         features = new NativeNoteFeatures(a);
         noteClip = a.type("note.clip");
@@ -84,7 +90,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
 
     @Override
     public NativeNotes.Observed read(Object slot, String trackId, String expectedName, Runnable check) {
-        return snapshot(noteClip(launcher.clip(slot, trackId, expectedName, check))).observed;
+        return snapshot(noteClip(launcher.clip(slot, trackId, expectedName, check).clip)).observed;
     }
 
     @Override
@@ -96,14 +102,40 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
             Function<NativeNotes.Observed, RangeEdit.Change<Note>> plan,
             Runnable beforeWrite) {
         NativeLauncherClip.Bound bound = launcher.clip(slot, trackId, expectedName, check);
-        Object clip = noteClip(bound);
+        return edit(bound.clip, bound.project, bound::guard, plan, beforeWrite);
+    }
+
+    @Override
+    public NativeNotes.Observed readArranger(Object trackProxy, JsonObject ref, Runnable check) {
+        return snapshot(noteClip(arranger.locate(trackProxy, ref, check).clip)).observed;
+    }
+
+    @Override
+    public NativeNotes.Observed editArranger(
+            Object trackProxy,
+            JsonObject ref,
+            Runnable check,
+            Function<NativeNotes.Observed, RangeEdit.Change<Note>> plan,
+            Runnable beforeWrite) {
+        NativeArrangerAccess.Located located = arranger.locate(trackProxy, ref, check);
+        return edit(located.clip, located.lane.project, located::guard, plan, beforeWrite);
+    }
+
+    /** Reads the clip, plans the change and writes it in one undo transaction after {@code guard} holds again. */
+    private NativeNotes.Observed edit(
+            Object target,
+            Object project,
+            Runnable guard,
+            Function<NativeNotes.Observed, RangeEdit.Change<Note>> plan,
+            Runnable beforeWrite) {
+        Object clip = noteClip(target);
         Snapshot before = snapshot(clip);
         RangeEdit.Change<Note> change = plan.apply(before.observed);
         if (change.isEmpty()) return before.observed;
         features.requireExpressions(clip, change.written());
-        bound.guard();
+        guard.run();
         beforeWrite.run();
-        transaction(bound.project, EDIT_LABEL, () -> {
+        transaction(project, EDIT_LABEL, () -> {
             Map<Object, List<Object>> doomed = new IdentityHashMap<>();
             for (Note n : change.remove) doom(before, n, doomed);
             for (RangeEdit.Update<Note> u : change.update) doom(before, u.before, doomed);
@@ -144,11 +176,10 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
         return snapshot(created[0]).observed;
     }
 
-    /** The bound clip, required to be a note clip with a row table. */
-    private Object noteClip(NativeLauncherClip.Bound bound) {
-        Object clip = bound.clip;
+    /** The clip, required to be a note clip with a row table. */
+    private Object noteClip(Object clip) {
         if (!noteClip.isInstance(clip) || !rowOwner.isInstance(clip))
-            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The launcher clip is not a note clip.");
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The clip is not a note clip.");
         return clip;
     }
 

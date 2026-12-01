@@ -1,6 +1,7 @@
 package dev.bitwigagent.nativehost;
 
 import com.bitwig.extension.controller.api.ControllerHost;
+import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.Errors;
@@ -70,6 +71,8 @@ public final class NativePorts {
             port("Exact automation bindings unavailable: ", NativeAutomationAccess::new);
     private final PortHandle<ClipCommands.Access> clipCommands =
             port("Exact clip command bindings unavailable: ", NativeClipCommandAccess::new);
+    private final PortHandle<ArrangerEdits.Access> arrangerEdits =
+            port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
 
     /** The gate opens on the first request that needs it: hashing the jar checks that request for cancellation. */
     public NativePorts(ControllerHost host, Scheduler scheduler) {
@@ -153,6 +156,10 @@ public final class NativePorts {
         return clipCommands;
     }
 
+    public PortHandle<ArrangerEdits.Access> arrangerEdits() {
+        return arrangerEdits;
+    }
+
     /** Every port, for the check that each binds on each shipped entry's jar (compat layer §3.2). */
     List<PortHandle<?>> all() {
         return List.of(
@@ -171,7 +178,8 @@ public final class NativePorts {
                 keySignature,
                 arranger,
                 automation,
-                clipCommands);
+                clipCommands,
+                arrangerEdits);
     }
 
     /** A port whose binding refuses a closed gate as {@code native_unavailable}, not the gate's own host mismatch. */

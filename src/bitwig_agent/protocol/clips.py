@@ -36,6 +36,7 @@ from bitwig_agent.protocol.values import Expect
 MAX_ARRANGER_CLIP_BEATS = 65536
 MAX_TRANSFORM_TARGETS = 16
 MAX_GAIN_DB = 24
+MAX_SPLIT_POINTS = 16
 COLOR = r"^#[0-9a-fA-F]{6}$"
 
 
@@ -333,9 +334,16 @@ class InsertLoop(StrictModel):
 
 
 class SetLoop(StrictModel):
-    length: float = Field(
-        ge=BEAT_GRID, le=MAX_CLIP_BEATS, description="Loop length; the play stop moves to the new loop end."
+    start: Beats = omitted(description="Arranger clip only: the loop start, in clip time.")
+    length: Annotated[float, Field(ge=BEAT_GRID, le=MAX_CLIP_BEATS)] = omitted(
+        description="Loop length; on a launcher clip the play stop moves to the new loop end."
     )
+
+    @model_validator(mode="after")
+    def validate_loop(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("loop names start or length")
+        return self
 
 
 class ArrangerDestination(StrictModel):
@@ -355,6 +363,10 @@ Destination = Annotated[
 
 class ClipTargetArgs(StatusArgs):
     target: LauncherClipRef
+
+
+class AnyClipTargetArgs(StatusArgs):
+    target: ClipRef = Field(description="A launcher clip (slot ref) or an arranger clip (lane ref).")
 
 
 class ClipRecordArgs(StatusArgs):
@@ -446,8 +458,9 @@ NEXT_ACTION = (
     "nextActionDelay",
 )
 LAUNCH = ("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference")
-LAUNCHER_ONLY = ("color", "loop", *NEXT_ACTION, *LAUNCH)
-SETTINGS = ("name", "length", *LAUNCHER_ONLY)
+LAUNCHER_ONLY = ("color", *NEXT_ACTION, *LAUNCH)
+ARRANGER_ONLY = ("length", "loopEnabled", "playStart", "playStop")
+SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
 
 class ClipSetArgs(StatusArgs):
@@ -457,7 +470,10 @@ class ClipSetArgs(StatusArgs):
     length: Annotated[float, Field(ge=BEAT_GRID, le=MAX_ARRANGER_CLIP_BEATS)] = omitted(
         description="Arranger clip only: the timeline length; the start stays."
     )
-    loop: SetLoop = omitted(description="Launcher clip only.")
+    loop: SetLoop = omitted(description="Launcher clip: {length}. Arranger clip: {start?, length?}.")
+    loopEnabled: bool = omitted(description="Arranger clip only: loop on or off.")
+    playStart: Beats = omitted(description="Arranger clip only: the play start, in clip time.")
+    playStop: Beats = omitted(description="Arranger clip only: the play stop, in clip time.")
     nextAction: Literal["play_next", "stop"] = omitted()
     nextActionEnabled: bool = omitted()
     nextActionLinkToLoop: bool = omitted()
@@ -482,11 +498,15 @@ class ClipSetArgs(StatusArgs):
         expected = self.expect.model_fields_set if self.expect is not None else set()
         if isinstance(self.target, ArrangerClipRef):
             wrong = [key for key in LAUNCHER_ONLY if key in supplied] + [
-                f"expect.{key}" for key in expected & set(LAUNCHER_ONLY)
+                f"expect.{key}" for key in expected & {*LAUNCHER_ONLY, "loop"}
             ]
-            hint = "an arranger clip takes name and length"
+            hint = "an arranger clip takes name, length, loop {start, length}, loopEnabled, playStart and playStop"
         else:
-            wrong = [key for key in ("length",) if key in supplied] + [f"expect.{key}" for key in expected & {"length"}]
+            wrong = [key for key in ARRANGER_ONLY if key in supplied] + [
+                f"expect.{key}" for key in expected & {"length"}
+            ]
+            if self.loop is not None and self.loop.model_fields_set != {"length"}:
+                wrong.append("loop.start" if "start" in self.loop.model_fields_set else "loop without length")
             hint = "a launcher clip takes loop:{length}"
         if wrong:
             raise ReasonError("unsupported_scope", f"{', '.join(wrong)} cannot be set on this clip: {hint}")
@@ -516,7 +536,7 @@ class ClipMoveArgs(StatusArgs):
         return self
 
 
-class ClipTransposeArgs(ClipTargetArgs):
+class ClipTransposeArgs(AnyClipTargetArgs):
     semitones: int = Field(ge=-48, le=48)
 
     @model_validator(mode="after")
@@ -526,28 +546,30 @@ class ClipTransposeArgs(ClipTargetArgs):
         return self
 
 
-class ClipQuantizeArgs(ClipTargetArgs):
+class ClipQuantizeArgs(AnyClipTargetArgs):
     amount: float = Field(gt=0, le=1)
 
 
 class ClipOp(NamedTuple):
-    """A clips.transform op Bitwig runs as its own command on the selected clip, under launcher focus."""
+    """A clips.transform op Bitwig runs as its own command on the selected clip, under launcher or arranger focus."""
 
     action: str
     """The Bitwig action id."""
     verified_by: dict[str, str]
     """By clip kind it takes (notes, audio): notes (the clip's notes changed), clips (a clip appeared on the track) or
     none (outcome sent)."""
+    arranger: bool = False
+    """Whether it also takes arranger clips (run under arranger focus on the arranger's clip selection)."""
 
 
 CLIP_OPS: dict[str, ClipOp] = {
-    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "none"}),
+    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "none"}, arranger=True),
     "reversePattern": ClipOp("reverse_pattern", {"notes": "notes"}),
-    "legato": ClipOp("legato", {"notes": "notes"}),
-    "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}),
+    "legato": ClipOp("legato", {"notes": "notes"}, arranger=True),
+    "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}, arranger=True),
     "makeUnique": ClipOp("make_unique", {"notes": "none", "audio": "none"}),
     "mergeDuplicatePatterns": ClipOp("merge_duplicate_patterns", {"notes": "none", "audio": "none"}),
-    "normalize": ClipOp("normalize", {"audio": "none"}),
+    "normalize": ClipOp("normalize", {"audio": "none"}, arranger=True),
     "autoFade": ClipOp("auto_fade", {"audio": "none"}),
     "resetFades": ClipOp("reset_fades", {"audio": "none"}),
 }
@@ -556,15 +578,21 @@ TRANSFORM_OPS = ("doubleContent", *CLIP_OPS)
 
 
 def bundle_clip_ops() -> dict[str, Any]:
-    return {name: {"action": op.action, "verifiedBy": op.verified_by} for name, op in CLIP_OPS.items()}
+    return {
+        name: {"action": op.action, "verifiedBy": op.verified_by, "arranger": op.arranger}
+        for name, op in CLIP_OPS.items()
+    }
 
 
 def _ops_taking(kind: str) -> str:
     return ", ".join(name for name, op in CLIP_OPS.items() if kind in op.verified_by)
 
 
+ARRANGER_OPS = tuple(name for name, op in CLIP_OPS.items() if op.arranger)
+
+
 class ClipTransformArgs(StatusArgs):
-    targets: Annotated[list[LauncherClipRef], Field(min_length=1, max_length=MAX_TRANSFORM_TARGETS)]
+    targets: Annotated[list[ClipRef], Field(min_length=1, max_length=MAX_TRANSFORM_TARGETS)]
     op: str = Field(json_schema_extra={"enum": list(TRANSFORM_OPS)})
 
     @field_validator("op")
@@ -573,6 +601,18 @@ class ClipTransformArgs(StatusArgs):
         if value not in TRANSFORM_OPS:
             raise ValueError(f"op must be one of {', '.join(TRANSFORM_OPS)}")
         return value
+
+    @model_validator(mode="after")
+    def validate_arranger(self) -> Self:
+        arranger = [isinstance(t, ArrangerClipRef) for t in self.targets]
+        if any(arranger) and not all(arranger):
+            raise ValueError("targets are all launcher clips or all arranger clips")
+        if self.op not in ARRANGER_OPS and any(arranger):
+            raise ReasonError(
+                "unsupported_scope",
+                f"{self.op} takes launcher clips only; arranger clips take {', '.join(ARRANGER_OPS)}",
+            )
+        return self
 
 
 class ClipDuplicateArgs(ClipTargetArgs):
@@ -587,7 +627,7 @@ class ClipStretchArgs(ClipTargetArgs):
     tempo: Literal["detected", "project"]
 
 
-class ClipGainArgs(ClipTargetArgs):
+class ClipGainArgs(AnyClipTargetArgs):
     deltaDb: int = Field(
         ge=-MAX_GAIN_DB, le=MAX_GAIN_DB, description="Whole dB, nonzero; relative to the current gain."
     )
@@ -599,13 +639,13 @@ class ClipGainArgs(ClipTargetArgs):
         return self
 
 
-class NotesGetArgs(ClipTargetArgs):
+class NotesGetArgs(AnyClipTargetArgs):
     # Without the native binding a read binds one window per beat (about 0.2 s each).
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     range: Range = omitted(description="Limits the notes returned; default the whole clip. " + RANGE_DESCRIPTION)
 
 
-class NotesSetArgs(ClipTargetArgs):
+class NotesSetArgs(AnyClipTargetArgs):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     notes: list[NotePatch] = Field(
         description="Without range: written in place (inserted or updated), nothing removed. With range: the notes "
@@ -618,6 +658,19 @@ class NotesSetArgs(ClipTargetArgs):
         if "range" not in self.model_fields_set and not self.notes:
             raise ValueError('notes is empty: give range (e.g. "all") to clear that range, or list notes to write')
         refuse_violations("notes", note_violations(self.notes, "notes", range_=self.range))
+        return self
+
+
+class ClipSplitArgs(StatusArgs):
+    target: ArrangerClipRef
+    at: Annotated[list[Beats], Field(min_length=1, max_length=MAX_SPLIT_POINTS)] = Field(
+        description="Arranger beats, increasing, each strictly inside the clip."
+    )
+
+    @model_validator(mode="after")
+    def validate_at(self) -> Self:
+        if any(b <= a for a, b in zip(self.at, self.at[1:], strict=False)):
+            raise ValueError("at must be strictly increasing")
         return self
 
 
@@ -674,14 +727,23 @@ CLIPS_IMPORT_ARRANGER = (
     "rename the track after the file once the call returns, so track refs in the result can carry the old name: "
     "a later write with it is target_changed with current; re-read with tracks.list."
 )
+ARRANGER_CURSOR = (
+    "the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be "
+    "observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip "
+    "selection is set back: selectionSideEffect restored or replaced. Arranger writes need a stopped transport and a "
+    "settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack."
+)
 CLIPS_SET_DESCRIPTION = (
     "Set the supplied fields of ONE existing clip; each fields entry has its own outcome and expect compares bare "
     "current values first (stale/target_changed with observed). Launcher clip: name, color (#rrggbb; Bitwig may snap "
     "it, then unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields "
     "(nextAction play_next|stop, nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay; "
     "native, no selection) and launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
-    "options lists the host's own values; clips.get does not report them, the per-field outcomes are the evidence). Arranger clip: name, length (the start stays; overlap is refused). "
-    "Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
+    "options lists the host's own values; clips.get does not report them, the per-field outcomes are the evidence). Arranger clip: name, length (the start stays; overlap is refused), "
+    "and loop {start, length}, loopEnabled, playStart, playStop in clip time (arranger.list reads them) through the arranger "
+    "cursor clip: "
+    + ARRANGER_CURSOR
+    + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Returns the new ref. Never retry unknown."
 )
 CLIPS_DELETE_DESCRIPTION = (
@@ -725,14 +787,18 @@ CLIPS_TRANSPOSE_DESCRIPTION = (
     "leave MIDI 0..127). Selects the clip in the host UI. Reads the whole loop in one 1/32-1/16 window, so needs a "
     "loop <=32 beats with channel-0 notes (else unverifiable_clip/no_notes, nothing changed). Verified by every "
     "onset cell having moved with velocity and duration kept. Never retried: an unobserved outcome is unknown and "
-    "holds that slot until you inspect it and ack the hold."
+    "holds that slot until you inspect it and ack the hold. Arranger clip: every note of every channel moves, verified "
+    "by native readback (each note moved by semitones, nothing else changed); needs notes in the clip; "
+    + ARRANGER_CURSOR
 )
 CLIPS_QUANTIZE_DESCRIPTION = (
     "Quantize the channel-0 notes of one launcher clip: amount >0..1 morphs note starts between original (0) and the "
     "host's own quantize grid (1), a Bitwig setting not settable here. Selects the clip. Same loop limits as "
     "clips.transpose. Verified by unchanged onset count, pitches and loop length with at least one cell moved "
     "(sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, "
-    "no hold). Below amount 1 an unobserved outcome holds the slot; never retry."
+    "no hold). Below amount 1 an unobserved outcome holds the slot; never retry. Arranger clip: verified by native "
+    "readback (same notes by channel, pitch, velocity and duration, at least one start moved); amount 1 with nothing "
+    "moved is unknown/not_observed without a hold; " + ARRANGER_CURSOR
 )
 NATIVE_COMMAND = (
     "Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back "
@@ -743,13 +809,24 @@ NATIVE_COMMAND = (
     "selection is replaced by the cursor clip alone. Bitwig "
     "6.1.4/6.1.7 only. Each command is one Bitwig Undo step."
 )
+ARRANGER_COMMAND = (
+    "An arranger clip target runs the same way under arranger focus: focus moves to the arranger timeline "
+    "(focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read "
+    "back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or "
+    "replaced). Arranger writes need a stopped transport and a settled project."
+)
 CLIPS_TRANSFORM_DESCRIPTION = (
-    "Apply op to each launcher clip of targets in order. doubleContent doubles the loop and repeats the content "
-    "(selects the clip; verified by the loop length doubled and the first half unchanged). The other ops are Bitwig "
+    "Apply op to each clip of targets in order. doubleContent doubles the loop and repeats the content "
+    "(launcher clips; selects the clip; verified by the loop length doubled and the first half unchanged). The other ops are Bitwig "
     "commands: note clips take " + _ops_taking("notes") + "; audio clips take " + _ops_taking("audio") + ". "
     "Verified by the clip's notes changed (native readback, compared counts) for note-clip reverse, reversePattern, "
     "legato and quantizeToKey; the others are sent (nothing to read back). A clip of a kind the op does not take is not_applied/unsupported_scope. "
+    "Arranger clips take "
+    + ", ".join(ARRANGER_OPS)
+    + ". "
     + NATIVE_COMMAND
+    + " "
+    + ARRANGER_COMMAND
     + " Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it "
     "writes in order and stops at the first entry that is not applied, already_matched or sent (later entries "
     "not_applied, not_reached). An unobserved verified op is unknown and holds the slot; never retry."
@@ -777,20 +854,34 @@ CLIPS_STRETCH_DESCRIPTION = (
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
     "Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. Outcome sent: nothing to "
-    "read back; capture before and after to compare. " + NATIVE_COMMAND
+    "read back; capture before and after to compare. " + NATIVE_COMMAND + " " + ARRANGER_COMMAND
+)
+CLIPS_SPLIT_DESCRIPTION = (
+    "Split one arranger clip at each beat of at (arranger time, increasing, each strictly inside the clip): Bitwig's "
+    "Split on the arranger time selection, set to each point on the clip's lane in turn; no focus moves. All cuts are "
+    "one Undo step. Verified by native readback: the lane holds one more clip per point, starting at each point, "
+    "and created lists the refs of the clips from the first point on (the clip keeps its ref). The arranger time "
+    "selection and clip selection are set back afterwards (selectionSideEffect restored or replaced). Needs a "
+    "stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect "
+    "arranger.list and ack."
+)
+ARRANGER_NOTES = (
+    "Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; "
+    "Bitwig 6.1.4/6.1.7 only (else not_applied/native_unavailable). "
 )
 NOTES_GET_DESCRIPTION = (
-    "Read the notes of one launcher clip: every note of every channel, in the record notes.set and clips.insert "
+    "Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert "
     "take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the "
     "output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: "
     "read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact "
     "and notes. exact=true: read natively (Bitwig 6.1.4/6.1.7), no selection, onsets "
     "exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one "
     "onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a "
-    "read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set."
+    "read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. "
+    + ARRANGER_NOTES
 )
 NOTES_SET_DESCRIPTION = (
-    "Write the notes of one launcher clip. Without range: each listed note is written in place (identity: channel, "
+    "Write the notes of one clip. Without range: each listed note is written in place (identity: channel, "
     "pitch, beat; inserted when absent, given fields updated when present) and nothing is removed. With range "
     '("all" or {start, end, pitches?}): the notes whose onset lies in it become exactly the listed ones (notes:[] '
     "clears it); every listed note must lie in it. The recipe for removing or moving notes: notes.get the range, "
@@ -803,7 +894,10 @@ NOTES_SET_DESCRIPTION = (
     + NOTE_PATHS
     + "Result: outcome (already_matched when nothing differs, so a replay converges), summary {inserted, updated, "
     "removed, unchanged}, undo, exact, count (notes in the clip after the write, native). Never retry unknown: "
-    "notes.get first."
+    "notes.get first. "
+    + ARRANGER_NOTES
+    + "An arranger write needs a stopped transport and a settled project; an unknown one refuses further arranger "
+    "writes until you inspect arranger.list and ack."
 )
 _NOTE = {"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}
 
@@ -872,8 +966,9 @@ SPECS: dict[str, ToolSpec] = {
             },
             {"target": CLIP_REF, "launchQuantization": "1/4", "useLoopStartAsQuantizationReference": True},
             {"target": ARRANGER_CLIP_REF, "length": 8},
+            {"target": ARRANGER_CLIP_REF, "loopEnabled": True, "loop": {"start": 0, "length": 4}},
         ),
-        summary="Set fields of one clip. Launcher: name, color, loop, Next Action, launch fields; arranger: name, length. Runs next action, launch, clip fields in order; the first failure stops the rest. Next Action and launch need a stopped transport.",
+        summary="Set fields of one clip. Launcher: name, color, loop, Next Action, launch fields; arranger: name, length, loop, loopEnabled, playStart, playStop. Runs next action, launch, clip fields in order; the first failure stops the rest. Next Action and launch need a stopped transport.",
     ),
     "clips.delete": ToolSpec(
         ClipDeleteArgs, CLIPS_DELETE_DESCRIPTION, False, examples=({"target": CLIP_REF},), requires=STOPPED
@@ -915,25 +1010,29 @@ SPECS: dict[str, ToolSpec] = {
         ClipTransposeArgs,
         CLIPS_TRANSPOSE_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "semitones": -2},),
+        examples=({"target": CLIP_REF, "semitones": -2}, {"target": ARRANGER_CLIP_REF, "semitones": 12}),
         annotations=EDIT,
-        summary="Transpose the channel-0 notes of a launcher clip by semitones (-48..48, nonzero) and read them back. Selects the clip. Needs a loop of at most 32 beats with channel-0 notes (else unverifiable_clip or no_notes, nothing changed). An unobserved result is unknown and holds the slot; never retry.",
+        summary="Transpose a clip by semitones (-48..48, nonzero) and read the notes back. Selects the clip. Launcher: the channel-0 notes of a loop of at most 32 beats (else unverifiable_clip or no_notes, nothing changed); arranger: every note, read back natively. An unobserved result is unknown and holds; never retry.",
     ),
     "clips.quantize": ToolSpec(
         ClipQuantizeArgs,
         CLIPS_QUANTIZE_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "amount": 0.5},),
+        examples=({"target": CLIP_REF, "amount": 0.5}, {"target": ARRANGER_CLIP_REF, "amount": 1}),
         annotations=EDIT,
-        summary="Quantize the channel-0 notes of a launcher clip: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Same loop limits as clips.transpose. Needs one moved cell with count, pitches and loop unchanged. Below amount 1 an unobserved result holds the slot; never retry.",
+        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. Needs a moved start with the notes otherwise unchanged. Below amount 1 an unobserved result holds; never retry.",
     ),
     "clips.transform": ToolSpec(
         ClipTransformArgs,
         CLIPS_TRANSFORM_DESCRIPTION,
         False,
-        examples=({"targets": [CLIP_REF], "op": "doubleContent"}, {"targets": [CLIP_REF], "op": "reverse"}),
+        examples=(
+            {"targets": [CLIP_REF], "op": "doubleContent"},
+            {"targets": [CLIP_REF], "op": "reverse"},
+            {"targets": [ARRANGER_CLIP_REF], "op": "legato"},
+        ),
         annotations=EDIT,
-        summary="Apply op to each launcher clip in targets: doubleContent, or a Bitwig clip command (reverse, legato, normalize, ...; moves focus to the Clip Launcher). Every target is checked first; then it writes in order and stops at the first entry that is not applied, already_matched or sent. Selects each clip.",
+        summary="Apply op to each clip in targets: doubleContent (launcher), or a Bitwig clip command (reverse, legato, normalize, ...; focuses the Clip Launcher, or the arranger for arranger clips). Every target is checked first; it writes in order and stops at the first entry not applied, already_matched or sent. Selects each clip.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
@@ -963,19 +1062,32 @@ SPECS: dict[str, ToolSpec] = {
         ClipGainArgs,
         CLIPS_GAIN_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "deltaDb": 6},),
+        examples=({"target": CLIP_REF, "deltaDb": 6}, {"target": ARRANGER_CLIP_REF, "deltaDb": -3}),
         annotations=EDIT,
-        summary="Change a launcher audio clip's gain by whole dB (relative); outcome sent. Selects the clip and focuses the Clip Launcher.",
+        summary="Change an audio clip's gain by whole dB (relative); outcome sent. Selects the clip and focuses the Clip Launcher (the arranger for an arranger clip).",
+    ),
+    "clips.split": ToolSpec(
+        ClipSplitArgs,
+        CLIPS_SPLIT_DESCRIPTION,
+        False,
+        examples=({"target": ARRANGER_CLIP_REF, "at": [68]}, {"target": ARRANGER_CLIP_REF, "at": [72, 80]}),
+        annotations=EDIT,
+        requires=STOPPED,
+        summary="Split an arranger clip at arranger beats (each strictly inside it); one Undo step, read back natively; created lists the new clips' refs. Needs a stopped transport.",
     ),
     "notes.get": ToolSpec(
         NotesGetArgs,
         NOTES_GET_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF}, {"target": CLIP_REF, "range": {"start": 0, "end": 4, "pitches": [36, 42]}}),
+        examples=(
+            {"target": CLIP_REF},
+            {"target": CLIP_REF, "range": {"start": 0, "end": 4, "pitches": [36, 42]}},
+            {"target": ARRANGER_CLIP_REF},
+        ),
         annotations=STEER,
         records="notes",
         views=("grid",),
-        summary="Read every note of a launcher clip, all channels, as records {beat, pitch, velocity, duration, channel?, operators?} that notes.set takes; range limits the output. exact=false means the public note grid (onsets snapped, clip selected).",
+        summary="Read every note of a launcher or arranger clip, all channels, as records {beat, pitch, velocity, duration, channel?, operators?} that notes.set takes; range limits the output. exact=false means the public note grid (onsets snapped, clip selected).",
     ),
     "notes.set": ToolSpec(
         NotesSetArgs,
@@ -989,6 +1101,7 @@ SPECS: dict[str, ToolSpec] = {
                 "notes": [_NOTE | {"pitch": 42}],
             },
             {"target": CLIP_REF, "range": "all", "notes": []},
+            {"target": ARRANGER_CLIP_REF, "range": "all", "notes": [_NOTE]},
             {
                 "target": CLIP_REF,
                 "notes": [
@@ -1002,6 +1115,6 @@ SPECS: dict[str, ToolSpec] = {
                 ],
             },
         ),
-        summary="Write a launcher clip's notes. No range: insert or update the listed notes (omitted fields kept, null turns an operator off), remove nothing. With range ('all' or {start, end, pitches?}): that region becomes exactly the listed notes. Replays are already_matched. Never retry unknown.",
+        summary="Write a clip's notes (launcher or arranger). No range: insert or update the listed notes (omitted fields kept, null turns an operator off). With range ('all' or {start, end, pitches?}): that region becomes exactly the listed notes. Replays are already_matched. Never retry unknown.",
     ),
 }

@@ -106,6 +106,11 @@ public final class Note {
         return new Note(channel, pitch, beat, duration, velocity, features);
     }
 
+    /** The same note {@code semitones} higher (lower when negative). */
+    public Note transposed(int semitones) {
+        return new Note(channel, pitch + semitones, beat, duration, velocity, features);
+    }
+
     public Note with(NoteFeatures features) {
         return with(velocity, duration, features);
     }

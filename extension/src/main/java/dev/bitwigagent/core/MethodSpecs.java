@@ -154,9 +154,12 @@ public final class MethodSpecs {
     public static final class ClipOp {
         public final String action;
         public final Map<String, String> verifiedBy;
+        /** Whether it also takes arranger clips, under arranger focus. */
+        public final boolean arranger;
 
         private ClipOp(JsonObject object) {
             action = object.get("action").getAsString();
+            arranger = object.get("arranger").getAsBoolean();
             Map<String, String> map = new TreeMap<>();
             for (Map.Entry<String, JsonElement> entry :
                     object.getAsJsonObject("verifiedBy").entrySet())

@@ -112,7 +112,15 @@ public final class ClipEditTest {
         JsonObject launcherRef = f.clip(0);
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "length", 8)));
         JsonObject arranger = arrangerRef(f, 8, "Verse");
-        assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "loop", loop(8))));
+        assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "playStart", 1)));
+        assertRpcError(
+                "unsupported_scope",
+                f.start("clips.set", params("target", launcherRef, "loop", obj("{\"start\":1,\"length\":4}"))));
+        assertRpcError(
+                "unsupported_scope",
+                f.start(
+                        "clips.set",
+                        params("target", arranger, "name", "X", "expect", obj("{\"loop\":{\"length\":4}}"))));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "color", "#ff8800")));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "nextAction", "stop")));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "launchMode", "gate")));
@@ -123,6 +131,24 @@ public final class ClipEditTest {
                 "unsupported_scope", f.start("clips.move", params("target", launcherRef, "to", obj("{\"start\":4}"))));
         assertEquals(0, f.lane.edited, "nothing reached the arranger lane");
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void anArrangerTimingStepAfterTheLengthReportsItsOwnFailureOnItsFields() {
+        LauncherFake f = lane();
+        f.arranger.add(8, 4, "Verse");
+        f.arranger.follow = false;
+        JsonObject out = f.call("clips.set", params("target", arrangerRef(f, 8, "Verse"), "length", 6, "playStop", 2));
+        assertEquals("not_applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("applied", outcomeOf(out, "length"));
+        assertEquals(
+                "not_ready",
+                out.getAsJsonObject("fields")
+                        .getAsJsonObject("playStop")
+                        .get("reason")
+                        .getAsString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(6, f.lane.clips.get(0)[1]);
     }
 
     // ---- name, color, loop on a launcher clip ----

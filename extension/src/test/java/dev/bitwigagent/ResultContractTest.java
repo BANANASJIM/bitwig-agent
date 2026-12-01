@@ -212,6 +212,11 @@ final class ResultContractTest {
             "clips.transpose", f -> "{\"target\":" + f.clip(0) + ",\"semitones\":2}",
             "clips.quantize", f -> "{\"target\":" + f.clip(0) + ",\"amount\":1}",
             "clips.transform", f -> "{\"targets\":[" + f.clip(0) + "],\"op\":\"doubleContent\"}",
+            "clips.split",
+                    f -> {
+                        f.arranger.add(8, 8, "Verse");
+                        return "{\"target\":" + Refs.arrangerClip(f.track(), 8, "Verse") + ",\"at\":[12]}";
+                    },
             "clips.duplicate",
                     f -> {
                         f.onAction = id -> {
