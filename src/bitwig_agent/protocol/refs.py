@@ -364,7 +364,7 @@ READS: dict[str, str] = {
     "parameter:modulator": "modulators.get",
     "parameter:gridModule": "grid.export",
     "parameter:track": "tracks.get",
-    "parameter:transport": "transport.get",
+    "parameter:transport": "automation.points.get",
     "remotePage": "devices.remote.get",
     "send": "tracks.get",
     "sidechain": "devices.sidechain.get",

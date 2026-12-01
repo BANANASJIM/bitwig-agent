@@ -72,7 +72,12 @@ public final class NativeTrackResolverTest {
         NativePorts ports = new NativePorts(op -> runtime);
         HostOperation op = new HostOperation(Long.MAX_VALUE);
         for (PortHandle<?> port : ports.all()) assertNotNull(port.get(op), "every port binds");
-        assertNotNull(((NativeAutomationAccess) ports.automation().get(op)).text(), "display text binds on first use");
+        NativeAutomationAccess automation =
+                (NativeAutomationAccess) ports.automation().get(op);
+        assertNotNull(automation.text(), "display text binds on first use");
+        assertTrue(
+                automation.transport() != null && automation.steps() != null && automation.clips() != null,
+                "transport lanes, option and time signature ranges and launcher automation clips bind on first use");
         assertNotNull(((NativeChainAccess) ports.chains().get(op)).layers(), "layer bindings bind on first use");
         assertNotNull(((NativeRoutingAccess) ports.routing().get(op)).hardware(), "hardware inputs bind on first use");
         assertEquals(

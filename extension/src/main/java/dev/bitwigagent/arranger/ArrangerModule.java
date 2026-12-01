@@ -171,26 +171,36 @@ public final class ArrangerModule implements HostModule {
                 results -> signatures(op, changes -> op.result.complete(timeline(results, refs, changes))));
     }
 
-    /** The time signature lane's points as {beat, bar length in beats}, in lane order; read natively. */
+    /**
+     * The time signature lane's points as {beat, bar length in beats}, in lane order, read natively; null when the lane
+     * cannot be read (no binding, the transport changed, a display it cannot measure): bars then fall back to the
+     * current time signature, as the listing says.
+     */
     private void signatures(HostOperation op, Consumer<List<double[]>> then) {
-        AutomationModule.Access lane = lanes.get(op);
+        AutomationModule.Access lane;
+        try {
+            lane = lanes.get(op);
+        } catch (RuntimeException unavailable) {
+            then.accept(null);
+            return;
+        }
         lane.execute(() -> {
+            List<double[]> changes;
             try {
                 AutomationLane.Observed read = lane.read(
                         project,
                         null,
                         AutomationModule.Target.transport(Refs.parameter(Refs.transport(), "timeSignature", null)),
                         List.of(),
-                        () -> {
-                            scheduler.check(op);
-                        });
-                List<double[]> changes = new ArrayList<>();
+                        () -> scheduler.check(op));
+                changes = new ArrayList<>();
                 for (AutomationLane.Point point : read.points)
                     changes.add(new double[] {point.beat, barBeats(read.display.apply(point.value))});
-                scheduler.schedule(op, () -> then.accept(changes), 0);
-            } catch (RuntimeException | Error error) {
-                op.fail(error);
+            } catch (RuntimeException unread) {
+                changes = null;
             }
+            List<double[]> result = changes;
+            scheduler.schedule(op, () -> then.accept(result), 0);
         });
     }
 
@@ -203,12 +213,13 @@ public final class ArrangerModule implements HostModule {
     }
 
     /**
-     * The 1-based bar at {@code beat}: with no time signature changes at {@code current} bar length (null while the
-     * time signature is unobserved), else at each change's bar length from its beat on, the first change's also before
-     * it (a lane holds its first value until its first point).
+     * The 1-based bar at {@code beat}: with no time signature changes (or none read) at {@code current} bar length
+     * (null while the time signature is unobserved), else at each change's bar length from its beat on, the first
+     * change's also before it (a lane holds its first value until its first point). A change off a bar line counts the
+     * bar before it fractionally; how Bitwig numbers bars there is not yet observed.
      */
     static Double bar(double beat, Double current, List<double[]> changes) {
-        if (changes.isEmpty()) return current == null ? null : 1 + beat / current;
+        if (changes == null || changes.isEmpty()) return current == null ? null : 1 + beat / current;
         double bars = 0, at = 0, length = changes.get(0)[1];
         for (double[] change : changes) {
             if (change[0] >= beat) break;
@@ -243,6 +254,11 @@ public final class ArrangerModule implements HostModule {
         out.add("markersComplete", marked.get("observationsComplete"));
         out.addProperty("tempo", tempo);
         out.addProperty("timeSignature", signature);
+        out.addProperty(
+                "barSource",
+                changes == null
+                        ? "currentTimeSignatureLaneUnread"
+                        : changes.isEmpty() ? "currentTimeSignature" : "timeSignatureLane");
         out.add("window", Results.window(window.offset(), HostLimits.TRACKS, window.total()));
         return out;
     }

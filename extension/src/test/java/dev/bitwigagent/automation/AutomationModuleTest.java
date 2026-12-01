@@ -363,6 +363,34 @@ public final class AutomationModuleTest {
         renamed.getAsJsonObject("scope").getAsJsonObject("clip").addProperty("name", "Hook");
         assertRpcError("target_changed", f.startAndDrain("automation.points.get", renamed));
         assertEquals(1, lane.reads, "a refused scope reaches no native access");
+        JsonObject write = p.deepCopy();
+        write.add("points", points(point(0, 0.5, "hold")));
+        HostOperation missing = f.startAndDrain("automation.points.set", write);
+        assertRpcError("target_not_found", missing);
+        assertTrue(lane.writes == 0 && !missing.dispatched(), "no automation clip is created or written");
+        lane.exists = true;
+        JsonObject applied = f.call("automation.points.set", write);
+        assertEquals("applied", applied.get("outcome").getAsString(), "an existing automation clip is written");
+    }
+
+    @Test
+    void anEmptyWriteNeedsNoAutomationClip() {
+        AutomationLane.Observed none = AutomationFake.observed(false, List.of(), List.of());
+        AutomationPlan.Write nothing = new AutomationPlan(null, List.of(), null).apply(none);
+        assertSame(nothing, AutomationModule.inClip(nothing, none), "nothing to write needs no clip");
+    }
+
+    @Test
+    void aClipScopeOnAnotherTrackIsAnInvalidTarget() {
+        Fixture f = new Fixture(false);
+        String other = "33333333-3333-3333-3333-333333333333";
+        f.host.tracks[1].child("channelId").emit(other);
+        JsonObject p = get("volume");
+        JsonObject scope = new JsonObject();
+        scope.add("clip", Refs.launcherClip(Refs.track(other, "Track 1"), Refs.scene(0, null), "Riff"));
+        p.add("scope", scope);
+        assertRpcError("invalid_target", f.start("automation.points.get", p));
+        assertEquals(0, f.lane.reads, "refused before any launcher or native access");
     }
 
     @Test

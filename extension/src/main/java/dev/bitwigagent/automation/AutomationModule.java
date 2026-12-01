@@ -248,6 +248,16 @@ public final class AutomationModule implements HostModule {
         }
     }
 
+    /** A write into a launcher automation clip needs the clip: none is created here (Bitwig's own creation selects it). */
+    static AutomationPlan.Write inClip(AutomationPlan.Write write, Observed clip) {
+        if (!write.empty && !clip.exists)
+            throw Errors.notApplied(
+                    Reason.TARGET_NOT_FOUND,
+                    "No launcher automation clip for this parameter under that clip; nothing was written. Record one"
+                            + " with launcher automation write, or draw it in Bitwig.");
+        return write;
+    }
+
     /** The read result: the lane as observed. */
     static JsonObject read(Observed lane, double[] range) {
         return AutomationLane.json(new JsonObject(), lane, range);
@@ -388,8 +398,10 @@ public final class AutomationModule implements HostModule {
                                         : null,
                                 points(p),
                                 range);
+                        Function<Observed, AutomationPlan.Write> planned =
+                                target.clip == null ? plan : clip -> inClip(plan.apply(clip), clip);
                         result = written(
-                                bridge.edit(proxy, id, target, plan.displays(), plan, check, beforeWrite), range);
+                                bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
                     } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
                     String serialized = BoundedJson.serialize(
                             result,

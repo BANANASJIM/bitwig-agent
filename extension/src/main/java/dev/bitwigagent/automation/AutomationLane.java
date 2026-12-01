@@ -27,7 +27,8 @@ public final class AutomationLane {
      * back and written again is equal by construction. A step is two points at one beat; {@code ordinal} is the
      * point's 0-based place among the points at its beat (lane order on a lane, array order in a request), and with
      * the beat it identifies the point. {@code handle} is the adapter's own object for the point (null for a point not
-     * on the lane). Neither takes part in equality.
+     * on the lane). Neither takes part in equality. A coded point (a time signature) keeps its value exactly: the lane
+     * stores an int code finer than the value grid, so its value names one code only unrounded.
      */
     public static final class Point {
         static final double BEAT_GRID = HostLimits.LIMITS.pointBeatDivisor, VALUE_GRID = 1e9;
@@ -35,6 +36,7 @@ public final class AutomationLane {
         public final boolean linear;
         public final Object handle;
         final int ordinal;
+        private final boolean exact;
 
         public Point(double beat, double value, boolean linear, double curve) {
             this(beat, value, linear, curve, null);
@@ -45,16 +47,32 @@ public final class AutomationLane {
         }
 
         Point(double beat, double value, boolean linear, double curve, Object handle, int ordinal) {
+            this(beat, value, linear, curve, handle, ordinal, false);
+        }
+
+        private Point(
+                double beat, double value, boolean linear, double curve, Object handle, int ordinal, boolean exact) {
+            this.exact = exact;
             this.beat = beat(beat);
-            this.value = Math.rint(value * VALUE_GRID) / VALUE_GRID;
+            this.value = exact ? value : Math.rint(value * VALUE_GRID) / VALUE_GRID;
             this.linear = linear;
             this.curve = Math.rint(curve * VALUE_GRID) / VALUE_GRID;
             this.handle = handle;
             this.ordinal = ordinal;
         }
 
+        /** A coded point: it holds, with curve 0, and keeps {@code value} exactly. */
+        public static Point coded(double beat, double value, Object handle) {
+            return new Point(beat, value, false, 0, handle, 0, true);
+        }
+
+        /** The point a request writes: coded ones keep their value exactly. */
+        static Point written(double beat, double value, boolean linear, double curve, int ordinal, boolean coded) {
+            return new Point(beat, value, linear, curve, null, ordinal, coded);
+        }
+
         Point at(int ordinal) {
-            return new Point(beat, value, linear, curve, handle, ordinal);
+            return new Point(beat, value, linear, curve, handle, ordinal, exact);
         }
 
         static double beat(double beat) {

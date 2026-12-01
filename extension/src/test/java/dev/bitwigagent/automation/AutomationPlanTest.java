@@ -356,14 +356,60 @@ final class AutomationPlanTest {
         assertRpcError("unsupported_unit", () -> new AutomationPlan(null, List.of(shown(0, "H")), null).apply(key));
     }
 
+    /** Bitwig's time signature codes (its codec on 6.1.4 and 6.1.7) by display. */
+    static final Map<String, Integer> CODES = Map.ofEntries(
+            Map.entry("4/4", 268435492),
+            Map.entry("3/4", 201326628),
+            Map.entry("2/2", 134217748),
+            Map.entry("3/2", 201326612),
+            Map.entry("5/8", 335544372),
+            Map.entry("6/8", 402653236),
+            Map.entry("7/8", 469762100),
+            Map.entry("9/8", 603979828),
+            Map.entry("12/8", 805306420),
+            Map.entry("13/8", 872415284),
+            Map.entry("7/16", 469762116),
+            Map.entry("3+3+2/8", 204505140));
+
+    static final double MAX = Integer.MAX_VALUE;
+
+    /** A time signature lane as the adapter reads it: each point's value is its code / MAX, unrounded. */
+    static Observed signatures(List<Point> points, String display) {
+        int c = CODES.get(display);
+        return new Observed(
+                true,
+                points,
+                Map.of(display, new Parsed(c, c / MAX, c, display)),
+                n -> "",
+                new JsonObject(),
+                Values.CODED,
+                n -> (int) (n * MAX) / MAX);
+    }
+
     @Test
-    void aTimeSignatureLaneTakesOnlyItsDisplay() {
-        Observed signature = stepped(Values.CODED, Map.of("7/8", new Parsed(7, 0.25, 7, "7/8")));
-        assertEquals(
-                List.of(new Point(32, 0.25, false, 0)),
-                new AutomationPlan(null, List.of(shown(32, "7/8")), null).apply(signature).desired);
-        assertRpcError(
-                "unsupported_unit", () -> new AutomationPlan(null, List.of(r(0, 0.25, null)), null).apply(signature));
+    void aTimeSignatureIsWrittenAndComparedByItsCode() {
+        for (Map.Entry<String, Integer> signature : CODES.entrySet()) {
+            String display = signature.getKey();
+            AutomationPlan.Write write = new AutomationPlan(null, List.of(shown(32, display)), AutomationLane.ALL)
+                    .apply(signatures(List.of(), display));
+            int stored = (int) (write.insert.get(0).value * MAX);
+            assertEquals((int) signature.getValue(), stored, display + " is stored as its own code");
+            Observed after = signatures(List.of(Point.coded(32, stored / MAX, new Object())), display);
+            AutomationPlan.verify(write, after);
+            assertTrue(
+                    new AutomationPlan(null, List.of(shown(32, display)), AutomationLane.ALL).apply(after).empty,
+                    display + " written again is already matched");
+            assertTrue(
+                    new AutomationPlan(null, List.of(r(32, after.points.get(0).value, null)), AutomationLane.ALL)
+                            .apply(after)
+                            .empty,
+                    display + ": the value a read returned writes back as already matched");
+            Observed neighbour = signatures(List.of(Point.coded(32, (stored - 1) / MAX, new Object())), display);
+            assertThrows(
+                    RpcException.class,
+                    () -> AutomationPlan.verify(write, neighbour),
+                    display + ": a neighbouring code reads back as a mismatch, not as the same point");
+        }
         assertFalse(Values.CONTINUOUS.stepped());
     }
 }
