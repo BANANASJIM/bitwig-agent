@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.Set;
@@ -286,6 +287,7 @@ public final class GridModule implements HostModule {
                 ? (DeviceSources.Source) target.owner()
                 : null;
         final Integer page = remoteGet && p.has("page") ? p.get("page").getAsInt() : null;
+        final ReachedRefs reached = remoteGet ? new ReachedRefs(sources) : null;
         final UUID moduleId = (scalarWriting && !batching) || moduleEditing || renaming
                 ? UUID.fromString(p.get("moduleId").getAsString())
                 : null;
@@ -342,7 +344,7 @@ public final class GridModule implements HostModule {
                                             op.markDispatched();
                                         })
                                         : remoteGet
-                                                ? adapter.readRemotePages(target.owner(), page, check)
+                                                ? adapter.readRemotePages(target.owner(), page, reached, check)
                                                 : remoteDefine
                                                         ? adapter.defineRemotePage(
                                                                 target.owner(), remotePage, check, () -> {

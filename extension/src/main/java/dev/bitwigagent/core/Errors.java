@@ -20,6 +20,11 @@ public final class Errors {
         return new RpcException(reason, message, null, true);
     }
 
+    /** As above, for an outcome that left a new object behind: its {@code ref} goes with the unknown result. */
+    public static RpcException unknown(Reason reason, String message, JsonObject ref) {
+        return new RpcException(reason, message, null, true, ref, null, null);
+    }
+
     public static RpcException of(Reason reason, String message, boolean changed) {
         return new RpcException(reason, message, null, changed);
     }
@@ -88,6 +93,7 @@ public final class Errors {
         out.addProperty("message", error.getMessage());
         String next = error.next != null ? error.next : inspect;
         if (next != null) out.addProperty("next", next);
+        if (error.unknown && error.current != null) out.add("ref", error.current);
         return out;
     }
 

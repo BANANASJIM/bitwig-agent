@@ -13,6 +13,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.nativehost.NativeGridAdapter;
@@ -1754,7 +1755,8 @@ public final class GridModuleTest {
         }
 
         @Override
-        public JsonObject readRemotePages(DeviceSources.Owner source, Integer page, Runnable check) {
+        public JsonObject readRemotePages(
+                DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
             check.run();
             remoteCalls++;
             lastOwner = source;

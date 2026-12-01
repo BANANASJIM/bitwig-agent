@@ -308,6 +308,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         final List<Object> members;
         final Runnable check;
         final JsonObject deviceRef;
+        /** For Track Controls: the refs its mapping targets outside the device are read back as. */
+        ReachedRefs reached;
 
         Scope(DeviceSources.Owner source, JsonObject deviceRef, Runnable check) {
             a.documentThread();
@@ -519,8 +521,15 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
      * the refs a parameter, a mapping target or a later call takes back.
      */
     JsonObject read(
-            DeviceSources.Owner source, JsonObject deviceRef, int offset, int limit, UUID only, Runnable check) {
+            DeviceSources.Owner source,
+            JsonObject deviceRef,
+            ReachedRefs reached,
+            int offset,
+            int limit,
+            UUID only,
+            Runnable check) {
         Scope s = new Scope(source, deviceRef, check);
+        s.reached = reached;
         JsonArray rows = new JsonArray();
         List<String> unsupported = new ArrayList<>();
         for (int i = 0; i < s.members.size(); i++) {
@@ -638,6 +647,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         boolean here = target != null && a.owner(target, Owner.DEVICE) == s.device;
         JsonObject direct = here ? DirectParameters.find(a.direct(), s.device, s.deviceRef, target) : null;
         if (direct != null) return direct;
+        JsonObject reached =
+                s.reached == null || here ? null : s.reached.ref(target, a.reach(), a.direct(), a.natives(), s.check);
+        if (reached != null) return reached;
         JsonObject result = new JsonObject();
         result.addProperty("location", here ? "device" : "external");
         result.addProperty("path", target == null ? null : a.path(target));
@@ -796,12 +808,14 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     void map(
             DeviceSources.Owner deviceSource,
             JsonObject deviceRef,
+            ReachedRefs reached,
             MapRequest r,
             Runnable check,
             Runnable dispatch,
             Consumer<JsonObject> complete,
             Consumer<Throwable> fail) {
         Scope s = new Scope(deviceSource, deviceRef, check);
+        s.reached = reached;
         Object modulator = s.modulator(r.modulatorId);
         String modulatorName = a.name(modulator);
         if (!r.modulatorName.equals(modulatorName == null ? "" : modulatorName))
@@ -828,7 +842,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             if (existing == null && !a.canModulate(source, target.parameter))
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE,
-                        "Bitwig does not accept this output/target pair (for example a modulator modulating itself).");
+                        s.source instanceof DeviceSources.Controls
+                                ? "The target is outside this modulator's reach: its track and the tracks inside it (the master track's: the whole project)."
+                                : "Bitwig does not accept this output/target pair (for example a modulator modulating itself).");
             transfer = r.transfer != null ? r.transfer : existing == null ? "linear" : a.transfer(existing);
             enabled = r.enabled != null ? r.enabled : existing == null || a.enabled(existing);
         }

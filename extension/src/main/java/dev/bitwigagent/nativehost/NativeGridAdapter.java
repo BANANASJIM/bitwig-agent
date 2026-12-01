@@ -6,6 +6,7 @@ import static dev.bitwigagent.grid.GridSnapshotReader.Field.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridBooleanPanelWriter;
@@ -682,10 +683,10 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     }
 
     @Override
-    public JsonObject readRemotePages(DeviceSources.Owner source, Integer page, Runnable check) {
+    public JsonObject readRemotePages(DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
         require(gateError, "gate");
         require(remotePageError, "Remote Controls pages");
-        return remotePageWriter.read(source, page, check);
+        return remotePageWriter.read(source, page, reached, check);
     }
 
     @Override

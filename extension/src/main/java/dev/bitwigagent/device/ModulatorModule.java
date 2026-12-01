@@ -54,6 +54,7 @@ public final class ModulatorModule implements HostModule {
         DeviceSources.Owner device =
                 sources.owner(one ? modulatorRef.getAsJsonObject("device") : p.getAsJsonObject("target"));
         final DeviceSources.ReadTicket target = sources.read(device);
+        final ReachedRefs reached = device instanceof DeviceSources.Controls ? new ReachedRefs(sources) : null;
         final JsonObject deviceRef = device.ref();
         final UUID only = one ? UUID.fromString(modulatorRef.get("id").getAsString()) : null;
         final int offset = p.has("offset") ? p.get("offset").getAsInt() : 0;
@@ -66,7 +67,7 @@ public final class ModulatorModule implements HostModule {
                     target.check();
                 };
                 check.run();
-                JsonObject value = editor.read(device, deviceRef, offset, limit, only, check);
+                JsonObject value = editor.read(device, deviceRef, reached, offset, limit, only, check);
                 addPanels(adapter, value, device, check);
                 JsonObject result = one ? single(value) : value;
                 check.run();

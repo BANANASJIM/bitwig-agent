@@ -162,6 +162,8 @@ public final class ModulatorEditorTest {
             nativeAccess = new NativeAccess(source, device);
             natives = new DeviceSources.Native(nativeAccess);
             farAway.outside = true;
+            elsewhere.outside = true;
+            volume.outside = true;
             Modulator random = new Modulator(RANDOM, RANDOM_TYPE, "Random");
             random.children.add(new Source("OUT", random));
             random.children.add(new Param("RATE", "Rate", "float", 0.5, 0, 1, random));
@@ -557,7 +559,7 @@ public final class ModulatorEditorTest {
         }
 
         JsonObject read() {
-            return editor.read(source, device, 0, 64, null, OK);
+            return editor.read(source, device, null, 0, 64, null, OK);
         }
 
         ParameterResolver.ModuleParameter parameter(JsonObject owner, String id, String name) {
@@ -574,7 +576,7 @@ public final class ModulatorEditorTest {
         Outcome runMap(ModulatorEditor.MapRequest r, int[] dispatches) {
             Outcome o = new Outcome();
             try {
-                editor.map(source, device, r, OK, () -> dispatches[0]++, v -> o.value = v, e -> o.error = e);
+                editor.map(source, device, null, r, OK, () -> dispatches[0]++, v -> o.value = v, e -> o.error = e);
             } catch (RpcException error) {
                 o.error = error;
             }
@@ -697,7 +699,7 @@ public final class ModulatorEditorTest {
     @Test
     void readPagesAndFiltersToOneModulator() {
         Env e = new Env();
-        JsonObject second = e.editor.read(e.source, e.device, 1, 1, null, OK);
+        JsonObject second = e.editor.read(e.source, e.device, null, 1, 1, null, OK);
         assertEquals(1, second.getAsJsonArray("modulators").size());
         assertEquals(
                 e.lfo,
@@ -705,16 +707,18 @@ public final class ModulatorEditorTest {
         assertEquals(2, second.get("count").getAsInt());
         assertEquals(HostFixture.json("{\"offset\":1,\"limit\":1,\"total\":2,\"returned\":1}"), second.get("window"));
         assertFalse(second.get("complete").getAsBoolean(), "a later page is not the whole list");
-        JsonObject first = e.editor.read(e.source, e.device, 0, 1, null, OK);
+        JsonObject first = e.editor.read(e.source, e.device, null, 0, 1, null, OK);
         assertFalse(first.get("complete").getAsBoolean(), "a page that leaves modulators out is not complete");
-        JsonObject beyond = e.editor.read(e.source, e.device, 5, 64, null, OK);
+        JsonObject beyond = e.editor.read(e.source, e.device, null, 5, 64, null, OK);
         assertEquals(0, beyond.getAsJsonArray("modulators").size());
-        JsonObject one = e.editor.read(e.source, e.device, 0, 64, LFO, OK);
+        JsonObject one = e.editor.read(e.source, e.device, null, 0, 64, LFO, OK);
         assertEquals(1, one.getAsJsonObject("window").get("returned").getAsInt());
         assertTrue(one.get("complete").getAsBoolean(), "the one modulator asked for is everything asked for");
         assertEquals(
                 "modulators.list",
-                assertRpcError("target_not_found", () -> e.editor.read(e.source, e.device, 0, 64, new UUID(1, 1), OK))
+                assertRpcError(
+                                "target_not_found",
+                                () -> e.editor.read(e.source, e.device, null, 0, 64, new UUID(1, 1), OK))
                         .next);
     }
 

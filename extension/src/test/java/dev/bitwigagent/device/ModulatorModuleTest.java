@@ -368,6 +368,24 @@ public final class ModulatorModuleTest {
         map = f.finish(f.start(f.edits, "modulators.map", p));
         assertEquals(resonance, map.result.join().get("ref"));
         assertSame(f.model.elsewhere, f.model.source(1).mappings.get(1).target);
+        JsonArray mappings = f.read("modulators.list", list)
+                .getAsJsonArray("modulators")
+                .get(1)
+                .getAsJsonObject()
+                .getAsJsonArray("outputs")
+                .get(0)
+                .getAsJsonObject()
+                .getAsJsonArray("mappings");
+        assertEquals(
+                volume, mappings.get(0).getAsJsonObject().get("target"), "a window track's volume reads as its ref");
+        assertEquals(
+                "external",
+                mappings.get(1)
+                        .getAsJsonObject()
+                        .getAsJsonObject("target")
+                        .get("location")
+                        .getAsString(),
+                "a parameter the window cannot name stays external");
         p.add(
                 "target",
                 Refs.parameter(
@@ -381,12 +399,19 @@ public final class ModulatorModuleTest {
                         .getAsString());
         for (JsonObject refused : new JsonObject[] {
             Refs.parameter(Refs.gridModule(rack, ModulatorEditorTest.MODULE.toString(), "Env"), "DECAY", null),
-            Refs.parameter(f.random, "RATE", "Rate"),
-            Refs.parameter(track, "midi/1/cc/1", null)
+            Refs.parameter(f.random, "RATE", "Rate")
         }) {
             p.add("target", refused);
             assertRpcError("unsupported_scope", f.finish(f.start(f.edits, "modulators.map", p)));
         }
+        p.add("target", Refs.parameter(track, "midi/1/cc/1", null));
+        assertRpcError("invalid_params", f.host.start(f.edits, "modulators.map", p));
+        f.model.canModulate = false;
+        p.add("source", Refs.modulator(controls, ModulatorEditorTest.RANDOM.toString(), "Random"));
+        p.add("target", Refs.parameter(track, "pan", null));
+        RpcException outside = assertRpcError("unsupported_scope", f.finish(f.start(f.edits, "modulators.map", p)));
+        assertTrue(outside.getMessage().contains("outside this modulator's reach"), outside.getMessage());
+        f.model.canModulate = true;
         JsonObject rate = new JsonObject();
         rate.add(
                 "target",

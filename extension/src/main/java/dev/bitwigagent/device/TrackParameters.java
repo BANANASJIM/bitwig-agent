@@ -3,6 +3,7 @@ package dev.bitwigagent.device;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.host.DeviceSources;
 
 /**
@@ -19,12 +20,34 @@ public interface TrackParameters {
     /** The parameter's normalized value. */
     double value(Object parameter);
 
-    /** A track-owned parameter ref that names a volume or pan; a MIDI lane's parameter is only an automation lane. */
-    static JsonObject mixer(JsonObject ref) {
-        String id = ref.get("id").getAsString();
-        if (!id.equals("volume") && !id.equals("pan"))
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE, "A MIDI lane's parameter is written with automation.points only.");
-        return ref;
+    /**
+     * Where a parameter that Track Controls reaches is, found on the controller thread: the track whose volume or pan
+     * it is, or the root device of the device it is on.
+     */
+    final class Place {
+        public final DeviceSources.Source root;
+        public final DeviceSources.TrackState track;
+
+        private Place(DeviceSources.Source root, DeviceSources.TrackState track) {
+            this.root = root;
+            this.track = track;
+        }
+
+        /** The place of a track- or device-owned parameter ref; any other owner is outside what it reaches here. */
+        public static Place of(DeviceSources sources, JsonObject ref) {
+            JsonObject owner = ref.getAsJsonObject("owner");
+            switch (Refs.kind(owner)) {
+                case "track":
+                    return new Place(null, sources.track(owner));
+                case "device":
+                    return new Place(
+                            sources.device(NativeChains.nested(owner) ? NativeChains.rootDevice(owner) : owner, false),
+                            null);
+                default:
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE,
+                            "Track Controls does not reach a Grid module control or another device's modulator here.");
+            }
+        }
     }
 }

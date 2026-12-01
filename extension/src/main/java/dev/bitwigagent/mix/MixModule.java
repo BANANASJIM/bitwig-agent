@@ -858,6 +858,7 @@ public final class MixModule implements HostModule {
         JsonObject ref = ref(target);
         JsonObject result = new JsonObject();
         result.add("ref", ref);
+        result.add("controls", Refs.controls(ref));
         boolean complete = true;
         for (int i = 0; i < FIELDS.length; i++) {
             JsonElement observed = value(state, i);
@@ -917,39 +918,59 @@ public final class MixModule implements HostModule {
     }
 
     /**
-     * Completes a tracks.get result with the refs of the track's MIDI automation lanes, read natively; a host without
-     * the bindings gives null and why, the rest of the read stands.
+     * Completes a tracks.get result with the refs of the track's MIDI automation lanes, read natively; when the host
+     * cannot read them (no binding, no container, an unusable group channel) they are null with why, and the rest of
+     * the read stands.
      */
     private void withMidiLanes(HostOperation op, Target target, JsonObject result) {
         AutomationModule.Access access;
         try {
             access = lanes.get(op);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
-            result.add("midiLanes", JsonNull.INSTANCE);
-            result.addProperty("midiLanesUnavailable", error.getMessage());
+            if (!unavailable(error)) throw error;
+            withoutMidiLanes(result, error);
             op.result.complete(result);
             return;
         }
         Track track = target.state.track;
         JsonObject ref = result.getAsJsonObject("ref");
         access.execute(() -> {
+            JsonElement found;
             try {
-                List<String> ids = access.midiLanes(track, target.id, () -> scheduler.check(op));
-                scheduler.schedule(
-                        op,
-                        () -> {
-                            guard(op, target);
-                            JsonArray refs = new JsonArray();
-                            for (String id : ids) refs.add(Refs.parameter(ref, id, null));
-                            result.add("midiLanes", refs);
-                            op.result.complete(result);
-                        },
-                        0);
+                JsonArray refs = new JsonArray();
+                for (String id : access.midiLanes(track, target.id, () -> scheduler.check(op)))
+                    refs.add(Refs.parameter(ref, id, null));
+                found = refs;
+            } catch (RpcException error) {
+                if (!unavailable(error)) {
+                    op.fail(error);
+                    return;
+                }
+                found = null;
+                withoutMidiLanes(result, error);
             } catch (RuntimeException error) {
                 op.fail(error);
+                return;
             }
+            JsonElement lanes = found;
+            scheduler.schedule(
+                    op,
+                    () -> {
+                        guard(op, target);
+                        if (lanes != null) result.add("midiLanes", lanes);
+                        op.result.complete(result);
+                    },
+                    0);
         });
+    }
+
+    private static boolean unavailable(RpcException error) {
+        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
+    }
+
+    private static void withoutMidiLanes(JsonObject result, RpcException error) {
+        result.add("midiLanes", JsonNull.INSTANCE);
+        result.addProperty("midiLanesUnavailable", error.getMessage());
     }
 
     private static String text(JsonElement element) {

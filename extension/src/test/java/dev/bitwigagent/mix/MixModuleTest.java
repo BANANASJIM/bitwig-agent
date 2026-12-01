@@ -9,7 +9,9 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.automation.AutomationPlan;
+import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import java.util.List;
@@ -62,8 +64,10 @@ public final class MixModuleTest {
                         && closed.get("midiLanesUnavailable").getAsString().length() > 0
                         && closed.has("volume"),
                 "without native lanes the rest of the read stands");
+        assertEquals(Refs.controls(HostFixture.track(HostFixture.A)), closed.get("controls"));
         List<String> ids = List.of("midi/1/cc/74", "midi/2/pitchBend");
         String[] asked = {null};
+        RuntimeException[] fault = {null};
         AutomationModule.Access lanes = new AutomationModule.Access() {
             @Override
             public void execute(Runnable work) {
@@ -92,6 +96,7 @@ public final class MixModuleTest {
             public List<String> midiLanes(Object proxy, String trackId, Runnable check) {
                 check.run();
                 asked[0] = trackId;
+                if (fault[0] != null) throw fault[0];
                 return ids;
             }
         };
@@ -103,6 +108,19 @@ public final class MixModuleTest {
         assertEquals(Refs.parameter(HostFixture.track(HostFixture.A), "midi/1/cc/74", null), refs.get(0));
         assertEquals(2, refs.size());
         assertFalse(result.has("midiLanesUnavailable"));
+        fault[0] = Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no MIDI parameter container.");
+        HostOperation without = f.submit(f.services.mix(lanes), "tracks.get", HostFixture.targeting(HostFixture.A));
+        f.drain();
+        JsonObject degraded = without.result.join();
+        assertTrue(
+                degraded.get("midiLanes").isJsonNull()
+                        && degraded.get("midiLanesUnavailable").getAsString().contains("container")
+                        && degraded.has("volume"),
+                "a native read that cannot run leaves the rest of tracks.get standing");
+        fault[0] = Errors.notApplied(Reason.TARGET_CHANGED, "moved");
+        HostOperation moved = f.submit(f.services.mix(lanes), "tracks.get", HostFixture.targeting(HostFixture.A));
+        f.drain();
+        assertRpcError("target_changed", moved);
     }
 
     @Test

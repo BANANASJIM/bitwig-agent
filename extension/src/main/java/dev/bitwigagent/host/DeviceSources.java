@@ -312,6 +312,17 @@ public final class DeviceSources {
         return controls(ref) ? new Controls(track(ref.getAsJsonObject("track"))) : device(ref, false);
     }
 
+    /** The tracks of the window whose identity is observed. */
+    public List<TrackState> observedTracks() {
+        List<TrackState> out = new ArrayList<>();
+        for (TrackState track : tracks) if (track.ready()) out.add(track);
+        return out;
+    }
+
+    public JsonObject trackRef(TrackState track) {
+        return trackRefs.ref(track.slot);
+    }
+
     /** The observed track a track ref names, refused while its identity is unobserved. */
     public TrackState track(JsonObject trackRef) {
         TrackState track = tracks[trackRefs.locate(trackRef)];

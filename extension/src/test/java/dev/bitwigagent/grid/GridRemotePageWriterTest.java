@@ -20,6 +20,7 @@ import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.device.DeviceModule;
 import dev.bitwigagent.device.DirectParameters;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.NativeReadContext;
@@ -496,12 +497,17 @@ public final class GridRemotePageWriterTest {
         assertEquals(List.of("create", "rename", "map0", "map1"), f.calls);
         assertEquals(Refs.remotePage(ref, 0, "Perform"), defined.get("ref"), "a modulator's page is not counted");
         assertSame(f.resonance, f.pages.get(0).slots.get(1).target);
-        JsonObject read = f.writer.read(controls, null, () -> {});
+        JsonObject read = f.writer.read(controls, null, new ReachedRefs(h.services.sources), () -> {});
         assertEquals(1, read.get("pageCount").getAsInt());
         JsonObject volume = read.getAsJsonArray("controls").get(0).getAsJsonObject();
         assertEquals("Volume", volume.get("name").getAsString());
         assertEquals(0.25, volume.get("value").getAsDouble());
         assertEquals(Refs.parameter(Refs.remotePage(ref, 0, "Perform"), "0", "Volume"), volume.get("ref"));
+        assertEquals(Refs.parameter(track, "volume", null), volume.get("parameter"), "a window track's volume");
+        assertEquals(
+                HostFixture.json("{\"location\": \"external\"}"),
+                read.getAsJsonArray("controls").get(1).getAsJsonObject().get("parameter"),
+                "a parameter that cannot be named in the window");
         assertEquals(
                 "Res",
                 read.getAsJsonArray("controls")
@@ -514,15 +520,23 @@ public final class GridRemotePageWriterTest {
                 .getAsJsonObject()
                 .get("exists")
                 .getAsBoolean());
-        assertRpcError("target_not_found", () -> f.writer.read(controls, 1, () -> {}));
+        assertRpcError(
+                "target_not_found", () -> f.writer.read(controls, 1, new ReachedRefs(h.services.sources), () -> {}));
         JsonObject deleted = f.writer.deletePage(controls, Refs.remotePage(ref, 0, "Perform"), () -> {}, () -> {});
         assertEquals("applied", deleted.get("outcome").getAsString());
-        JsonObject empty = f.writer.read(controls, null, () -> {});
+        JsonObject empty = f.writer.read(controls, null, new ReachedRefs(h.services.sources), () -> {});
         assertTrue(empty.get("page").isJsonNull()
                 && empty.getAsJsonArray("controls").isEmpty());
+        f.ineligible.add(f.volume);
+        RpcException refusedSlot = assertThrows(
+                RpcException.class, () -> f.writer.define(controls, request, () -> {}, () -> f.op.markDispatched()));
+        assertTrue(refusedSlot.unknown && refusedSlot.reason == Reason.UNSUPPORTED_SCOPE);
+        assertEquals(
+                Refs.remotePage(ref, 0, "Perform"),
+                Errors.unknownResult(refusedSlot).get("ref"),
+                "the page left created is named so it can be deleted");
         for (JsonObject refused : new JsonObject[] {
-            Refs.parameter(Refs.gridModule(Refs.device(track, 0, "Filter"), FIRST.toString(), "M"), "VALUE", null),
-            Refs.parameter(track, "midi/1/cc/7", null)
+            Refs.parameter(Refs.gridModule(Refs.device(track, 0, "Filter"), FIRST.toString(), "M"), "VALUE", null)
         }) {
             JsonObject q = HostFixture.json("{\"name\": \"Perform\"}");
             JsonArray one = new JsonArray();

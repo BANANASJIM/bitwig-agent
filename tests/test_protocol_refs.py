@@ -122,7 +122,10 @@ def test_malformed_refs_are_rejected(ref):
 
 def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
     for alias, (accepted, next) in OWNER_MATRIX.items():
-        assert {key for key, model in PARAMETER_VARIANTS.items() if model in members(alias)} == accepted
+        accepts = {
+            key for key, model in PARAMETER_VARIANTS.items() if any(issubclass(m, model) for m in members(alias))
+        }
+        assert accepts == accepted
         adapter: TypeAdapter[Any] = TypeAdapter(alias)
         for owner in PARAMETER_VARIANTS:
             ref = {"kind": "parameter", "owner": OWNERS[owner], "id": "0", "name": "x"}
@@ -138,8 +141,13 @@ def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
     assert [branch["$ref"] for branch in schema["oneOf"]] == [
         "#/$defs/GridParameterRef",
         "#/$defs/DeviceParameterRef",
-        "#/$defs/TrackParameterRef",
+        "#/$defs/MixerParameterRef",
     ]
+    for alias in (MappingParameterRef, RemoteSlotParameterRef):
+        adapter = TypeAdapter(alias)
+        assert adapter.validate_python({"kind": "parameter", "owner": TRACK, "id": "pan"}).id == "pan"
+        with pytest.raises(ValidationError):
+            adapter.validate_python({"kind": "parameter", "owner": TRACK, "id": "midi/1/cc/7"})
     with pytest.raises(ValidationError) as malformed:
         TypeAdapter(SetParameterRef).validate_python({"kind": "parameter", "owner": DEVICE})
     assert invalid_params_reason(malformed.value) == ("invalid_params", None), "only an owner refusal is a scope error"

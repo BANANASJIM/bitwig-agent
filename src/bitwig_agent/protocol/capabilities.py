@@ -338,6 +338,7 @@ PARTIAL = {
     "devices.effects": Partial("fields", "Insert and parameters only; graphic editors outside the parameter list are not available."),
     "devices.remote-define": Partial("scope", "Pages on Grid devices only, mapping Grid module parameters."),
     "devices.track-modulators": Partial("scope", "Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators."),
+    "devices.track-remote-pages": Partial("scope", "Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots."),
     "automation.midi-lanes": Partial("scope", "CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips."),
     "devices.sampler-sliced": Partial("fields", "Parameters only; slice points cannot be edited."),
     "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),

@@ -239,6 +239,12 @@ class TrackParameterRef(Ref):
     )
 
 
+class MixerParameterRef(TrackParameterRef):
+    """A track's volume or pan: the track parameters a modulator maps and a Remote Controls slot holds."""
+
+    id: Literal["volume", "pan"]
+
+
 def _get(value: Any, key: str) -> Any:
     return value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
 
@@ -295,6 +301,7 @@ _REMOTE_PARAMETER = Annotated[RemoteParameterRef, Tag(RemoteParameterRef.TAG)]
 _MODULATOR_PARAMETER = Annotated[ModulatorParameterRef, Tag(ModulatorParameterRef.TAG)]
 _GRID_PARAMETER = Annotated[GridParameterRef, Tag(GridParameterRef.TAG)]
 _TRACK_PARAMETER = Annotated[TrackParameterRef, Tag(TrackParameterRef.TAG)]
+_MIXER_PARAMETER = Annotated[MixerParameterRef, Tag(MixerParameterRef.TAG)]
 
 DeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE, Discriminator(tag)]
 OwnerDeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE | _CONTROLS, Discriminator(tag)]
@@ -340,12 +347,12 @@ AutomationParameterRef = Annotated[
     _scope("automation.points", remotePage="parameters.list"),
 ]
 MappingParameterRef = Annotated[
-    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER | _TRACK_PARAMETER,
+    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER | _MIXER_PARAMETER,
     Discriminator(tag),
     _scope("modulators.map/unmap"),
 ]
 RemoteSlotParameterRef = Annotated[
-    _GRID_PARAMETER | _DEVICE_PARAMETER | _TRACK_PARAMETER, Discriminator(tag), _scope("devices.remote.define")
+    _GRID_PARAMETER | _DEVICE_PARAMETER | _MIXER_PARAMETER, Discriminator(tag), _scope("devices.remote.define")
 ]
 
 FORWARD: tuple[type[Ref], ...] = (
@@ -368,7 +375,7 @@ READS: dict[str, str] = {
     "clip:arranger": "arranger.list",
     "device:track": "devices.list",
     "device:chain": "devices.list",
-    "device:controls": "tracks.list",
+    "device:controls": "tracks.get",
     "chain": "chains.list",
     "parameter:device": "parameters.list",
     "parameter:remotePage": "devices.remote.get",

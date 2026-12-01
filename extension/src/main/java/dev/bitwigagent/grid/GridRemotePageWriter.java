@@ -10,7 +10,7 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.device.DirectParameters;
-import dev.bitwigagent.device.NativeChains;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
@@ -216,11 +216,15 @@ public final class GridRemotePageWriter {
                 operations.add(operation("rename", -1));
                 // The page exists now: its own predicate is authoritative before any slot is mapped.
                 for (Slot slot : wanted)
-                    if (slot != null && !nativeAccess.eligible(page, slot.parameter))
+                    if (slot != null && !nativeAccess.eligible(page, slot.parameter)) {
+                        int shown = host.shown().indexOf(page);
                         throw Errors.unknown(
                                 Reason.UNSUPPORTED_SCOPE,
                                 "The new page refuses " + slot.describe()
-                                        + "; it was created empty and named. Remove it with devices.remote.delete.");
+                                        + "; it was created empty and named. Remove it with devices.remote.delete"
+                                        + (shown < 0 ? "." : " {target: ref}."),
+                                shown < 0 ? null : Refs.remotePage(target.ref, shown, request.pageName));
+                    }
             }
             for (int index = 0; index < SLOTS; index++) {
                 Slot slot = wanted[index];
@@ -338,7 +342,7 @@ public final class GridRemotePageWriter {
      * A Track Controls device's pages as devices.remote.get reads them: its own pages (not its modulators'), and the
      * slots of one of them (default the first) with the name each shows and its parameter's value.
      */
-    public JsonObject read(DeviceSources.Owner source, Integer index, Runnable check) {
+    public JsonObject read(DeviceSources.Owner source, Integer index, ReachedRefs reached, Runnable check) {
         Owner target = bind(source, check);
         Host host = host(target);
         List<Object> pages = host.shown();
@@ -375,6 +379,7 @@ public final class GridRemotePageWriter {
             item.addProperty("name", name);
             item.addProperty(
                     "value", parameter == null ? null : reach.parameters().value(parameter));
+            if (parameter != null) item.add("parameter", mapped(parameter, reached, check));
             if (name != null && !name.isEmpty())
                 item.add("ref", Refs.parameter(refs.get(selected).getAsJsonObject(), Integer.toString(i), name));
             controls.add(item);
@@ -384,6 +389,15 @@ public final class GridRemotePageWriter {
         target.guard();
         check.run();
         return result;
+    }
+
+    /** A slot's parameter as a ref, when it is a window track's volume or pan or a window root device's parameter. */
+    private JsonObject mapped(Object parameter, ReachedRefs reached, Runnable check) {
+        JsonObject ref = reached.ref(parameter, reach.parameters(), nativeAccess.direct(), reach.natives(), check);
+        if (ref != null) return ref;
+        JsonObject external = new JsonObject();
+        external.addProperty("location", "external");
+        return external;
     }
 
     // ---- reads -----------------------------------------------------------------------------------------------
@@ -701,17 +715,9 @@ public final class GridRemotePageWriter {
         public void place(DeviceSources sources) {
             for (SlotSpec slot : slots) {
                 if (slot == null) continue;
-                String kind = Refs.kind(slot.ref.getAsJsonObject("owner"));
-                if (kind.equals("track"))
-                    slot.track = sources.track(TrackParameters.mixer(slot.ref).getAsJsonObject("owner"));
-                else if (kind.equals("device"))
-                    slot.root = sources.device(
-                            NativeChains.nested(slot.device) ? NativeChains.rootDevice(slot.device) : slot.device,
-                            false);
-                else
-                    throw Errors.notApplied(
-                            Reason.UNSUPPORTED_SCOPE,
-                            "A Track Controls page slot does not take a Grid module control.");
+                TrackParameters.Place place = TrackParameters.Place.of(sources, slot.ref);
+                slot.root = place.root;
+                slot.track = place.track;
             }
         }
 

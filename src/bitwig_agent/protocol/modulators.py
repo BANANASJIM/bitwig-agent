@@ -24,7 +24,7 @@ AMOUNT = "Modulation amount -1..1 (negative inverts). Not clamped: beyond the ta
 TRANSFER = "linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear."
 ENABLED = "Omitted keeps an existing mapping's state; a new mapping is enabled."
 TARGET = "A parameter ref on the same device: one of the device itself (parameters.list), of a Grid module (grid.export) or of a modulator (modulators.list). From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project)."
-CONTROLS = 'The Track Controls of a track: {"kind": "device", "track": <track ref from tracks.list>, "role": "controls"}; the master track\'s are the project\'s.'
+CONTROLS = "A track's Track Controls ref is the controls of tracks.get; the master track's are the project's."
 
 
 def same_owner(source: OwnerDeviceRef, target: MappingParameterRef) -> bool:

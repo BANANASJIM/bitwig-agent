@@ -103,6 +103,8 @@ public final class ModulatorEditModule implements HostModule {
                 : UUID.fromString(modulatorRef.get("id").getAsString());
         final ModulatorEditor.MapRequest request =
                 mapping ? place(ModulatorEditor.MapRequest.parse(p, method.equals("modulators.unmap")), device) : null;
+        final ReachedRefs reached =
+                mapping && device instanceof DeviceSources.Controls ? new ReachedRefs(sources) : null;
         final UUID typeId = p.has("typeId") ? UUID.fromString(p.get("typeId").getAsString()) : null;
         final String typeName = p.has("typeName") ? p.get("typeName").getAsString() : null;
         sources.guard(target);
@@ -123,7 +125,7 @@ public final class ModulatorEditModule implements HostModule {
                 switch (method) {
                     case "modulators.map":
                     case "modulators.unmap":
-                        edits.map(device, deviceRef, request, check, dispatch, complete, fail);
+                        edits.map(device, deviceRef, reached, request, check, dispatch, complete, fail);
                         break;
                     case "modulators.delete":
                         edits.delete(
@@ -161,21 +163,10 @@ public final class ModulatorEditModule implements HostModule {
         JsonObject targetOwner = request.target.ref.getAsJsonObject("owner");
         String kind = Refs.kind(targetOwner);
         if (device instanceof DeviceSources.Controls) {
-            if (ParameterRefs.TRACK.equals(kind))
-                return request.reached(
-                        null,
-                        sources.track(TrackParameters.mixer(request.target.ref).getAsJsonObject("owner")));
-            if (ParameterRefs.DEVICE.equals(kind))
-                return request.reached(
-                        sources.device(
-                                NativeChains.nested(targetOwner) ? NativeChains.rootDevice(targetOwner) : targetOwner,
-                                false),
-                        null);
             if (ParameterRefs.MODULATOR.equals(kind)
                     && Refs.matches(targetOwner.getAsJsonObject("device"), device.ref(), false)) return request;
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE,
-                    "A Track Controls modulator does not map a Grid module control or another device's modulator here.");
+            TrackParameters.Place place = TrackParameters.Place.of(sources, request.target.ref);
+            return request.reached(place.root, place.track);
         }
         if (ParameterRefs.TRACK.equals(kind)
                 || sources.device(
