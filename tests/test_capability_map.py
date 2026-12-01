@@ -239,7 +239,8 @@ def test_every_link_lands_on_a_section_that_documents_the_method_in_the_rows_cha
     assert "[`status`](../PROTOCOL.md#core-discovery-and-direct-parameters)" in page
 
 
-def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys):
+def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys, tmp_path):
+    monkeypatch.setattr(generator, "RECORDS", tmp_path)
     monkeypatch.setattr(sys, "argv", ["capabilities.py", "--to-verify", "--json"])
     generator.main()
     queue = json.loads(capsys.readouterr().out)

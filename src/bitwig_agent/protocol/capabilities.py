@@ -344,7 +344,7 @@ PARTIAL = {
     "devices.plugin-insert": Partial("fields", "No plug-in list; you need the plug-in's id or a preset saved for it."),
     "devices.preset-load": Partial("scope", "Top-level devices only, not devices inside a chain."),
     "devices.effects": Partial("fields", "Insert and parameters only; graphic editors outside the parameter list are not available."),
-    "devices.remote-define": Partial("scope", "Pages on Grid devices only, mapping Grid module parameters."),
+    "devices.remote-define": Partial("scope", "Pages on top-level devices only, not devices inside chains."),
     "devices.sampler-sliced": Partial("fields", "Parameters only; slice points cannot be edited."),
     "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
