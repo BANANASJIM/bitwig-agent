@@ -57,8 +57,8 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
     text = render([])
     assert "**Verified on Bitwig 6.1.7 (Linux): 0 of 116 common tasks (0%).**" in text
     assert "| ◔ Available, not yet verified | 82 |" in text
-    assert "| ◑ Partial | 16 |" in text
-    assert "| ○ Not supported | 18 |" in text
+    assert "| ◑ Partial | 19 |" in text
+    assert "| ○ Not supported | 15 |" in text
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
     assert "| Split a timeline clip | ○ Not supported | — |" in text
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
@@ -143,7 +143,7 @@ def test_the_newest_current_verdict_decides_and_a_failure_wins_a_tie():
 
 def test_the_queue_lists_every_available_or_partial_unverified_capability_common_tasks_first():
     gaps = Verdicts([]).gaps(HEADLINE)
-    assert len(gaps) == 107
+    assert len(gaps) == 112
     assert {g.capability.id for g in gaps} >= PARTIAL.keys()
     assert all(tagged(g.capability.id) for g in gaps)
     tiers = [g.capability.tier for g in gaps]
@@ -251,8 +251,8 @@ def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys
         "weight": 145,
         "verified": {"tasks": 0, "weight": 0},
         "available": {"tasks": 82, "weight": 102},
-        "partial": {"tasks": 16, "weight": 22},
-        "none": {"tasks": 18, "weight": 21},
+        "partial": {"tasks": 19, "weight": 25},
+        "none": {"tasks": 15, "weight": 18},
     }
     assert queue["capabilities"][0] == {
         "id": "concepts.transport",
@@ -265,8 +265,8 @@ def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys
     generator.main()
     lines = capsys.readouterr().out.splitlines()
     assert json.loads(lines[0]) == queue["summary"]
-    assert lines[1] == "To verify on 6.1.7 Linux: 107"
-    assert len(lines) == 2 + 107
+    assert lines[1] == "To verify on 6.1.7 Linux: 112"
+    assert len(lines) == 2 + 112
 
 
 def test_json_alone_is_refused(monkeypatch):
