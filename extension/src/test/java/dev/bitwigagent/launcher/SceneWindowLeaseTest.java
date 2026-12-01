@@ -150,7 +150,7 @@ public final class SceneWindowLeaseTest {
 
     @Test
     void anUnobservedSceneCountIsNotReady() {
-        LauncherFake f = new LauncherFake(true, false, false, false, false);
+        LauncherFake f = new LauncherFake(true, false, false, false);
         assertRpcError("not_ready", () -> lease(f).enter(operation(f), 0, false, false, () -> {}));
         assertRpcError("not_ready", () -> lease(f).enter(operation(f), 0, false, true, () -> {}));
     }

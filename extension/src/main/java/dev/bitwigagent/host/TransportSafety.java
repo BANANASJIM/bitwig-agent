@@ -10,26 +10,19 @@ import dev.bitwigagent.core.SafetyObservation;
 
 /** The one rule set for transport state that makes a write unsafe; getter defaults are never evidence. */
 public final class TransportSafety {
-    private volatile SafetyObservation observed = new SafetyObservation(0, null, null, null, null);
+    private volatile SafetyObservation observed = new SafetyObservation(0, null, null, null);
 
     public TransportSafety(Transport transport) {
         transport.isPlaying().addValueObserver((BooleanValueChangedCallback)
-                value -> publish(value, observed.recording, observed.arrangerAutomation, observed.launcherAutomation));
+                value -> publish(value, observed.recording, observed.arrangerAutomation));
         transport.isArrangerRecordEnabled().addValueObserver((BooleanValueChangedCallback)
-                value -> publish(observed.playing, value, observed.arrangerAutomation, observed.launcherAutomation));
+                value -> publish(observed.playing, value, observed.arrangerAutomation));
         transport.isArrangerAutomationWriteEnabled().addValueObserver((BooleanValueChangedCallback)
-                value -> publish(observed.playing, observed.recording, value, observed.launcherAutomation));
-        observeLauncherAutomation(transport);
+                value -> publish(observed.playing, observed.recording, value));
     }
 
-    @SuppressWarnings("deprecation")
-    private void observeLauncherAutomation(Transport transport) {
-        transport.isClipLauncherAutomationWriteEnabled().addValueObserver((BooleanValueChangedCallback)
-                value -> publish(observed.playing, observed.recording, observed.arrangerAutomation, value));
-    }
-
-    private void publish(Boolean playing, Boolean recording, Boolean arranger, Boolean launcher) {
-        observed = new SafetyObservation(observed.epoch + 1, playing, recording, arranger, launcher);
+    private void publish(Boolean playing, Boolean recording, Boolean arranger) {
+        observed = new SafetyObservation(observed.epoch + 1, playing, recording, arranger);
     }
 
     public SafetyObservation observation() {
@@ -40,12 +33,12 @@ public final class TransportSafety {
         return observed.playing;
     }
 
-    /** Recording and both automation-write modes observed, whatever their state. */
+    /** Recording and arranger automation write observed, whatever their state. */
     public void requireObserved() {
         observed.requireObserved();
     }
 
-    /** Recording and both automation-write modes observed off; playback may run. Safe from document callbacks. */
+    /** Recording and arranger automation write observed off; playback may run. Safe from document callbacks. */
     public void requirePlaybackSafe() {
         observed.requireNotRecording();
     }

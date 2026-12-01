@@ -356,11 +356,7 @@ public final class RemoteModuleTest {
 
     @Test
     void aWriteIsRefusedWhileTheControlIsGoneOrTheTransportUnsafe() {
-        for (String state : List.of(
-                "absent",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String state : List.of("absent", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             DeviceFixture f = DeviceFixture.twins();
             JsonObject listing = get(f, 1);
             if (state.equals("absent")) f.controls[1][0].child("exists").emit(false);
@@ -701,10 +697,7 @@ public final class RemoteModuleTest {
 
     @Test
     void recoveredSameValueWritesRetainSafetyAndFreshness() {
-        for (String unsafe : List.of(
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String unsafe : List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             DeviceFixture f = DeviceFixture.twins();
             rebind(f, 1);
             f.flush();

@@ -495,9 +495,9 @@ public final class ClipModuleTest {
     @Test
     void importMutationBoundaryGuards(@TempDir Path dir) throws Exception {
         Path file = file(dir);
-        for (int flag = 0; flag < 4; flag++) {
-            LauncherFake f = new LauncherFake(flag != 3, flag == 0, flag == 1, flag == 2);
-            assertRpcError(flag == 3 ? "not_ready" : "unsafe_state", f.start("clips.import", importParams(f, 0, file)));
+        for (int flag = 0; flag < 3; flag++) {
+            LauncherFake f = new LauncherFake(flag != 2, flag == 0, flag == 1);
+            assertRpcError(flag == 2 ? "not_ready" : "unsafe_state", f.start("clips.import", importParams(f, 0, file)));
             assertEquals(0, f.imports, "an unsafe or unobserved transport prevents file insertion");
         }
         LauncherFake changed = new LauncherFake();
@@ -831,7 +831,7 @@ public final class ClipModuleTest {
 
     @Test
     void slotRecordNeedsTheRecordingStateObserved() {
-        LauncherFake f = new LauncherFake(false, false, false, false);
+        LauncherFake f = new LauncherFake(false, false, false);
         f.armed = true;
         assertRpcError("not_ready", f.startAndDrain("clips.record", params("target", f.slot(0))));
         assertEquals(0, f.records, "an unobserved recording state sends nothing");
@@ -877,7 +877,7 @@ public final class ClipModuleTest {
 
     @Test
     void launchRefusesUnsafeTransportsAndAbsentScenes() {
-        LauncherFake f = new LauncherFake(true, true, false, false);
+        LauncherFake f = new LauncherFake(true, true, false);
         occupy(f, 0, "Riff");
         assertRpcError("unsafe_state", f.startAndDrain("clips.launch", clipParams(f, 0)));
         assertEquals(0, f.playbackDispatches);
@@ -906,7 +906,7 @@ public final class ClipModuleTest {
         occupy(f, 0, "Riff");
         f.slots[0].playing = true;
         assertRpcError("unsafe_state", f.startAndDrain("clips.delete", clipParams(f, 0)));
-        LauncherFake g = new LauncherFake(true, true, false, false);
+        LauncherFake g = new LauncherFake(true, true, false);
         occupy(g, 0, "Riff");
         assertRpcError("unsafe_state", g.startAndDrain("clips.delete", clipParams(g, 0)));
         assertEquals(0, g.deletes, "delete is blocked while recording");
