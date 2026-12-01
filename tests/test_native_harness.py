@@ -771,7 +771,7 @@ def test_up_refuses_an_installed_extension_without_the_adapter(tmp_path, desktop
     installed = cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION
     with zipfile.ZipFile(installed, "w") as archive:
         archive.writestr("META-INF/MANIFEST.MF", b"")
-    with pytest.raises(SystemExit, match="has no BitwigAgentGridInsertion_6_1_7.class"):
+    with pytest.raises(SystemExit, match=re.escape("has no BitwigAgentGridInsertion_6_1_7.class")):
         harness.up(cfg, "6.1.7", "")
 
 
