@@ -297,14 +297,10 @@ public final class GridModuleTest {
         assertTrue(
                 f.host.tasks.isEmpty() && f.adapter.tasks.isEmpty(), "bad raw values are rejected before scheduling");
         Fixture missing = new Fixture(true, false);
-        for (String key : List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled"))
-            missing.host.transport.child(key).emit(false);
+        missing.host.transport.child("isArrangerRecordEnabled").emit(false);
         assertRpcError("not_ready", missing.startWrite());
         assertTrue(missing.adapter.tasks.isEmpty(), "default false getter is not an observed safe state");
-        for (String key : List.of(
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String key : List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             Fixture unsafe = new Fixture();
             unsafe.host.transport.child(key).emit(true);
             assertRpcError("unsafe_state", unsafe.startWrite());
@@ -356,10 +352,7 @@ public final class GridModuleTest {
         assertTrue(
                 !assertRpcError("unsafe_state", op).unknown && controller.adapter.tasks.isEmpty(),
                 "recording enabled in initial controller queue is rejected");
-        for (String key : List.of(
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String key : List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             Fixture queued = new Fixture();
             op = queued.startWrite();
             queued.host.transport.child(key).emit(true);
@@ -406,11 +399,7 @@ public final class GridModuleTest {
     void nativeCallbacksNeverReadControllerSafetyGetters() throws Exception {
         Fixture f = new Fixture();
         HostOperation op = f.startWrite();
-        for (String key : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled"))
+        for (String key : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled"))
             f.host.transport.child(key).onCall = (name, args) -> {
                 if (name.equals("get") && !f.host.onHost)
                     throw new AssertionError("Controller getter on document thread");
@@ -772,11 +761,7 @@ public final class GridModuleTest {
 
     @Test
     void connectionSafetyTargetsAndCancellationGuardQueues() {
-        for (String flag : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String flag : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             Fixture f = new Fixture();
             f.host.transport.child(flag).emit(true);
             HostOperation op = f.host.submit(f.module, "grid.connections.set", connectionTarget());
@@ -1206,11 +1191,7 @@ public final class GridModuleTest {
         assertTrue(
                 op.dispatched() && f.adapter.insertion.loads == 1 && !op.result.isDone() && f.host.tasks.isEmpty(),
                 "loader dispatch has its own native lifetime, not controller completion");
-        for (String key : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled"))
+        for (String key : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled"))
             f.host.transport.child(key).onCall = (name, args) -> {
                 if (name.equals("get") && !f.host.onHost)
                     throw new AssertionError("Controller getter in native callback");
@@ -1254,11 +1235,7 @@ public final class GridModuleTest {
 
     @Test
     void insertionSafetyCancellationAndCloseKeepNativeLifetimeIndependent() {
-        for (String key : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String key : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             Fixture f = new Fixture();
             f.host.transport.child(key).emit(true);
             HostOperation op = f.host.submit(f.module, "grid.modules.insert", insertionTarget());
@@ -1368,11 +1345,7 @@ public final class GridModuleTest {
         String raw = " \tLead = 音楽𝄞\n";
         HostOperation op = f.host.submit(f.module, "grid.modules.set", renameTarget("", raw));
         f.host.next();
-        for (String key : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled"))
+        for (String key : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled"))
             f.host.transport.child(key).onCall = (name, args) -> {
                 if (name.equals("get") && !f.host.onHost)
                     throw new AssertionError("Controller getter in name document callback");
@@ -1422,11 +1395,7 @@ public final class GridModuleTest {
 
     @Test
     void renameSafetyAndTargetEpochsGuardEveryBoundary() {
-        for (String key : List.of(
-                "isPlaying",
-                "isArrangerRecordEnabled",
-                "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) {
+        for (String key : List.of("isPlaying", "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled")) {
             Fixture unsafe = new Fixture();
             unsafe.host.transport.child(key).emit(true);
             HostOperation op = unsafe.host.submit(unsafe.module, "grid.modules.set", renameTarget("", ""));

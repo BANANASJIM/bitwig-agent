@@ -1,16 +1,20 @@
-"""The audio guard: link Bitwig's outputs to the silent sink from outside and refuse any other link."""
+"""The audio guard: link Bitwig's outputs to the silent sink from outside and refuse any other link.
+
+The only other peer allowed is the pw-record node of bitwig-agent's own audio.capture, a recording stream, not an output.
+"""
 
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 
 
 def outside_sink(source: str, target: str) -> bool:
-    """A link between Bitwig and anything but the silent sink, by node name (a port's part before the colon)."""
+    """A link between Bitwig and anything but the silent sink or a capture node, by node name (before the colon)."""
     nodes = [name.partition(":")[0] for name in (source, target)]
     bitwig = ["bitwig" in node.lower() for node in nodes]
     if bitwig[0] == bitwig[1]:
         return False
-    return nodes[1 if bitwig[0] else 0] != pipewire.SINK
+    peer = nodes[1 if bitwig[0] else 0]
+    return peer != pipewire.SINK and not pipewire.is_capture_node(peer)
 
 
 def stray_links(listing: str) -> list[tuple[str, str]]:

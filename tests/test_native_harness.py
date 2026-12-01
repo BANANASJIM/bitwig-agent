@@ -197,6 +197,27 @@ def test_stray_links_flags_any_bitwig_peer_but_the_sink_in_both_directions():
     assert audio.outside_sink("Bitwig Studio", "alsa_output.pci")
 
 
+def test_a_link_to_the_capture_node_is_inside_and_any_real_output_is_still_flagged():
+    capture = pipewire.capture_node()
+    listing = (
+        f"Bitwig Studio:out1\n  |-> {capture}:input_FL\n"
+        "Bitwig Studio:out2\n  |-> alsa_output.pci:playback_FR\n"
+        "Bitwig Studio:out1\n  |-> bluez_output.headset:playback_FL\n"
+    )
+    assert audio.stray_links(listing) == [
+        ("Bitwig Studio:out2", "alsa_output.pci:playback_FR"),
+        ("Bitwig Studio:out1", "bluez_output.headset:playback_FL"),
+    ]
+    assert not audio.outside_sink("Bitwig Studio", capture)
+
+
+@pytest.mark.parametrize(
+    "name", ["bwagent-capture-speaker", "bwagent-capture-12-3ed18fc8.sink", "x-bwagent-capture-12-3ed18fc8"]
+)
+def test_a_node_only_named_like_a_capture_is_still_flagged(name):
+    assert audio.outside_sink("Bitwig Studio", name)
+
+
 class GuardPW(FakePW):
     """FakePW whose `pw-link -l` lists only the links it holds."""
 
@@ -258,6 +279,14 @@ def test_graph_reports_each_bitwig_link_outside_the_sink_once():
     }
     assert list(graph.bad) == [11, 12]
     assert graph.events == 10
+
+
+def test_graph_accepts_a_capture_node_but_not_a_real_output():
+    graph = monitor.Graph()
+    capture = pipewire.capture_node()
+    objects = [node(1, "Bitwig Studio"), node(2, capture), node(3, "bluez_output.headset"), link(10, 1, 2)]
+    assert graph.apply(objects) == []
+    assert graph.apply([link(11, 1, 3)]) == ["pw-dump link 11: Bitwig Studio -> bluez_output.headset"]
 
 
 def test_split_dump_keeps_an_incomplete_array_for_later():

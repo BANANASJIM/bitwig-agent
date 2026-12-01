@@ -676,7 +676,6 @@ public final class HostBridgeTest {
             "tempo",
             "arrangerRecordEnabled",
             "arrangerAutomationWriteEnabled",
-            "clipLauncherAutomationWriteEnabled",
             "sceneCount",
             "tracks",
             "selectedTrack",
