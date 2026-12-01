@@ -1,0 +1,51 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "8128a767",
+    "build": "8128a767+96f803326ff7"
+  },
+  "checks": [
+    {
+      "capability": "devices.remote-define",
+      "methods": {
+        "devices.remote.define": "sha256:bf16a5c5518e93ebfb051e4359ac76ab97a44a7fc111de241d6a4549e31e74d3",
+        "devices.remote.delete": "sha256:751b042b7481e30423be5a07d8e46fe9824a4367d22c90ce4c63e989b2e719b9"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:cba4733fe187f5d29da545af510fe902e94313eb7b60687013af0c682f5407ed",
+        "parameters.set": "sha256:3fe73dfc804d0a10afd03e62960fed9a28f00c12027231301e477a35ad508cdf"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "browser.insert-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "grid.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:cba4733fe187f5d29da545af510fe902e94313eb7b60687013af0c682f5407ed",
+        "devices.remote.define": "sha256:bf16a5c5518e93ebfb051e4359ac76ab97a44a7fc111de241d6a4549e31e74d3"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:f698fa1ec7a74240"
+}

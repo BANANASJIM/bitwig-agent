@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "4fedbc80",
+    "build": "4fedbc80+6fefa8bf05ea"
+  },
+  "checks": [
+    {
+      "capability": "arrange.tracks.routing",
+      "methods": {
+        "tracks.routing.get": "sha256:16ba20386f3722f0a023cc247b002edceb6d0237f82181e0f831b1d1fb216a4a",
+        "tracks.routing.set": "sha256:8967747d3b7f41e9ce7b8a4d4b0d27b4b68517b5c51d0dad8baa00e83845d3ae"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.write-mode",
+      "methods": {
+        "transport.set": "sha256:675bb404a39177781622b4b9031d914f2c90c2ca925cc9bee1591490360022a0"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.overdub",
+      "methods": {
+        "transport.set": "sha256:675bb404a39177781622b4b9031d914f2c90c2ca925cc9bee1591490360022a0"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "arrange.tracks.insert",
+      "methods": {
+        "tracks.insert": "sha256:7022f83dbe2ea50959de01d6c006e6ca788d4417044eb380507c6f03e18a7090"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "project.save",
+      "methods": {
+        "project.save": "sha256:df89d54821db8de4c6c1bacc0e30b9a5c1afaf2bea2bc2df1966bc4c655cd321"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "concepts.undo",
+      "methods": {
+        "actions.invoke": "sha256:c39ae246e853c87791674dc2df704a6e45c6189eb077945b09d3f767f08bf450"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "project.status",
+      "methods": {
+        "status": "sha256:228a08888c151aac08ca2288af9fee0470373d9b3c4c7597d63d4684d4df7098",
+        "context.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:041515e9d8cad364"
+}

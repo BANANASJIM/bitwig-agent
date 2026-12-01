@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "ae6b4377",
+    "build": "ae6b4377+f871bc9c8ef1"
+  },
+  "checks": [
+    {
+      "capability": "arrange.tracks.convert",
+      "methods": {
+        "tracks.convert": "sha256:ece48a1172aa75d752685659809474e159a6e214171adbf0523cce7360c1f9c6"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "project.status",
+      "methods": {
+        "status": "sha256:228a08888c151aac08ca2288af9fee0470373d9b3c4c7597d63d4684d4df7098",
+        "context.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "arrange.tracks.select",
+      "methods": {
+        "tracks.select": "sha256:ff160f54f21e3562a96073436b4d9a6528db1383a5eea3e75014030c0544c3db"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:ab6527a24ad47005"
+}

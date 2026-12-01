@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "6c20989c",
+    "build": "6c20989c+fcf6124afd95"
+  },
+  "checks": [
+    {
+      "capability": "arrange.tracks.duplicate",
+      "methods": {
+        "tracks.duplicate": "sha256:fa8fade60d84181eb85433426ee5e6999343db60a29ede556e1796290ab071c2"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.duplicate",
+      "methods": {
+        "devices.duplicate": "sha256:63a6b29e4e3fc74c2db2710dc6d8914d19ee25bad62151c7a5aa816983f1038b"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:302153e32987d58b"
+}

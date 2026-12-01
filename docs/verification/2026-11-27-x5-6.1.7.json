@@ -1,0 +1,58 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "10dd894b",
+    "build": "10dd894b+240c9fe2c9ff"
+  },
+  "checks": [
+    {
+      "capability": "mix.layer-strips",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.layers-read",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.layers-new",
+      "methods": {
+        "chains.insert": "sha256:cfeed06fce18d6a70045b0145ff1b15c65c1875aba0932af4a3c1c9e0e5e7af2"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.selector-switch",
+      "methods": {
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "devices.drum-machine",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.insert": "sha256:cfeed06fce18d6a70045b0145ff1b15c65c1875aba0932af4a3c1c9e0e5e7af2"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:0de0f31d5451f4e5"
+}
