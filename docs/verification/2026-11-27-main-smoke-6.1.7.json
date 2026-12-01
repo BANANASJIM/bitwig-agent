@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "e4f322cb",
+    "build": "e4f322cb+3f195f307a58"
+  },
+  "checks": [
+    {
+      "capability": "notes.transpose",
+      "methods": {
+        "clips.transpose": "sha256:3bdbd452e14eca7e0457f5ac511cb315e27a71bb0594bb9aa29f86ec772eede0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.quantize",
+      "methods": {
+        "clips.quantize": "sha256:702a4b9579a9b129288487cb0e1448fd694e071f70b91ef873037b0e998dfafd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.double-content",
+      "methods": {
+        "clips.transform": "sha256:e63169a603f420ecb64fbe58089258913558afaac0e9b6dc211acdf02fc8d32b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.read",
+      "methods": {
+        "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.draw",
+      "methods": {
+        "notes.set": "sha256:28d78a3df1480167a196200c4d81bbb42e8d9fbc4dd9f9617467c8f6bc9d832b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.rename",
+      "methods": {
+        "tracks.set": "sha256:68abbade380604d7b177e0a71ec4a1aeeab66ed9489838284f49f940e71e2f5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.list",
+      "methods": {
+        "arranger.list": "sha256:9def25799f4f366b00a30b69f0b60f3ddc1692295be44bbfade8ef3633501b46"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:ef819e4b10249fc2"
+}

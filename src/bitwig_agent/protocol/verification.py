@@ -65,8 +65,8 @@ class Check(_Strict):
     methods: dict[str, str] = Field(min_length=1)
     """Each method the check exercised, with its contract hash at the tested commit."""
     result: Literal["pass", "fail"]
-    judgement: Literal["tester", "readback"]
-    """Who decided the result: a person, or the recorded readback alone."""
+    judgement: Literal["tester", "agent", "readback"]
+    """Who decided the result: a person, an agent running a test checklist, or the recorded readback alone."""
 
     @field_validator("capability")
     @classmethod

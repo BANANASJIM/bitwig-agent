@@ -1,0 +1,74 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "23995865",
+    "build": "23995865+9d90c22c3044"
+  },
+  "checks": [
+    {
+      "capability": "arranger-clips.list",
+      "methods": {
+        "arranger.list": "sha256:9def25799f4f366b00a30b69f0b60f3ddc1692295be44bbfade8ef3633501b46"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.move",
+      "methods": {
+        "clips.move": "sha256:66ee4e776659e7efde041c7236d16cd4bc40850d7304f20c0a6835b2c80d2dbd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.resize",
+      "methods": {
+        "clips.set": "sha256:94c15c484897b570da2aeddc05b65f7f3bceb793b812b307e671208b9e4a5dfe"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.list",
+      "methods": {
+        "tracks.list": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.bounce-in-place",
+      "methods": {
+        "tracks.bounce": "sha256:659ea24eef4549a73d0cff0f604fa37a5404a6c88862545eb0f4fc85bcd74a43"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "concepts.transport",
+      "methods": {
+        "transport.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "transport.set": "sha256:cff800fa7aec23338ba38a5a521ed0f5b290e9340cdf601555e536af77f70c67"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.to-arranger",
+      "methods": {
+        "clips.copy": "sha256:d8fce3bd85850e5bda4f5c2e94d52c0f7104d8f247c732befc723a721fe5cfe1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:3f9c5f37d66c59bb"
+}

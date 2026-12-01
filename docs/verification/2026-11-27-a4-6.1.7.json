@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "21386b0f",
+    "build": "21386b0f+9d90c22c3044"
+  },
+  "checks": [
+    {
+      "capability": "devices.layers-insert-device",
+      "methods": {
+        "devices.insert": "sha256:6b9925d43f220b85733b88e932d5001d8452c4f22a284718533c834a04f1f72d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-params",
+      "methods": {
+        "parameters.set": "sha256:3fe73dfc804d0a10afd03e62960fed9a28f00c12027231301e477a35ad508cdf"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-read",
+      "methods": {
+        "modulators.list": "sha256:833af7c764e7ce411547cff08bc4ad1b867f0086c84c064ef0aed5278691940f",
+        "modulators.describe": "sha256:b190be9bec1703707a372b84aea8a581f839490b2aaefaa389a308ef32a07acb",
+        "modulators.get": "sha256:b0ef23fd80525c012315f955ea1ed224da5aae42b34e32c31e9fc5abe30ba4c2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.device-catalog",
+      "methods": {
+        "devices.catalog": "sha256:e84e5066cf264507ddc643bb864c83c7ae6539f730116dd86e3d0988a3b7ec66"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:9db5f3e3e81601dd"
+}

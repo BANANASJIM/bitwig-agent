@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class SafetyObservationTest {
     @Test
     void theRecoveryNamesOnlyTheFieldsTransportSetAccepts() {
-        SafetyObservation recording = new SafetyObservation(0, false, true, false, false);
+        SafetyObservation recording = new SafetyObservation(0, false, true, false);
         String notRecording =
                 assertThrows(RpcException.class, recording::requireNotRecording).getMessage();
         assertTrue(
