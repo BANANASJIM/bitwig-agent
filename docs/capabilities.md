@@ -116,7 +116,7 @@ Tasks marked † are less common and not counted above.
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
-| Reverse, legato, normalize, fade or gain a launcher clip † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Mix view
 
@@ -175,7 +175,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Detect an audio event's tempo, set it as the project tempo | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher, and only detect the tempo or set it to the project tempo; setting the project tempo from a clip is not available. | [`clips.stretch`](../PROTOCOL.md#domain-controls) |
+| Detect an audio event's tempo, set it as the project tempo | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: stretch a clip to its detected tempo or to the project tempo; the detected tempo is not reported and cannot be set as the project tempo. | [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ○ Not supported | — |
 | Set fades and fade curves | ○ Not supported | — |
 
@@ -190,7 +190,7 @@ Tasks marked † are less common and not counted above.
 | Edit note expressions in a launcher clip, by MIDI channel too | ◔ Available, not yet verified | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Transpose a launcher clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
-| Quantize notes to the key | ◑ Partial, not yet verified: Only note clips in the Clip Launcher; clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
+| Quantize notes to the key | ◑ Partial, not yet verified: Only note clips in the Clip Launcher, the whole clip only, not a note selection; clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
 ## Note operators
 

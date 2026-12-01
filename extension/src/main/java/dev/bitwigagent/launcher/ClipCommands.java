@@ -204,7 +204,7 @@ public final class ClipCommands {
         }
     }
 
-    /** Records the launcher cursor clip now, before anything is selected or the scene window moves. */
+    /** Records the launcher cursor clip now, before the call selects anything (a batch: before its first window move). */
     Restore restore() {
         boolean any = state.clip.exists().get();
         return new Restore(

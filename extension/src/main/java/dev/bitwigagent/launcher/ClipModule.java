@@ -1185,9 +1185,9 @@ public final class ClipModule implements HostModule {
                 op.result.complete(out);
             }
         });
-        // The entry's window move runs as the entry, so its failure is that entry's result, not the whole call's.
+        // The entry's window settles as the entry, so a window that never settles is that entry's result.
         scheduler.schedule(
-                child,
+                op,
                 () -> {
                     int offset = state.targets.offsetOf(ref);
                     state.targets.lease.move(
