@@ -152,6 +152,8 @@ Tasks marked † are less common and not counted above.
 | Map a modulator to a device parameter | ○ Not supported | — |
 | Read and set Remote Controls pages | ◔ Available, not yet verified | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Create a Remote Controls page and assign its controls | ◑ Partial, not yet verified: Pages on Grid devices only, mapping Grid module parameters. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
+| Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Track and project Remote Controls pages † | ◔ Available, not yet verified | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ◔ Available, not yet verified | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, not yet verified: No plug-in list; you need the plug-in's id or a preset saved for it. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
@@ -168,6 +170,7 @@ Tasks marked † are less common and not counted above.
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ○ Not supported | — |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 

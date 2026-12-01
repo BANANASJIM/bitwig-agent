@@ -17,8 +17,9 @@ import java.util.*;
 import java.util.function.Consumer;
 
 /**
- * Device-modulator reads and edits on one explicit root device: CAS before dispatch, one native operation, exact
- * readback in a later document event, no retry or rollback. Version-specific symbols live behind {@link Access}.
+ * Device-modulator reads and edits on one explicit root device or a track's Track Controls: CAS before dispatch, one
+ * native operation, exact readback in a later document event, no retry or rollback. Version-specific symbols live behind
+ * {@link Access}.
  */
 public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     /** What the raw float of a modulator control is compared with: the grid writer verifies exact equality. */
@@ -41,10 +42,13 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         void provenance(JsonObject out);
 
         void execute(Runnable task);
-        /** Native root device behind the public proxy, owning track corroborated; guard re-checks the same objects. */
-        Object device(DeviceSources.Source source, Runnable check);
+        /**
+         * The native device behind an owner (a root device's public proxy, or a track's Track Controls), owning track
+         * corroborated; guard re-checks the same objects.
+         */
+        Object device(DeviceSources.Owner owner, Runnable check);
 
-        void guardDevice(DeviceSources.Source source, Object device, Runnable check);
+        void guardDevice(DeviceSources.Owner owner, Object device, Runnable check);
 
         Object collection(Object device);
 
@@ -95,6 +99,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         boolean canModulate(Object source, Object target);
         /** The device's direct parameters, for mappings to the device's own parameters. */
         DirectParameters.Lookup direct();
+        /** What a Track Controls modulator reaches beyond its own device. */
+        TrackParameters reach();
         /** {graph, module, parameter} for a Grid module control on this device, or null when it has none now. */
         Object[] gridParameter(DeviceSources.Source source, UUID moduleId, String parameterId, Runnable check);
 
@@ -143,7 +149,10 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
     // ---------------------------------------------------------------- requests
 
-    /** Target control of a mapping on the same device: its own parameter, a Grid module's or another modulator's. */
+    /**
+     * Target control of a mapping on the same device: its own parameter, a Grid module's or another modulator's. From
+     * Track Controls also a parameter of a device below {@link #root} or the volume or pan of {@link #track}.
+     */
     static final class TargetRef {
         final boolean direct;
         final UUID moduleId, modulatorId;
@@ -153,30 +162,51 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         /** The parameter ref as given, for the error that names what was not found. */
         final JsonObject ref;
 
+        final DeviceSources.Source root;
+        final DeviceSources.TrackState track;
+
         private TargetRef(
-                JsonObject ref, boolean direct, UUID moduleId, UUID modulatorId, String parameterId, String name) {
+                JsonObject ref,
+                boolean direct,
+                UUID moduleId,
+                UUID modulatorId,
+                String parameterId,
+                String name,
+                DeviceSources.Source root,
+                DeviceSources.TrackState track) {
             this.ref = ref;
             this.direct = direct;
             this.moduleId = moduleId;
             this.modulatorId = modulatorId;
             this.parameterId = parameterId;
             this.name = name;
+            this.root = root;
+            this.track = track;
         }
 
-        /** The control a parameter ref owned by the device, a Grid module or a modulator names. */
+        /** The same control found from Track Controls: a device parameter below root, or the volume or pan of track. */
+        TargetRef reached(DeviceSources.Source root, DeviceSources.TrackState track) {
+            return new TargetRef(ref, direct, moduleId, modulatorId, parameterId, name, root, track);
+        }
+
+        /** The control a parameter ref owned by the device, a Grid module, a modulator or a track names. */
         static TargetRef of(JsonObject parameter) {
             JsonObject owner = parameter.getAsJsonObject("owner");
             String kind = Refs.kind(owner);
             boolean direct = ParameterRefs.DEVICE.equals(kind), module = ParameterRefs.GRID_MODULE.equals(kind);
-            UUID id = direct ? null : UUID.fromString(owner.get("id").getAsString());
+            UUID id = module || ParameterRefs.MODULATOR.equals(kind)
+                    ? UUID.fromString(owner.get("id").getAsString())
+                    : null;
             String name = parameter.has("name") ? parameter.get("name").getAsString() : null;
             return new TargetRef(
                     parameter,
                     direct,
                     module ? id : null,
-                    module || direct ? null : id,
+                    module ? null : id,
                     parameter.get("id").getAsString(),
-                    name);
+                    name,
+                    null,
+                    null);
         }
     }
 
@@ -193,6 +223,21 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         final boolean expected, unmap;
         final String transfer;
         final Boolean enabled;
+
+        /** This request with its target found from Track Controls. */
+        MapRequest reached(DeviceSources.Source root, DeviceSources.TrackState track) {
+            return new MapRequest(
+                    modulatorId,
+                    modulatorName,
+                    outputId,
+                    target.reached(root, track),
+                    expected,
+                    expectedAmount,
+                    amount,
+                    transfer,
+                    enabled,
+                    unmap);
+        }
 
         private MapRequest(
                 UUID modulatorId,
@@ -258,13 +303,13 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     // ---------------------------------------------------------------- target state
 
     private final class Scope {
-        final DeviceSources.Source source;
+        final DeviceSources.Owner source;
         final Object device, collection;
         final List<Object> members;
         final Runnable check;
         final JsonObject deviceRef;
 
-        Scope(DeviceSources.Source source, JsonObject deviceRef, Runnable check) {
+        Scope(DeviceSources.Owner source, JsonObject deviceRef, Runnable check) {
             a.documentThread();
             check.run();
             this.source = source;
@@ -432,8 +477,18 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
     private Resolved resolve(Scope s, TargetRef ref) {
         Resolved found;
-        if (ref.moduleId != null) {
-            Object[] bound = a.gridParameter(s.source, ref.moduleId, ref.parameterId, s.check);
+        if (ref.track != null) {
+            Object parameter = a.reach().mixer(ref.track.proxy, ref.track.id, ref.parameterId, s.check);
+            if (!a.isTarget(parameter))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This mixer control is not a modulation target.");
+            found = new Resolved(parameter, s.device, s.device);
+        } else if (ref.root != null) {
+            Object[] bound = a.reach().device(ref.ref, ref.root, s.check);
+            if (!a.isTarget(bound[1]))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This device parameter is not a modulation target.");
+            found = new Resolved(bound[1], bound[0], bound[0]);
+        } else if (ref.moduleId != null) {
+            Object[] bound = a.gridParameter((DeviceSources.Source) s.source, ref.moduleId, ref.parameterId, s.check);
             if (bound == null)
                 throw Errors.targetNotFound(ref.ref, "The device's Grid has no such module or control now.");
             if (!a.isTarget(bound[2]))
@@ -464,7 +519,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
      * the refs a parameter, a mapping target or a later call takes back.
      */
     JsonObject read(
-            DeviceSources.Source source, JsonObject deviceRef, int offset, int limit, UUID only, Runnable check) {
+            DeviceSources.Owner source, JsonObject deviceRef, int offset, int limit, UUID only, Runnable check) {
         Scope s = new Scope(source, deviceRef, check);
         JsonArray rows = new JsonArray();
         List<String> unsupported = new ArrayList<>();
@@ -739,7 +794,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
      * request leaves out, and a new one gets linear and enabled.
      */
     void map(
-            DeviceSources.Source deviceSource,
+            DeviceSources.Owner deviceSource,
             JsonObject deviceRef,
             MapRequest r,
             Runnable check,
@@ -754,7 +809,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         Object source = source(modulator, r.outputId);
         String outputId = a.identifier(source);
         Resolved target = resolve(s, r.target);
-        JsonObject targetRef = targetRef(s, target.parameter);
+        JsonObject targetRef =
+                r.target.root != null || r.target.track != null ? r.target.ref : describe(s, target.parameter);
         Object existing = mapping(source, target.parameter);
         JsonObject previous = existing == null ? null : mappingRow(s, existing);
         expect(r, existing);
@@ -837,11 +893,6 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         });
     }
 
-    /** The parameter ref of a resolved mapping target, as a read would name it. */
-    private JsonObject targetRef(Scope s, Object parameter) {
-        return describe(s, parameter);
-    }
-
     /** An expect names the amount the mapping has now, or none when there is no mapping; a different one writes nothing. */
     private void expect(MapRequest r, Object existing) {
         if (!r.expected) return;
@@ -855,7 +906,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     // ---------------------------------------------------------------- structure writes
 
     void delete(
-            DeviceSources.Source source,
+            DeviceSources.Owner source,
             JsonObject deviceRef,
             UUID modulatorId,
             String expectedName,
@@ -904,7 +955,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     }
 
     void insert(
-            DeviceSources.Source source,
+            DeviceSources.Owner source,
             JsonObject deviceRef,
             UUID typeId,
             String typeName,

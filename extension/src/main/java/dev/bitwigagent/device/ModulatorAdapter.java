@@ -8,7 +8,7 @@ import java.util.UUID;
 public interface ModulatorAdapter {
     void execute(Runnable task);
 
-    JsonObject list(DeviceSources.Source source, int offset, int limit, Runnable check);
+    JsonObject list(DeviceSources.Owner source, int offset, int limit, Runnable check);
 
-    JsonObject parameter(DeviceSources.Source source, UUID modulatorId, String parameterId, Runnable check);
+    JsonObject parameter(DeviceSources.Owner source, UUID modulatorId, String parameterId, Runnable check);
 }

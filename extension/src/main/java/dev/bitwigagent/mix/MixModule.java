@@ -3,6 +3,7 @@ package dev.bitwigagent.mix;
 import com.bitwig.extension.callback.*;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
+import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.DisplayScale;
 import dev.bitwigagent.core.DisplaySolver;
 import dev.bitwigagent.core.Errors;
@@ -10,6 +11,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
@@ -44,18 +46,22 @@ public final class MixModule implements HostModule {
     private final TrackWindow window;
     private final TrackRefs trackRefs;
     private final SelectionLease selection;
+    private final PortHandle<AutomationModule.Access> lanes;
     private final State[] states = new State[HostLimits.TRACKS];
 
+    /** {@code lanes}: the native automation lanes, whose MIDI lanes tracks.get lists. */
     public MixModule(
             ControllerHost host,
             Scheduler scheduler,
             TrackWindow window,
             TrackRefs trackRefs,
-            SelectionLease selection) {
+            SelectionLease selection,
+            PortHandle<AutomationModule.Access> lanes) {
         this.scheduler = scheduler;
         this.window = window;
         this.trackRefs = trackRefs;
         this.selection = selection;
+        this.lanes = lanes;
         for (int i = 0; i < states.length; i++) {
             Track track = window.at(i);
             State state = new State(track, host);
@@ -137,7 +143,7 @@ public final class MixModule implements HostModule {
         boolean write = method.equals("tracks.set");
         Target target = target(p.getAsJsonObject("target"), write);
         if (method.equals("tracks.get")) {
-            op.result.complete(snapshot(target));
+            withMidiLanes(op, target, snapshot(target));
             return;
         }
         if (method.equals("tracks.select")) {
@@ -908,6 +914,42 @@ public final class MixModule implements HostModule {
         result.addProperty("sendObservationsComplete", sendsComplete);
         result.addProperty("observationsComplete", complete && sendsComplete);
         return result;
+    }
+
+    /**
+     * Completes a tracks.get result with the refs of the track's MIDI automation lanes, read natively; a host without
+     * the bindings gives null and why, the rest of the read stands.
+     */
+    private void withMidiLanes(HostOperation op, Target target, JsonObject result) {
+        AutomationModule.Access access;
+        try {
+            access = lanes.get(op);
+        } catch (RpcException error) {
+            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            result.add("midiLanes", JsonNull.INSTANCE);
+            result.addProperty("midiLanesUnavailable", error.getMessage());
+            op.result.complete(result);
+            return;
+        }
+        Track track = target.state.track;
+        JsonObject ref = result.getAsJsonObject("ref");
+        access.execute(() -> {
+            try {
+                List<String> ids = access.midiLanes(track, target.id, () -> scheduler.check(op));
+                scheduler.schedule(
+                        op,
+                        () -> {
+                            guard(op, target);
+                            JsonArray refs = new JsonArray();
+                            for (String id : ids) refs.add(Refs.parameter(ref, id, null));
+                            result.add("midiLanes", refs);
+                            op.result.complete(result);
+                        },
+                        0);
+            } catch (RuntimeException error) {
+                op.fail(error);
+            }
+        });
     }
 
     private static String text(JsonElement element) {

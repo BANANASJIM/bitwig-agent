@@ -6,7 +6,14 @@ from pydantic import Field, model_validator
 
 from bitwig_agent.protocol.base import STOPPED, StatusArgs, StrictModel, ToolSpec, Uuid, omitted
 from bitwig_agent.protocol.parameters import InitialParams
-from bitwig_agent.protocol.refs import DeviceParameterRef, DeviceRef, MappingParameterRef, ModulatorRef
+from bitwig_agent.protocol.refs import (
+    DeviceParameterRef,
+    MappingParameterRef,
+    ModulatorRef,
+    OwnerDeviceRef,
+    TrackControlsRef,
+    TrackParameterRef,
+)
 from bitwig_agent.protocol.values import Expect
 
 TransferFunction = Literal["linear", "rectify_pos", "rectify_neg", "abs_linear", "inv_abs_linear", "cubic", "inv_cubic"]
@@ -16,16 +23,22 @@ OUTPUT_ID = "Source output id from modulators.list; may be omitted when the modu
 AMOUNT = "Modulation amount -1..1 (negative inverts). Not clamped: beyond the target's range rejects."
 TRANSFER = "linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear."
 ENABLED = "Omitted keeps an existing mapping's state; a new mapping is enabled."
-TARGET = "A parameter ref on the same device: one of the device itself (parameters.list), of a Grid module (grid.export) or of a modulator (modulators.list)."
+TARGET = "A parameter ref on the same device: one of the device itself (parameters.list), of a Grid module (grid.export) or of a modulator (modulators.list). From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project)."
+CONTROLS = 'The Track Controls of a track: {"kind": "device", "track": <track ref from tracks.list>, "role": "controls"}; the master track\'s are the project\'s.'
 
 
-def mapped_device(target: MappingParameterRef) -> DeviceRef:
-    """The device a mapping target is on: a device parameter's own device, else its module's or modulator's."""
-    return target.owner if isinstance(target, DeviceParameterRef) else target.owner.device
+def same_owner(source: OwnerDeviceRef, target: MappingParameterRef) -> bool:
+    """Whether a mapping target may be mapped from a modulator on source: anything for Track Controls, whose reach
+    Bitwig itself decides, else only a control on that same device."""
+    if isinstance(source, TrackControlsRef):
+        return True
+    if isinstance(target, TrackParameterRef):
+        return False
+    return (target.owner if isinstance(target, DeviceParameterRef) else target.owner.device) == source
 
 
 class ModulatorsListArgs(StatusArgs):
-    target: DeviceRef = Field(description="The root device whose modulators to read.")
+    target: OwnerDeviceRef = Field(description="The root device whose modulators to read, or a track's Track Controls.")
     offset: int = Field(default=0, ge=0, le=100000)
     limit: int = Field(default=64, ge=1, le=128)
 
@@ -35,7 +48,9 @@ class ModulatorsGetArgs(StatusArgs):
 
 
 class ModulatorsInsertArgs(StatusArgs):
-    to: DeviceRef = Field(description="The root device to add a modulator to; it is appended after the others.")
+    to: OwnerDeviceRef = Field(
+        description="The root device, or a track's Track Controls, to add a modulator to; it is appended after the others."
+    )
     typeName: str = omitted(
         min_length=1,
         max_length=128,
@@ -73,7 +88,7 @@ class ModulatorsInsertConfigureArgs(ModulatorsInsertArgs):
     @model_validator(mode="after")
     def validate_map_device(self) -> Self:
         for i, mapping in enumerate(self.map or ()):
-            if mapped_device(mapping.target) != self.to:
+            if not same_owner(self.to, mapping.target):
                 raise ValueError(f"map[{i}].target must be a parameter on the device `to`")
         return self
 
@@ -96,7 +111,7 @@ class ModulatorsUnmapArgs(StatusArgs):
 
     @model_validator(mode="after")
     def validate_same_device(self) -> Self:
-        if mapped_device(self.target) != self.source.device:
+        if not same_owner(self.source.device, self.target):
             raise ValueError("source and target must be on the same device")
         return self
 
@@ -153,16 +168,19 @@ MODULATOR_PARAMETER_REF = {
     "id": "from-modulators.list",
 }
 
-MODULATORS_LIST_DESCRIPTION = "Read the modulators of one root device (the Modulators section of a device) in a single call, without selection: per modulator its ref, typeId, name, x/y, parameters (parameter ref and value {value, display, kind, minimum, maximum, options?}), read-only string-panel rows, and outputs with their mappings (target parameter ref, amount, transfer, enabled). offset 0..100000 and limit 1..128 (default 64) page the modulators. complete=false lists unsupported controls; contentsAvailable=false means the modulator was never opened. Discover target with devices.list."
+MODULATORS_LIST_DESCRIPTION = (
+    "Read the modulators of one root device (the Modulators section of a device) in a single call, without selection: per modulator its ref, typeId, name, x/y, parameters (parameter ref and value {value, display, kind, minimum, maximum, options?}), read-only string-panel rows, and outputs with their mappings (target parameter ref, amount, transfer, enabled). offset 0..100000 and limit 1..128 (default 64) page the modulators. complete=false lists unsupported controls; contentsAvailable=false means the modulator was never opened; a mapping target outside the device is {location, path, parameterId}. Discover target with devices.list, or pass a track's Track Controls for the modulators of its track header (the master track's are the project's). "
+    + CONTROLS
+)
 MODULATORS_GET_DESCRIPTION = "Read one modulator, in the same row shape as modulators.list: target is a modulator ref from modulators.list or modulators.insert."
 MODULATORS_DESCRIBE_DESCRIPTION = "Bitwig's own in-app help for device modulators, read offline from the local install (client-side; no host call). With type, one modulator: description, category, keywords, per-control help (docKey, title, description) and the shared help; without it, every type with name, category and one-line description (query ranks them by name, category, keywords and description, e.g. 'random', 'envelope'). Live kinds, ranges and values are not in these files: read them with modulators.list after inserting."
-MODULATORS_INSERT_DESCRIPTION = "Add one device modulator to the device `to` (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list."
+MODULATORS_INSERT_DESCRIPTION = "Add one device modulator to the device `to`, or to a track's Track Controls (a track modulator; on the master track a project modulator) (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list."
 MODULATORS_INSERT_CONFIGURE_DESCRIPTION = MODULATORS_INSERT_DESCRIPTION.replace(
     " Needs a stopped",
     " params {name: value} sets its controls and map [{target, amount, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",
 )
 MODULATORS_DELETE_DESCRIPTION = "Delete one device modulator (and its mappings) with Bitwig's native undoable delete: target is a modulator ref. Membership is verified afterwards. Stopped transport required; never retry an unknown outcome."
-MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control on the same device, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator (from parameters.list, grid.export refs or modulators.list), amount -1..1 (not clamped). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
+MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control on the same device, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator (from parameters.list, grid.export refs or modulators.list), amount -1..1 (not clamped). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
 MODULATORS_UNMAP_DESCRIPTION = "Remove one modulation mapping (Bitwig's undoable Clear modulation): source is a modulator ref, target the mapped parameter ref. expect {amount} compares the current mapping first. Verified by readback. Stopped transport required."
 
 

@@ -13,7 +13,10 @@ import dev.bitwigagent.host.DeviceSources;
 import java.util.Set;
 import java.util.UUID;
 
-/** modulators.list and modulators.get: the modulators of a root device with their refs, controls, mappings and string panels. */
+/**
+ * modulators.list and modulators.get: the modulators of a root device or a track's Track Controls with their refs,
+ * controls, mappings and string panels.
+ */
 public final class ModulatorModule implements HostModule {
     public static final Set<String> METHODS = Set.of("modulators.list", "modulators.get");
     static final int MAX_RESPONSE_CHARS = 240000;
@@ -48,9 +51,9 @@ public final class ModulatorModule implements HostModule {
         ModulatorAdapter adapter = adapters.get(op);
         boolean one = method.equals("modulators.get");
         JsonObject modulatorRef = one ? p.getAsJsonObject("target") : null;
-        DeviceSources.Source device =
-                sources.device(one ? modulatorRef.getAsJsonObject("device") : p.getAsJsonObject("target"), false);
-        final DeviceSources.RootReadTicket target = sources.rootRead(device);
+        DeviceSources.Owner device =
+                sources.owner(one ? modulatorRef.getAsJsonObject("device") : p.getAsJsonObject("target"));
+        final DeviceSources.ReadTicket target = sources.read(device);
         final JsonObject deviceRef = device.ref();
         final UUID only = one ? UUID.fromString(modulatorRef.get("id").getAsString()) : null;
         final int offset = p.has("offset") ? p.get("offset").getAsInt() : 0;
@@ -76,7 +79,7 @@ public final class ModulatorModule implements HostModule {
                 scheduler.schedule(
                         op,
                         () -> {
-                            sources.guardRootRead(target);
+                            sources.guard(target);
                             scheduler.check(op);
                             op.result.complete(
                                     JsonParser.parseString(serialized).getAsJsonObject());
@@ -109,7 +112,7 @@ public final class ModulatorModule implements HostModule {
 
     /** Each modulator's string panels as read-only rows; Bitwig shows them as text fields that have no ref to write. */
     private static void addPanels(
-            ModulatorAdapter adapter, JsonObject page, DeviceSources.Source device, Runnable check) {
+            ModulatorAdapter adapter, JsonObject page, DeviceSources.Owner device, Runnable check) {
         JsonArray rows = page.getAsJsonArray("modulators");
         if (rows.size() == 0) return;
         int first = rows.get(0).getAsJsonObject().get("index").getAsInt();

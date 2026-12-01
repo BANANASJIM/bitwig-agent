@@ -192,8 +192,22 @@ def test_map_targets_take_device_grid_and_modulator_parameters_on_the_source_dev
     with pytest.raises(ValueError, match="same device"):
         validate_call("modulators.map", {**base, "target": other_device})
     track_parameter = {"kind": "parameter", "owner": TRACK_REF, "id": "volume"}
-    with pytest.raises(ValueError, match=r"does not take a parameter owned by"):
+    with pytest.raises(ValueError, match="same device"):
         validate_call("modulators.map", {**base, "target": track_parameter})
+
+
+def test_a_track_controls_modulator_maps_anything_bitwig_lets_it_reach():
+    controls = {"kind": "device", "track": TRACK_REF, "role": "controls"}
+    source = {**SOURCE, "device": controls}
+    track_parameter = {"kind": "parameter", "owner": TRACK_REF, "id": "volume"}
+    other_device = {"kind": "parameter", "owner": {**PARENT, "index": 1}, "id": "CONTENTS/GAIN"}
+    for target in (track_parameter, other_device):
+        assert (
+            validate_call("modulators.map", {"source": source, "target": target, "amount": 0.5})[0]["target"] == target
+        )
+    assert validate_call("modulators.list", {"target": controls})[0]["target"] == controls
+    insert = {"to": controls, "typeName": "LFO", "map": [{"target": track_parameter, "amount": 0.3}]}
+    assert validate_call("modulators.insert", insert)[0]["map"][0]["target"] == track_parameter
 
 
 def test_unmap_is_annotated_as_a_removal_and_the_catalog_is_describe():

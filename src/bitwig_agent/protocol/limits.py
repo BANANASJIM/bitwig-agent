@@ -6,6 +6,9 @@ SCENE_WINDOW = 16
 DEVICE_WINDOW = 16
 SEND_WINDOW = 8
 REMOTE_PAGE_SLOTS = 8
+# MIDI automation lanes: channels 1..MIDI_CHANNELS, Control Change numbers 0..MIDI_CC_MAX (120..127 are channel modes).
+MIDI_CHANNELS = 16
+MIDI_CC_MAX = 119
 PARAMETER_RESOLUTION = 16384
 # One host step of a normalized value; the 1e-9 absorbs float rounding of the step.
 NORMALIZED_TOLERANCE = 1 / (PARAMETER_RESOLUTION - 1) + 1e-9

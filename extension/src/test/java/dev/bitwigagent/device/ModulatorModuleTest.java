@@ -342,6 +342,75 @@ public final class ModulatorModuleTest {
     }
 
     @Test
+    void trackControlsModulatorsAreListedWrittenAndMapWhatBitwigLetsThemReach() {
+        Fixture f = new Fixture();
+        JsonObject track = HostFixture.track(HostFixture.A), controls = Refs.controls(track);
+        JsonObject list = new JsonObject();
+        list.add("target", controls);
+        JsonObject read = f.read("modulators.list", list);
+        assertEquals(controls, read.get("target"));
+        assertInstanceOf(DeviceSources.Controls.class, f.adapter.source, "panels are read on Track Controls too");
+        JsonObject lfo = Refs.modulator(controls, ModulatorEditorTest.LFO.toString(), "LFO");
+        assertEquals(
+                lfo, read.getAsJsonArray("modulators").get(1).getAsJsonObject().get("ref"));
+        JsonObject volume = Refs.parameter(track, "volume", null);
+        JsonObject p = new JsonObject();
+        p.add("source", lfo);
+        p.add("target", volume);
+        p.addProperty("amount", 0.4);
+        HostOperation map = f.finish(f.start(f.edits, "modulators.map", p));
+        assertEquals(volume, map.result.join().get("ref"), "the result names the target as the request did");
+        assertSame(f.model.volume, f.model.source(1).mappings.get(0).target);
+        f.addRack();
+        JsonObject rack = Refs.device(track, 1, "Instrument Layer");
+        JsonObject resonance = Refs.parameter(rack, "CONTENTS/RES", "Resonance");
+        p.add("target", resonance);
+        map = f.finish(f.start(f.edits, "modulators.map", p));
+        assertEquals(resonance, map.result.join().get("ref"));
+        assertSame(f.model.elsewhere, f.model.source(1).mappings.get(1).target);
+        p.add(
+                "target",
+                Refs.parameter(
+                        Refs.modulator(controls, ModulatorEditorTest.RANDOM.toString(), "Random"), "RATE", "Rate"));
+        assertEquals(
+                "applied",
+                f.finish(f.start(f.edits, "modulators.map", p))
+                        .result
+                        .join()
+                        .get("outcome")
+                        .getAsString());
+        for (JsonObject refused : new JsonObject[] {
+            Refs.parameter(Refs.gridModule(rack, ModulatorEditorTest.MODULE.toString(), "Env"), "DECAY", null),
+            Refs.parameter(f.random, "RATE", "Rate"),
+            Refs.parameter(track, "midi/1/cc/1", null)
+        }) {
+            p.add("target", refused);
+            assertRpcError("unsupported_scope", f.finish(f.start(f.edits, "modulators.map", p)));
+        }
+        JsonObject rate = new JsonObject();
+        rate.add(
+                "target",
+                Refs.parameter(
+                        Refs.modulator(controls, ModulatorEditorTest.RANDOM.toString(), "Random"), "RATE", "Rate"));
+        rate.addProperty("value", 0.75);
+        HostOperation set = f.finish(f.start(f.parameters, "parameters.set", rate));
+        assertEquals("applied", set.result.join().get("outcome").getAsString());
+        JsonObject control = new JsonObject();
+        control.add("target", Refs.parameter(Refs.remotePage(controls, 0, "Perform"), "0", "Vol"));
+        control.addProperty("value", 0.5);
+        assertRpcError("unsupported_scope", f.start(f.parameters, "parameters.set", control));
+        JsonObject insert = new JsonObject();
+        insert.add("to", controls);
+        insert.addProperty("typeName", "Random");
+        HostOperation op = f.start(f.edits, "modulators.insert", insert);
+        f.model.run();
+        f.model.pendingSettle.accept(null);
+        f.model.run();
+        f.host.next();
+        assertEquals(controls, op.result.join().getAsJsonObject("ref").get("device"));
+    }
+
+    @Test
     void aMappingToADeviceParameterNamesTheDeviceItself() {
         Fixture f = new Fixture();
         JsonObject p = new JsonObject();
@@ -584,7 +653,9 @@ public final class ModulatorModuleTest {
         JsonObject section = out.getAsJsonObject("modulators");
         assertTrue(section.get("editAvailable").getAsBoolean());
         assertTrue(section.get("editUnavailableReason").isJsonNull());
-        assertEquals("primary_modulators_on_root_device", section.get("scope").getAsString());
+        assertEquals(
+                "primary_modulators_on_root_device_or_track_controls",
+                section.get("scope").getAsString());
         assertEquals(
                 List.of("modulators.delete", "modulators.insert", "modulators.map", "modulators.unmap"),
                 section.getAsJsonArray("editMethods").asList().stream()
@@ -764,7 +835,7 @@ public final class ModulatorModuleTest {
         final Map<String, String> strings = new HashMap<>(Map.of("LABEL", PANEL));
         Runnable during = () -> {};
         JsonObject last;
-        DeviceSources.Source source;
+        DeviceSources.Owner source;
         int reads, sourceIndex = -1;
         boolean onDocument;
 
@@ -783,7 +854,7 @@ public final class ModulatorModuleTest {
         }
 
         @Override
-        public JsonObject list(DeviceSources.Source source, int offset, int limit, Runnable check) {
+        public JsonObject list(DeviceSources.Owner source, int offset, int limit, Runnable check) {
             check.run();
             this.source = source;
             reads++;
@@ -798,7 +869,7 @@ public final class ModulatorModuleTest {
         }
 
         @Override
-        public JsonObject parameter(DeviceSources.Source source, UUID modulator, String id, Runnable check) {
+        public JsonObject parameter(DeviceSources.Owner source, UUID modulator, String id, Runnable check) {
             check.run();
             this.source = source;
             reads++;

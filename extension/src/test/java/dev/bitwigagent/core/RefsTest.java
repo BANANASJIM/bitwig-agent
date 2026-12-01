@@ -33,6 +33,9 @@ public final class RefsTest {
                 device,
                 chain,
                 Refs.device(chain, 0, "Polysynth"),
+                Refs.controls(track),
+                Refs.remotePage(Refs.controls(track), 0, "Perform"),
+                Refs.parameter(track, "midi/16/cc/119", null),
                 page,
                 Refs.parameter(device, "CONTENTS/GAIN", "Gain"),
                 Refs.parameter(page, "2", "Gain 1"),
@@ -78,6 +81,8 @@ public final class RefsTest {
         assertFalse(Refs.matches(device, Refs.device(track, 1, "Comp"), false), "a device name is always compared");
         assertFalse(Refs.matches(device, Refs.device(track, 2, "EQ+"), true), "a locating field differs");
         assertFalse(Refs.matches(device, Refs.device(chain, 1, "EQ+"), true), "another parent kind");
+        assertFalse(Refs.matches(device, Refs.controls(track), false), "Track Controls is not a device at an index");
+        assertTrue(Refs.matches(Refs.controls(track), Refs.controls(Refs.track(TRACK, "Bass")), false));
         JsonObject renamedChain = Refs.device(Refs.chain(device, UUID, "Lead"), 0, "Polysynth");
         assertTrue(Refs.matches(Refs.device(chain, 0, "Polysynth"), renamedChain, true));
         assertFalse(Refs.matches(scene, Refs.scene(33, null), true), "an unnamed scene is not the named one");

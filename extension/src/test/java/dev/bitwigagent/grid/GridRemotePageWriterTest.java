@@ -11,6 +11,7 @@ import static dev.bitwigagent.host.DeviceSources.Native.Kind.DEVICE;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
@@ -19,6 +20,8 @@ import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.device.DeviceModule;
 import dev.bitwigagent.device.DirectParameters;
+import dev.bitwigagent.device.TrackParameters;
+import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.NativeReadContext;
 import java.util.*;
 import java.util.function.Supplier;
@@ -53,7 +56,7 @@ public final class GridRemotePageWriterTest {
         }
     }
 
-    private static final class RemoteFixture implements GridRemotePageWriter.Access {
+    private static final class RemoteFixture implements GridRemotePageWriter.Access, GridRemotePageWriter.Reach {
         final Fixture model = new Fixture();
         final ContextFixture context = new ContextFixture();
         final Node host = new Node(), editedPages = new Node(), otherPages = new Node();
@@ -72,6 +75,11 @@ public final class GridRemotePageWriterTest {
         final GridRemotePageWriter writer;
         boolean licensed = true, visible = true, apply = true, createNothing, listsMissing;
         Runnable afterCall = () -> {};
+        /** Track Controls: the native track behind its proxy, its device being the model's, and what it reaches. */
+        final Object controlsTrack = new Object();
+
+        final Node volume = new Node(FLOAT), resonance = new Node(FLOAT);
+        Object createdOwner = host;
 
         RemoteFixture() {
             context.values.put(GridParameterContext.Field.LOCK_OWNER, context.dt);
@@ -91,7 +99,7 @@ public final class GridRemotePageWriterTest {
             model.first.put(CHILDREN, List.of(darkness));
             model.second.put(CHILDREN, List.of(grit, panel));
             modulePages.add(new Page("", new Object(), model.first));
-            writer = new GridRemotePageWriter(model.reader, context.reader, this);
+            writer = new GridRemotePageWriter(model.reader, context.reader, this, this);
         }
 
         /** Requests are written as pageName and {moduleId|moduleName, parameterId} slots; this makes them parameter refs. */
@@ -161,6 +169,58 @@ public final class GridRemotePageWriterTest {
         public Object host(Object device) {
             assertTrue(device == model.device, "the host belongs to the bound device");
             return host;
+        }
+
+        @Override
+        public DeviceSources.Native natives() {
+            return new DeviceSources.Native(new DeviceSources.Native.Access() {
+                @Override
+                public boolean is(DeviceSources.Native.Kind kind, Object object) {
+                    return kind == DeviceSources.Native.Kind.TRACK
+                            ? object == controlsTrack
+                            : kind == DeviceSources.Native.Kind.DEVICE && object == model.device;
+                }
+
+                @Override
+                public Object read(DeviceSources.Native.Field field, Object object) {
+                    switch (field) {
+                        case TARGET:
+                            return controlsTrack;
+                        case TRACK_UUID:
+                            return UUID.fromString(HostFixture.A);
+                        case CONTROLS:
+                            return model.device;
+                        default:
+                            throw new AssertionError(field);
+                    }
+                }
+
+                @Override
+                public void documentThread() {}
+
+                @Override
+                public void requireModelThread(Object object) {}
+            });
+        }
+
+        @Override
+        public TrackParameters parameters() {
+            return new TrackParameters() {
+                @Override
+                public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
+                    return new Object[] {new Object(), resonance};
+                }
+
+                @Override
+                public Object mixer(Object trackProxy, String trackId, String id, Runnable check) {
+                    return volume;
+                }
+
+                @Override
+                public double value(Object parameter) {
+                    return parameter == volume ? 0.25 : 0.5;
+                }
+            };
         }
 
         @Override
@@ -278,7 +338,7 @@ public final class GridRemotePageWriterTest {
             assertTrue(list == editedPages, "pages are created in the preset-page list");
             call("create");
             if (createNothing) return null;
-            Page page = new Page("", editedPages, host);
+            Page page = new Page("", editedPages, createdOwner);
             pages.add(page);
             return page;
         }
@@ -405,6 +465,75 @@ public final class GridRemotePageWriterTest {
                 defineOwn(f, "CONTENTS/CUTOFF", "CONTENTS/DRIVE").get("outcome").getAsString());
         assertEquals("applied", f.delete("Macros", 0).get("outcome").getAsString());
         assertTrue(f.pages.isEmpty());
+    }
+
+    @Test
+    void aTrackControlsPageHoldsWhatItsPageAcceptsAndCountsOnlyItsOwnPages() {
+        RemoteFixture f = new RemoteFixture();
+        HostFixture h = new HostFixture();
+        FakeHost bank = h.tracks[0].child("createDeviceBank");
+        FakeHost filter = bank.item(0);
+        filter.child("exists").emit(true);
+        filter.child("position").emit(0);
+        filter.child("deviceType").emit("AudioEffect");
+        filter.child("name").emit("Filter");
+        bank.child("itemCount").emit(1);
+        JsonObject track = HostFixture.track(HostFixture.A), ref = Refs.controls(track);
+        DeviceSources.Owner controls = h.services.sources.owner(ref);
+        f.createdOwner = f.model.device;
+        f.licensed = false;
+        f.names.put(f.volume, "Volume");
+        f.others.add(new Page("LFO", new Object(), new Object()));
+        JsonObject p = HostFixture.json("{\"name\": \"Perform\"}");
+        JsonArray slots = new JsonArray();
+        slots.add(HostFixture.json("{\"parameter\": " + Refs.parameter(track, "volume", null) + "}"));
+        slots.add(HostFixture.json("{\"label\": \"Res\", \"parameter\": "
+                + Refs.parameter(Refs.device(track, 0, "Filter"), "CONTENTS/RES", null) + "}"));
+        p.add("slots", slots);
+        GridRemotePageWriter.Request request = GridRemotePageWriter.Request.parse(p);
+        request.place(h.services.sources);
+        JsonObject defined = f.writer.define(controls, request, () -> {}, () -> f.op.markDispatched());
+        assertEquals(List.of("create", "rename", "map0", "map1"), f.calls);
+        assertEquals(Refs.remotePage(ref, 0, "Perform"), defined.get("ref"), "a modulator's page is not counted");
+        assertSame(f.resonance, f.pages.get(0).slots.get(1).target);
+        JsonObject read = f.writer.read(controls, null, () -> {});
+        assertEquals(1, read.get("pageCount").getAsInt());
+        JsonObject volume = read.getAsJsonArray("controls").get(0).getAsJsonObject();
+        assertEquals("Volume", volume.get("name").getAsString());
+        assertEquals(0.25, volume.get("value").getAsDouble());
+        assertEquals(Refs.parameter(Refs.remotePage(ref, 0, "Perform"), "0", "Volume"), volume.get("ref"));
+        assertEquals(
+                "Res",
+                read.getAsJsonArray("controls")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("name")
+                        .getAsString());
+        assertFalse(read.getAsJsonArray("controls")
+                .get(2)
+                .getAsJsonObject()
+                .get("exists")
+                .getAsBoolean());
+        assertRpcError("target_not_found", () -> f.writer.read(controls, 1, () -> {}));
+        JsonObject deleted = f.writer.deletePage(controls, Refs.remotePage(ref, 0, "Perform"), () -> {}, () -> {});
+        assertEquals("applied", deleted.get("outcome").getAsString());
+        JsonObject empty = f.writer.read(controls, null, () -> {});
+        assertTrue(empty.get("page").isJsonNull()
+                && empty.getAsJsonArray("controls").isEmpty());
+        for (JsonObject refused : new JsonObject[] {
+            Refs.parameter(Refs.gridModule(Refs.device(track, 0, "Filter"), FIRST.toString(), "M"), "VALUE", null),
+            Refs.parameter(track, "midi/1/cc/7", null)
+        }) {
+            JsonObject q = HostFixture.json("{\"name\": \"Perform\"}");
+            JsonArray one = new JsonArray();
+            JsonObject slot = new JsonObject();
+            slot.add("parameter", refused);
+            one.add(slot);
+            q.add("slots", one);
+            assertRpcError(
+                    "unsupported_scope",
+                    () -> GridRemotePageWriter.Request.parse(q).place(h.services.sources));
+        }
     }
 
     @Test

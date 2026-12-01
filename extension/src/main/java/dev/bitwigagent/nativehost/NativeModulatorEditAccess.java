@@ -6,6 +6,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.device.DirectParameters;
 import dev.bitwigagent.device.ModulatorEditor;
 import dev.bitwigagent.device.ModulatorSnapshotReader;
+import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.grid.GridNames;
 import dev.bitwigagent.grid.GridParameterContext;
 import dev.bitwigagent.grid.GridSnapshotReader;
@@ -31,6 +32,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final GridTopologyContext topologyContexts;
     private final NativeGridParameterWriter rawWriter;
     private final NativeDirectParameters direct;
+    private final NativeTrackParameters reach;
     private final Class<?> modulatorType,
             moduleType,
             deviceType,
@@ -80,6 +82,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
             throws ReflectiveOperationException {
         this.bindings = bindings;
         direct = new NativeDirectParameters(bindings);
+        reach = new NativeTrackParameters(bindings);
         targets = new DeviceSources.Native(new NativeDeviceTargetAccess(bindings));
         grid = new GridSnapshotReader(gridAccess);
         parameterContexts = new GridParameterContext(new NativeGridParameterContext(bindings, null, null, null, null));
@@ -196,12 +199,12 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     }
 
     @Override
-    public Object device(DeviceSources.Source source, Runnable check) {
+    public Object device(DeviceSources.Owner source, Runnable check) {
         return targets.capture(source, check).device;
     }
 
     @Override
-    public void guardDevice(DeviceSources.Source source, Object device, Runnable check) {
+    public void guardDevice(DeviceSources.Owner source, Object device, Runnable check) {
         DeviceSources.Native.Capture now = targets.capture(source, check);
         if (now.device != device)
             throw Errors.notApplied(Reason.TARGET_CHANGED, "The device changed during the operation.");
@@ -383,6 +386,11 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public DirectParameters.Lookup direct() {
         return direct;
+    }
+
+    @Override
+    public TrackParameters reach() {
+        return reach;
     }
 
     @Override

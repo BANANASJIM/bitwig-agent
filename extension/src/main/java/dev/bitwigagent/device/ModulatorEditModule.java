@@ -66,7 +66,7 @@ public final class ModulatorEditModule implements HostModule {
     public void status(HostOperation operation, JsonObject out, boolean full) {
         if (!full) return;
         JsonObject section = new JsonObject();
-        section.addProperty("scope", "primary_modulators_on_root_device");
+        section.addProperty("scope", "primary_modulators_on_root_device_or_track_controls");
         String reason = null;
         try {
             editor(operation);
@@ -94,19 +94,18 @@ public final class ModulatorEditModule implements HostModule {
         final boolean mapping = method.equals("modulators.map") || method.equals("modulators.unmap");
         final JsonObject modulatorRef =
                 method.equals("modulators.insert") ? null : p.getAsJsonObject(mapping ? "source" : "target");
-        final DeviceSources.Source device = sources.device(
-                modulatorRef == null ? p.getAsJsonObject("to") : modulatorRef.getAsJsonObject("device"), false);
+        final DeviceSources.Owner device =
+                sources.owner(modulatorRef == null ? p.getAsJsonObject("to") : modulatorRef.getAsJsonObject("device"));
         final JsonObject deviceRef = device.ref();
-        final DeviceSources.RootReadTicket target = sources.rootRead(device);
+        final DeviceSources.ReadTicket target = sources.read(device);
         final UUID modulatorId = modulatorRef == null
                 ? null
                 : UUID.fromString(modulatorRef.get("id").getAsString());
         final ModulatorEditor.MapRequest request =
-                mapping ? ModulatorEditor.MapRequest.parse(p, method.equals("modulators.unmap")) : null;
-        if (mapping) requireSameDevice(device, p.getAsJsonObject("target").getAsJsonObject("owner"));
+                mapping ? place(ModulatorEditor.MapRequest.parse(p, method.equals("modulators.unmap")), device) : null;
         final UUID typeId = p.has("typeId") ? UUID.fromString(p.get("typeId").getAsString()) : null;
         final String typeName = p.has("typeName") ? p.get("typeName").getAsString() : null;
-        sources.guardRootRead(target);
+        sources.guard(target);
         edits.execute(() -> {
             try {
                 Runnable check = () -> {
@@ -153,13 +152,37 @@ public final class ModulatorEditModule implements HostModule {
         });
     }
 
-    /** A mapping's target control lives on the same device as its source modulator, or is one of its parameters. */
-    private void requireSameDevice(DeviceSources.Source device, JsonObject targetOwner) {
-        JsonObject owner = ParameterRefs.DEVICE.equals(Refs.kind(targetOwner))
-                ? targetOwner
-                : targetOwner.getAsJsonObject("device");
-        if (sources.device(owner, false) != device)
-            throw Errors.invalid("The target control is not on the source modulator's device.");
+    /**
+     * Where a mapping's target control is. From a root device's modulator: on that same device. From Track Controls: a
+     * device parameter anywhere (below its root device), a track's volume or pan, or a control of one of its own
+     * modulators; Bitwig's own acceptance then decides what the modulator reaches.
+     */
+    private ModulatorEditor.MapRequest place(ModulatorEditor.MapRequest request, DeviceSources.Owner device) {
+        JsonObject targetOwner = request.target.ref.getAsJsonObject("owner");
+        String kind = Refs.kind(targetOwner);
+        if (device instanceof DeviceSources.Controls) {
+            if (ParameterRefs.TRACK.equals(kind))
+                return request.reached(
+                        null,
+                        sources.track(TrackParameters.mixer(request.target.ref).getAsJsonObject("owner")));
+            if (ParameterRefs.DEVICE.equals(kind))
+                return request.reached(
+                        sources.device(
+                                NativeChains.nested(targetOwner) ? NativeChains.rootDevice(targetOwner) : targetOwner,
+                                false),
+                        null);
+            if (ParameterRefs.MODULATOR.equals(kind)
+                    && Refs.matches(targetOwner.getAsJsonObject("device"), device.ref(), false)) return request;
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "A Track Controls modulator does not map a Grid module control or another device's modulator here.");
+        }
+        if (ParameterRefs.TRACK.equals(kind)
+                || sources.device(
+                                ParameterRefs.DEVICE.equals(kind) ? targetOwner : targetOwner.getAsJsonObject("device"),
+                                false)
+                        != device) throw Errors.invalid("The target control is not on the source modulator's device.");
+        return request;
     }
 
     /**
@@ -176,9 +199,9 @@ public final class ModulatorEditModule implements HostModule {
         op.inspect = Refs.read(ref);
         ModulatorEditor edits = editor(op);
         final Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.NOT_RECORDING);
-        final DeviceSources.RootReadTicket ticket = sources.rootRead(target.device);
+        final DeviceSources.ReadTicket ticket = sources.read(target.device);
         final JsonObject deviceRef = target.device.ref();
-        sources.guardRootRead(ticket);
+        sources.guard(ticket);
         edits.execute(() -> {
             try {
                 Runnable check = () -> {
@@ -213,7 +236,7 @@ public final class ModulatorEditModule implements HostModule {
     }
 
     private void deliver(
-            HostOperation op, DeviceSources.RootReadTicket target, Runnable safety, Runnable check, JsonObject value) {
+            HostOperation op, DeviceSources.ReadTicket target, Runnable safety, Runnable check, JsonObject value) {
         check.run();
         final String serialized = BoundedJson.serialize(
                 value,
@@ -224,7 +247,7 @@ public final class ModulatorEditModule implements HostModule {
                 op,
                 () -> {
                     scheduler.check(op);
-                    sources.guardRootRead(target);
+                    sources.guard(target);
                     safety.run();
                     JsonObject result = JsonParser.parseString(serialized).getAsJsonObject();
                     op.result.complete(Errors.withInspect(result, op.inspect));

@@ -114,13 +114,16 @@ public final class ModulatorEditorTest {
                     : kind == DeviceSources.Native.Kind.TRACK && object == track;
         }
 
+        /** A device proxy's target is the device; a track proxy's is the track, whose Track Controls is the device. */
         @Override
         public Object read(DeviceSources.Native.Field field, Object object) {
             switch (field) {
                 case TARGET:
-                    return retarget ? new Object() : device;
+                    return object != source.device ? track : retarget ? new Object() : device;
                 case OWNER_TRACK:
                     return track;
+                case CONTROLS:
+                    return device;
                 default:
                     return TRACK;
             }
@@ -142,6 +145,10 @@ public final class ModulatorEditorTest {
         final Param farAway = new Param("FAR", "Far", "float", 0.4, 0, 1, new Object());
         /** A direct parameter of the device; TEXT is one that is no modulation target. */
         final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 0.3, 0, 1, device);
+        /** What a Track Controls modulator reaches: another device's parameter and a track's volume. */
+        final Param elsewhere = new Param("CONTENTS/RES", "Resonance", "float", 0.1, 0, 1, other);
+
+        final Param volume = new Param("volume", "Volume", "float", 0.7, 0, 1, new Object());
 
         final Object text = new Object();
         final Deque<Runnable> queue = new ArrayDeque<>();
@@ -207,12 +214,12 @@ public final class ModulatorEditorTest {
         }
 
         @Override
-        public Object device(DeviceSources.Source source, Runnable check) {
+        public Object device(DeviceSources.Owner source, Runnable check) {
             return device;
         }
 
         @Override
-        public void guardDevice(DeviceSources.Source source, Object device, Runnable check) {}
+        public void guardDevice(DeviceSources.Owner source, Object device, Runnable check) {}
 
         @Override
         public Object collection(Object device) {
@@ -396,6 +403,28 @@ public final class ModulatorEditorTest {
                 @Override
                 public String parameterName(Object parameter) {
                     return parameter == cutoff ? cutoff.name : "Text";
+                }
+            };
+        }
+
+        @Override
+        public TrackParameters reach() {
+            return new TrackParameters() {
+                @Override
+                public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
+                    check.run();
+                    return new Object[] {other, elsewhere};
+                }
+
+                @Override
+                public Object mixer(Object trackProxy, String trackId, String id, Runnable check) {
+                    check.run();
+                    return volume;
+                }
+
+                @Override
+                public double value(Object parameter) {
+                    return ((Param) parameter).value;
                 }
             };
         }

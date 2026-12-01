@@ -227,6 +227,28 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void aMidiLaneIsATrackParameterNamedByChannelTypeAndNumber() {
+        Fixture f = new Fixture(true);
+        for (String id : List.of("midi/16/cc/119", "midi/1/pitchBend", "midi/3/pressure")) {
+            accepted("automation.points.get", get(id));
+            f.call("automation.points.get", get(id));
+            assertEquals(AutomationModule.Target.Kind.MIDI, f.lane.lastTarget.kind);
+        }
+        MidiLane lane = f.lane.lastTarget.midi();
+        assertTrue(
+                lane.channel == 2 && lane.type == MidiLane.Type.CHANNEL_PRESSURE && lane.number == 0,
+                "channels count from 1 in the ref and from 0 in Bitwig; only Control Change has a number");
+        MidiLane cc = MidiLane.parse("midi/16/cc/119");
+        assertTrue(cc.channel == 15 && cc.type == MidiLane.Type.CHANNEL_CONTROLLER && cc.number == 119);
+        assertEquals("midi/16/cc/119", MidiLane.id(15, "CHANNEL_CONTROLLER", 119));
+        assertEquals("midi/1/pitchBend", MidiLane.id(0, "PITCH_BEND", 0));
+        assertNull(MidiLane.id(0, "NRPN", 7), "an NRPN lane has no ref");
+        assertThrows(IllegalArgumentException.class, () -> MidiLane.parse("midi/1/nrpn/7"));
+        for (String id : List.of("midi/0/cc/1", "midi/1/cc/120", "midi/1/nrpn/7", "midi/1/pitchBend/0"))
+            bad("automation.points.get", get(id));
+    }
+
+    @Test
     void writeChecksSafetyAndRunsThePlanOnTheLane() {
         Fixture playing = new Fixture(true);
         assertRpcError("unsafe_state", playing.start("automation.points.set", set(points(point(0, 0.5, "hold")))));

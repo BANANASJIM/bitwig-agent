@@ -112,7 +112,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         TransportModule transportModule =
                 new TransportModule(transport, application, scheduler, transportSafety, projectState);
         register(transportModule);
-        MixModule mix = new MixModule(host, scheduler, window, trackRefs, selection);
+        MixModule mix = new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
         register(mix);
         register(new TrackListModule(window, trackRefs, mix));
         register(new TrackLifecycleModule(
@@ -166,6 +166,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new ContextModule(scheduler, window, projectState, transportSafety, transportModule, mix, launcher));
         GridModule grid = new GridModule(scheduler, sources, transportSafety, natives.grid());
         register(grid);
+        remotes.trackControls = grid;
         register(new ModulatorModule(scheduler, sources, natives.modulators(), modulatorEdits));
         register(modulatorEdits);
         register(new AckModule(holds, grid));

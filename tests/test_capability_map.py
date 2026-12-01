@@ -143,7 +143,7 @@ def test_the_newest_current_verdict_decides_and_a_failure_wins_a_tie():
 
 def test_the_queue_lists_every_available_or_partial_unverified_capability_common_tasks_first():
     gaps = Verdicts([]).gaps(HEADLINE)
-    assert len(gaps) == 107
+    assert len(gaps) == 110
     assert {g.capability.id for g in gaps} >= PARTIAL.keys()
     assert all(tagged(g.capability.id) for g in gaps)
     tiers = [g.capability.tier for g in gaps]
@@ -264,8 +264,8 @@ def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys
     generator.main()
     lines = capsys.readouterr().out.splitlines()
     assert json.loads(lines[0]) == queue["summary"]
-    assert lines[1] == "To verify on 6.1.7 Linux: 107"
-    assert len(lines) == 2 + 107
+    assert lines[1] == "To verify on 6.1.7 Linux: 110"
+    assert len(lines) == 2 + 110
 
 
 def test_json_alone_is_refused(monkeypatch):
