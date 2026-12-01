@@ -18,7 +18,7 @@
         "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "devices.layers-read",
@@ -26,7 +26,7 @@
         "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "devices.layers-new",
@@ -34,7 +34,7 @@
         "chains.insert": "sha256:cfeed06fce18d6a70045b0145ff1b15c65c1875aba0932af4a3c1c9e0e5e7af2"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "devices.selector-switch",
@@ -42,16 +42,7 @@
         "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "devices.drum-machine",
-      "methods": {
-        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
-        "chains.insert": "sha256:cfeed06fce18d6a70045b0145ff1b15c65c1875aba0932af4a3c1c9e0e5e7af2"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:0de0f31d5451f4e5"

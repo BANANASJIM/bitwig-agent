@@ -17,7 +17,7 @@
         "arranger.list": "sha256:9def25799f4f366b00a30b69f0b60f3ddc1692295be44bbfade8ef3633501b46"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arranger-clips.move",
@@ -25,7 +25,7 @@
         "clips.move": "sha256:66ee4e776659e7efde041c7236d16cd4bc40850d7304f20c0a6835b2c80d2dbd"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arranger-clips.resize",
@@ -33,7 +33,7 @@
         "clips.set": "sha256:94c15c484897b570da2aeddc05b65f7f3bceb793b812b307e671208b9e4a5dfe"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arrange.tracks.list",
@@ -42,7 +42,7 @@
         "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes-audio.bounce-in-place",
@@ -50,7 +50,7 @@
         "tracks.bounce": "sha256:659ea24eef4549a73d0cff0f604fa37a5404a6c88862545eb0f4fc85bcd74a43"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "concepts.transport",
@@ -59,7 +59,7 @@
         "transport.set": "sha256:cff800fa7aec23338ba38a5a521ed0f5b290e9340cdf601555e536af77f70c67"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.to-arranger",
@@ -67,7 +67,7 @@
         "clips.copy": "sha256:d8fce3bd85850e5bda4f5c2e94d52c0f7104d8f247c732befc723a721fe5cfe1"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:3f9c5f37d66c59bb"

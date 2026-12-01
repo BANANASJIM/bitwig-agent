@@ -17,7 +17,7 @@
         "clips.transpose": "sha256:3bdbd452e14eca7e0457f5ac511cb315e27a71bb0594bb9aa29f86ec772eede0"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.quantize",
@@ -25,7 +25,7 @@
         "clips.quantize": "sha256:702a4b9579a9b129288487cb0e1448fd694e071f70b91ef873037b0e998dfafd"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.double-content",
@@ -33,7 +33,7 @@
         "clips.transform": "sha256:e63169a603f420ecb64fbe58089258913558afaac0e9b6dc211acdf02fc8d32b"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.read",
@@ -41,7 +41,7 @@
         "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.draw",
@@ -49,7 +49,7 @@
         "notes.set": "sha256:28d78a3df1480167a196200c4d81bbb42e8d9fbc4dd9f9617467c8f6bc9d832b"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arrange.tracks.rename",
@@ -57,7 +57,7 @@
         "tracks.set": "sha256:68abbade380604d7b177e0a71ec4a1aeeab66ed9489838284f49f940e71e2f5e"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arranger-clips.list",
@@ -65,7 +65,7 @@
         "arranger.list": "sha256:9def25799f4f366b00a30b69f0b60f3ddc1692295be44bbfade8ef3633501b46"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:ef819e4b10249fc2"

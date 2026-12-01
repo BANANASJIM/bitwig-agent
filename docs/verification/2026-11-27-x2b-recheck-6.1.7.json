@@ -17,16 +17,7 @@
         "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "notes.expression",
-      "methods": {
-        "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393",
-        "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "operators.repeats",
@@ -34,7 +25,7 @@
         "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "operators.readback",
@@ -42,7 +33,7 @@
         "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.velocity",
@@ -50,7 +41,7 @@
         "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.read",
@@ -58,7 +49,7 @@
         "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:78b047e3daa74162"

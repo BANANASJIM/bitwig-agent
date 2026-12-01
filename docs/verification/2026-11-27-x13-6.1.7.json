@@ -18,7 +18,7 @@
         "project.key.set": "sha256:eca871f111f2951bac676a10c39a1c66c4b6a89963e3a0e23b759eca52c51366"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "project.save",
@@ -26,7 +26,7 @@
         "project.save": "sha256:df89d54821db8de4c6c1bacc0e30b9a5c1afaf2bea2bc2df1966bc4c655cd321"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "concepts.undo",
@@ -34,7 +34,7 @@
         "actions.invoke": "sha256:c39ae246e853c87791674dc2df704a6e45c6189eb077945b09d3f767f08bf450"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:86a5966de2b04704"

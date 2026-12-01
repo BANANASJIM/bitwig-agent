@@ -17,7 +17,7 @@
         "automation.points.get": "sha256:a2df901030bb8f8f547ea76e40cbde46786bac885554dab6cbabfd1e34e9ed38"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "automation.write",
@@ -25,7 +25,7 @@
         "automation.points.set": "sha256:704e2dbdef620081518fc39fc8b5b772980b2a030eca8f5bea5214e45c227eda"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:3f9c5f37d66c59bb"

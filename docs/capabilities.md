@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 33 of 116 common tasks (28%).**
+**Verified on Bitwig 6.1.7 (Linux): 26 of 116 common tasks (22%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 33 |
-| ◔ Available, not yet verified | 49 |
+| ● Verified | 26 |
+| ◔ Available, not yet verified | 56 |
 | ◑ Partial | 16 |
 | ○ Not supported | 18 |
 
@@ -25,15 +25,15 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 4 | 6 | 0 | 2 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔○○○` |
-| [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 7 | 0 | 2 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔○○○` |
+| [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 15 | 0 | 4 | 3 | 8 | `◔◔◔◔◔◑◑◑◑○○○○○○○○○○○` |
 | [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
-| [Mix view](#mix-view) | 4 | 2 | 1 | 1 | 0 | `●●●●●●●●●●◔◔◔◔◔◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 7 | 12 | 7 | 1 | `●●●●●◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
-| [Automation](#automation) | 6 | 2 | 2 | 1 | 1 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑○○○` |
+| [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 5 | 14 | 7 | 1 | `●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
+| [Automation](#automation) | 6 | 1 | 3 | 1 | 1 | `●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
 | [Audio events](#audio-events) | 3 | 0 | 0 | 0 | 3 | `○○○○○○○○○○○○○○○○○○○○` |
-| [Notes](#notes) | 8 | 6 | 1 | 0 | 1 | `●●●●●●●●●●●●●●●◔◔◔○○` |
+| [Notes](#notes) | 8 | 5 | 2 | 0 | 1 | `●●●●●●●●●●●●◔◔◔◔◔◔○○` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 0 | 2 | `◔◔◔◔◔◔◔○○○○○○○○○○○○○` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
@@ -57,7 +57,7 @@ Tasks marked † are less common and not counted above.
 | Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#domain-controls) |
 | Delete a track, including groups | ◔ Available, not yet verified | [`tracks.delete`](../PROTOCOL.md#domain-controls) |
 | Rename a track | ● Verified on 6.1.7 Linux | [`tracks.set`](../PROTOCOL.md#domain-controls) |
-| Track mute, solo, arm, volume and pan | ● Verified on 6.1.7 Linux | [`tracks.set`](../PROTOCOL.md#domain-controls) |
+| Track mute, solo, arm, volume and pan | ◔ Available, not yet verified | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Route a track's input or output to another track | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
@@ -74,7 +74,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Search preset files by name, folder, creator and category | ◑ Partial, not yet verified: Searches preset files by name, folder, creator and category; no tags, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Browse the device catalog | ● Verified on 6.1.7 Linux | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
-| Insert a device or preset | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Insert a device or preset | ◔ Available, not yet verified | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Drop a sample on a track to get a Sampler | ◑ Partial, not yet verified: Makes a plain Sampler; the drop modifiers for other Sampler setups are not available. | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
 ## Arranger clips
@@ -121,7 +121,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Set send levels and turn sends on or off | ◔ Available, not yet verified | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
-| Choose pre-fader, post-fader or auto sends | ● Verified on 6.1.7 Linux | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
+| Choose pre-fader, post-fader or auto sends | ◔ Available, not yet verified | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
 | Route track inputs and outputs to hardware and host buses | ◑ Partial, verified on 6.1.7 Linux: Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen. | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Mix the layers of a container | ● Verified on 6.1.7 Linux | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 
@@ -136,14 +136,14 @@ Tasks marked † are less common and not counted above.
 | Read and set device parameters, including mix knobs | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ◑ Partial, not yet verified: Top-level devices only, not devices inside a chain. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◑ Partial, not yet verified: Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Use Drum Machine pads mapped to notes | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
+| Use Drum Machine pads mapped to notes | ◔ Available, not yet verified | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Use the effect devices: dynamics, EQ, filters and more | ◑ Partial, not yet verified: Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Insert and edit Grid devices | ◔ Available, not yet verified | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Read Layer and Selector chains | ● Verified on 6.1.7 Linux | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Insert a device into an existing layer | ◔ Available, not yet verified | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Create a layer or chain | ◔ Available, not yet verified | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Switch a Selector's active chain | ● Verified on 6.1.7 Linux | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Put a device or sample on a drum pad | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Put a device or sample on a drum pad | ◔ Available, not yet verified | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Mute, solo and mix a drum pad's chain | ◔ Available, not yet verified | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Read a device's modulators | ● Verified on 6.1.7 Linux | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Add and delete modulators, on Grid devices too | ◔ Available, not yet verified | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
@@ -151,7 +151,7 @@ Tasks marked † are less common and not counted above.
 | Map a modulator to a Grid control or another modulator | ◔ Available, not yet verified | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Map a modulator to a device parameter | ○ Not supported | — |
 | Read and set Remote Controls pages | ● Verified on 6.1.7 Linux | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Create a Remote Controls page and assign its controls | ◑ Partial, verified on 6.1.7 Linux: Pages on Grid devices only, mapping Grid module parameters. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
+| Create a Remote Controls page and assign its controls | ◑ Partial, verified on 6.1.7 Linux: Pages on top-level devices only, not devices inside chains. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ◔ Available, not yet verified | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, not yet verified: No plug-in list; you need the plug-in's id or a preset saved for it. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
@@ -163,8 +163,8 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Read arranger automation | ● Verified on 6.1.7 Linux | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ● Verified on 6.1.7 Linux | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.7 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ◔ Available, not yet verified | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ Partial, not yet verified: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ○ Not supported | — |
@@ -185,7 +185,7 @@ Tasks marked † are less common and not counted above.
 | Read a launcher clip's notes | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Set note velocity in a launcher clip | ● Verified on 6.1.7 Linux | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Set note chance in a launcher clip | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Edit note expressions in a launcher clip, by MIDI channel too | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Edit note expressions in a launcher clip, by MIDI channel too | ◔ Available, not yet verified | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Transpose a launcher clip | ● Verified on 6.1.7 Linux | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ● Verified on 6.1.7 Linux | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
 | Quantize notes to the key | ○ Not supported | — |

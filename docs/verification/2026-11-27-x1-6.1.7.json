@@ -18,7 +18,7 @@
         "tracks.routing.set": "sha256:8967747d3b7f41e9ce7b8a4d4b0d27b4b68517b5c51d0dad8baa00e83845d3ae"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "automation.write-mode",
@@ -26,7 +26,7 @@
         "transport.set": "sha256:675bb404a39177781622b4b9031d914f2c90c2ca925cc9bee1591490360022a0"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "automation.overdub",
@@ -34,7 +34,7 @@
         "transport.set": "sha256:675bb404a39177781622b4b9031d914f2c90c2ca925cc9bee1591490360022a0"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arrange.tracks.insert",
@@ -42,7 +42,7 @@
         "tracks.insert": "sha256:7022f83dbe2ea50959de01d6c006e6ca788d4417044eb380507c6f03e18a7090"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "project.save",
@@ -50,7 +50,7 @@
         "project.save": "sha256:df89d54821db8de4c6c1bacc0e30b9a5c1afaf2bea2bc2df1966bc4c655cd321"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "concepts.undo",
@@ -58,7 +58,7 @@
         "actions.invoke": "sha256:c39ae246e853c87791674dc2df704a6e45c6189eb077945b09d3f767f08bf450"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "project.status",
@@ -67,7 +67,7 @@
         "context.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:041515e9d8cad364"

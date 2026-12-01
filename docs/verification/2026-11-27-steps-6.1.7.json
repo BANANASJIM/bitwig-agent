@@ -17,7 +17,7 @@
         "automation.points.get": "sha256:f3cfa40445dcdaa9242c7b5ce33d7131e543cfe7a7132bce3ea1b8c440e06574"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "automation.write",
@@ -25,7 +25,7 @@
         "automation.points.set": "sha256:4949729487b0c57f940406fa493710607ee6effdf3e133c1b55ef8094ef4ac6d"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "automation.any-parameter",
@@ -33,7 +33,7 @@
         "automation.points.set": "sha256:4949729487b0c57f940406fa493710607ee6effdf3e133c1b55ef8094ef4ac6d"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:e75627f0e50b8735"

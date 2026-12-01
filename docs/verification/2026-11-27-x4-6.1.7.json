@@ -17,7 +17,7 @@
         "tracks.duplicate": "sha256:fa8fade60d84181eb85433426ee5e6999343db60a29ede556e1796290ab071c2"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "devices.duplicate",
@@ -25,7 +25,7 @@
         "devices.duplicate": "sha256:63a6b29e4e3fc74c2db2710dc6d8914d19ee25bad62151c7a5aa816983f1038b"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:302153e32987d58b"

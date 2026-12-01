@@ -17,7 +17,7 @@
         "tracks.delete": "sha256:fa8fade60d84181eb85433426ee5e6999343db60a29ede556e1796290ab071c2"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arrange.tracks.ungroup",
@@ -25,7 +25,7 @@
         "tracks.ungroup": "sha256:fa8fade60d84181eb85433426ee5e6999343db60a29ede556e1796290ab071c2"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:8623b4ce60f5553a"

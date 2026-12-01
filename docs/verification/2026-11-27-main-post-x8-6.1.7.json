@@ -17,16 +17,7 @@
         "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "notes.expression",
-      "methods": {
-        "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393",
-        "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "operators.repeats",
@@ -34,7 +25,7 @@
         "notes.set": "sha256:ca0c2d6329837397c6f0260257c08d5853609917ce373e845580d7308a17acde"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "operators.readback",
@@ -42,7 +33,7 @@
         "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "notes.read",
@@ -50,7 +41,7 @@
         "notes.get": "sha256:7ec61e14253b692029299ac9fd5546e43165739d1f4190978d7ac7bf3704a393"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "arrange.tracks.routing",
@@ -59,33 +50,7 @@
         "tracks.routing.set": "sha256:8967747d3b7f41e9ce7b8a4d4b0d27b4b68517b5c51d0dad8baa00e83845d3ae"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "devices.drum-machine",
-      "methods": {
-        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
-        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
-      },
-      "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "devices.drum-pad-content",
-      "methods": {
-        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1",
-        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
-      },
-      "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "browser.insert-device",
-      "methods": {
-        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "mix.track-io-hardware",
@@ -94,7 +59,7 @@
         "tracks.routing.set": "sha256:8967747d3b7f41e9ce7b8a4d4b0d27b4b68517b5c51d0dad8baa00e83845d3ae"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:b45ac923f9275550"

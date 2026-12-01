@@ -12,20 +12,12 @@
   },
   "checks": [
     {
-      "capability": "mix.send-mode",
-      "methods": {
-        "tracks.sends.set": "sha256:99feeae2f6a1ab57f1635a8c3168a12863e3e512f07a6093c9bd19e02717608c"
-      },
-      "result": "pass",
-      "judgement": "tester"
-    },
-    {
       "capability": "launcher.stop-track",
       "methods": {
         "launcher.stop": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.stop-all",
@@ -33,7 +25,7 @@
         "launcher.stop": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "project.export-audio",
@@ -41,7 +33,7 @@
         "export.audio": "sha256:c4c8ad5c28db92f5565af69f86985f92f78312b44d1ad1b78d002b2b8af99bc5"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.return-to-arranger",
@@ -49,7 +41,7 @@
         "launcher.returnToArrangement": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.launch-clip",
@@ -57,7 +49,7 @@
         "clips.launch": "sha256:cb53f579ab24d178508049a04a5e0f826c1d310b0ea71440b21d9db89643d2ea"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "launcher.read",
@@ -65,7 +57,7 @@
         "launcher.list": "sha256:36dd4e730b0a102d31220c0615e4f21d727816255c83e7d08ef23d2b832c2abf"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:cafc775a0b285e4f"

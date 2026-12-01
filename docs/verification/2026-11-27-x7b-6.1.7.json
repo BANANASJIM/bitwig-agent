@@ -18,7 +18,7 @@
         "devices.remote.delete": "sha256:751b042b7481e30423be5a07d8e46fe9824a4367d22c90ce4c63e989b2e719b9"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "devices.remote-pages",
@@ -27,15 +27,7 @@
         "parameters.set": "sha256:3fe73dfc804d0a10afd03e62960fed9a28f00c12027231301e477a35ad508cdf"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "browser.insert-device",
-      "methods": {
-        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     },
     {
       "capability": "grid.remote-pages",
@@ -44,7 +36,7 @@
         "devices.remote.define": "sha256:bf16a5c5518e93ebfb051e4359ac76ab97a44a7fc111de241d6a4549e31e74d3"
       },
       "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:f698fa1ec7a74240"

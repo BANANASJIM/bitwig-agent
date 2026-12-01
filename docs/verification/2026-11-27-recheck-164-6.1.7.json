@@ -17,23 +17,7 @@
         "automation.points.get": "sha256:f3cfa40445dcdaa9242c7b5ce33d7131e543cfe7a7132bce3ea1b8c440e06574"
       },
       "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "automation.write",
-      "methods": {
-        "automation.points.set": "sha256:d5ffc96de014bbbe4b5bfde345a7d3f98d0f2979a44bfb2a460723f7221e1559"
-      },
-      "result": "pass",
-      "judgement": "tester"
-    },
-    {
-      "capability": "automation.any-parameter",
-      "methods": {
-        "automation.points.set": "sha256:d5ffc96de014bbbe4b5bfde345a7d3f98d0f2979a44bfb2a460723f7221e1559"
-      },
-      "result": "pass",
-      "judgement": "tester"
+      "judgement": "agent"
     }
   ],
   "evidence": "sha256:d7ab408de32188c1"
