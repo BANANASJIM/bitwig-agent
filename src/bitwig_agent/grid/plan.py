@@ -30,6 +30,7 @@ class Plan:
     existing_by_name: dict[str, dict[str, Any]]
     external_rows: dict[str, dict[str, Any]]
     deletes: list[dict[str, Any]]
+    replaces: dict[str, dict[str, Any]]  # name -> live row replaced in place (another type, or a reload from file)
     replaced_names: list[str]
     dropped_cables: list[str]
     inserts: list[str]
@@ -139,15 +140,19 @@ def _external_port_problems(edges: list[Edge], ext_rows: dict[str, dict[str, Any
 
 class _Matching(NamedTuple):
     existing: dict[str, dict[str, Any]]
-    replaced: list[dict[str, Any]]
+    replaced: list[dict[str, Any]]  # another type: replaced in place
+    reloaded: dict[str, dict[str, Any]]  # same type, loaded again from its file (also in existing)
     ext_rows: dict[str, dict[str, Any]]
     problems: list[str]
+    notes: list[str]
 
 
 def _match_modules(spec: Spec, by_custom: dict[str, list[dict[str, Any]]]) -> _Matching:
     existing: dict[str, dict[str, Any]] = {}
     replaced: list[dict[str, Any]] = []
+    reloaded: dict[str, dict[str, Any]] = {}
     problems: list[str] = []
+    notes: list[str] = []
     for name in spec.names:
         found = by_custom.get(name, [])
         if len(found) > 1:
@@ -156,13 +161,19 @@ def _match_modules(spec: Spec, by_custom: dict[str, list[dict[str, Any]]]) -> _M
             live_type = found[0].get("typeId")
             if isinstance(live_type, str) and live_type.lower() == spec.resolved[name].type_id:
                 existing[name] = found[0]
+                if spec.resolved[name].file is not None and spec.by_spec[name].get("replace", spec.reload):
+                    reloaded[name] = found[0]
+                elif spec.resolved[name].file is not None:
+                    notes.append(
+                        f"{name}: kept its loaded file; a file is read only on insert or with replace:true (the live content is not read back)"
+                    )
             elif spec.by_spec[name].get("replace", spec.replace):
                 replaced.append(found[0])
             else:
                 problems.append(
                     f"{name!r} exists as {found[0].get('typeName') or live_type} but the spec wants {spec.resolved[name].type_name}"
                 )
-    return _Matching(existing, replaced, {}, problems)
+    return _Matching(existing, replaced, reloaded, {}, problems, notes)
 
 
 def _match_device(spec: Spec, rows: list[dict[str, Any]]) -> _Matching:
@@ -179,13 +190,14 @@ def _match_device(spec: Spec, rows: list[dict[str, Any]]) -> _Matching:
         else:
             problems.append(_external_problem(name, found, rows, by_custom))
     problems += _external_port_problems(spec.edges, ext_rows)  # ports of externals are known only from live rows
-    return _Matching(matched.existing, matched.replaced, ext_rows, problems)
+    return matched._replace(ext_rows=ext_rows, problems=problems)
 
 
 def _plan_deletes(
     spec: Spec, rows: list[dict[str, Any]], replaced: list[dict[str, Any]]
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    deletes, notes = list(replaced), []
+    deletes: list[dict[str, Any]] = []
+    notes: list[str] = []
     if spec.prune_all:
         stale = [r for r in rows if label_of(r) not in spec.by_spec and label_of(r) not in spec.external]
         deletes += stale
@@ -215,19 +227,32 @@ def _plan_deletes(
     return deletes, notes
 
 
+def _keeps(spec: Spec, row: dict[str, Any] | None, side: str, port: str) -> bool:
+    """Whether a replaced module's cord on this port survives: the new type has a port of that key (Replace Module
+    carries cords over by key). Unknown new ports (live schema) count as dropped."""
+    if row is None:
+        return True
+    info = spec.resolved[label_of(row)].info
+    return info is not None and port in {p["key"] for p in info[side]}
+
+
 def _dropped_cables(
-    edges: list[Edge], replaced: list[dict[str, Any]], rows: list[dict[str, Any]], conns: list[dict[str, Any]]
+    spec: Spec, replaced: list[dict[str, Any]], rows: list[dict[str, Any]], conns: list[dict[str, Any]]
 ) -> list[str]:
-    """Live cables on replaced modules that the spec does not re-declare (deleting the module removes them)."""
-    gone = {r["instanceId"] for r in replaced}
+    """Live cables on replaced modules that the new type has no port for and the spec does not re-declare."""
+    gone = {r["instanceId"]: r for r in replaced}
     label = {r["instanceId"]: r.get("customName") or r.get("name") for r in rows}
-    declared: set[tuple[Any, ...]] = set(edges)
+    declared: set[tuple[Any, ...]] = set(spec.edges)
     out = []
     for c in conns:
-        if c["sourceModuleId"] in gone or c["targetModuleId"] in gone:
-            s, t = label.get(c["sourceModuleId"]), label.get(c["targetModuleId"])
-            if (s, c["sourcePortKey"], t, c["targetPortKey"]) not in declared:
-                out.append(f"{s}.{c['sourcePortKey']} -> {t}.{c['targetPortKey']}")
+        src, dst = gone.get(c["sourceModuleId"]), gone.get(c["targetModuleId"])
+        if src is None and dst is None:
+            continue
+        if _keeps(spec, src, "outputs", c["sourcePortKey"]) and _keeps(spec, dst, "inputs", c["targetPortKey"]):
+            continue
+        s, t = label.get(c["sourceModuleId"]), label.get(c["targetModuleId"])
+        if (s, c["sourcePortKey"], t, c["targetPortKey"]) not in declared:
+            out.append(f"{s}.{c['sourcePortKey']} -> {t}.{c['targetPortKey']}")
     return out
 
 
@@ -241,15 +266,17 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
     rows, conns = graph
     match = _match_device(spec, rows)
     deletes, notes = _plan_deletes(spec, rows, match.replaced)
-    dropped = _dropped_cables(spec.edges, match.replaced, rows, conns)
+    notes = match.notes + notes
+    dropped = _dropped_cables(spec, match.replaced, rows, conns)
     if dropped:
         notes.append(f"replace drops {len(dropped)} cable(s) the spec does not declare: {preview(dropped)}")
     existing = match.existing
-    inserts = [n for n in spec.names if n not in existing]
+    replaces = {label_of(r): r for r in match.replaced} | match.reloaded
+    inserts = [n for n in spec.names if n not in existing and n not in replaces]
     capacity = _capacity_problems(caps, len(rows) - len(deletes) + len(inserts))
     if not dry:
-        capacity += admission(caps, spec.target["track"]["id"], bool(inserts), bool(deletes))
-    layout = footprints(spec, existing, rows, deletes)
+        capacity += admission(caps, spec.target["track"]["id"], bool(inserts or replaces), bool(deletes))
+    layout = footprints(spec, existing, rows, [*deletes, *match.replaced])
     problems = [*match.problems, *capacity, *layout.problems]
     if problems:
         raise SpecError(problems)
@@ -261,7 +288,8 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
         existing_by_name=existing,
         external_rows=match.ext_rows,
         deletes=deletes,
-        replaced_names=[label_of(r) for r in match.replaced],
+        replaces=replaces,
+        replaced_names=list(replaces),
         dropped_cables=dropped,
         inserts=inserts,
         ids={n: r["instanceId"] for n, r in existing.items()},
@@ -270,7 +298,7 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
         current=current,
         pre_moves=order_moves(current, target, layout.known_sizes, layout.unmanaged),
         layout=layout,
-        gone_ids={r["instanceId"] for r in deletes},
+        gone_ids={r["instanceId"] for r in [*deletes, *match.replaced]},
         notes=notes,
         matched_modules=len(existing),
         matched_positions=sum(1 for n in existing if current[n] == target[n]),

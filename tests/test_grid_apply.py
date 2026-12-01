@@ -30,6 +30,7 @@ def test_fresh_build_then_idempotent_reapply_writes_nothing():
     assert leaf_rule_holds(result)
     assert result["applied"] == {
         "inserted": 5,
+        "replaced": 0,
         "renamed": 5,
         "moved": 5,
         "paramsWritten": 5,
@@ -691,7 +692,7 @@ REPLACE_SPEC: dict[str, Any] = {
 }
 
 
-def test_replace_default_refuses_and_opt_in_swaps_type_and_rewires():
+def test_replace_default_refuses_and_opt_in_swaps_type_in_place_keeping_cords():
     host = replace_host()
     with pytest.raises(BridgeError) as err:
         apply_grid(host, REPLACE_SPEC)
@@ -703,17 +704,77 @@ def test_replace_default_refuses_and_opt_in_swaps_type_and_rewires():
     plan = apply_grid(host, spec, replace=True, dryRun=True)
     assert plan["plan"]["replaces"] == ["R: a"]
     assert host.writes() == []
-    assert plan["plan"]["droppedConnections"] == ["R: a.OUT -> Z: out.IN"]
-    assert "R: a.OUT -> Z: out.IN" in plan["warnings"][0]
+    assert "droppedConnections" not in plan["plan"]  # Multiply has OUT too: Replace Module keeps the cord
     result = apply_grid(host, spec, replace=True)
     assert result["outcome"] == "applied"
-    assert result["applied"]["deleted"] == 1
-    assert result["applied"]["inserted"] == 1
+    assert (result["applied"]["replaced"], result["applied"]["deleted"], result["applied"]["inserted"]) == (1, 0, 0)
     assert host.named("R: a")["typeName"] == "Multiply"
     assert host.source("R: a", "IN") == ("R: src", "OUT")
+    assert host.source("Z: out", "IN") == ("R: a", "OUT")
+    assert {"op": "replace", "name": "R: a", "connectionsKept": 2, "connectionsDropped": 0} in result["steps"]
     host.calls.clear()
     assert apply_grid(host, spec, replace=True)["outcome"] == "already_matched"
     assert host.writes() == []
+
+
+def test_replace_reports_cords_on_ports_the_new_type_lacks():
+    host = replace_host()
+    host.conns[(host.named("R: a")["instanceId"], "IN2")] = (host.named("R: src")["instanceId"], "OUT")
+    spec = copy.deepcopy(REPLACE_SPEC)
+    spec["modules"][0]["type"] = "Amplify"  # IN and OUT, no IN2
+    plan = apply_grid(host, spec, replace=True, dryRun=True)
+    assert plan["plan"]["droppedConnections"] == ["R: src.OUT -> R: a.IN2"]
+    result = apply_grid(host, spec, replace=True)
+    assert {"op": "replace", "name": "R: a", "connectionsKept": 1, "connectionsDropped": 1} in result["steps"]
+    assert host.source("R: a", "IN") == ("R: src", "OUT")
+
+
+SAMPLE = {"file": "/samples/Kit.multisample"}
+
+
+def test_a_sample_or_wavetable_is_loaded_when_its_module_is_inserted():
+    host = FakeGrid()
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "S", "type": "Sampler", "x": 0, "y": 0, "sample": SAMPLE},
+            {"name": "W", "type": "Wavetable", "x": 0, "y": 4, "wavetable": {"file": "/tables/Four.wt"}},
+        ],
+    }
+    apply_grid(host, spec)
+    inserted = next(p for m, p in host.calls if m == "grid.modules.insert")["modules"]
+    assert [e.get("file") for e in inserted] == ["/samples/Kit.multisample", "/tables/Four.wt"]
+
+
+def test_a_file_needs_the_module_type_that_holds_it_and_loads_as_it():
+    spec = {"target": DEVICE, "modules": [{"name": "S", "type": "Sine", "x": 0, "y": 0, "sample": SAMPLE}]}
+    assert "sample needs type Sampler" in error_text(FakeGrid(), spec)
+    table = {"name": "W", "type": "Wavetable", "x": 0, "y": 0, "wavetable": SAMPLE}
+    assert "loads as a Sampler, not a Wavetable" in error_text(FakeGrid(), {"target": DEVICE, "modules": [table]})
+
+
+def test_an_existing_module_keeps_its_file_unless_replace_reloads_it():
+    host = FakeGrid()
+    host.add("Sampler", "S", 0, 0)
+    host.add("Add", "src", 10, 0)
+    host.conns[(host.named("S")["instanceId"], "PITCH_IN")] = (host.named("src")["instanceId"], "OUT")
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "S", "type": "Sampler", "x": 0, "y": 0, "sample": SAMPLE},
+            {"name": "src", "type": "Add", "x": 10, "y": 0},
+        ],
+        "connections": [{"from": "src.OUT", "to": "S.PITCH_IN"}],
+    }
+    kept = apply_grid(host, spec)
+    assert kept["outcome"] == "already_matched"
+    assert any("S: kept its loaded file" in w for w in kept["warnings"])
+    assert host.writes() == []
+    reloaded = apply_grid(host, spec, replace=True)
+    call = next(p for m, p in host.calls if m == "grid.modules.replace")
+    assert (call["typeId"], call["file"]) == (host.named("S")["typeId"], "/samples/Kit.multisample")
+    assert reloaded["applied"]["replaced"] == 1
+    assert host.source("S", "PITCH_IN") == ("src", "OUT")  # declared cords hold whatever the copy kept
 
 
 def test_replace_per_module_only_affects_that_module():
@@ -729,7 +790,7 @@ def test_replace_per_module_only_affects_that_module():
     assert host.writes() == []
     spec["modules"][1]["replace"] = False
     spec["modules"][2]["replace"] = True
-    assert apply_grid(host, spec)["applied"]["deleted"] == 2
+    assert apply_grid(host, spec)["applied"]["replaced"] == 2
 
 
 def test_notes_and_pitch_mod_warning():
@@ -1365,13 +1426,13 @@ def test_prune_all_converges_whole_device_across_prefixes():
     plan = apply_grid(host, spec, pruneAll=True, dryRun=True)
     assert plan["plan"]["replaces"] == ["H: add"]
     assert host.writes() == []
-    assert {"H: add", "H: old", "X: keep"} <= set(plan["plan"]["deletes"])
-    assert len(plan["plan"]["deletes"]) == 4
+    assert {"H: old", "X: keep"} <= set(plan["plan"]["deletes"])
+    assert len(plan["plan"]["deletes"]) == 3
     assert any("pruneAll: deleting" in w for w in plan["warnings"])
     assert any("pruneAll: replacing" in w for w in plan["warnings"])
     result = apply_grid(host, spec, pruneAll=True)
     assert result["outcome"] == "applied"
-    assert result["applied"]["deleted"] == 4
+    assert (result["applied"]["deleted"], result["applied"]["replaced"]) == (3, 1)
     assert sorted(m["customName"] for m in host.mods.values()) == sorted(m["name"] for m in spec["modules"])
     methods = [m for m, _ in host.calls]
     assert methods.index("grid.modules.delete") < methods.index("grid.modules.insert")

@@ -25,6 +25,7 @@ from bitwig_agent.protocol.grid import (
     UNK,
     GridDeviceArgs,
     GridVoicingFields,
+    module_file,
 )
 from bitwig_agent.protocol.recipes import BASS_SPEC
 from bitwig_agent.protocol.refs import DeviceRef
@@ -46,6 +47,19 @@ class GridApplySteps(StrictModel):
 
 class GridApplyLabel(StrictModel):
     label: str = Field(min_length=1, max_length=MAX_STRING_UNITS, description="Enum option label, e.g. '16th'.")
+
+
+class GridApplyFile(StrictModel):
+    file: str = Field(min_length=1, max_length=4096, description="Absolute path of the file to load.")
+
+    @field_validator("file")
+    @classmethod
+    def validate_file(cls, value: str) -> str:
+        return module_file(value)
+
+
+CONTENT_KEYS = {"sample": "Sampler", "wavetable": "Wavetable"}
+"""Module content loaded from a file, by entry key: the module type that holds it."""
 
 
 def is_partial(fields: Container[str]) -> bool:
@@ -71,7 +85,13 @@ class GridApplyModule(StrictModel):
         description=f"parameterId -> raw value, {{display:'1.2 kHz'}}, {{label:'16th'}}, {{steps:[1,0,0.5]}} (step arrays: first entries written, rest unchanged) or a string (string panels, e.g. Comment TEXT; at most {MAX_STRING_UNITS} UTF-16 units, multi-line ok)."
     )
     replace: bool = omitted(
-        description="If a module with this name exists with another type, delete it and insert this type under the same name (default: refuse)."
+        description="If a module with this name exists with another type, replace it in place with this type (Bitwig's Replace Module: position and the cords of shared port keys are kept); with sample or wavetable, also reload a module of the same type from the file (default: refuse another type, keep the content of the same type)."
+    )
+    sample: GridApplyFile = omitted(
+        description="type Sampler only: {file} of a .multisample or .sfz file the Sampler is loaded from when it is inserted, or replaced (replace:true); plain audio files are refused, the Grid loader does not take them. Not read back: grid.export does not show it and a re-apply keeps an existing module's sample unless replace is true."
+    )
+    wavetable: GridApplyFile = omitted(
+        description="type Wavetable only: {file} of a .wt wavetable, loaded like sample."
     )
 
     @property
@@ -82,9 +102,9 @@ class GridApplyModule(StrictModel):
     def validate_form(self) -> Self:
         given = self.model_fields_set
         if self.partial:
-            if given & {"x", "y", "replace"}:
+            if given & {"x", "y", "replace", *CONTENT_KEYS}:
                 raise ValueError(
-                    "a module entry without type or typeId is partial and takes name and params only (no x, y or replace)"
+                    "a module entry without type or typeId is partial and takes name and params only (no x, y, replace, sample or wavetable)"
                 )
             if "params" not in given:
                 raise ValueError("a partial entry needs params")
@@ -92,6 +112,8 @@ class GridApplyModule(StrictModel):
             raise ValueError("supply exactly one of type or typeId")
         elif not {"x", "y"} <= given:
             raise ValueError("x and y are required with type or typeId")
+        elif len(given & CONTENT_KEYS.keys()) > 1:
+            raise ValueError("supply at most one of sample or wavetable")
         return self
 
 
@@ -325,7 +347,7 @@ APPLY_SAFE = (
     "Needs a complete bounded graph of at most 1024 modules and a device ref target from devices.list. "
 )
 GRID_APPLY_DESCRIPTION = (
-    "Declarative, re-appliable patch for ONE Grid device, composed client-side from the grid.* methods (not a host method). Spec: target (a device ref from devices.list), modules=[{name, type|typeId, x, y, params?}], connections=[{from:'module name.OUT', to:'module name.IN'}] (split on the last '.'), optional namespace, prune, dryRun. Identity is the unique non-empty customName: existing modules are reused (type must match), missing ones inserted by typeId (batches of 16), renamed, then moved to x/y after all inserts. params: raw value, {display:'1.2 kHz'} or {label:'16th'} (enum); equal values are skipped. Wrong cables are set (one source per input); unlisted inputs are left alone. prune=true disconnects them and deletes modules whose customName starts with namespace but are absent from the spec; unnamed and out-of-namespace modules are never deleted. Prune never cuts inputs of declared modules outside the namespace unless allowOutsideDisconnect=true (warnings name both ends). external=['X: sum',...] lists live modules the cables may reference without declaring them (must exist; never moved, retyped or pruned); grid.export produces a spec of an existing patch (the same refs replay after an extension restart), unnamed modules match by their generated name '_<type>_<x>_<y>'. modules:[] with prune+namespace empties the namespace. pruneAll=true (no namespace) manages the whole device instead: deletes every undeclared module (unnamed too; external excepted), replaces retyped names and disconnects undeclared inputs, deletes first, all listed in the dryRun plan and warnings; use dryRun first. String params (Comment TEXT) are written too. replace=true (spec or per module) swaps an existing same-name module of another type instead of refusing (cables on it not declared in the spec are dropped; see dryRun plan.droppedConnections). Use a delimited namespace like 'H: ' (prefix match). Reusable blocks: blocks={name:{params?:{p:default}, modules, connections?}} + instances=[{block, prefix?, dx?, dy?, args?}] expand before validation (names prefix+local, positions +dx/dy, whole-value '${p}' in params filled from args/defaults, numbers stay numbers; no nesting; cables to/from instances use expanded names; result maps instances to module names). {display:'3 ms'}/'0.5 s' also works for the listed time parameters (AD/ADSR/AR/Pluck envelopes, Logic Delay, Gate Length, Lag, ...; converted to raw client-side), others need raw. Also converted client-side per grid.describe parameters[].rawScale: '-12 st' (Transpose, oscillator PITCH/PITCH_MOD), '-6 dB'/'50 %' (Amplify, Mixer LEVEL), Hz/kHz (filter CUTOFF; Clock; LFO/S&H LFO RATE with TIMEBASE Hertz/Kilohertz set in the same module), % (Chance, SVF RESONANCE, Mod Delay FEEDBACK), ms (All-pass Delay); works for zero defaults and range-checks. Result notes carry measured behaviour for the types used. The whole spec is validated first (types, ports, parameter ids, did-you-mean) and a failure writes nothing; offline against the bundled schema of the connected host, else against the live module catalog. Stops at the first error or non-success outcome, never retries; returns outcome (worst of what it did; already_matched when nothing needed writing), applied, alreadyMatched, steps, moduleIds, params ({'module name.PARAMETER': the display the host read back after the write}, so a display write such as '800 Hz' is checked in the same call), plus reason, failure and notReached when stopped (an unknown outcome is inspected with grid.export, a held topology change released with ack <id>). dryRun carries no outcome. Partial mode: a module entry without type or typeId is {name, params} only and sets those params on the live module of that name (the same value forms; x, y and replace are refused, and so are prune, pruneAll and replace anywhere in the spec); it never inserts, moves or retypes: use it for one change such as {name:'F: lp', params:{CUTOFF:{display:'800 Hz'}}}. Params may be step arrays {steps:[...]} (Steps/Pitches/Gates/Probabilities/Accents; Pitches in Grid pitch units: 0 = MIDI 60, 1 semitone = 1/120, 1 octave = 0.1) and top-level voicing:{voices,voiceStacking,monoMode,...} converges a Poly Grid's voicing (only differing fields written). Warnings flag known traps (ignored phase cable with DEVICE_PHASE on, filter KEYTRACK in a Poly Grid, unconnected or dead-end modules, PITCH_MOD 0); a real build returns diagnosticsMarker: pass it as host.diagnostics sinceMarker to see rejections after the build (grid_rejected bursts DURING the build are expected). dryRun returns the plan only (read-only, dryRun:true) plus wouldFail: what a real apply would certainly be refused for ({reason, message}: transport state, unreachable target); display writes the host converts itself are warnings. A dry run is optional for an ordinary apply (a bad spec writes nothing) and worth it before prune, pruneAll or replace. After a failure fix the cause and re-apply. "
+    "Declarative, re-appliable patch for ONE Grid device, composed client-side from the grid.* methods (not a host method). Spec: target (a device ref from devices.list), modules=[{name, type|typeId, x, y, params?}], connections=[{from:'module name.OUT', to:'module name.IN'}] (split on the last '.'), optional namespace, prune, dryRun. Identity is the unique non-empty customName: existing modules are reused (type must match), missing ones inserted by typeId (batches of 16), renamed, then moved to x/y after all inserts. params: raw value, {display:'1.2 kHz'} or {label:'16th'} (enum); equal values are skipped. Wrong cables are set (one source per input); unlisted inputs are left alone. prune=true disconnects them and deletes modules whose customName starts with namespace but are absent from the spec; unnamed and out-of-namespace modules are never deleted. Prune never cuts inputs of declared modules outside the namespace unless allowOutsideDisconnect=true (warnings name both ends). external=['X: sum',...] lists live modules the cables may reference without declaring them (must exist; never moved, retyped or pruned); grid.export produces a spec of an existing patch (the same refs replay after an extension restart), unnamed modules match by their generated name '_<type>_<x>_<y>'. modules:[] with prune+namespace empties the namespace. pruneAll=true (no namespace) manages the whole device instead: deletes every undeclared module (unnamed too; external excepted), replaces retyped names and disconnects undeclared inputs, deletes first, all listed in the dryRun plan and warnings; use dryRun first. String params (Comment TEXT) are written too. replace=true (spec or per module) swaps an existing same-name module of another type in place (Bitwig's Replace Module: cords on port keys both types have stay; others are dryRun plan.droppedConnections). A Sampler entry may carry sample:{file} (.multisample/.sfz; plain audio is refused), a Wavetable wavetable:{file} (.wt): loaded on insert, or reloaded with replace:true; not read back. Use a delimited namespace like 'H: ' (prefix match). Reusable blocks: blocks={name:{params?:{p:default}, modules, connections?}} + instances=[{block, prefix?, dx?, dy?, args?}] expand before validation (names prefix+local, positions +dx/dy, whole-value '${p}' in params filled from args/defaults, numbers stay numbers; no nesting; cables to/from instances use expanded names; result maps instances to module names). {display:'3 ms'}/'0.5 s' also works for the listed time parameters (AD/ADSR/AR/Pluck envelopes, Logic Delay, Gate Length, Lag, ...; converted to raw client-side), others need raw. Also converted client-side per grid.describe parameters[].rawScale: '-12 st' (Transpose, oscillator PITCH/PITCH_MOD), '-6 dB'/'50 %' (Amplify, Mixer LEVEL), Hz/kHz (filter CUTOFF; Clock; LFO/S&H LFO RATE with TIMEBASE Hertz/Kilohertz set in the same module), % (Chance, SVF RESONANCE, Mod Delay FEEDBACK), ms (All-pass Delay); works for zero defaults and range-checks. Result notes carry measured behaviour for the types used. The whole spec is validated first (types, ports, parameter ids, did-you-mean) and a failure writes nothing; offline against the bundled schema of the connected host, else against the live module catalog. Stops at the first error or non-success outcome, never retries; returns outcome (worst of what it did; already_matched when nothing needed writing), applied, alreadyMatched, steps, moduleIds, params ({'module name.PARAMETER': the display the host read back after the write}, so a display write such as '800 Hz' is checked in the same call), plus reason, failure and notReached when stopped (an unknown outcome is inspected with grid.export, a held topology change released with ack <id>). dryRun carries no outcome. Partial mode: a module entry without type or typeId is {name, params} only and sets those params on the live module of that name (the same value forms; x, y and replace are refused, and so are prune, pruneAll and replace anywhere in the spec); it never inserts, moves or retypes: use it for one change such as {name:'F: lp', params:{CUTOFF:{display:'800 Hz'}}}. Params may be step arrays {steps:[...]} (Steps/Pitches/Gates/Probabilities/Accents; Pitches in Grid pitch units: 0 = MIDI 60, 1 semitone = 1/120, 1 octave = 0.1) and top-level voicing:{voices,voiceStacking,monoMode,...} converges a Poly Grid's voicing (only differing fields written). Warnings flag known traps (ignored phase cable with DEVICE_PHASE on, filter KEYTRACK in a Poly Grid, unconnected or dead-end modules, PITCH_MOD 0); a real build returns diagnosticsMarker: pass it as host.diagnostics sinceMarker to see rejections after the build (grid_rejected bursts DURING the build are expected). dryRun returns the plan only (read-only, dryRun:true) plus wouldFail: what a real apply would certainly be refused for ({reason, message}: transport state, unreachable target); display writes the host converts itself are warnings. A dry run is optional for an ordinary apply (a bad spec writes nothing) and worth it before prune, pruneAll or replace. After a failure fix the cause and re-apply. "
     + APPLY_SAFE
     + UNK
 )

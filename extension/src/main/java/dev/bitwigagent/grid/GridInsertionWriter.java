@@ -31,6 +31,13 @@ public final class GridInsertionWriter {
 
         void place(Object graph, List<?> loaded, int x, int y);
 
+        /**
+         * Native Replace Module of {@code old} by the detached {@code incoming}: another type takes its position and
+         * the cords of the ports both have; the same type copies the incoming module's state into {@code old}.
+         * Returns only after the native completion reported success.
+         */
+        void replace(Object graph, Object old, Object incoming);
+
         void reject(Object completion, Exception error);
 
         void succeed(Object completion, List<?> loaded);
@@ -38,38 +45,60 @@ public final class GridInsertionWriter {
         void execute(Runnable event);
     }
 
-    /** Exactly one of typeId or typeName; typeName is resolved against the native catalog before anything is loaded. */
+    /**
+     * Exactly one of typeId or typeName; typeName is resolved against the native catalog before anything is loaded.
+     * file loads that file (a .multisample, .sfz or .wt file) instead of the type's own resource; the loaded
+     * module must still be of the requested type. replacing names the module the loaded one replaces in place.
+     */
     public static final class Request {
         final UUID typeId;
         final String typeName;
         final int x, y;
+        final String file;
+        final UUID replacing;
 
         Request(UUID typeId, int x, int y) {
-            this(typeId, null, x, y);
+            this(typeId, null, x, y, null, null);
         }
 
         Request(UUID typeId, String typeName, int x, int y) {
+            this(typeId, typeName, x, y, null, null);
+        }
+
+        Request(UUID typeId, String typeName, int x, int y, String file, UUID replacing) {
             this.typeId = typeId;
             this.typeName = typeName;
             this.x = x;
             this.y = y;
+            this.file = file;
+            this.replacing = replacing;
         }
 
         static Request parse(JsonObject p) {
+            return type(p, GridModuleWriter.Move.coordinate(p, "x"), GridModuleWriter.Move.coordinate(p, "y"), null);
+        }
+
+        /** grid.modules.replace: the module to replace and what replaces it; the position is the replaced one's. */
+        static Request parseReplace(JsonObject p) {
+            GridModule.canonicalUuid(p, "moduleId");
+            return type(p, 0, 0, UUID.fromString(p.get("moduleId").getAsString()));
+        }
+
+        private static Request type(JsonObject p, int x, int y, UUID replacing) {
             if (p.has("typeId") == p.has("typeName"))
                 throw Errors.notApplied(
                         Reason.INVALID_PARAMS, "Supply exactly one of typeId or typeName (a catalog module name).");
-            int x = GridModuleWriter.Move.coordinate(p, "x"), y = GridModuleWriter.Move.coordinate(p, "y");
+            String file = p.has("file") ? Params.string(p, "file") : null;
             if (p.has("typeName")) {
                 String name = Params.string(p, "typeName");
                 if (name.length() > 128 || name.isEmpty())
                     throw Errors.notApplied(
                             Reason.INVALID_PARAMS,
                             "typeName must be a catalog module name of at most 128 UTF-16 units.");
-                return new Request(null, name, x, y);
+                return new Request(null, name, x, y, file, replacing);
             }
             GridModule.canonicalUuid(p, "typeId");
-            return new Request(UUID.fromString(p.get("typeId").getAsString()), x, y);
+            return new Request(UUID.fromString(p.get("typeId").getAsString()), null, x, y, file, replacing);
         }
 
         static List<Request> parseBatch(JsonObject p) {
@@ -81,14 +110,26 @@ public final class GridInsertionWriter {
                 if (!element.isJsonObject())
                     throw Errors.notApplied(Reason.INVALID_PARAMS, "Each module must be an object.");
                 JsonObject m = element.getAsJsonObject();
-                Params.fields(m, Set.of("x", "y"), Set.of("typeId", "typeName"));
+                Params.fields(m, Set.of("x", "y"), Set.of("typeId", "typeName", "file"));
                 out.add(parse(m));
             }
             return out;
         }
 
         Request resolved(UUID id) {
-            return new Request(id, null, x, y);
+            return new Request(id, null, x, y, file, replacing);
+        }
+
+        /** The path the loader opens: the given file, or the catalog type's own module resource. */
+        String path(Access access) {
+            if (file == null) return access.resolve(typeId);
+            if (!new java.io.File(file).isFile())
+                throw Errors.notApplied(Reason.INVALID_FILE, "file is not a readable file: " + file);
+            return file;
+        }
+
+        String operation() {
+            return replacing == null ? "insert" : "replace";
         }
     }
 
@@ -132,7 +173,9 @@ public final class GridInsertionWriter {
         GridTopologyContext.Capture context =
                 contexts.capture(target.target, target.graph, before.modules, null, check);
         nativeWriter.requirePlacementReady(target.graph);
-        String path = nativeWriter.resolve(request.typeId);
+        if (request.replacing != null && before.find(request.replacing) == null)
+            throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "moduleId is not a module of this Grid device.");
+        String path = request.path(nativeWriter);
         check.run();
         JsonObject graphBefore =
                 snapshots.snapshot(source, 0, GridTopologyContext.MAX_MODULES, false, false, null, check);
@@ -503,6 +546,15 @@ public final class GridInsertionWriter {
             this.fail = fail;
         }
 
+        /** Where the incoming module lands: the requested anchor, or the replaced module's position. */
+        private int anchorX() {
+            return request.replacing == null ? request.x : before.find(request.replacing).x;
+        }
+
+        private int anchorY() {
+            return request.replacing == null ? request.y : before.find(request.replacing).y;
+        }
+
         @Override
         public boolean delivered(Object result, Object completion) {
             // Claim before even checking deadline/future/target. Every first delivery owes native cleanup or placement.
@@ -531,7 +583,7 @@ public final class GridInsertionWriter {
                             Reason.NATIVE_UNAVAILABLE, "Native MODULE loader must deliver exactly one mapped module.");
                 Object module = loaded.get(0);
                 nativeWriter.requireDetached(module);
-                incoming = row(module, request.x, request.y);
+                incoming = row(module, anchorX(), anchorY());
                 if (!request.typeId.equals(incoming.typeId) || before.find(incoming.id) != null)
                     throw Errors.notApplied(
                             Reason.TARGET_CHANGED,
@@ -545,7 +597,7 @@ public final class GridInsertionWriter {
                 adjacent.bounds(incoming);
                 contexts.capture(target.target, target.graph, adjacent.modules, context, check);
                 nativeWriter.requireDetached(module);
-                incoming.identity(row(module, request.x, request.y));
+                incoming.identity(row(module, anchorX(), anchorY()));
                 nativeWriter.requirePlacementReady(target.graph);
                 check.run();
                 quarantine.requireOwner(owner);
@@ -567,7 +619,8 @@ public final class GridInsertionWriter {
             }
             try {
                 placementDispatched = true;
-                nativeWriter.place(target.graph, loaded, request.x, request.y);
+                if (request.replacing == null) nativeWriter.place(target.graph, loaded, request.x, request.y);
+                else nativeWriter.replace(target.graph, before.find(request.replacing).module, loaded.get(0));
                 nativeWriter.succeed(
                         completion, loaded); // Only after placement returned, never cancellation-as-success.
                 normalHandling = true;
@@ -632,9 +685,11 @@ public final class GridInsertionWriter {
 
         private JsonObject detail(Throwable error) {
             JsonObject d = new JsonObject();
-            d.addProperty("operation", "insert");
+            d.addProperty("operation", request.operation());
             d.addProperty("typeId", request.typeId.toString());
-            d.add("requestedPosition", GridModuleWriter.position(request.x, request.y));
+            if (request.file != null) d.addProperty("file", request.file);
+            if (request.replacing != null) d.addProperty("replacedModuleId", request.replacing.toString());
+            else d.add("requestedPosition", GridModuleWriter.position(request.x, request.y));
             if (incoming != null) d.addProperty("moduleId", incoming.id.toString());
             d.addProperty("modulesBefore", before.rows.size());
             d.addProperty("loaderDispatched", loaderDispatched);
@@ -669,7 +724,9 @@ public final class GridInsertionWriter {
                 after = layout(target.graph, NATIVE_LIFETIME);
                 contexts.capture(target.target, target.graph, after.modules, context, NATIVE_LIFETIME);
                 nativeWriter.requirePlacementReady(target.graph);
-                if (placementDispatched) before.inserted(after, incoming);
+                if (placementDispatched)
+                    if (request.replacing == null) before.inserted(after, incoming);
+                    else before.replaced(after, before.find(request.replacing), incoming);
                 snapshots.guardTarget(target);
                 contexts.capture(target.target, target.graph, after.modules, context, NATIVE_LIFETIME);
                 if (lifecycleError != null)
@@ -696,11 +753,23 @@ public final class GridInsertionWriter {
                 snapshots.guardTarget(target);
                 contexts.capture(target.target, target.graph, after.modules, context, check);
                 Row actual = after.find(incoming.id);
+                if (actual == null) actual = after.find(request.replacing); // the same type keeps the replaced module
                 JsonObject result = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
-                result.addProperty("operation", "insert");
+                result.addProperty("operation", request.operation());
                 result.addProperty("moduleId", actual.id.toString());
                 result.addProperty("typeId", actual.typeId.toString());
-                result.add("requestedPosition", GridModuleWriter.position(request.x, request.y));
+                if (request.file != null) {
+                    result.addProperty("file", request.file);
+                    result.addProperty("fileContentReadBack", false);
+                }
+                if (request.replacing == null)
+                    result.add("requestedPosition", GridModuleWriter.position(request.x, request.y));
+                else {
+                    result.addProperty("replacedModuleId", request.replacing.toString());
+                    result.addProperty("sameModule", actual.id.equals(request.replacing));
+                    result.add("customName", customName(graph, actual.id));
+                    cords(graphBefore, graph, request.replacing, actual.id, result);
+                }
                 result.add("actualPosition", GridModuleWriter.position(actual.x, actual.y));
                 result.addProperty("loaderDispatched", loaderDispatched);
                 result.addProperty("placementDispatched", placementDispatched);
@@ -735,6 +804,53 @@ public final class GridInsertionWriter {
             }
         }
     }
+    /** The customName of one module in a snapshot graph. */
+    static JsonElement customName(JsonObject graph, UUID id) {
+        for (JsonElement row : graph.getAsJsonArray("modules"))
+            if (row.getAsJsonObject().get("instanceId").getAsString().equals(id.toString()))
+                return row.getAsJsonObject().get("customName");
+        throw Errors.notApplied(Reason.READBACK_MISMATCH, "The replacing module is missing from the graph read.");
+    }
+
+    /**
+     * The cords that touched the replaced module before, read back on the replacing one: kept when the same cord, with
+     * the replaced module's id swapped for the replacing one's, is in the graph after; dropped otherwise.
+     */
+    static void cords(JsonObject before, JsonObject after, UUID replaced, UUID replacing, JsonObject out) {
+        Set<String> now = new HashSet<>();
+        for (JsonElement row : after.getAsJsonArray("connections")) now.add(cord(row.getAsJsonObject(), null, null));
+        JsonArray kept = new JsonArray(), dropped = new JsonArray();
+        String old = replaced.toString();
+        for (JsonElement row : before.getAsJsonArray("connections")) {
+            JsonObject cable = row.getAsJsonObject();
+            if (!old.equals(cable.get("sourceModuleId").getAsString())
+                    && !old.equals(cable.get("targetModuleId").getAsString())) continue;
+            JsonObject item = new JsonObject();
+            item.addProperty(
+                    "from",
+                    cable.get("sourceModuleId").getAsString() + "."
+                            + cable.get("sourcePortKey").getAsString());
+            item.addProperty(
+                    "to",
+                    cable.get("targetModuleId").getAsString() + "."
+                            + cable.get("targetPortKey").getAsString());
+            (now.contains(cord(cable, old, replacing.toString())) ? kept : dropped).add(item);
+        }
+        out.add("connectionsKept", kept);
+        out.add("connectionsDropped", dropped);
+    }
+
+    private static String cord(JsonObject cable, String from, String to) {
+        String source = cable.get("sourceModuleId").getAsString(),
+                target = cable.get("targetModuleId").getAsString();
+        if (from != null) {
+            if (source.equals(from)) source = to;
+            if (target.equals(from)) target = to;
+        }
+        return source + "." + cable.get("sourcePortKey").getAsString() + ">" + target + "."
+                + cable.get("targetPortKey").getAsString();
+    }
+
     /** Observed graph disagreements; anything else at settlement (reader/binding/thread failures) stays sticky. */
     private static final Set<Reason> MISMATCH_CODES =
             EnumSet.of(Reason.READBACK_MISMATCH, Reason.TARGET_CHANGED, Reason.UNSAFE_STATE, Reason.OUT_OF_BOUNDS);
@@ -938,6 +1054,25 @@ public final class GridInsertionWriter {
             // Variable-size modules (Merge, Sum, ...) size themselves once attached: the detached footprint is not an
             // invariant. Survivors stay exact; the after layout re-checks every footprint and bound.
             rightward(incoming, actual.find(incoming.id), false);
+        }
+
+        /**
+         * Another type: one module for one, the replacing module at the replaced one's row and not left of it. The same
+         * type keeps the replaced module (its state copied in) and the membership as it was. Survivors as in insertion.
+         */
+        void replaced(Layout actual, Row old, Row incoming) {
+            if (actual.rows.size() != rows.size())
+                throw Errors.notApplied(
+                        Reason.READBACK_MISMATCH,
+                        "Later graph does not hold the same number of modules after replace.");
+            boolean other = actual.find(incoming.id) != null;
+            if (other == (actual.find(old.id) != null))
+                throw Errors.notApplied(
+                        Reason.READBACK_MISMATCH,
+                        "Later graph does not hold exactly one of the replaced and replacing modules.");
+            for (Row row : rows) if (row != old) rightward(row, actual.find(row.id), true);
+            if (other) rightward(incoming, actual.find(incoming.id), false);
+            else rightward(old, actual.find(old.id), false);
         }
 
         private static void rightward(Row before, Row after, boolean footprint) {

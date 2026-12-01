@@ -515,7 +515,7 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
                 "known_MODULE_resource_normal_loader_detached_singleton_absolute_anchor_later_native_settlement_and_actual_graph");
         insertion.addProperty(
                 "operation",
-                "project.load(String[],grid.loadPolicy)_then_grid.patchGraph.place(Collection,int,int,false,null)");
+                "project.load(String[],grid.loadPolicy)_then_grid.patchGraph.place(Collection,int,int,false,null)_or_grid.patchGraph.replace(module,module,false,completion)");
         insertion.addProperty(
                 "loaderDispatchedScope", "native_parsing_conversion_not_pure_read_timeout_is_not_cancellation");
         insertion.addProperty("placementDispatchedScope", "collection_placement_invocation_not_atomic_commit");

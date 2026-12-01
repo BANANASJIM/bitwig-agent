@@ -1164,6 +1164,113 @@ public final class GridInsertionWriterTest {
                 "an ordinary late callback settles and releases by itself");
     }
 
+    static final UUID OTHER_TYPE = new UUID(2, 2);
+
+    /** first (out -> second.in2, second.x -> first.in) replaced by a module with only an "out" port. */
+    static Fixture replacing(UUID type) {
+        Fixture f = new Fixture();
+        f.model.catalog = List.of(
+                new Node(ENTRY).put(ENTRY_ID, TYPE).put(ENTRY_KIND, "MODULE").put(ENTRY_NAME, "Catalog module"),
+                new Node(ENTRY)
+                        .put(ENTRY_ID, OTHER_TYPE)
+                        .put(ENTRY_KIND, "MODULE")
+                        .put(ENTRY_NAME, "Other"));
+        f.model.types.put(OTHER_TYPE, new Node(ENTRY).put(TYPE_NAME, "Other"));
+        Node in2 = f.model.port(INPUT, f.model.second, "in2").put(INPUT_SOURCE, f.model.output);
+        Node x = f.model.port(OUTPUT, f.model.second, "x");
+        f.model.second.put(INPUTS, List.of(in2)).put(OUTPUTS, List.of(x));
+        f.model.input.put(INPUT_SOURCE, x);
+        f.incoming.put(OUTPUTS, List.of(f.model.port(OUTPUT, f.incoming, "out")));
+        f.lastResolved = type;
+        return f;
+    }
+
+    static GridInsertionWriter.Request replace(UUID type, String file) {
+        return new GridInsertionWriter.Request(type, null, 0, 0, file, new UUID(1, 1));
+    }
+
+    @Test
+    void replaceByAnotherTypeTakesThePlaceAndReportsTheCordsReadBack() {
+        Fixture f = replacing(OTHER_TYPE);
+        HostOperation op = f.start(replace(OTHER_TYPE, null));
+        f.deliver();
+        f.next();
+        JsonObject result = op.result.join();
+        assertTrue(f.replacements == 1 && f.placements == 0 && f.successes == 1, "native replace, not placement");
+        assertEquals("replace", result.get("operation").getAsString());
+        assertEquals(new UUID(1, 1025).toString(), result.get("moduleId").getAsString());
+        assertEquals(new UUID(1, 1).toString(), result.get("replacedModuleId").getAsString());
+        assertFalse(result.get("sameModule").getAsBoolean());
+        assertEquals(7, result.getAsJsonObject("actualPosition").get("x").getAsInt());
+        assertEquals(1, result.getAsJsonArray("connectionsKept").size(), "out -> second.in2 is kept");
+        assertEquals(1, result.getAsJsonArray("connectionsDropped").size(), "second.x -> in has no input to go to");
+        assertEquals("", result.get("customName").getAsString());
+        f.guard.requireAvailable(device(f));
+    }
+
+    @Test
+    void replaceBySameTypeKeepsTheModuleAndItsCords() {
+        Fixture f = replacing(TYPE);
+        HostOperation op = f.start(replace(TYPE, null));
+        f.deliver();
+        f.next();
+        JsonObject result = op.result.join();
+        assertTrue(result.get("sameModule").getAsBoolean());
+        assertEquals(new UUID(1, 1).toString(), result.get("moduleId").getAsString());
+        assertEquals(2, result.getAsJsonArray("connectionsKept").size());
+        assertEquals(0, result.getAsJsonArray("connectionsDropped").size());
+    }
+
+    @Test
+    void aFileIsLoadedInsteadOfTheTypeResourceAndItsContentIsNotClaimed() throws java.io.IOException {
+        java.nio.file.Path sample = java.nio.file.Files.createTempFile("kick", ".wav");
+        try {
+            Fixture f = new Fixture();
+            HostOperation op = f.start(new GridInsertionWriter.Request(TYPE, null, 8, 3, sample.toString(), null));
+            f.deliver();
+            f.next();
+            JsonObject result = op.result.join();
+            assertEquals(sample.toString(), f.loadedPath);
+            assertEquals(sample.toString(), result.get("file").getAsString());
+            assertFalse(result.get("fileContentReadBack").getAsBoolean());
+        } finally {
+            java.nio.file.Files.delete(sample);
+        }
+    }
+
+    @Test
+    void aMissingFileOrModuleIsRefusedBeforeAnythingLoads() {
+        Fixture f = new Fixture();
+        assertRpcError(
+                "invalid_file", f.start(new GridInsertionWriter.Request(TYPE, null, 8, 3, "/no/such.wav", null)));
+        assertRpcError(
+                "target_not_found", f.start(new GridInsertionWriter.Request(TYPE, null, 0, 0, null, new UUID(9, 9))));
+        assertEquals(0, f.loads);
+        f.guard.requireAvailable(device(f));
+    }
+
+    @Test
+    void aFailedNativeReplaceIsUnknownAndHoldsTheDevice() {
+        Fixture f = replacing(OTHER_TYPE);
+        f.failReplace = true;
+        HostOperation op = f.start(replace(OTHER_TYPE, null));
+        f.deliver();
+        assertUnknown("native_unavailable", op);
+        assertTrue(f.guard.quarantined(device(f)));
+    }
+
+    @Test
+    void replaceRequestsParseTheirModuleAndFile() {
+        JsonObject p = JsonParser.parseString(
+                        "{\"moduleId\":\"00000000-0000-0001-0000-000000000001\",\"typeName\":\"Sampler\",\"file\":\"/k.wav\"}")
+                .getAsJsonObject();
+        GridInsertionWriter.Request request = GridInsertionWriter.Request.parseReplace(p);
+        assertEquals(new UUID(1, 1), request.replacing);
+        assertEquals("/k.wav", request.file);
+        assertEquals("replace", request.operation());
+        assertEquals("Sampler", request.typeName);
+    }
+
     static final class Fixture implements GridInsertionWriter.Access {
         final GridSnapshotReaderTest.Fixture model = new GridSnapshotReaderTest.Fixture();
         final GridSnapshotReaderTest.ModuleContextFixture context = new GridSnapshotReaderTest.ModuleContextFixture();
@@ -1317,6 +1424,9 @@ public final class GridInsertionWriterTest {
         }
 
         UUID lastResolved = TYPE;
+        String loadedPath;
+        int replacements;
+        boolean failReplace;
 
         @Override
         public String resolve(UUID id) {
@@ -1327,6 +1437,7 @@ public final class GridInsertionWriterTest {
 
         @Override
         public Runnable prepareLoad(Object project, String path, GridInsertionBridge.Callback callback) {
+            loadedPath = path;
             if (failPrepare) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "adapter construction failed");
             if (fresh && created++ > 0) { // Each batch entry loads its own detached singleton.
                 incoming = model.module(1024 + created - 1, null);
@@ -1380,6 +1491,43 @@ public final class GridInsertionWriterTest {
             if (growOnPlace > 0) incoming.put(HEIGHT, growOnPlace);
             context.override(incoming, NativeReadContext.Field.CONTEXT, context.context);
             context.override(incoming, NativeReadContext.Field.PROJECT, context.project);
+        }
+
+        /** Native Replace Module as observed: another type takes the place and the same-key cords; the same type stays. */
+        @Override
+        public void replace(Object graph, Object old, Object incoming) {
+            replacements++;
+            order.add("replace");
+            if (failReplace) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "native completion failed");
+            Node gone = (Node) old, fresh = (Node) incoming;
+            if (gone.values.get(DESCRIPTOR) == fresh.values.get(DESCRIPTOR)
+                    || ((Node) gone.values.get(DESCRIPTOR))
+                            .values
+                            .get(TYPE_ID)
+                            .equals(((Node) fresh.values.get(DESCRIPTOR)).values.get(TYPE_ID))) return;
+            List<Object> members = new ArrayList<>((List<?>) model.graph.values.get(MODULES));
+            members.remove(gone);
+            fresh.put(X, gone.values.get(X)).put(Y, gone.values.get(Y)).put(MODULE_GRAPH, graph);
+            members.add(fresh);
+            for (Object member : members)
+                for (Object port : (List<?>) ((Node) member).values.get(INPUTS)) {
+                    Node input = (Node) port, source = (Node) input.values.get(INPUT_SOURCE);
+                    if (source != null && source.values.get(OWNER_MODULE) == gone)
+                        input.put(INPUT_SOURCE, port(fresh, OUTPUTS, source.values.get(OUTPUT_KEY)));
+                }
+            for (Object port : (List<?>) gone.values.get(INPUTS)) {
+                Node kept = port(fresh, INPUTS, ((Node) port).values.get(INPUT_KEY));
+                if (kept != null) kept.put(INPUT_SOURCE, ((Node) port).values.get(INPUT_SOURCE));
+            }
+            model.graph.put(MODULES, members);
+            context.override(fresh, NativeReadContext.Field.CONTEXT, context.context);
+            context.override(fresh, NativeReadContext.Field.PROJECT, context.project);
+        }
+
+        private static Node port(Node module, GridSnapshotReader.Field side, Object key) {
+            for (Object port : (List<?>) module.values.get(side))
+                if (key.equals(((Node) port).values.get(side == OUTPUTS ? OUTPUT_KEY : INPUT_KEY))) return (Node) port;
+            return null;
         }
 
         @Override

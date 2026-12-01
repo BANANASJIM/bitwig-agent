@@ -13,8 +13,8 @@ from bitwig_agent.grid.wiring import WiringPlan
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.base import Verification
 
-PHASES = ("voicing", "delete", "premove", "insert", "rename", "move", "params", "connections")
-APPLIED_COUNTS = ("inserted", "renamed", "moved", "paramsWritten", "connections", "disconnected", "deleted")
+PHASES = ("voicing", "delete", "replace", "premove", "insert", "rename", "move", "params", "connections")
+APPLIED_COUNTS = ("inserted", "replaced", "renamed", "moved", "paramsWritten", "connections", "disconnected", "deleted")
 MATCHED_COUNTS = ("modules", "positions", "params", "connections")
 
 
@@ -118,7 +118,7 @@ class Ledger:
                 {"name": n, "type": spec.resolved[n].type_name, "x": spec.position(n)[0], "y": spec.position(n)[1]}
                 for n in plan.inserts
             ],
-            "renames": [*plan.to_name_first, *plan.inserts],
+            "renames": [*plan.to_name_first, *plan.replaced_names, *plan.inserts],
             "moves": moves,
             "params": param_plan,
             "connections": [{k: v for k, v in e.items() if k != "write"} for e in edits],
@@ -126,7 +126,8 @@ class Ledger:
         }
         planned = {
             "inserted": len(plan.inserts),
-            "renamed": len(plan.inserts) + len(plan.to_name_first),
+            "replaced": len(plan.replaced_names),
+            "renamed": len(plan.inserts) + len(plan.replaced_names) + len(plan.to_name_first),
             "moved": len(moves),
             "paramsWritten": len(param_plan),
             "connections": sum(1 for e in edits if e["from"]),

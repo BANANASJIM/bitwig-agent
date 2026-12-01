@@ -52,10 +52,11 @@ class Executor:
     async def run(self) -> None:
         await self._voicing()
         await self._delete()
+        await self._replace()
         await self._name_existing()
         await self._premove()
         await self._insert()
-        if self.plan.inserts:  # only insertion can displace modules; otherwise the pre-moves were exact
+        if self.plan.inserts or self.plan.replaces:  # insertion and replacement can displace modules
             await self._settle_moves()
         await self._params()
         await self._wire()
@@ -86,6 +87,35 @@ class Executor:
             self.ledger.steps.append(
                 {"op": "delete", "name": name, **({"replace": True} if name in self.plan.replaced_names else {})}
             )
+
+    async def _replace(self) -> None:
+        """Replace Module in place, then name what replaced it before anything can stop the run."""
+        for name, row in self.plan.replaces.items():
+            self.ledger.phase = "replace"
+            resolved = self.spec.resolved[name]
+            result = await self._write(
+                "grid.modules.replace",
+                {
+                    "moduleId": row["instanceId"],
+                    "typeId": resolved.type_id,
+                    **({"file": resolved.file} if resolved.file else {}),
+                },
+            )
+            self.ledger.ids[name] = result["moduleId"]
+            self.ledger.applied["replaced"] += 1
+            self.ledger.unreached["replaced"] -= 1
+            self.ledger.steps.append(
+                {
+                    "op": "replace",
+                    "name": name,
+                    "connectionsKept": len(result["connectionsKept"]),
+                    "connectionsDropped": len(result["connectionsDropped"]),
+                }
+            )
+            if result["customName"] != name:
+                self.ledger.awaiting_rename[result["moduleId"]] = name
+                self.ledger.phase = "rename"
+                await self._rename(name, result["customName"])
 
     async def _rename(self, name: str, expected: str) -> None:
         module_id = self.ledger.ids[name]
@@ -146,7 +176,8 @@ class Executor:
 
     def _insert_entry(self, name: str) -> dict[str, Any]:
         x, y = self.spec.position(name)
-        return {"typeId": self.spec.resolved[name].type_id, "x": x, "y": y}
+        resolved = self.spec.resolved[name]
+        return {"typeId": resolved.type_id, "x": x, "y": y, **({"file": resolved.file} if resolved.file else {})}
 
     def _record_inserted(self, chunk: list[str], result: dict[str, Any]) -> list[str]:
         fresh = []
