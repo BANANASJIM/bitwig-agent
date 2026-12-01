@@ -290,7 +290,8 @@ public final class HostFixture {
         page.on("getParameter", args -> page.child("parameter" + args[0]).proxy(RemoteControl.class));
     }
 
-    private void emptyDevice(FakeHost device, int position) {
+    /** An empty device slot at {@code position}: no device, no parameters, an empty remote-controls page. */
+    public static void emptyDevice(FakeHost device, int position) {
         remotePage(device);
         device.child("isEnabled").data = true;
         device.child("exists").data = false;

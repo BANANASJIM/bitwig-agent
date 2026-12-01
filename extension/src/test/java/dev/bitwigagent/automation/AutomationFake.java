@@ -33,6 +33,8 @@ final class AutomationFake implements AutomationModule.Access {
     private final Consumer<Runnable> executor;
     int reads, edits, writes;
     AutomationModule.Target lastTarget;
+    Object lastProxy;
+    String lastId;
     List<String> lastDisplays;
     /** Runs inside the write, after beforeWrite: a fault there is an unknown outcome. */
     Consumer<List<Native>> afterWrite = lane -> {};
@@ -83,6 +85,8 @@ final class AutomationFake implements AutomationModule.Access {
         check.run();
         reads++;
         lastTarget = target;
+        lastProxy = track;
+        lastId = id;
         return observed(exists, lane, displays);
     }
 
@@ -98,6 +102,8 @@ final class AutomationFake implements AutomationModule.Access {
         check.run();
         edits++;
         lastTarget = target;
+        lastProxy = track;
+        lastId = id;
         lastDisplays = displays;
         Observed before = observed(exists, lane, displays);
         AutomationPlan.Write write = plan.apply(before);

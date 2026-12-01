@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleFunction;
+import java.util.function.DoubleUnaryOperator;
 
 /** What an automation lane holds, as the native adapter reads it, and how it is reported. */
 public final class AutomationLane {
@@ -131,8 +132,23 @@ public final class AutomationLane {
     }
 
     /**
+     * What a lane's values are: continuous, one of a parameter's options (Root Key, Scale), or a coded value only its
+     * display names (a time signature). Options and coded lanes are stepped: every point holds, with curve 0.
+     */
+    public enum Values {
+        CONTINUOUS,
+        OPTIONS,
+        CODED;
+
+        public boolean stepped() {
+            return this != CONTINUOUS;
+        }
+    }
+
+    /**
      * One read of a lane. {@code display} is the host's display text of a normalized value of this parameter;
-     * {@code parsed} holds the display texts the request asked for; {@code provenance} is the native evidence fields.
+     * {@code parsed} holds the display texts the request asked for; {@code provenance} is the native evidence fields;
+     * {@code snap} is the normalized value the lane stores for a requested one.
      */
     public static final class Observed {
         public final boolean exists;
@@ -140,6 +156,8 @@ public final class AutomationLane {
         public final Map<String, Parsed> parsed;
         public final DoubleFunction<String> display;
         public final JsonObject provenance;
+        public final Values values;
+        public final DoubleUnaryOperator snap;
 
         public Observed(
                 boolean exists,
@@ -147,11 +165,24 @@ public final class AutomationLane {
                 Map<String, Parsed> parsed,
                 DoubleFunction<String> display,
                 JsonObject provenance) {
+            this(exists, points, parsed, display, provenance, Values.CONTINUOUS, DoubleUnaryOperator.identity());
+        }
+
+        public Observed(
+                boolean exists,
+                List<Point> points,
+                Map<String, Parsed> parsed,
+                DoubleFunction<String> display,
+                JsonObject provenance,
+                Values values,
+                DoubleUnaryOperator snap) {
             this.exists = exists;
             this.points = Collections.unmodifiableList(ordered(points));
             this.parsed = Collections.unmodifiableMap(parsed);
             this.display = display;
             this.provenance = provenance;
+            this.values = values;
+            this.snap = snap;
         }
     }
 

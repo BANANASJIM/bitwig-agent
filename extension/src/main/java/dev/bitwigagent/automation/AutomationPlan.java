@@ -119,7 +119,7 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
         List<Point> listed = new ArrayList<>();
         for (Request request : requests) {
             Point inPlace = range == null ? byKey.get(List.of(request.beat, request.ordinal)) : null;
-            listed.add(written(inPlace, request, value(lane, request)));
+            listed.add(written(inPlace, request, value(lane, request), lane.values.stepped()));
         }
         return new Write(lane.points, listed, range);
     }
@@ -145,11 +145,15 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
     /**
      * The point a request writes. {@code observed} is the point in its place (beat and place at that beat) when there
      * is no range: the request keeps what it omits (interpolation, curve) from it. With a range the listed record is the
-     * whole point ({@code observed} null) and an omitted field is its default, as for a new point: linear, curve 0.
+     * whole point ({@code observed} null) and an omitted field is its default, as for a new point: linear, curve 0 (on a
+     * stepped lane hold, which is all it stores).
      */
-    static Point written(Point observed, Request listed, double value) {
-        boolean linear = listed.linear != null ? listed.linear : observed == null || observed.linear;
+    static Point written(Point observed, Request listed, double value, boolean stepped) {
+        boolean linear = listed.linear != null ? listed.linear : !stepped && (observed == null || observed.linear);
         double curve = listed.curve != null ? listed.curve : observed == null ? 0 : observed.curve;
+        if (stepped && (linear || curve != 0))
+            throw Errors.invalid("Points on a stepped lane (time signature or options) hold with curve 0;"
+                    + " omit interpolation and curve.");
         return new Point(listed.beat, value, linear, curve, null, listed.ordinal);
     }
 
@@ -160,8 +164,23 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
      * 6.1.4 and 6.1.7), so the host's display of the result must read as the requested text.
      */
     static double value(Observed lane, Request request) {
-        if (request.display == null) return request.value;
+        if (request.display == null) {
+            if (lane.values == AutomationLane.Values.CODED)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_UNIT,
+                        "A time signature lane takes {display: \"7/8\"} (or \"3+3+2/8\"), not a normalized value.");
+            return lane.snap.applyAsDouble(request.value);
+        }
         Parsed parsed = lane.parsed.get(request.display);
+        if (lane.values.stepped()) {
+            if (!parsed.parsed)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_UNIT,
+                        "The lane has no value {display: \"" + request.display + "\"}; write one it displays, e.g. \""
+                                + (lane.values == AutomationLane.Values.CODED ? "7/8" : lane.display.apply(0))
+                                + "\".");
+            return parsed.normalized;
+        }
         // The parser ignores a foreign unit, so such a number lands anywhere, often past the range: unit first.
         if (!parsed.parsed || DisplayScale.otherUnit(request.display, parsed.shown)) throw unsupported(lane, request);
         if (outside(parsed.plain, parsed.restored))

@@ -51,6 +51,7 @@ ROLES: dict[str, Roles] = {
     "modulator": Roles(("device", "id"), targetOnly=("name",)),
     "gridModule": Roles(("device", "id"), targetOnly=("name",)),
     "marker": Roles(("index",), ("name", "beat")),
+    "transport": Roles(()),
 }
 
 
@@ -179,6 +180,13 @@ class MarkerRef(Ref):
     beat: Beats
 
 
+class TransportRef(Ref):
+    """The project's transport: it owns the tempo, time signature and key signature."""
+
+    TAG = "transport"
+    kind: Literal["transport"]
+
+
 class DeviceParameterRef(Ref):
     TAG = "parameter:device"
     kind: Literal["parameter"]
@@ -220,6 +228,13 @@ class TrackParameterRef(Ref):
     id: Literal["volume", "pan"]
 
 
+class TransportParameterRef(Ref):
+    TAG = "parameter:transport"
+    kind: Literal["parameter"]
+    owner: TransportRef
+    id: Literal["tempo", "timeSignature", "rootKey", "scale"]
+
+
 def _get(value: Any, key: str) -> Any:
     return value.get(key) if isinstance(value, Mapping) else getattr(value, key, None)
 
@@ -242,6 +257,7 @@ PARAMETER_VARIANTS: dict[str, type[Ref]] = {
     "modulator": ModulatorParameterRef,
     "gridModule": GridParameterRef,
     "track": TrackParameterRef,
+    "transport": TransportParameterRef,
 }
 
 
@@ -273,11 +289,17 @@ _REMOTE_PARAMETER = Annotated[RemoteParameterRef, Tag(RemoteParameterRef.TAG)]
 _MODULATOR_PARAMETER = Annotated[ModulatorParameterRef, Tag(ModulatorParameterRef.TAG)]
 _GRID_PARAMETER = Annotated[GridParameterRef, Tag(GridParameterRef.TAG)]
 _TRACK_PARAMETER = Annotated[TrackParameterRef, Tag(TrackParameterRef.TAG)]
+_TRANSPORT_PARAMETER = Annotated[TransportParameterRef, Tag(TransportParameterRef.TAG)]
 
 DeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE, Discriminator(tag)]
 ClipRef = Annotated[_LAUNCHER_CLIP | _ARRANGER_CLIP, Discriminator(tag)]
 ParameterRef = Annotated[
-    _DEVICE_PARAMETER | _REMOTE_PARAMETER | _MODULATOR_PARAMETER | _GRID_PARAMETER | _TRACK_PARAMETER,
+    _DEVICE_PARAMETER
+    | _REMOTE_PARAMETER
+    | _MODULATOR_PARAMETER
+    | _GRID_PARAMETER
+    | _TRACK_PARAMETER
+    | _TRANSPORT_PARAMETER,
     Discriminator(tag),
 ]
 AnyRef = Annotated[
@@ -294,12 +316,14 @@ AnyRef = Annotated[
     | _MODULATOR_PARAMETER
     | _GRID_PARAMETER
     | _TRACK_PARAMETER
+    | _TRANSPORT_PARAMETER
     | Annotated[RemotePageRef, Tag(RemotePageRef.TAG)]
     | Annotated[SendRef, Tag(SendRef.TAG)]
     | Annotated[SidechainRef, Tag(SidechainRef.TAG)]
     | Annotated[ModulatorRef, Tag(ModulatorRef.TAG)]
     | Annotated[GridModuleRef, Tag(GridModuleRef.TAG)]
-    | Annotated[MarkerRef, Tag(MarkerRef.TAG)],
+    | Annotated[MarkerRef, Tag(MarkerRef.TAG)]
+    | Annotated[TransportRef, Tag(TransportRef.TAG)],
     Discriminator(tag),
 ]
 
@@ -307,10 +331,10 @@ AnyRef = Annotated[
 SetParameterRef = Annotated[
     _DEVICE_PARAMETER | _REMOTE_PARAMETER | _MODULATOR_PARAMETER,
     Discriminator(tag),
-    _scope("parameters.set", gridModule="grid.apply", track="tracks.set"),
+    _scope("parameters.set", gridModule="grid.apply", track="tracks.set", transport="transport.set"),
 ]
 AutomationParameterRef = Annotated[
-    _TRACK_PARAMETER | _GRID_PARAMETER | _DEVICE_PARAMETER,
+    _TRACK_PARAMETER | _GRID_PARAMETER | _DEVICE_PARAMETER | _TRANSPORT_PARAMETER,
     Discriminator(tag),
     _scope("automation.points", remotePage="parameters.list"),
 ]
@@ -340,12 +364,14 @@ READS: dict[str, str] = {
     "parameter:modulator": "modulators.get",
     "parameter:gridModule": "grid.export",
     "parameter:track": "tracks.get",
+    "parameter:transport": "transport.get",
     "remotePage": "devices.remote.get",
     "send": "tracks.get",
     "sidechain": "devices.sidechain.get",
     "modulator": "modulators.list",
     "gridModule": "grid.export",
     "marker": "markers.list",
+    "transport": "transport.get",
 }
 """By variant tag, the read that returns refs of that variant: the next step after target_not_found."""
 

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
+import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostModule;
@@ -240,6 +241,25 @@ public final class ArrangerModuleTest {
         assertEquals(120.0, result.get("tempo").getAsDouble());
         assertEquals("3/4", result.get("timeSignature").getAsString());
         assertTrue(result.has("window") && result.has("markersComplete"));
+    }
+
+    @Test
+    void barsFollowTheTimeSignatureLane() {
+        Fixture x = new Fixture("Instrument");
+        x.lane.listed.add(x.lane.row(20, 4, "Drop"));
+        x.f.base.transport.child("timeSignature").emit("3/4");
+        x.f.modules.put(
+                "arranger.list",
+                x.f.services.arranger(x.lane, TestServices.signatures(Map.of(4.0, "4/4", 12.0, "7/8"))));
+        List<Double> bars = new ArrayList<>();
+        for (JsonElement row : x.call("arranger.list", new JsonObject()).getAsJsonArray("clips"))
+            bars.add(row.getAsJsonObject().get("bar").getAsDouble());
+        assertEquals(
+                List.of(3.0, 6.285714285714286),
+                bars,
+                "4/4 from the lane's first point on (and before it), 7/8 from beat 12; the transport's 3/4 is not used");
+        assertEquals(4.0, ArrangerModule.barBeats("3+3+2/8"));
+        assertEquals(3.0, ArrangerModule.barBeats("3/4,16"));
     }
 
     @Test

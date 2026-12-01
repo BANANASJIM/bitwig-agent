@@ -1,11 +1,14 @@
 package dev.bitwigagent.automation;
 
+import static dev.bitwigagent.RpcAssert.assertRpcError;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationFake.Native;
 import dev.bitwigagent.automation.AutomationLane.Observed;
+import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
+import dev.bitwigagent.automation.AutomationLane.Values;
 import dev.bitwigagent.core.RpcException;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -331,5 +334,36 @@ final class AutomationPlanTest {
                 () -> AutomationPlan.verify(write, AutomationFake.observed(true, after, List.of())));
         assertTrue(e.reason.wire().equals("readback_mismatch") && e.unknown, "a readback mismatch is unknown");
         assertTrue(e.getMessage().contains(message), e.getMessage());
+    }
+
+    static Observed stepped(Values values, Map<String, Parsed> parsed) {
+        return new Observed(true, List.of(), parsed, n -> "C", new JsonObject(), values, n -> Math.rint(n * 11) / 11);
+    }
+
+    @Test
+    void aSteppedLaneHoldsAndSnapsItsOptions() {
+        Observed key = stepped(Values.OPTIONS, Map.of("D", new Parsed(2, 2 / 11.0, 2, "D"), "H", Parsed.UNPARSEABLE));
+        AutomationPlan.Write write = new AutomationPlan(null, List.of(r(0, 0.3, null), shown(4, "D")), null).apply(key);
+        assertEquals(
+                List.of(new Point(0, 3 / 11.0, false, 0), new Point(4, 2 / 11.0, false, 0)),
+                write.desired,
+                "a stepped point holds by default; a normalized value snaps to an option, a label is that option");
+        assertRpcError("invalid_params", () -> new AutomationPlan(null, List.of(r(0, 0.3, true)), null).apply(key));
+        assertRpcError(
+                "invalid_params",
+                () -> new AutomationPlan(null, List.of(new AutomationPlan.Request(0, 0.3, null, null, 0.5)), null)
+                        .apply(key));
+        assertRpcError("unsupported_unit", () -> new AutomationPlan(null, List.of(shown(0, "H")), null).apply(key));
+    }
+
+    @Test
+    void aTimeSignatureLaneTakesOnlyItsDisplay() {
+        Observed signature = stepped(Values.CODED, Map.of("7/8", new Parsed(7, 0.25, 7, "7/8")));
+        assertEquals(
+                List.of(new Point(32, 0.25, false, 0)),
+                new AutomationPlan(null, List.of(shown(32, "7/8")), null).apply(signature).desired);
+        assertRpcError(
+                "unsupported_unit", () -> new AutomationPlan(null, List.of(r(0, 0.25, null)), null).apply(signature));
+        assertFalse(Values.CONTINUOUS.stepped());
     }
 }
