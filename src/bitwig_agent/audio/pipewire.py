@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -28,9 +29,20 @@ from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
 NODE = "Bitwig Studio"
 SINK = "bwtest"
 OUT_PORTS = {f"{NODE}:out1": f"{SINK}:playback_FL", f"{NODE}:out2": f"{SINK}:playback_FR"}
+CAPTURE_PREFIX = "bwagent-capture-"
 TOOLS_NEEDED = ("pw-link", "pactl", "pw-record")
 RUN_TIMEOUT = 5.0
 RATE = 48000
+
+
+def capture_node() -> str:
+    """A fresh name for the pw-record node of one capture: the prefix, this process id and 8 random hex digits."""
+    return f"{CAPTURE_PREFIX}{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+
+def is_capture_node(name: str) -> bool:
+    """Whether a node name has the exact shape capture_node gives."""
+    return re.fullmatch(rf"{CAPTURE_PREFIX}\d+-[0-9a-f]{{8}}", name) is not None
 
 
 def require_success(method: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -503,7 +515,7 @@ async def _record(
     from_start = args.get("fromStart", True)
     transport_started = False
     unsettled: dict[str, Any] = {}
-    node = f"bwagent-capture-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    node = capture_node()
     created: list[tuple[str, str]] = []
     proc = None
     try:
