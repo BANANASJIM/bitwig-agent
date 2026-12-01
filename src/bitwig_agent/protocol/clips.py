@@ -544,11 +544,9 @@ CLIP_OPS: dict[str, ClipOp] = {
     "reverse": ClipOp("reverse", {"notes": "notes", "audio": "none"}),
     "reversePattern": ClipOp("reverse_pattern", {"notes": "notes"}),
     "legato": ClipOp("legato", {"notes": "notes"}),
-    "quantizeLength": ClipOp("fixed_length", {"notes": "notes"}),
     "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}),
     "makeUnique": ClipOp("make_unique", {"notes": "none", "audio": "none"}),
     "mergeDuplicatePatterns": ClipOp("merge_duplicate_patterns", {"notes": "none", "audio": "none"}),
-    "sliceAtRepeats": ClipOp("slice_at_repeats", {"notes": "clips", "audio": "clips"}),
     "normalize": ClipOp("normalize", {"audio": "none"}),
     "autoFade": ClipOp("auto_fade", {"audio": "none"}),
     "resetFades": ClipOp("reset_fades", {"audio": "none"}),
@@ -741,7 +739,8 @@ NATIVE_COMMAND = (
     "before anything is selected: a launcher that is not shown (or a dialog holding focus) is not_applied/not_ready "
     "with nothing selected or sent; show the Clip Launcher in the Arrange view. Then the clip is selected and the "
     "command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or "
-    "launcher, selectionSideEffect restored or replaced (a multi-clip selection comes back as its cursor clip). Bitwig "
+    "launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip "
+    "selection is replaced by the cursor clip alone. Bitwig "
     "6.1.4/6.1.7 only. Each command is one Bitwig Undo step."
 )
 CLIPS_TRANSFORM_DESCRIPTION = (
@@ -749,8 +748,7 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     "(selects the clip; verified by the loop length doubled and the first half unchanged). The other ops are Bitwig "
     "commands: note clips take " + _ops_taking("notes") + "; audio clips take " + _ops_taking("audio") + ". "
     "Verified by the clip's notes changed (native readback, compared counts) for note-clip reverse, reversePattern, "
-    "legato, quantizeLength and quantizeToKey; by a new clip on the track for sliceAtRepeats (created: refs); the "
-    "others are sent (nothing to read back). A clip of a kind the op does not take is not_applied/unsupported_scope. "
+    "legato and quantizeToKey; the others are sent (nothing to read back). A clip of a kind the op does not take is not_applied/unsupported_scope. "
     + NATIVE_COMMAND
     + " Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it "
     "writes in order and stops at the first entry that is not applied, already_matched or sent (later entries "
@@ -759,14 +757,18 @@ CLIPS_TRANSFORM_DESCRIPTION = (
 CLIPS_DUPLICATE_DESCRIPTION = (
     "Duplicate one launcher clip in place with Bitwig's Duplicate (alias:true: Duplicate as Alias); Bitwig puts the "
     "copy in a slot below. Verified by a clip of the same name appearing in an empty slot of the track's 16-scene "
-    "window: created lists the new refs; a clip in the window's last row is refused (outside_window). "
+    "window: created lists the new refs. Bitwig does nothing when the slot below is occupied, so that is refused "
+    "(target_exists), as is a clip in the window's last row (outside_window). "
     + NATIVE_COMMAND
     + " An unobserved duplicate is unknown and holds the slot; never retry."
 )
 CLIPS_SLICE_DESCRIPTION = (
     "Slice one launcher audio clip into a new track with a sliced Sampler (Bitwig's Slice to sliced Sampler, no "
-    "dialog). Verified by a new track appearing right after the clip's track: track is its ref (devices.list and launcher.list show the Sampler "
-    "and its note clip). " + NATIVE_COMMAND + " An unobserved slice is unknown and holds the slot; never retry."
+    "dialog). Verified by a new track appearing right after the clip's track: track is its ref. The new track holds "
+    "the sliced Sampler and no clip (observed on 6.1.7: add one to play the slices). Bitwig renames the track after "
+    "the sample asynchronously, so the ref can carry the pre-rename name; tracks.list reads the new one. "
+    + NATIVE_COMMAND
+    + " An unobserved slice is unknown and holds the slot; never retry."
 )
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one launcher audio clip's tempo: detected (Bitwig's Detect Event Tempo) or project (Set Event to current "

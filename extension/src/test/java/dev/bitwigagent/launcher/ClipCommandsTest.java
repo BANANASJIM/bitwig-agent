@@ -285,12 +285,9 @@ final class ClipCommandsTest {
     }
 
     @Test
-    void aBatchWithAResultOutsideTheWindowIsRefusedBeforeAnyWrite() {
-        LauncherFake f = clips(ClipCommands.Kind.NOTES, 3, 15);
-        RpcException refused = assertRpcError(
-                "outside_window",
-                f.startAndDrain("clips.transform", params("targets", targets(f, 3, 15), "op", "sliceAtRepeats")));
-        assertEquals(1, refused.entries.get(0).getAsJsonObject().get("index").getAsInt());
+    void aDuplicateWithTheSlotBelowOccupiedIsRefused() {
+        LauncherFake f = clips(ClipCommands.Kind.NOTES, 4, 5);
+        assertRpcError("target_exists", f.startAndDrain("clips.duplicate", params("target", f.clip(4))));
         assertEquals(List.of(), f.actions);
         assertEquals(-1, f.selected);
     }
@@ -324,9 +321,9 @@ final class ClipCommandsTest {
 
     @Test
     void puttingBackKeepsItsOwnDeadlinePastTheRequests() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 1, 2);
-        f.slots[2].name = "Other";
-        f.selected = 2;
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 1, 3);
+        f.slots[3].name = "Other";
+        f.selected = 3;
         f.commands.kindMs = 1800;
         f.commands.refocusMs = 150;
         HostOperation op = new HostOperation(f.tasks.after(2000));
@@ -337,7 +334,7 @@ final class ClipCommandsTest {
         assertTrue(f.tasks.now() > op.deadline, "the put-back ran past the request deadline");
         assertEquals("restored", out.get("focusSideEffect").getAsString());
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
-        assertEquals(2, f.selected);
+        assertEquals(3, f.selected);
     }
 
     @Test

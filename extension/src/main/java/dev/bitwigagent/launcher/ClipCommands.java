@@ -225,6 +225,15 @@ public final class ClipCommands {
             Restore restore,
             Consumer<JsonObject> done) {
         state.guard(op, target);
+        int below = target.at.position() + 1;
+        // Bitwig's Duplicate does nothing when the slot below is occupied (6.1.7).
+        if (command.verify.containsValue(Verify.CLIPS)
+                && below < HostLimits.SCENES
+                && state.slots[target.at.track][below].api.hasContent().get())
+            throw Errors.notApplied(
+                    Reason.TARGET_EXISTS,
+                    command.name + " needs the slot below the clip empty; Bitwig does nothing when it is occupied. "
+                            + "Nothing was sent.");
         Access access = port.get(op);
         NativeNotes.Access reader = command.verify.containsValue(Verify.NOTES) ? notes.get(op) : null;
         String id = target.id(), name = target.slot.api.name().get();
