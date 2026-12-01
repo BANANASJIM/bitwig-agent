@@ -216,7 +216,6 @@ public final class Results {
     public static void addPlaybackSafety(JsonObject out, SafetyObservation safety) {
         out.addProperty("arrangerRecordEnabled", safety.recording);
         out.addProperty("arrangerAutomationWriteEnabled", safety.arrangerAutomation);
-        out.addProperty("clipLauncherAutomationWriteEnabled", safety.launcherAutomation);
     }
 
     public static void addWarning(JsonObject result, String text) {

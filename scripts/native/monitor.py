@@ -1,4 +1,4 @@
-"""Record every PipeWire link between Bitwig and anything but the silent sink until SIGTERM or SIGINT.
+"""Record every PipeWire link between Bitwig and anything but the silent sink or a capture node until SIGTERM or SIGINT.
 
 Two independent sources: `pw-dump --monitor` (an event stream that sees even short-lived links) and
 a `pw-link -l` poll every 50 ms; both apply audio.outside_sink. It prints "monitor started" only once

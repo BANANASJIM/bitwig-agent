@@ -239,7 +239,7 @@ def test_capture_from_start_orders_transport_and_reports_levels(tmp_path, monkey
     result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert spawned[0][0] == "pw-record"
     assert "node.autoconnect=false" in spawned[0][2]
-    assert "node.name=bwagent-capture-" in spawned[0][2]
+    assert pipewire.is_capture_node(spawned[0][2].split("node.name=")[1].split()[0])
     assert "bwtest.monitor" not in spawned[0]
     assert "@DEFAULT_MONITOR@" not in spawned[0]
     assert result["source"]["ports"] == ["Bitwig Studio:out1", "Bitwig Studio:out2"]

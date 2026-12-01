@@ -17,7 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 ### Added
 
 - Grid: `grid.apply` loads a Sampler from a `.multisample` or `.sfz` file (`sample:{file}`) and a Wavetable from a `.wt` file (`wavetable:{file}`); `replace:true` swaps a module of another type in place with Bitwig's Replace Module, keeping its position and the cords of shared port keys, or reloads a module from its file (X10).
-- [What Bitwig Agent can do](docs/capabilities.md): a capability map generated from the code, by Bitwig User Guide task, showing what is natively verified, available but not yet verified, partial or not supported, and which methods do each task (#169).
+- [What Bitwig Agent can do](docs/capabilities.md): a capability map generated from the code, by Bitwig User Guide task, showing what is natively verified, available but not yet verified, partial or not supported, and which methods do each task (#169). It now carries the verdicts of the native runs on Bitwig 6.1.4 and 6.1.7 made while 0.5.0 was developed.
 - Recording: `transport.set` writes Global Record, overdub, automation write and `automationWriteMode`; new `clips.record` for a launcher slot; track inputs can be hardware audio buses and controller note inputs; each host write declares its transport requirement, shown by `help` as `Requires:` (#156).
 - File placement: `tracks.insert {file}` makes a Sampler track from an audio file, `chains.insert` can fill a new chain with `insert`, and `clips.import` places a file on the arranger at `{track, start}` (#161).
 - Note operators (`chance`, `repeat`, `recurrence`, `occurrence`, `muted` and more) and note expressions on the note record (#153).
@@ -35,6 +35,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- The `unsafe_state` safety gate no longer checks `clipLauncherAutomationWriteEnabled`: it always reads false on Bitwig 6.1 and nothing can set it, so only Global Record and `arrangerAutomationWriteEnabled` block writes. `context.get` drops that flag; `transport.get` still reports it read only.
 - While recording, structural inserts (`tracks.insert`, `clips.insert`, `clips.copy`, `devices.insert`, `chains.insert`, `scenes.insert`, `scenes.duplicate`) are refused; while recording or automation write is on, `transport.set playing:true` is `unsafe_state` (#156).
 - When CLI `batch` stops, it prints a `not_reached` line for each input line it never sent (#133).
 - `arranger.list` rows are sorted by `start` within a track instead of creation order (#132).

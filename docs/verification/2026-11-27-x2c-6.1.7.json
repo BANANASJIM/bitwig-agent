@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "date": "2026-11-27",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "35afb4aa",
+    "build": "35afb4aa+4de77293571c"
+  },
+  "checks": [
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.points.get": "sha256:a2df901030bb8f8f547ea76e40cbde46786bac885554dab6cbabfd1e34e9ed38"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.write",
+      "methods": {
+        "automation.points.set": "sha256:704e2dbdef620081518fc39fc8b5b772980b2a030eca8f5bea5214e45c227eda"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:3f9c5f37d66c59bb"
+}
