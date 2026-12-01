@@ -63,7 +63,7 @@ public final class SceneModuleTest {
 
     @Test
     void anUnobservedSceneCountIsNotReadyForEveryMethod() {
-        LauncherFake f = new LauncherFake(true, false, false, false, false);
+        LauncherFake f = new LauncherFake(true, false, false, false);
         assertRpcError("not_ready", f.startAndDrain("scenes.list", new JsonObject()));
         assertRpcError("not_ready", f.startAndDrain("scenes.insert", new JsonObject()));
         assertRpcError("not_ready", f.startAndDrain("scenes.set", params("target", f.scene(0), "name", "X")));
@@ -313,7 +313,7 @@ public final class SceneModuleTest {
 
     @Test
     void aLaunchWhileRecordingIsRefusedBeforeDispatch() {
-        LauncherFake f = new LauncherFake(true, true, false, false);
+        LauncherFake f = new LauncherFake(true, true, false);
         f.scenes = 2;
         assertRpcError("unsafe_state", f.startAndDrain("scenes.launch", params("target", f.scene(0))));
         assertEquals(0, f.sceneLaunches);

@@ -297,7 +297,7 @@ public final class ClipEditTest {
 
     @Test
     void aRecordingTransportBlocksLaunchAndNextActionWrites() {
-        LauncherFake f = new LauncherFake(true, true, false, false);
+        LauncherFake f = new LauncherFake(true, true, false);
         f.slots[0].content = true;
         f.slots[0].name = "Riff";
         assertRpcError("unsafe_state", f.startAndDrain("clips.set", set(f, "launchMode", "gate")));

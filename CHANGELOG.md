@@ -34,6 +34,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- The `unsafe_state` safety gate no longer checks `clipLauncherAutomationWriteEnabled`: it always reads false on Bitwig 6.1 and nothing can set it, so only Global Record and `arrangerAutomationWriteEnabled` block writes. `context.get` drops that flag; `transport.get` still reports it read only.
 - While recording, structural inserts (`tracks.insert`, `clips.insert`, `clips.copy`, `devices.insert`, `chains.insert`, `scenes.insert`, `scenes.duplicate`) are refused; while recording or automation write is on, `transport.set playing:true` is `unsafe_state` (#156).
 - When CLI `batch` stops, it prints a `not_reached` line for each input line it never sent (#133).
 - `arranger.list` rows are sorted by `start` within a track instead of creation order (#132).

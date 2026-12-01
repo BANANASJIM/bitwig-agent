@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-RECORDING_FLAGS = ("arrangerRecordEnabled", "arrangerAutomationWriteEnabled", "clipLauncherAutomationWriteEnabled")
+RECORDING_FLAGS = ("arrangerRecordEnabled", "arrangerAutomationWriteEnabled")
 
 
 def blocking(state: Any, structural: bool) -> list[str]:

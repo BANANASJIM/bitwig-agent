@@ -209,7 +209,7 @@ public final class ContextModuleTest {
 
     @Test
     void anUnobservedBankGivesNullsInsteadOfAnError() {
-        LauncherFake f = register(new LauncherFake(true, false, false, false, false), 16);
+        LauncherFake f = register(new LauncherFake(true, false, false, false), 16);
         JsonObject out = get(f);
         assertTrue(out.get("sceneCount").isJsonNull());
         assertTrue(out.get("tracks").isJsonNull());

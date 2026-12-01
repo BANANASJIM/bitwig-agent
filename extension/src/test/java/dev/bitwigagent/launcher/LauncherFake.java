@@ -112,32 +112,27 @@ public final class LauncherFake {
     private final FakeHost[] sceneNodes = new FakeHost[HostLimits.SCENES];
 
     public LauncherFake() {
-        this(true, false, false, false);
+        this(true, false, false);
     }
 
-    LauncherFake(boolean safetyObserved, boolean record, boolean arrangerAutomation, boolean launcherAutomation) {
-        this(safetyObserved, record, arrangerAutomation, launcherAutomation, true);
+    LauncherFake(boolean safetyObserved, boolean record, boolean arrangerAutomation) {
+        this(safetyObserved, record, arrangerAutomation, true);
     }
 
     public LauncherFake(
-            boolean safetyObserved,
-            boolean record,
-            boolean arrangerAutomation,
-            boolean launcherAutomation,
-            boolean sceneCountObserved) {
-        this(safetyObserved, record, arrangerAutomation, launcherAutomation, sceneCountObserved, false);
+            boolean safetyObserved, boolean record, boolean arrangerAutomation, boolean sceneCountObserved) {
+        this(safetyObserved, record, arrangerAutomation, sceneCountObserved, false);
     }
 
     /** A fixture whose note writes go through {@link #nativeNotes} instead of the public per-note setters. */
     public static LauncherFake withNativeNotes() {
-        return new LauncherFake(true, false, false, false, true, true);
+        return new LauncherFake(true, false, false, true, true);
     }
 
     private LauncherFake(
             boolean safetyObserved,
             boolean record,
             boolean arrangerAutomation,
-            boolean launcherAutomation,
             boolean sceneCountObserved,
             boolean nativeWrites) {
         for (int i = 0; i < SCENES; i++) {
@@ -405,9 +400,8 @@ public final class LauncherFake {
         transport.on("returnToArrangement", a -> returnToArrangement());
         recordNode = transport.put("isArrangerRecordEnabled", record);
         transport.live("isArrangerAutomationWriteEnabled", () -> arrangerAutomation);
-        transport.live("isClipLauncherAutomationWriteEnabled", () -> launcherAutomation);
-        for (String key : List.of(
-                "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled", "isClipLauncherAutomationWriteEnabled"))
+        transport.live("isClipLauncherAutomationWriteEnabled", () -> false);
+        for (String key : List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled"))
             transport.child(key).notifyInitial = safetyObserved;
         trackBank.child("sceneBank").child("itemCount").notifyInitial = sceneCountObserved;
         scenesBank(trackBank.child("sceneBank"));

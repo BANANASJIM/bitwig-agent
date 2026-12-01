@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /** The one transport-safety rule set against the simulated transport; no native host. */
 public final class TransportSafetyTest {
-    private static final List<String> RECORDING = List.of(
-            "isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled", "isClipLauncherAutomationWriteEnabled");
+    private static final List<String> RECORDING =
+            List.of("isArrangerRecordEnabled", "isArrangerAutomationWriteEnabled");
 
     private static HostOperation op(Transport declared) {
         HostOperation op = new HostOperation(Long.MAX_VALUE);
@@ -114,7 +114,7 @@ public final class TransportSafetyTest {
         assertTrue(playing.getMessage().contains("stopped transport"), playing.getMessage());
         f.transport.child("isPlaying").emit(false);
         assertDoesNotThrow(() -> safety.admit(op(Transport.STOPPED)));
-        f.transport.child("isClipLauncherAutomationWriteEnabled").emit(true);
+        f.transport.child("isArrangerAutomationWriteEnabled").emit(true);
         assertRpcError("unsafe_state", () -> safety.admit(op(Transport.STOPPED)));
     }
 
