@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import TRACK
+from bitwig_agent.protocol.capabilities import PARTIAL
 from bitwig_agent.protocol.grid import DEVICE, TARGET
 
 
@@ -964,3 +965,9 @@ def test_apply_entries_take_one_file_and_never_in_partial_form():
     ):
         with pytest.raises(ValidationError):
             validate_call("grid.apply", {**TARGET, "modules": [bad]})
+
+
+def test_the_module_files_capability_names_the_supported_files_plainly():
+    assert PARTIAL["grid.module-files"].missing.startswith(
+        "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported."
+    )

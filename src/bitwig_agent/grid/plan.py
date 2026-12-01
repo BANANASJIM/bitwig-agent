@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from bitwig_agent.grid.layout import Cell, Footprints, footprints, order_moves
+from bitwig_agent.grid.layout import Cell, Footprints, Rect, footprints, order_moves, overlaps, size_of
 from bitwig_agent.grid.params import plan_params
 from bitwig_agent.grid.problems import PREVIEW_ITEMS, SpecError, near, preview
 from bitwig_agent.grid.read import Graph, label_of
@@ -256,6 +256,18 @@ def _dropped_cables(
     return out
 
 
+def _replace_rects(spec: Spec, replaced: list[dict[str, Any]]) -> list[Rect]:
+    """Each module replaced by another type, where it stays until the pre-moves are done: at the larger of its own
+    footprint and the new type's, so no pre-move lands where Replace Module would push it from."""
+    rects = []
+    for r in replaced:
+        old = size_of(r) or (1, 1)
+        info = spec.resolved[label_of(r)].info
+        new = (size_of(info) if info is not None else None) or old
+        rects.append((r["x"], r["y"], max(old[0], new[0]), max(old[1], new[1])))
+    return rects
+
+
 def _capacity_problems(caps: dict[str, Any], total: int) -> list[str]:
     limit = module_limit(caps)
     return [f"the device would hold {total} modules; the host limit is {limit}"] if total > limit else []
@@ -269,7 +281,13 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
     notes = match.notes + notes
     dropped = _dropped_cables(spec, match.replaced, rows, conns)
     if dropped:
-        notes.append(f"replace drops {len(dropped)} cable(s) the spec does not declare: {preview(dropped)}")
+        notes.append(f"replace may drop {len(dropped)} cable(s) the spec does not declare: {preview(dropped)}")
+    if match.reloaded:
+        notes.append(
+            f"reload in place of {', '.join(match.reloaded)}: the module's cords were observed to survive a same-type "
+            "reload on 6.1.7 and 6.1.4, not guaranteed (connectionsKept/connectionsDropped read them back); declared "
+            "cords are wired again after it"
+        )
     existing = match.existing
     replaces = {label_of(r): r for r in match.replaced} | match.reloaded
     inserts = [n for n in spec.names if n not in existing and n not in replaces]
@@ -284,6 +302,11 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
         check_live_ports(spec, {**existing, **match.ext_rows})
     current = {n: (r["x"], r["y"]) for n, r in existing.items()}
     target = {n: spec.position(n) for n in existing}
+    blocked = _replace_rects(spec, match.replaced)
+    # A module whose spec position lies where a replacement will stand waits for the settle moves after it.
+    deferred = {
+        n for n in existing if any(overlaps((*target[n], *layout.known_sizes.get(n, (1, 1))), r) for r in blocked)
+    }
     return Plan(
         existing_by_name=existing,
         external_rows=match.ext_rows,
@@ -296,7 +319,12 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
         # An unnamed live module matched by its generated name that has to move is named first, or the move would change that name and the next run would see a stranger.
         to_name_first=[n for n, r in existing.items() if not r["customName"] and current[n] != spec.position(n)],
         current=current,
-        pre_moves=order_moves(current, target, layout.known_sizes, layout.unmanaged),
+        pre_moves=order_moves(
+            current,
+            {n: current[n] if n in deferred else at for n, at in target.items()},
+            layout.known_sizes,
+            [*layout.unmanaged, *blocked],
+        ),
         layout=layout,
         gone_ids={r["instanceId"] for r in [*deletes, *match.replaced]},
         notes=notes,

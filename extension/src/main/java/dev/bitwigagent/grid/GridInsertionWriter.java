@@ -38,6 +38,9 @@ public final class GridInsertionWriter {
          */
         void replace(Object graph, Object old, Object incoming);
 
+        /** Binds Replace Module on first use; refuses native_unavailable when this jar lacks it, before any load. */
+        void requireReplace();
+
         void reject(Object completion, Exception error);
 
         void succeed(Object completion, List<?> loaded);
@@ -88,7 +91,7 @@ public final class GridInsertionWriter {
             if (p.has("typeId") == p.has("typeName"))
                 throw Errors.notApplied(
                         Reason.INVALID_PARAMS, "Supply exactly one of typeId or typeName (a catalog module name).");
-            String file = p.has("file") ? Params.string(p, "file") : null;
+            String file = p.has("file") ? moduleFile(Params.string(p, "file")) : null;
             if (p.has("typeName")) {
                 String name = Params.string(p, "typeName");
                 if (name.length() > 128 || name.isEmpty())
@@ -99,6 +102,17 @@ public final class GridInsertionWriter {
             }
             GridModule.canonicalUuid(p, "typeId");
             return new Request(UUID.fromString(p.get("typeId").getAsString()), null, x, y, file, replacing);
+        }
+
+        /** The files the Grid module loader takes; it answers "File type not supported" to plain audio. */
+        static final List<String> MODULE_FILES = List.of(".multisample", ".sfz", ".wt");
+
+        static String moduleFile(String file) {
+            String lower = file.toLowerCase(Locale.ROOT);
+            for (String suffix : MODULE_FILES) if (lower.endsWith(suffix)) return file;
+            throw Errors.notApplied(
+                    Reason.INVALID_PARAMS,
+                    "file must be a .multisample, .sfz or .wt file: the Grid module loader takes no other file.");
         }
 
         static List<Request> parseBatch(JsonObject p) {
@@ -175,6 +189,7 @@ public final class GridInsertionWriter {
         nativeWriter.requirePlacementReady(target.graph);
         if (request.replacing != null && before.find(request.replacing) == null)
             throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "moduleId is not a module of this Grid device.");
+        if (request.replacing != null) nativeWriter.requireReplace();
         String path = request.path(nativeWriter);
         check.run();
         JsonObject graphBefore =
@@ -369,6 +384,10 @@ public final class GridInsertionWriter {
         JsonObject item(Request request) {
             JsonObject item = new JsonObject();
             item.addProperty("typeId", request.typeId.toString());
+            if (request.file != null) {
+                item.addProperty("file", request.file);
+                item.addProperty("fileContentReadBack", false);
+            }
             item.add("requestedPosition", GridModuleWriter.position(request.x, request.y));
             return item;
         }
@@ -767,7 +786,7 @@ public final class GridInsertionWriter {
                 else {
                     result.addProperty("replacedModuleId", request.replacing.toString());
                     result.addProperty("sameModule", actual.id.equals(request.replacing));
-                    result.add("customName", customName(graph, actual.id));
+                    result.addProperty("customName", GridSnapshotReader.text(values.read(CUSTOM_NAME, actual.module)));
                     cords(graphBefore, graph, request.replacing, actual.id, result);
                 }
                 result.add("actualPosition", GridModuleWriter.position(actual.x, actual.y));
@@ -804,14 +823,6 @@ public final class GridInsertionWriter {
             }
         }
     }
-    /** The customName of one module in a snapshot graph. */
-    static JsonElement customName(JsonObject graph, UUID id) {
-        for (JsonElement row : graph.getAsJsonArray("modules"))
-            if (row.getAsJsonObject().get("instanceId").getAsString().equals(id.toString()))
-                return row.getAsJsonObject().get("customName");
-        throw Errors.notApplied(Reason.READBACK_MISMATCH, "The replacing module is missing from the graph read.");
-    }
-
     /**
      * The cords that touched the replaced module before, read back on the replacing one: kept when the same cord, with
      * the replaced module's id swapped for the replacing one's, is in the graph after; dropped otherwise.

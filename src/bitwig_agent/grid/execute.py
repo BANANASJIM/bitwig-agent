@@ -44,6 +44,11 @@ def _stale_stop(message: str) -> Stop:
     return Stop("grid.export", {"error": bridge_error("target_not_found", message, "grid.export").error})
 
 
+def _file_echo(result: dict[str, Any]) -> dict[str, Any]:
+    """The file a host write loaded, echoed with the fact that its content is not read back."""
+    return {"file": result["file"], "fileContentReadBack": result["fileContentReadBack"]} if "file" in result else {}
+
+
 class Executor:
     def __init__(self, channel: Channel, ledger: Ledger, spec: Spec, plan: Plan):
         self.channel, self.ledger, self.spec, self.plan = channel, ledger, spec, plan
@@ -52,9 +57,9 @@ class Executor:
     async def run(self) -> None:
         await self._voicing()
         await self._delete()
-        await self._replace()
         await self._name_existing()
-        await self._premove()
+        await self._premove()  # planned around each replaced module at its larger footprint, so replace pushes nothing
+        await self._replace()
         await self._insert()
         if self.plan.inserts or self.plan.replaces:  # insertion and replacement can displace modules
             await self._settle_moves()
@@ -110,6 +115,8 @@ class Executor:
                     "name": name,
                     "connectionsKept": len(result["connectionsKept"]),
                     "connectionsDropped": len(result["connectionsDropped"]),
+                    "sameModule": result["sameModule"],
+                    **_file_echo(result),
                 }
             )
             if result["customName"] != name:
@@ -188,7 +195,10 @@ class Executor:
                 self.ledger.applied["inserted"] += 1
                 self.ledger.unreached["inserted"] -= 1
                 fresh.append(name)
-        self.ledger.steps.append({"op": "insert", "count": len(chunk)})
+        files = {n: e["file"] for n, e in zip(chunk, result.get("modules", []), strict=False) if "file" in e}
+        self.ledger.steps.append(
+            {"op": "insert", "count": len(chunk), **({"files": files, "fileContentReadBack": False} if files else {})}
+        )
         return fresh
 
     async def _name_inserted(self, fresh: list[str], result: dict[str, Any]) -> None:

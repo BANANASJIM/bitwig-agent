@@ -711,7 +711,13 @@ def test_replace_default_refuses_and_opt_in_swaps_type_in_place_keeping_cords():
     assert host.named("R: a")["typeName"] == "Multiply"
     assert host.source("R: a", "IN") == ("R: src", "OUT")
     assert host.source("Z: out", "IN") == ("R: a", "OUT")
-    assert {"op": "replace", "name": "R: a", "connectionsKept": 2, "connectionsDropped": 0} in result["steps"]
+    assert {
+        "op": "replace",
+        "name": "R: a",
+        "connectionsKept": 2,
+        "connectionsDropped": 0,
+        "sameModule": False,
+    } in result["steps"]
     host.calls.clear()
     assert apply_grid(host, spec, replace=True)["outcome"] == "already_matched"
     assert host.writes() == []
@@ -724,8 +730,15 @@ def test_replace_reports_cords_on_ports_the_new_type_lacks():
     spec["modules"][0]["type"] = "Amplify"  # IN and OUT, no IN2
     plan = apply_grid(host, spec, replace=True, dryRun=True)
     assert plan["plan"]["droppedConnections"] == ["R: src.OUT -> R: a.IN2"]
+    assert any(w.startswith("replace may drop 1 cable(s)") for w in plan["warnings"])
     result = apply_grid(host, spec, replace=True)
-    assert {"op": "replace", "name": "R: a", "connectionsKept": 1, "connectionsDropped": 1} in result["steps"]
+    assert {
+        "op": "replace",
+        "name": "R: a",
+        "connectionsKept": 1,
+        "connectionsDropped": 1,
+        "sameModule": False,
+    } in result["steps"]
     assert host.source("R: a", "IN") == ("R: src", "OUT")
 
 
@@ -741,9 +754,12 @@ def test_a_sample_or_wavetable_is_loaded_when_its_module_is_inserted():
             {"name": "W", "type": "Wavetable", "x": 0, "y": 4, "wavetable": {"file": "/tables/Four.wt"}},
         ],
     }
-    apply_grid(host, spec)
+    result = apply_grid(host, spec)
     inserted = next(p for m, p in host.calls if m == "grid.modules.insert")["modules"]
     assert [e.get("file") for e in inserted] == ["/samples/Kit.multisample", "/tables/Four.wt"]
+    step = next(s for s in result["steps"] if s["op"] == "insert")
+    assert step["files"] == {"S": "/samples/Kit.multisample", "W": "/tables/Four.wt"}
+    assert step["fileContentReadBack"] is False
 
 
 def test_a_file_needs_the_module_type_that_holds_it_and_loads_as_it():
@@ -774,7 +790,69 @@ def test_an_existing_module_keeps_its_file_unless_replace_reloads_it():
     call = next(p for m, p in host.calls if m == "grid.modules.replace")
     assert (call["typeId"], call["file"]) == (host.named("S")["typeId"], "/samples/Kit.multisample")
     assert reloaded["applied"]["replaced"] == 1
+    step = next(s for s in reloaded["steps"] if s["op"] == "replace")
+    assert (step["sameModule"], step["file"], step["fileContentReadBack"]) == (True, "/samples/Kit.multisample", False)
     assert host.source("S", "PITCH_IN") == ("src", "OUT")  # declared cords hold whatever the copy kept
+
+
+def test_pre_moves_finish_before_a_wider_replacement_could_push_them():
+    host = FakeGrid()
+    host.add("Add", "A", 0, 0)  # 1 wide, replaced by 3-wide Accents
+    host.add("Add", "B", 2, 0)  # moves to (4, 0): Accents at (0, 0) would cover (2, 0)
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "A", "type": "Accents", "x": 0, "y": 0, "replace": True},
+            {"name": "B", "type": "Add", "x": 4, "y": 0},
+        ],
+    }
+    result = apply_grid(host, spec)
+    assert result["outcome"] == "applied"
+    ops = [s["op"] for s in result["steps"]]
+    assert ops.index("move") < ops.index("replace")
+    assert (host.named("B")["x"], host.named("A")["typeName"]) == (4, "Accents")
+
+
+def test_pre_moves_avoid_the_replaced_module_at_its_new_footprint():
+    host = FakeGrid()
+    host.add("Add", "A", 0, 0)
+    host.add("Add", "B", 6, 0)  # wants (1, 0): free now, but inside 3-wide Accents at (0, 0)
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "A", "type": "Accents", "x": 10, "y": 4, "replace": True},
+            {"name": "B", "type": "Add", "x": 1, "y": 0},
+        ],
+    }
+    result = apply_grid(host, spec)
+    assert result["outcome"] == "applied"
+    assert (host.named("A")["x"], host.named("A")["y"], host.named("B")["x"]) == (10, 4, 1)
+
+
+def test_a_replace_only_spec_still_moves_the_new_module_to_its_spec_position():
+    host = replace_host()
+    spec = copy.deepcopy(REPLACE_SPEC)
+    spec["modules"][0]["x"] = 20  # the replacement lands at the old (0, 0)
+    result = apply_grid(host, spec, replace=True)
+    assert {"op": "move", "name": "R: a", "to": [20, 0]} in result["steps"]
+    assert (host.named("R: a")["x"], host.named("R: a")["typeName"]) == (20, "Multiply")
+
+
+def test_a_replace_only_dry_run_is_structural_for_the_transport_preflight():
+    host = replace_host()
+    host.transport = {"playing": True}
+    spec = {"target": DEVICE, "modules": [{"name": "R: a", "type": "Multiply", "x": 0, "y": 0}]}  # nothing else to do
+    plan = apply_grid(host, spec, replace=True, dryRun=True)
+    assert plan["plan"]["replaces"] == ["R: a"]
+    assert [f["reason"] for f in plan["wouldFail"]] == ["unsafe_state"]
+
+
+def test_a_reload_dry_run_says_its_cords_survival_is_observed_not_guaranteed():
+    host = FakeGrid()
+    host.add("Sampler", "S", 0, 0)
+    spec = {"target": DEVICE, "modules": [{"name": "S", "type": "Sampler", "x": 0, "y": 0, "sample": SAMPLE}]}
+    plan = apply_grid(host, spec, replace=True, dryRun=True)
+    assert any("reload in place of S" in w and "observed" in w and "not guaranteed" in w for w in plan["warnings"])
 
 
 def test_replace_per_module_only_affects_that_module():

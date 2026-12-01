@@ -88,7 +88,7 @@ class GridApplyModule(StrictModel):
         description="If a module with this name exists with another type, replace it in place with this type (Bitwig's Replace Module: position and the cords of shared port keys are kept); with sample or wavetable, also reload a module of the same type from the file (default: refuse another type, keep the content of the same type)."
     )
     sample: GridApplyFile = omitted(
-        description="type Sampler only: {file} of a .multisample or .sfz file the Sampler is loaded from when it is inserted, or replaced (replace:true); plain audio files are refused, the Grid loader does not take them. Not read back: grid.export does not show it and a re-apply keeps an existing module's sample unless replace is true."
+        description="type Sampler only: {file} of a .multisample or .sfz file the Sampler is loaded from when it is inserted, or replaced (replace:true); plain audio files are refused, the Grid loader does not take them. A .sfz's sample= paths resolve relative to the .sfz's folder (an absolute one is appended to it), as in Bitwig. Not read back: grid.export does not show it and a re-apply keeps an existing module's sample unless replace is true."
     )
     wavetable: GridApplyFile = omitted(
         description="type Wavetable only: {file} of a .wt wavetable, loaded like sample."

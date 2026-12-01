@@ -186,6 +186,7 @@ class FakeGrid:
                     "verification": "native_readback",
                     "moduleId": iid,
                     "actualPosition": {"x": spec["x"] + self.shift, "y": spec["y"]},
+                    **({"file": spec["file"], "fileContentReadBack": False} if "file" in spec else {}),
                 }
             )
             added.append(self.row(self.mods[iid], False))
@@ -210,6 +211,9 @@ class FakeGrid:
         else:
             self.mods.pop(old["instanceId"])
         info = self.mods[iid]["info"]
+        for o in self.mods.values():  # a wider module pushes what it now covers right on its row, like native reflow
+            if o["instanceId"] != iid and o["y"] == old["y"] and old["x"] <= o["x"] < old["x"] + info["width"]:
+                o["x"] = old["x"] + info["width"]
         ins, outs = {i["key"] for i in info["inputs"]}, {o["key"] for o in info["outputs"]}
         kept, dropped, conns = [], [], {}
         for (t, tp), (s, sp) in self.conns.items():
@@ -235,6 +239,7 @@ class FakeGrid:
             "connectionsKept": kept,
             "connectionsDropped": dropped,
             "actualPosition": {"x": old["x"], "y": old["y"]},
+            **({"file": p["file"], "fileContentReadBack": False} if "file" in p else {}),
         }
 
     def h_modules_set(self, p):

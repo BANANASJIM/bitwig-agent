@@ -18,7 +18,8 @@ final class NativeGridInsertionAccess implements GridInsertionWriter.Access {
     private final NativeHost.Access bindings;
     private final Constructor<?> constructor;
     private final Method singleton, resource, modules, parent, deleted, owner, listSize, place, success, rejection;
-    private final NativeGridReplaceAccess replacement;
+    private final LazyBinding<NativeGridReplaceAccess> replacement =
+            new LazyBinding<>("Exact Replace Module binding unavailable: ");
     private final Class<?> convertedType, completionType;
     private final JsonObject evidence = new JsonObject();
 
@@ -106,7 +107,6 @@ final class NativeGridInsertionAccess implements GridInsertionWriter.Access {
                 completionType);
         success = bindings.exactMethod("async.completion.succeed", void.class, false, Object.class);
         rejection = bindings.exactMethod("async.completion.fail", void.class, false, Exception.class);
-        replacement = new NativeGridReplaceAccess(bindings);
     }
 
     private static void requireConversionBridge(Class<?> adapter, String name, Class<?> context)
@@ -218,8 +218,13 @@ final class NativeGridInsertionAccess implements GridInsertionWriter.Access {
     }
 
     @Override
+    public void requireReplace() {
+        replacement.get(() -> new NativeGridReplaceAccess(bindings));
+    }
+
+    @Override
     public void replace(Object graph, Object old, Object incoming) {
-        replacement.replace(graph, old, incoming);
+        replacement.get(() -> new NativeGridReplaceAccess(bindings)).replace(graph, old, incoming);
     }
 
     @Override

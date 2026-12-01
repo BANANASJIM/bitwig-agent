@@ -356,7 +356,7 @@ PARTIAL = {
     "devices.sampler-sliced": Partial("fields", "Parameters only; slice points cannot be edited."),
     "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
-    "grid.module-files": Partial("fields", "The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),
+    "grid.module-files": Partial("fields", "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),
 }  # fmt: skip
 """The capabilities the tagged methods do only in part, and what is missing."""
 

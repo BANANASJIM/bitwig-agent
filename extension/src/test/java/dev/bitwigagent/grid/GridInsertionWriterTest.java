@@ -732,6 +732,23 @@ public final class GridInsertionWriterTest {
     }
 
     @Test
+    void aBatchEntryLoadedFromAFileEchoesItWithoutClaimingItsContent() throws java.io.IOException {
+        java.nio.file.Path table = java.nio.file.Files.createTempFile("table", ".wt");
+        try {
+            Fixture f = new Fixture();
+            HostOperation op =
+                    f.startAll(List.of(new GridInsertionWriter.Request(TYPE, null, 8, 3, table.toString(), null)));
+            f.deliver();
+            f.next();
+            JsonObject entry = op.result.join().getAsJsonArray("modules").get(0).getAsJsonObject();
+            assertEquals(table.toString(), entry.get("file").getAsString());
+            assertFalse(entry.get("fileContentReadBack").getAsBoolean());
+        } finally {
+            java.nio.file.Files.delete(table);
+        }
+    }
+
+    @Test
     void batchInsertsInOrderAndReturnsOneDiff() {
         Fixture f = new Fixture();
         f.fresh = true;
@@ -1223,7 +1240,7 @@ public final class GridInsertionWriterTest {
 
     @Test
     void aFileIsLoadedInsteadOfTheTypeResourceAndItsContentIsNotClaimed() throws java.io.IOException {
-        java.nio.file.Path sample = java.nio.file.Files.createTempFile("kick", ".wav");
+        java.nio.file.Path sample = java.nio.file.Files.createTempFile("table", ".wt");
         try {
             Fixture f = new Fixture();
             HostOperation op = f.start(new GridInsertionWriter.Request(TYPE, null, 8, 3, sample.toString(), null));
@@ -1241,8 +1258,7 @@ public final class GridInsertionWriterTest {
     @Test
     void aMissingFileOrModuleIsRefusedBeforeAnythingLoads() {
         Fixture f = new Fixture();
-        assertRpcError(
-                "invalid_file", f.start(new GridInsertionWriter.Request(TYPE, null, 8, 3, "/no/such.wav", null)));
+        assertRpcError("invalid_file", f.start(new GridInsertionWriter.Request(TYPE, null, 8, 3, "/no/such.wt", null)));
         assertRpcError(
                 "target_not_found", f.start(new GridInsertionWriter.Request(TYPE, null, 0, 0, null, new UUID(9, 9))));
         assertEquals(0, f.loads);
@@ -1262,13 +1278,57 @@ public final class GridInsertionWriterTest {
     @Test
     void replaceRequestsParseTheirModuleAndFile() {
         JsonObject p = JsonParser.parseString(
-                        "{\"moduleId\":\"00000000-0000-0001-0000-000000000001\",\"typeName\":\"Sampler\",\"file\":\"/k.wav\"}")
+                        "{\"moduleId\":\"00000000-0000-0001-0000-000000000001\",\"typeName\":\"Sampler\",\"file\":\"/k.sfz\"}")
                 .getAsJsonObject();
         GridInsertionWriter.Request request = GridInsertionWriter.Request.parseReplace(p);
         assertEquals(new UUID(1, 1), request.replacing);
-        assertEquals("/k.wav", request.file);
+        assertEquals("/k.sfz", request.file);
         assertEquals("replace", request.operation());
         assertEquals("Sampler", request.typeName);
+    }
+
+    @Test
+    void plainAudioIsRefusedAtValidationLikeTheProtocolDoes() {
+        for (String file : List.of("/k.wav", "/k.aif", "/k.flac")) {
+            JsonObject p = JsonParser.parseString("{\"typeName\":\"Sampler\",\"x\":0,\"y\":0}")
+                    .getAsJsonObject();
+            p.addProperty("file", file);
+            assertRpcError("invalid_params", () -> GridInsertionWriter.Request.parse(p));
+        }
+    }
+
+    @Test
+    void aMissingReplaceBindingFailsOnlyReplaceAndBeforeAnyLoad() {
+        Fixture f = replacing(OTHER_TYPE);
+        f.replaceUnbound = true;
+        assertRpcError("native_unavailable", f.start(replace(OTHER_TYPE, null)));
+        assertEquals(0, f.loads);
+        HostOperation insert = f.start(new GridInsertionWriter.Request(TYPE, 8, 3));
+        f.deliver();
+        f.next();
+        assertEquals("insert", insert.result.join().get("operation").getAsString());
+    }
+
+    @Test
+    void settlementRefusesBothTheReplacedAndReplacingModuleBeingPresent() {
+        Fixture f = replacing(OTHER_TYPE);
+        f.replaceMutant = "both"; // same count, but old and new both present
+        HostOperation op = f.start(replace(OTHER_TYPE, null));
+        f.deliver();
+        f.next();
+        assertUnknown("readback_mismatch", op);
+        assertTrue(f.guard.quarantined(device(f)));
+    }
+
+    @Test
+    void settlementRefusesAChangedModuleCount() {
+        Fixture f = replacing(OTHER_TYPE);
+        f.replaceMutant = "shrink"; // one module for one, but another module went too
+        HostOperation op = f.start(replace(OTHER_TYPE, null));
+        f.deliver();
+        f.next();
+        assertUnknown("readback_mismatch", op);
+        assertTrue(f.guard.quarantined(device(f)));
     }
 
     static final class Fixture implements GridInsertionWriter.Access {
@@ -1426,7 +1486,8 @@ public final class GridInsertionWriterTest {
         UUID lastResolved = TYPE;
         String loadedPath;
         int replacements;
-        boolean failReplace;
+        boolean failReplace, replaceUnbound;
+        String replaceMutant; // "both": old stays, another module goes; "shrink": a proper replace, another module goes
 
         @Override
         public String resolve(UUID id) {
@@ -1500,6 +1561,16 @@ public final class GridInsertionWriterTest {
             order.add("replace");
             if (failReplace) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "native completion failed");
             Node gone = (Node) old, fresh = (Node) incoming;
+            if ("both".equals(replaceMutant)) {
+                List<Object> members = new ArrayList<>((List<?>) model.graph.values.get(MODULES));
+                members.remove(model.second);
+                fresh.put(X, gone.values.get(X)).put(Y, gone.values.get(Y)).put(MODULE_GRAPH, graph);
+                members.add(fresh);
+                model.graph.put(MODULES, members);
+                context.override(fresh, NativeReadContext.Field.CONTEXT, context.context);
+                context.override(fresh, NativeReadContext.Field.PROJECT, context.project);
+                return;
+            }
             if (gone.values.get(DESCRIPTOR) == fresh.values.get(DESCRIPTOR)
                     || ((Node) gone.values.get(DESCRIPTOR))
                             .values
@@ -1519,9 +1590,15 @@ public final class GridInsertionWriterTest {
                 Node kept = port(fresh, INPUTS, ((Node) port).values.get(INPUT_KEY));
                 if (kept != null) kept.put(INPUT_SOURCE, ((Node) port).values.get(INPUT_SOURCE));
             }
+            if ("shrink".equals(replaceMutant)) members.remove(model.second);
             model.graph.put(MODULES, members);
             context.override(fresh, NativeReadContext.Field.CONTEXT, context.context);
             context.override(fresh, NativeReadContext.Field.PROJECT, context.project);
+        }
+
+        @Override
+        public void requireReplace() {
+            if (replaceUnbound) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "no Replace Module binding");
         }
 
         private static Node port(Node module, GridSnapshotReader.Field side, Object key) {

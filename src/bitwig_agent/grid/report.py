@@ -13,7 +13,7 @@ from bitwig_agent.grid.wiring import WiringPlan
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.base import Verification
 
-PHASES = ("voicing", "delete", "replace", "premove", "insert", "rename", "move", "params", "connections")
+PHASES = ("voicing", "delete", "premove", "replace", "insert", "rename", "move", "params", "connections")
 APPLIED_COUNTS = ("inserted", "replaced", "renamed", "moved", "paramsWritten", "connections", "disconnected", "deleted")
 MATCHED_COUNTS = ("modules", "positions", "params", "connections")
 
