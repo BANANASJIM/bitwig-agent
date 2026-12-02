@@ -76,6 +76,7 @@ public final class ClipModule implements HostModule {
     private final ClipCommands commands;
     private final ArrangerEdits edits;
     private final ArrangerCopies copies;
+    private final ClipSlicer slicer;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -87,7 +88,8 @@ public final class ClipModule implements HostModule {
             ClipCommands commands,
             ArrangerEdits edits,
             ArrangerCopies copies,
-            LauncherCopies launcherCopies) {
+            LauncherCopies launcherCopies,
+            ClipSlicer slicer) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -99,6 +101,7 @@ public final class ClipModule implements HostModule {
         this.commands = commands;
         this.edits = edits;
         this.copies = copies;
+        this.slicer = slicer;
         this.launcherCopies = launcherCopies;
     }
 
@@ -135,6 +138,9 @@ public final class ClipModule implements HostModule {
             case "clips.transform":
                 validateTransform(p);
                 break;
+            case "clips.slice":
+                validateSlice(p);
+                break;
             case "clips.split":
                 JsonArray at = p.getAsJsonArray("at");
                 for (int i = 1; i < at.size(); i++)
@@ -143,6 +149,18 @@ public final class ClipModule implements HostModule {
                 break;
             default:
         }
+    }
+
+    /** A sliced Sampler takes a launcher clip and no slice settings; sensitivity goes with onset slicing. */
+    private static void validateSlice(JsonObject p) {
+        if (p.get("to").getAsString().equals("slicedSampler")) {
+            if (isArranger(p.getAsJsonObject("target")))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "slicedSampler takes a launcher clip");
+            if (p.has("by") || p.has("sensitivity") || p.has("maxSlices"))
+                throw Errors.invalid("slicedSampler takes no by, sensitivity or maxSlices");
+        }
+        if (p.has("sensitivity") && !(p.has("by") && p.get("by").getAsString().equals("onset")))
+            throw Errors.invalid("sensitivity goes with by onset");
     }
 
     /** Targets are all launcher clips or all arranger clips; arranger clips take the ops Bitwig runs on them. */
@@ -311,7 +329,8 @@ public final class ClipModule implements HostModule {
                         ClipCommands.duplicate(p.has("alias") && p.get("alias").getAsBoolean()));
                 break;
             case "clips.slice":
-                command(op, method, p, ClipCommands.slice());
+                if (p.get("to").getAsString().equals("slicedSampler")) command(op, method, p, ClipCommands.slice());
+                else slicer.run(op, p, op.result::complete);
                 break;
             case "clips.stretch":
                 command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));

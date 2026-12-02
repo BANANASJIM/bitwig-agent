@@ -55,6 +55,7 @@ public final class LauncherFake {
     public final SettingsAccess settings = new SettingsAccess();
     final NotesAccess nativeNotes = new NotesAccess();
     public final CommandsAccess commands = new CommandsAccess();
+    public final SlicesAccess slices = new SlicesAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -69,6 +70,8 @@ public final class LauncherFake {
     public int scenes = 16;
     /** Tracks that exist; the ones past the first only report content from {@link #extraContent}. */
     public int trackCount = 1;
+    /** The track bank's reported size. */
+    public int trackItems = 1;
 
     final boolean[] extraContent = new boolean[SCENES];
     boolean transportPlaying;
@@ -83,7 +86,7 @@ public final class LauncherFake {
     double size = .25, loopStart;
     public String trackId = ID;
     /** The second track's id when {@link #trackCount} shows it; it has no arranger clips. */
-    public String secondTrackId = "";
+    public String secondTrackId = "track-1";
 
     String trackName = "Track";
     boolean emitNotes = true, launchPlaying, stopped = true;
@@ -160,7 +163,7 @@ public final class LauncherFake {
             FakeHost track = base.tracks[t];
             track.live("exists", () -> trackIndex < trackCount);
             FakeHost identity = track.attach("channelId", FakeHost.of(StringValue.class, "channelId"))
-                    .reading(() -> trackIndex == 0 ? trackId : trackIndex == 1 ? secondTrackId : "");
+                    .reading(() -> idAt(trackIndex));
             if (trackIndex == 0) trackIdentity = identity;
             track.live("name", () -> trackName);
             track.live("position", () -> trackIndex);
@@ -408,7 +411,7 @@ public final class LauncherFake {
         });
         FakeHost trackBank = base.bank;
         trackBank.live("scrollPosition", () -> 0);
-        trackBank.live("itemCount", () -> 1);
+        trackBank.live("itemCount", () -> trackItems);
         FakeHost application = base.application;
         application.on("getAction", a -> {
             String id = (String) a[0];
@@ -468,7 +471,14 @@ public final class LauncherFake {
         launcher = services.launcher();
         noteModule = services.notes(nativeWrites ? nativeNotes : null);
         clipModule = services.clips(
-                settings, lane, nativeWrites ? nativeNotes : null, commands, arranger, sceneCopies, launcherCopies);
+                settings,
+                lane,
+                nativeWrites ? nativeNotes : null,
+                commands,
+                arranger,
+                sceneCopies,
+                launcherCopies,
+                slices);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -720,6 +730,12 @@ public final class LauncherFake {
         }
 
         @Override
+        public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
+            nativeNotes.target(slot, trackId, expectedName, check);
+            return trackIds();
+        }
+
+        @Override
         public boolean focusLauncher(Runnable check) {
             check.run();
             focusRequests++;
@@ -787,6 +803,7 @@ public final class LauncherFake {
         @Override
         public NativeNotes.Observed read(Object slot, String trackId, String expectedName, Runnable check) {
             reads++;
+            if (!trackId.equals(LauncherFake.this.trackId)) return slices.notes(trackId, check);
             return observed(target(slot, trackId, expectedName, check));
         }
 
@@ -817,6 +834,8 @@ public final class LauncherFake {
         @Override
         public NativeNotes.Observed readArranger(Object trackProxy, JsonObject ref, Runnable check) {
             reads++;
+            String track = ref.getAsJsonObject("track").get("id").getAsString();
+            if (!track.equals(LauncherFake.this.trackId)) return slices.notes(track, check);
             return arranger.read(ref, check);
         }
 
@@ -855,6 +874,96 @@ public final class LauncherFake {
             if (!drop) for (Note n : notes) put(scene, n);
             if (emitCreateContent) observeContent(scene, true);
             return observed(scene);
+        }
+    }
+
+    /** The ids of the tracks that exist, in order. */
+    List<String> trackIds() {
+        List<String> out = new ArrayList<>();
+        for (int t = 0; t < trackCount; t++) out.add(idAt(t));
+        return out;
+    }
+
+    /** The id of the track at window slot {@code t}. */
+    String idAt(int t) {
+        return t == 0 ? trackId : t == 1 ? secondTrackId : "track-" + t;
+    }
+
+    /**
+     * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
+     * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
+     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7).
+     */
+    public final class SlicesAccess implements ClipSlicer.Access {
+        /**
+         * Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}), and whether
+         * that clip reads back ({@link #readable}).
+         */
+        public boolean audio = true, apply = true, noteClip = true, readable = true;
+
+        public int cut = 8, dispatched;
+        public ClipSlicer.Slice slice;
+        /**
+         * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
+         * returns null, which only exercises that branch (the harness cannot stage it).
+         */
+        public boolean anotherTrackAppears;
+
+        private String made;
+        private int notes;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public String launcher(
+                Object slot,
+                String trackId,
+                String name,
+                ClipSlicer.Slice slice,
+                Runnable check,
+                ClipSlicer.Admit admit) {
+            int scene = nativeNotes.target(slot, trackId, name, check);
+            return slice(slice, admit, () -> extraContent[scene] = true);
+        }
+
+        @Override
+        public String arranger(
+                Object trackProxy, JsonObject ref, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
+            check.run();
+            return slice(slice, admit, () -> {});
+        }
+
+        private String slice(ClipSlicer.Slice slice, ClipSlicer.Admit admit, Runnable noteClip) {
+            admit.admit(audio);
+            this.slice = slice;
+            dispatched++;
+            List<String> before = trackIds();
+            if (anotherTrackAppears) trackCount++;
+            if (apply) trackCount++;
+            if (apply && this.noteClip) {
+                noteClip.run();
+                notes = Math.min(cut, slice.max);
+                made = "track-" + (trackCount - 1);
+            }
+            return dev.bitwigagent.host.TrackFactories.added(before, trackIds());
+        }
+
+        /** The id of the track the last slice made. */
+        public String lastMade() {
+            return made;
+        }
+
+        /** The note clip of the track the slice made: one note per slice from pitch 36. */
+        NativeNotes.Observed notes(String trackId, Runnable check) {
+            check.run();
+            if (!readable || !trackId.equals(made))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture native target changed");
+            List<Note> out = new ArrayList<>();
+            for (int i = 0; i < notes; i++) out.add(Note.canonical(0, 36 + i, i * .5, .5, 127));
+            return new NativeNotes.Observed(out, 0, 4);
         }
     }
 

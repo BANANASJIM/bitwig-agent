@@ -2,6 +2,7 @@ package dev.bitwigagent.nativehost;
 
 import dev.bitwigagent.launcher.ClipCommands;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -30,6 +31,9 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
     /** The arranger timeline's widget links, bound on first use so launcher commands never depend on them. */
     private final LazyBinding<Method[]> timeline =
             new LazyBinding<>("Exact arranger timeline focus bindings unavailable: ");
+    /** The project's top-level tracks, bound on first use so commands that make no track never depend on them. */
+    private final LazyBinding<NativeTrackList> tracks =
+            new LazyBinding<>("Exact top-level track list bindings unavailable: ");
 
     private final Method requestFocus, focusState, focusedWidget, isInside;
 
@@ -64,6 +68,16 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         return instrumentClip.isInstance(clip)
                 ? ClipCommands.Kind.NOTES
                 : audioClip.isInstance(clip) ? ClipCommands.Kind.AUDIO : null;
+    }
+
+    @Override
+    public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
+        return trackList().ids(launcher.clip(slot, trackId, expectedName, check).project);
+    }
+
+    /** The top-level track list, bound on first use. */
+    NativeTrackList trackList() {
+        return tracks.get(() -> new NativeTrackList(a, launcher.resolver));
     }
 
     @Override

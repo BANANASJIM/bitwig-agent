@@ -4,14 +4,14 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 20 of 116 common tasks (17%).**
+**Verified on Bitwig 6.1.7 (Linux): 21 of 116 common tasks (18%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 20 |
+| ● Verified | 21 |
 | ◔ Available, not yet verified | 68 |
 | ◑ Partial | 24 |
-| ○ Not supported | 4 |
+| ○ Not supported | 3 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -35,7 +35,7 @@ Tasks marked † are less common and not counted above.
 | [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
-| [Notes and audio](#notes-and-audio) | 3 | 1 | 0 | 1 | 1 | `●●●●●●●◑◑◑◑◑◑○○○○○○○` |
+| [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
 | [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
@@ -209,8 +209,8 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Bounce in place | ● Verified on 6.1.7 Linux | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Bounce to a new track, keeping the source † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Slice audio to a Drum Machine | ○ Not supported | — |
-| Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio to a Drum Machine | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio to a sliced Sampler | ◑ Partial, verified on 6.1.7 Linux: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. (also verified on 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
 ## Projects and export
 

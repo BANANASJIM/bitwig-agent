@@ -1,7 +1,6 @@
 package dev.bitwigagent.launcher;
 
 import com.bitwig.extension.controller.api.Application;
-import com.bitwig.extension.controller.api.Track;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
@@ -15,6 +14,7 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackRefs;
 import java.util.*;
 import java.util.function.Consumer;
@@ -67,6 +67,9 @@ public final class ClipCommands {
 
         /** Moves keyboard focus back to {@code widget} (from {@link #focused}) and reads it back. */
         boolean refocus(Object widget, Runnable check);
+
+        /** The ids of the top-level tracks of the project the slot's clip (track UUID and name checked) is in. */
+        List<String> tracks(Object slot, String trackId, String expectedName, Runnable check);
     }
 
     /**
@@ -181,17 +184,16 @@ public final class ClipCommands {
     /**
      * How {@code command} verifies the target's clip of {@code kind}; refused when the command does not take the kind
      * or its effect would land outside the window it is read back in (a new clip below the last row of the scene
-     * window, a new track after the last track of the track window).
+     * window, a new track in a full track window).
      */
-    static Verify admit(Command command, Kind kind, LauncherState.Target target) {
+    static Verify admit(Command command, Kind kind, LauncherState.Target target, boolean tracksFull) {
         Verify verify = verify(command, kind);
         if (verify == Verify.CLIPS && target.at.position() == HostLimits.SCENES - 1
-                || verify == Verify.TRACKS && target.at.track == HostLimits.TRACKS - 1)
+                || verify == Verify.TRACKS && tracksFull)
             throw Errors.notApplied(
                     Reason.OUTSIDE_WINDOW,
                     command.name + " would put its result outside the window it is read back in (the clip is in the "
-                            + "last row of its scene window or on the last track of the track window); nothing was "
-                            + "sent.");
+                            + "last row of its scene window, or the track window is full); nothing was sent.");
         return verify;
     }
 
@@ -205,7 +207,7 @@ public final class ClipCommands {
                 access::execute,
                 () -> {
                     try {
-                        admit(command, access.kind(target.slot.api, id, name, check), target);
+                        admit(command, access.kind(target.slot.api, id, name, check), target, state.window.full());
                         return null;
                     } catch (RpcException refused) {
                         return refused;
@@ -265,13 +267,17 @@ public final class ClipCommands {
         NativeNotes.Access reader = command.verify.containsValue(Verify.NOTES) ? notes.get(op) : null;
         String id = target.id(), name = target.slot.api.name().get();
         Runnable check = state.nativeCheck(op, target);
+        boolean tracksFull = state.window.full();
+        if (command.verify.containsValue(Verify.TRACKS)) TrackFactories.claim(state.holds, op, method);
         state.scheduler.afterNative(
                 op,
                 access::execute,
                 () -> {
-                    Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target);
+                    Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target, tracksFull);
                     List<Note> before =
                             verify == Verify.NOTES ? sorted(reader.read(target.slot.api, id, name, check)) : null;
+                    List<String> tracks =
+                            verify == Verify.TRACKS ? access.tracks(target.slot.api, id, name, check) : null;
                     if (!restore.focusRead) {
                         restore.focus = access.focused(check);
                         restore.focusRead = true;
@@ -281,7 +287,7 @@ public final class ClipCommands {
                         refocus(access, restore, check);
                         throw LauncherDispatch.notFocused();
                     }
-                    return new Read(verify, before);
+                    return new Read(verify, before, tracks);
                 },
                 read -> select(op, method, target, command, read, restore, access, reader, done));
     }
@@ -374,14 +380,16 @@ public final class ClipCommands {
         return null;
     }
 
-    /** The kind's verification and, for a notes check, the clip's notes before the command. */
+    /** The kind's verification and, for its check, the clip's notes or the project's tracks before the command. */
     private static final class Read {
         final Verify verify;
         final List<Note> notes;
+        final List<String> tracks;
 
-        Read(Verify verify, List<Note> notes) {
+        Read(Verify verify, List<Note> notes, List<String> tracks) {
             this.verify = verify;
             this.notes = notes;
+            this.tracks = tracks;
         }
     }
 
@@ -397,8 +405,8 @@ public final class ClipCommands {
         final Consumer<JsonObject> finish;
         final String name;
         final boolean[] occupied;
-        final Set<String> tracks;
         Object hold;
+        JsonObject track;
 
         Effect(
                 HostOperation op,
@@ -419,7 +427,6 @@ public final class ClipCommands {
             this.finish = finish;
             name = target.slot.api.name().get();
             occupied = occupied();
-            tracks = trackIds();
         }
 
         /** Runs right after the actions were invoked, on the controller thread. */
@@ -432,13 +439,28 @@ public final class ClipCommands {
             // The put-back has its own deadline but must end inside op's, or a batch could not go on.
             long until = state.scheduler.deadlineUntil(op) - RESTORE_NANOS;
             if (read.verify == Verify.NOTES) awaitNotes(until);
-            else
-                state.scheduler.poll(
-                        op,
-                        until,
-                        () -> read.verify == Verify.CLIPS ? created().size() > 0 : slicedTrack() != null,
-                        this::observed,
-                        this::unobserved);
+            else if (read.verify == Verify.TRACKS) awaitTrack(until);
+            else state.scheduler.poll(op, until, () -> created().size() > 0, this::observed, this::unobserved);
+        }
+
+        /**
+         * Reads the project's top-level tracks natively until exactly one is new since the command and the window
+         * shows it; Bitwig appends the slice's track after the last main track.
+         */
+        private void awaitTrack(long until) {
+            String id = target.id();
+            Runnable check = state.nativeCheck(op, target);
+            state.scheduler.afterNative(
+                    op, access::execute, () -> access.tracks(target.slot.api, id, name, check), now -> {
+                        String made = TrackFactories.added(read.tracks, now);
+                        int slot = made == null ? -1 : state.window.find(made);
+                        if (slot >= 0) {
+                            track = trackRefs.ref(slot);
+                            state.holds.release(TrackFactories.SLICE);
+                            observed();
+                        } else if (state.scheduler.now() >= until) unobserved();
+                        else state.scheduler.schedule(op, () -> awaitTrack(until), Scheduler.POLL_MS);
+                    });
         }
 
         private void awaitNotes(long until) {
@@ -461,7 +483,7 @@ public final class ClipCommands {
         private void observed() {
             JsonObject out = applied(Verification.API_READBACK);
             if (read.verify == Verify.CLIPS) out.add("created", created());
-            else out.add("track", slicedTrack());
+            else out.add("track", track);
             finish.accept(out);
         }
 
@@ -505,24 +527,6 @@ public final class ClipCommands {
                 }
             return out;
         }
-
-        /** The ref of a track new since the command right after the source track, where Bitwig puts the slice. */
-        private JsonObject slicedTrack() {
-            int slot = target.at.track + 1;
-            if (slot >= HostLimits.TRACKS) return null;
-            Track track = state.window.at(slot);
-            return track.exists().get() && !tracks.contains(track.channelId().get()) ? trackRefs.ref(slot) : null;
-        }
-    }
-
-    /** The channel ids of the window's tracks. */
-    private Set<String> trackIds() {
-        Set<String> out = new HashSet<>();
-        for (int i = 0; i < HostLimits.TRACKS; i++) {
-            Track track = state.window.at(i);
-            if (track.exists().get()) out.add(track.channelId().get());
-        }
-        return out;
     }
 
     private static List<Note> sorted(NativeNotes.Observed clip) {
