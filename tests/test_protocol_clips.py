@@ -8,7 +8,14 @@ from pydantic import ValidationError
 from bitwig_agent.protocol import TOOLS, invalid_params_message, invalid_params_reason, validate_call
 from bitwig_agent.protocol.annotations import EDIT
 from bitwig_agent.protocol.bundle import export_bundle
-from bitwig_agent.protocol.clips import CLIP_OPS, MAX_GAIN_DB, MAX_TRANSFORM_TARGETS, TRANSFORM_OPS
+from bitwig_agent.protocol.clips import (
+    CLIP_OPS,
+    MAX_EVENT_TEMPO,
+    MAX_GAIN_DB,
+    MAX_TRANSFORM_TARGETS,
+    MIN_EVENT_TEMPO,
+    TRANSFORM_OPS,
+)
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
 
 SLOT = SLOT_REF
@@ -350,7 +357,7 @@ def test_quantize_and_transform():
 
 def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     schema = TOOLS["clips.transform"].host_model.model_json_schema()["properties"]["op"]
-    assert schema["enum"] == list(TRANSFORM_OPS) == ["doubleContent", *CLIP_OPS]
+    assert schema["enum"] == list(TRANSFORM_OPS) == ["doubleContent", "setProjectTempo", *CLIP_OPS]
     for op in TRANSFORM_OPS:
         assert validate_call("clips.transform", {"targets": [CLIP_REF], "op": op})[0]["op"] == op
     bundled = export_bundle()["clipOps"]
@@ -377,6 +384,10 @@ def test_clip_commands():
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": "project"}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": 140}),
+        ("clips.stretch", {"target": ARRANGER_CLIP_REF, "tempo": 90.5, "keepEnd": False}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": MIN_EVENT_TEMPO}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": MAX_EVENT_TEMPO}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": -MAX_GAIN_DB}),
     ):
         assert validate_call(*args)[0] == args[1]
@@ -389,13 +400,29 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "maxSlices": 129}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 1.5, "by": "onset"}),
-        ("clips.stretch", {"target": CLIP_REF, "tempo": 120}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": MIN_EVENT_TEMPO - 1}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": MAX_EVENT_TEMPO + 1}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": "fast"}),
+        ("clips.stretch", {"target": CLIP_REF, "tempo": "detected", "keepEnd": True}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": 0}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": MAX_GAIN_DB + 1}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": 1.5}),
     ):
         with pytest.raises(ValidationError):
             validate_call(method, bad)
+
+
+def test_detected_and_project_tempo_take_a_launcher_clip_only():
+    assert reason("clips.stretch", {"target": ARRANGER_CLIP_REF, "tempo": "detected"}) == "unsupported_scope"
+
+
+def test_set_project_tempo_takes_one_clip_launcher_or_arranger():
+    for target in (CLIP_REF, ARRANGER_CLIP_REF):
+        assert validate_call("clips.transform", {"targets": [target], "op": "setProjectTempo"})[0]["op"] == (
+            "setProjectTempo"
+        )
+    with pytest.raises(ValidationError):
+        validate_call("clips.transform", {"targets": [CLIP_REF, CLIP_REF], "op": "setProjectTempo"})
 
 
 def test_a_sliced_sampler_takes_a_launcher_clip_only():
