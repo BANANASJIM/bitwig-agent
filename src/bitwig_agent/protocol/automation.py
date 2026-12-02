@@ -223,7 +223,7 @@ SPECS: dict[str, ToolSpec] = {
                 "range": "all",
             },
         ),
-        summary='Write points of one parameter ref (optional scope.clip or scope.automationClip), value normalized or {display}, optional curve: without range only the listed points (nothing removed); range {start,end} or "all" becomes exactly the listed points; never behind an arranger automation clip. Optional expect.pointsHash. Stopped transport only.',
+        summary='Write points of one parameter ref (optional scope), value normalized or {display}, optional curve: without range only the listed points (nothing removed); range {start,end} or "all" becomes exactly the listed points; never behind an arranger automation clip. Optional expect.pointsHash. Stopped transport only.',
         requires=STOPPED,
     ),
     "automation.clips.insert": ToolSpec(
