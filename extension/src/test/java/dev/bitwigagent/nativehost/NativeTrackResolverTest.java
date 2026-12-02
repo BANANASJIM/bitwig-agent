@@ -92,6 +92,7 @@ public final class NativeTrackResolverTest {
         bind(runtime, NativeGridModuleAccess::new);
         bind(runtime, NativeGridModuleNameAccess::new);
         bind(runtime, NativeGridParameterWriter::new);
+        bind(runtime, NativeGridReplaceAccess::new);
         bind(runtime, NativeGridTopologyContext::new);
         bind(runtime, NativeLauncherClip::new);
         bind(runtime, NativeReadContextAccess::new);

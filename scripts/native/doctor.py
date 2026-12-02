@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 
+import build
 from bitwig_agent.protocol.shared import shared
 
 from . import evidence, sandbox
@@ -31,6 +32,15 @@ def pixi_version() -> tuple[int, ...] | None:
     return tuple(int(part) for part in out.split()[-1].split("."))
 
 
+def release_jars() -> tuple[bool, str]:
+    """Whether BITWIG_HOST_JARS holds every host.json version's jar, as the complete extension build needs."""
+    try:
+        build.host_jars(release=True)
+    except SystemExit as exc:
+        return False, f"complete extension build (BITWIG_HOST_JARS=<dir of <version>.jar>): {exc}"
+    return True, "complete extension build: every host jar present in BITWIG_HOST_JARS"
+
+
 def checks(config: Config) -> list[tuple[bool, str]]:
     rows = [(shutil.which(tool) is not None, f"tool {tool}: {shutil.which(tool)}") for tool in TOOLS]
     pixi = pixi_version()
@@ -40,6 +50,7 @@ def checks(config: Config) -> list[tuple[bool, str]]:
         rows.append((found is not None and found == expected, f"{host.name} jar {found} expected {expected}"))
         iso = config.iso(host)
         rows.append(((iso / "BitwigStudio/prefs").is_dir(), f"{host.name} isolated home {iso} (native-init)"))
+    rows.append(release_jars())
     rows.append((config.fixture.is_dir(), f"fixture {config.fixture} (native-init)"))
     rows.append((sandbox.INSTALL.is_dir(), f"install mount point {sandbox.INSTALL}"))
     return rows

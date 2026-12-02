@@ -235,3 +235,6 @@ Tasks marked † are less common and not counted above.
 | Use module pre-cords | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Send Grid signals to modulator outputs | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side), [`modulators.map`](../PROTOCOL.md#device-modulators) |
 | Map Grid controls to Remote Controls pages | ● Verified on 6.1.7 Linux | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages) |
+| Replace a Grid module and keep its cords † | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
+| Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable † | ◑ Partial, not yet verified: Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set. | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
+| Set a Grid device's Note Thru and Control Thru † | ◔ Available, not yet verified | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
