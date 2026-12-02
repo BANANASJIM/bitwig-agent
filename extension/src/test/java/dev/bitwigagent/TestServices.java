@@ -198,6 +198,16 @@ public final class TestServices {
             }
 
             @Override
+            public AutomationModule.Inserted insert(
+                    Object proxy,
+                    String trackId,
+                    AutomationModule.Target target,
+                    Runnable check,
+                    Runnable beforeWrite) {
+                throw new UnsupportedOperationException("a listing only reads");
+            }
+
+            @Override
             public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
                 throw new UnsupportedOperationException("a listing reads only the time signature lane");
             }

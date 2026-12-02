@@ -842,7 +842,7 @@ async def test_help_layers_are_plain_text_on_stdout_and_exit_zero(monkeypatch):
     overview = (await cli.execute(["--help"])).stdout
     assert (
         len(overview.encode()) < 7900
-    )  # grows with the method table (7823 B with export.midi): loop text plus a usage line per method
+    )  # grows with the method table (about 7850 B with export.midi and automation.clips.insert): loop text plus a usage line per method
     assert all(f"  {name} " in overview for name in {n.split(".")[0] for n in TOOLS})
     for name in views.names():  # one generated line per exposed method, from the registry; batch reads JSON Lines
         assert f"\n    {cli.BATCH_USAGE if name == 'batch' else views.usage(name)}\n" in overview, name

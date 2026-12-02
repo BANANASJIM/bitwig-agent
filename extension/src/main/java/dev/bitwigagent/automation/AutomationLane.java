@@ -23,8 +23,9 @@ public final class AutomationLane {
     public static final double[] ALL = {Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY};
 
     /**
-     * One canonical automation point: beat on the bundle's point grid, value and curve on a 1e-9 grid, so a point read
-     * back and written again is equal by construction. A step is two points at one beat; {@code ordinal} is the
+     * One canonical automation point: beat on the bundle's point grid, value, curve and spread on a 1e-9 grid, so a
+     * point read back and written again is equal by construction. {@code spread} is the range, normalized like the
+     * value, in which Bitwig lets the point land anew on each pass; 0 on a point without one. A step is two points at one beat; {@code ordinal} is the
      * point's 0-based place among the points at its beat (lane order on a lane, array order in a request), and with
      * the beat it identifies the point. {@code handle} is the adapter's own object for the point (null for a point not
      * on the lane). Neither takes part in equality. A coded point (a time signature) keeps its value exactly: the lane
@@ -32,47 +33,56 @@ public final class AutomationLane {
      */
     public static final class Point {
         static final double BEAT_GRID = HostLimits.LIMITS.pointBeatDivisor, VALUE_GRID = 1e9;
-        public final double beat, value, curve;
+        public final double beat, value, curve, spread;
         public final boolean linear;
         public final Object handle;
         final int ordinal;
         private final boolean exact;
 
         public Point(double beat, double value, boolean linear, double curve) {
-            this(beat, value, linear, curve, null);
+            this(beat, value, linear, curve, 0, null);
         }
 
-        public Point(double beat, double value, boolean linear, double curve, Object handle) {
-            this(beat, value, linear, curve, handle, 0);
-        }
-
-        Point(double beat, double value, boolean linear, double curve, Object handle, int ordinal) {
-            this(beat, value, linear, curve, handle, ordinal, false);
+        public Point(double beat, double value, boolean linear, double curve, double spread, Object handle) {
+            this(beat, value, linear, curve, spread, handle, 0, false);
         }
 
         private Point(
-                double beat, double value, boolean linear, double curve, Object handle, int ordinal, boolean exact) {
+                double beat,
+                double value,
+                boolean linear,
+                double curve,
+                double spread,
+                Object handle,
+                int ordinal,
+                boolean exact) {
             this.exact = exact;
             this.beat = beat(beat);
-            this.value = exact ? value : Math.rint(value * VALUE_GRID) / VALUE_GRID;
+            this.value = exact ? value : grid(value);
             this.linear = linear;
-            this.curve = Math.rint(curve * VALUE_GRID) / VALUE_GRID;
+            this.curve = grid(curve);
+            this.spread = grid(spread);
             this.handle = handle;
             this.ordinal = ordinal;
         }
 
-        /** A coded point: it holds, with curve 0, and keeps {@code value} exactly. */
+        private static double grid(double value) {
+            return Math.rint(value * VALUE_GRID) / VALUE_GRID;
+        }
+
+        /** A coded point: it holds, with curve 0 and no spread, and keeps {@code value} exactly. */
         public static Point coded(double beat, double value, Object handle) {
-            return new Point(beat, value, false, 0, handle, 0, true);
+            return new Point(beat, value, false, 0, 0, handle, 0, true);
         }
 
         /** The point a request writes: coded ones keep their value exactly. */
-        static Point written(double beat, double value, boolean linear, double curve, int ordinal, boolean coded) {
-            return new Point(beat, value, linear, curve, null, ordinal, coded);
+        static Point written(
+                double beat, double value, boolean linear, double curve, double spread, int ordinal, boolean coded) {
+            return new Point(beat, value, linear, curve, spread, null, ordinal, coded);
         }
 
         Point at(int ordinal) {
-            return new Point(beat, value, linear, curve, handle, ordinal, exact);
+            return new Point(beat, value, linear, curve, spread, handle, ordinal, exact);
         }
 
         static double beat(double beat) {
@@ -90,6 +100,7 @@ public final class AutomationLane {
             out.addProperty("display", display.apply(value));
             out.addProperty("interpolation", interpolation());
             out.addProperty("curve", curve);
+            out.addProperty("spread", spread);
             return out;
         }
 
@@ -97,17 +108,23 @@ public final class AutomationLane {
         public boolean equals(Object other) {
             if (!(other instanceof Point)) return false;
             Point o = (Point) other;
-            return beat == o.beat && value == o.value && linear == o.linear && curve == o.curve;
+            return beat == o.beat && value == o.value && linear == o.linear && curve == o.curve && spread == o.spread;
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(beat, value, linear, curve);
+            return Objects.hash(beat, value, linear, curve, spread);
+        }
+
+        /** The point as it enters the lane hash: its spread only when it has one, so lanes without spread keep theirs. */
+        String hashed() {
+            return beat + "," + value + "," + interpolation() + "," + curve + (spread == 0 ? "" : "," + spread);
         }
 
         @Override
         public String toString() {
-            return "{beat " + beat + ", value " + value + ", " + interpolation() + ", curve " + curve + "}";
+            return "{beat " + beat + ", value " + value + ", " + interpolation() + ", curve " + curve
+                    + (spread == 0 ? "" : ", spread " + spread) + "}";
         }
     }
 
@@ -218,13 +235,11 @@ public final class AutomationLane {
         return range == null || (beat >= range[0] && beat <= range[1]);
     }
 
-    /** SHA-256 over every point's exact beat, value, interpolation and curve, in lane order. */
+    /** SHA-256 over every point's exact beat, value, interpolation, curve and non-zero spread, in lane order. */
     public static String hash(List<Point> points) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (Point point : points)
-                digest.update((point.beat + "," + point.value + "," + point.interpolation() + "," + point.curve + "\n")
-                        .getBytes(StandardCharsets.UTF_8));
+            for (Point point : points) digest.update((point.hashed() + "\n").getBytes(StandardCharsets.UTF_8));
             StringBuilder out = new StringBuilder(64);
             for (byte b : digest.digest()) {
                 out.append(Character.forDigit((b >>> 4) & 15, 16));
