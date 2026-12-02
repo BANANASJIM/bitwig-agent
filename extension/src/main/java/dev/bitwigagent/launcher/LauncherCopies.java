@@ -22,11 +22,11 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
- * Copies between the arranger and the Clip Launcher that Bitwig's own model calls make without the clipboard: an
- * arranger clip into a slot, a part of the arranger into a scene, a scene onto the arranger. Each is the call behind
- * Bitwig's own paste or copy, given the clips directly, so the clipboard and the selection are never touched (C1 native
- * probe, 6.1.4 and 6.1.7: both read unchanged, the copy is there when the call returns, one Undo step). Written slots
- * are held until they read back; a scene copy onto the arranger is an arranger write ({@link ArrangerCopies}).
+ * Copies between the arranger and the Clip Launcher that Bitwig's own model calls make: an arranger clip into a slot,
+ * a part of the arranger into a scene, a scene onto the arranger. Each is the call behind Bitwig's own paste or copy,
+ * given the clips directly: the call does not use the clipboard (code path), and the selection reads unchanged, the
+ * copy is there when the call returns and one Undo removes it (C1 native probe, 6.1.4 and 6.1.7). Written slots are
+ * held until they read back; a scene copy onto the arranger is an arranger write ({@link ArrangerCopies}).
  */
 public final class LauncherCopies {
     /** The native copies; every method but {@link #execute} runs on the native document thread. */

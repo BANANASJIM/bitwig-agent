@@ -19,7 +19,8 @@ import java.util.List;
  * that method is called here with the clip itself, its copy context ({@code render.bouncer.clipsContext}), no
  * selection and no completion, the one place its paste would select the new slot. On the clip's own lane it runs in
  * its own "copy arranger clips to clip launcher" transaction, and the copy is in the slot when it returns; the
- * clipboard, the launcher and arranger selections and the scene count read unchanged (C1 native probe, 6.1.4 and 6.1.7).
+ * launcher and arranger selections and the scene count read unchanged (C1 native probe, 6.1.4 and 6.1.7). The call
+ * does not use the clipboard (code path).
  * The copy turns the clip's loop on, so loopEnabled is not compared.
  *
  * <p>A part of the arranger goes into one scene through the model method behind Bitwig's "copy arranger time selection
