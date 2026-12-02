@@ -166,7 +166,8 @@ def test_user_dirs_refuse_a_real_directory_and_create_nothing(tmp_path):
         sandbox.link_user_dirs(bws, tmp_path / "runs/a/user")
     assert not (tmp_path / "runs").exists()
     assert not (bws / "Projects").exists()
-    assert (bws / "Library").is_dir() and not (bws / "Library").is_symlink()
+    assert (bws / "Library").is_dir()
+    assert not (bws / "Library").is_symlink()
 
 
 def test_user_dirs_link_to_an_absolute_path(tmp_path, monkeypatch):
