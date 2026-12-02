@@ -16,10 +16,10 @@ from bitwig_agent.protocol.shared import shared
 
 CONTRACT_KEYS = ("host", "inputSchema", "readOnly", "requires")
 """What a verdict depends on: a method's description may change, its contract may not."""
-HEADLINE_PLATFORM = "linux"
+Platform = Literal["linux", "macos", "windows"]
+HEADLINE_PLATFORM: Platform = "linux"
 """The only platform with a native test instance."""
 
-Platform = Literal["linux", "macos", "windows"]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Opaque = Annotated[str, Field(pattern=r"^[A-Za-z0-9._:+-]+$")]
 """An identifier, never a path or free text."""
@@ -127,7 +127,8 @@ def headline_host() -> str:
     return host_label(max((entry["version"] for entry in shared("host")), key=_version), HEADLINE_PLATFORM)
 
 
-def _tagged(capability: str) -> tuple[str, ...]:
+def tagged(capability: str) -> tuple[str, ...]:
+    """The methods tagged with capability."""
     return tuple(name for name, ids in CAPABILITIES.items() if capability in ids)
 
 
@@ -141,7 +142,7 @@ class Verdicts:
 
     def stale(self, check: Check) -> tuple[str, ...]:
         """The capability's tagged methods this check gives no current evidence for."""
-        return tuple(m for m in _tagged(check.capability) if check.methods.get(m) != self.hashes[m])
+        return tuple(m for m in tagged(check.capability) if check.methods.get(m) != self.hashes[m])
 
     def _on(self, capability: str, host: str) -> list[tuple[Record, Check]]:
         return [
@@ -171,7 +172,7 @@ class Verdicts:
         return [
             Standing(
                 capability,
-                _tagged(capability.id),
+                tagged(capability.id),
                 PARTIAL.get(capability.id),
                 tuple(host for host in hosts if self.passes(capability.id, host)),
             )

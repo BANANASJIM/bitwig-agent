@@ -9,6 +9,9 @@
   cli ARGS...       bitwig-agent ARGS against the current run, logged to its cli.log
   shot              screenshot the test Bitwig window into the current run
   proof [RUN]       summarise a run's evidence (default: the newest)
+  verdict CAPABILITY pass|fail [--judgement=tester]
+                    record your verdict on a capability for the current run (judgement: agent by default)
+  record RUN        write the run's verification record to docs/verification/ (proof passing, clean build)
 
 Machine paths come from native-hosts.local.toml (see native-hosts.example.toml) or BWA_NATIVE_CONFIG.
 """
@@ -16,7 +19,7 @@ Machine paths come from native-hosts.local.toml (see native-hosts.example.toml) 
 import argparse
 import sys
 
-from . import doctor, harness
+from . import doctor, harness, record
 from .config import load
 
 
@@ -34,6 +37,11 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_argument("extension", nargs="?", default="")
     commands.add_parser("cli").add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("proof").add_argument("run", nargs="?", default="")
+    verdict = commands.add_parser("verdict")
+    verdict.add_argument("capability")
+    verdict.add_argument("result", choices=("pass", "fail"))
+    verdict.add_argument("--judgement", choices=record.JUDGEMENTS, default="agent")
+    commands.add_parser("record").add_argument("run")
     args = parser.parse_args(argv)
     config = load()
     if args.command == "doctor":
@@ -45,6 +53,12 @@ def main(argv: list[str] | None = None) -> int:
         return harness.cli(args.args)
     if args.command == "proof":
         return int(not harness.proof(config, args.run))
+    if args.command == "verdict":
+        print(record.verdict(harness.owned_run()[1], args.capability, args.result, args.judgement).model_dump_json())
+        return 0
+    if args.command == "record":
+        print(record.write_record(config, args.run))
+        return 0
     actions = {
         "init": lambda: harness.init(config, args.host),
         "up": lambda: harness.up(config, args.host, args.extension),
