@@ -65,4 +65,4 @@ def test_tags_must_name_exposed_methods_and_known_capabilities():
     with pytest.raises(ValueError, match="not in TAXONOMY"):
         check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "arrange.tracks.fold": Partial("scope", "x")})
     with pytest.raises(ValueError, match="no method does"):
-        check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "audio.fades": Partial("fields", "x")})
+        check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "audio.slice-in-place": Partial("fields", "x")})

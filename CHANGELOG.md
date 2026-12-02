@@ -53,6 +53,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- The capability map now lists mapping a modulator to a device's own parameter (`modulators.map`, `modulators.unmap`, since #164) and clip auto-fade and reset fades (`clips.transform`) as partial instead of not supported.
 - Key chroma in `audio.analyze` no longer folds energy from above 2 kHz (#141).
 - `markers.insert` works when the playhead sits on an occupied beat (#143).
 - Equal `tracks.set` writes after a group or insert, and equal display-form volume, pan and send writes, are `already_matched` (#143, #146).
