@@ -40,7 +40,10 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
 
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
-    private final NativeArrangerAccess arranger;
+    /** The arranger clip resolution, bound on first use so launcher notes never depend on it. */
+    private final LazyBinding<NativeArrangerAccess> arranger =
+            new LazyBinding<>("Exact arranger bindings unavailable: ");
+
     private final NativeClipTiming timing;
     private final NativeNoteFeatures features;
     private final Class<?> noteClip, rowOwner, polyTimeline;
@@ -50,7 +53,6 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
     public NativeNoteWriteAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         launcher = new NativeLauncherClip(a);
-        arranger = new NativeArrangerAccess(a);
         timing = new NativeClipTiming(a);
         features = new NativeNoteFeatures(a);
         noteClip = a.type("note.clip");
@@ -107,7 +109,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
 
     @Override
     public NativeNotes.Observed readArranger(Object trackProxy, JsonObject ref, Runnable check) {
-        return snapshot(noteClip(arranger.locate(trackProxy, ref, check).clip)).observed;
+        return snapshot(noteClip(arranger().locate(trackProxy, ref, check).clip)).observed;
     }
 
     @Override
@@ -117,8 +119,12 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
             Runnable check,
             Function<NativeNotes.Observed, RangeEdit.Change<Note>> plan,
             Runnable beforeWrite) {
-        NativeArrangerAccess.Located located = arranger.locate(trackProxy, ref, check);
+        NativeArrangerAccess.Located located = arranger().locate(trackProxy, ref, check);
         return edit(located.clip, located.lane.project, located::guard, plan, beforeWrite);
+    }
+
+    private NativeArrangerAccess arranger() {
+        return arranger.get(() -> new NativeArrangerAccess(a));
     }
 
     /** Reads the clip, plans the change and writes it in one undo transaction after {@code guard} holds again. */

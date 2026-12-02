@@ -46,18 +46,92 @@ final class ArrangerEditsTest {
     @Test
     void transposeMovesEveryNoteThroughTheCursorClipAndPutsTheSelectionBack() {
         ArrangerTimeline.Clip other = timeline.add(0, 4, "Intro");
-        timeline.selection = new java.util.ArrayList<>(List.of(other));
+        timeline.select(List.of(other));
         JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
         assertEquals("applied", out.get("outcome").getAsString());
         assertEquals("native_readback", out.get("verification").getAsString());
         assertEquals(
                 List.of(72, 76), verse.notes.stream().map(n -> n.pitch).collect(java.util.stream.Collectors.toList()));
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
-        assertEquals(List.of(other), timeline.selection);
+        assertEquals(List.of(other), timeline.selection());
         assertEquals(verse(), out.get("ref"));
         assertEquals(2, out.getAsJsonObject("compared").get("notesAfter").getAsInt());
         assertFalse(out.has("focusSideEffect"), "the cursor clip needs no focus");
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aLaggingCursorClipOnALookAlikeClipIsNeverWritten() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        intro.notes.add(Note.canonical(0, 50, 0, 1, 100));
+        timeline.lagMs = 100;
+        timeline.select(List.of(intro));
+        f.tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200));
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(50, intro.notes.get(0).pitch, "the clip that held the previous selection is untouched");
+        assertEquals(
+                List.of(72, 76), verse.notes.stream().map(n -> n.pitch).collect(java.util.stream.Collectors.toList()));
+        assertEquals(1, timeline.clears);
+    }
+
+    @Test
+    void aCursorClipThatNeverLeavesThePreviousSelectionSendsNothing() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(intro));
+        timeline.lagMs = 5000;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
+        assertEquals("not_applied", out.get("outcome").getAsString());
+        assertEquals("not_ready", out.get("reason").getAsString());
+        assertEquals(0, timeline.cursorWrites);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void everyFollowValueMustMatchBeforeAnythingIsSent() {
+        for (String field : List.of("loopEnabled", "loopStart", "loopLength", "playStart", "playStop")) {
+            timeline.skew.clear();
+            timeline.skew.put(field, 0.5);
+            JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+            assertEquals("not_ready", out.get("reason").getAsString(), field);
+            assertEquals(0, timeline.cursorWrites, field);
+        }
+    }
+
+    @Test
+    void aFailureAfterTheDispatchIsUnknownWithTheQuarantinesNextStep() {
+        timeline.failReadAfterWrite = true;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertTrue(out.get("next").getAsString().contains("arranger.list"));
+        assertTrue(out.get("next").getAsString().contains("ack"));
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        heldThenRefused();
+    }
+
+    @Test
+    void aRestoreThatFailsLeavesTheOutcomeAlone() {
+        timeline.restoreThrows = true;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+        verse.kind = "audio";
+        timeline.restoreThrows = false;
+        timeline.restorable = false;
+        out = f.call("clips.gain", params("target", verse(), "deltaDb", 1));
+        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+    }
+
+    @Test
+    void theSelectionIsPutBackEvenPastTheRequestDeadline() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(intro));
+        timeline.readMs = 1500;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(List.of(intro), timeline.selection());
     }
 
     @Test
@@ -248,12 +322,12 @@ final class ArrangerEditsTest {
     void aBatchRestoresTheUsersSelectionAfterEachEntryAndStopsAtTheFirstFailure() {
         ArrangerTimeline.Clip chorus = timeline.add(16, 4, "Chorus");
         chorus.notes.add(Note.canonical(0, 50, 0, 1, 100));
-        f.onAction = id -> timeline.selection.get(0).notes.add(Note.canonical(0, 40, 3, 1, 80));
+        f.onAction = id -> timeline.selection().get(0).notes.add(Note.canonical(0, 40, 3, 1, 80));
         JsonObject out =
                 f.call("clips.transform", params("targets", array(verse(), ref(16, "Chorus")), "op", "quantizeToKey"));
         assertEquals("applied", out.get("outcome").getAsString(), out.toString());
         assertEquals(4, timeline.selects, "each entry selects its clip, and again right before the dispatch");
-        assertEquals(List.of(), timeline.selection);
+        assertEquals(List.of(), timeline.selection());
         f.onAction = id -> {};
         out = f.call("clips.transform", params("targets", array(verse(), ref(16, "Chorus")), "op", "reverse"));
         JsonArray entries = out.getAsJsonArray("entries");
@@ -286,6 +360,7 @@ final class ArrangerEditsTest {
         timeline.applySplit = false;
         JsonObject out = f.call("clips.split", params("target", verse(), "at", array(10)));
         assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         heldThenRefused();
     }

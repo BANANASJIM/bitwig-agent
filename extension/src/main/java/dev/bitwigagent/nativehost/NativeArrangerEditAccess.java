@@ -1,10 +1,9 @@
 package dev.bitwigagent.nativehost;
 
-import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
-
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerEdits;
+import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import java.lang.reflect.Method;
@@ -21,13 +20,17 @@ import java.util.*;
  * cursor (S2 native probe, 6.1.4). The time selection takes a range ({@code selection.timeBase.setRange}) and its lanes
  * ({@code selection.editable.set}); {@code selection.timeBase.split} cuts every lane of it at both ends of the range,
  * once when they are equal, and the play-head plays no part (S2 native probe). Undo clears the lane list, so the lanes
- * are set before every cut. Selection is not part of the undo history; the cuts run in one outer transaction.
+ * are set before every cut. Selection is not part of the undo history; the cuts run in one outer transaction. A
+ * cursor-clip edit first empties the clip selection and sets the clip cursor to none ({@code
+ * selection.base.setClipCursor(null)}, which the cursor setter accepts), so the API cursor clip is observed empty before
+ * it is observed on the target.
  */
 public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     static final String SPLIT_LABEL = "Split";
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
-    private final Method selections, arranger, objects, time, items, set, clipCursor, setRange, split, from, to;
+    private final Method selections, arranger, objects, time, items, set, clipCursor, setClipCursor, setRange, split;
+    private final Method from, to;
     private final Method start, length;
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -40,6 +43,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         items = a.exactMethod("selection.base.items", List.class, false);
         set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
         clipCursor = a.exactMethod("selection.base.clipCursor", a.type("clip.event"), false);
+        setClipCursor = a.exactMethod("selection.base.setClipCursor", void.class, false, a.type("clip.event"));
         setRange = a.exactMethod("selection.timeBase.setRange", void.class, false, double.class, double.class);
         split = a.exactMethod("selection.timeBase.split", void.class, false);
         from = a.exactMethod("selection.timeBase.from", double.class, false);
@@ -111,6 +115,16 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     }
 
     @Override
+    public void clear(Object trackProxy, JsonObject ref, Runnable check) {
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        Selections selections = new Selections(clip.lane.project);
+        a.invoke(set, selections.objects, new ArrayList<>());
+        a.invoke(setClipCursor, selections.objects, (Object) null);
+        if (!selections.selected(selections.objects).isEmpty() || a.invoke(clipCursor, selections.objects) != null)
+            throw Errors.notApplied(Reason.NOT_READY, "The arranger clip selection did not empty; nothing was sent.");
+    }
+
+    @Override
     public JsonObject select(Object trackProxy, JsonObject ref, Runnable check) {
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
         Selections selections = new Selections(clip.lane.project);
@@ -140,39 +154,19 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         });
         clip.lane.guard(check);
         List<Object> after = clip.lane.clips();
-        double[] edges = new double[at.length + 2];
-        edges[0] = s;
-        System.arraycopy(at, 0, edges, 1, at.length);
-        edges[edges.length - 1] = e;
-        JsonArray created = new JsonArray();
-        for (int i = 0; i + 1 < edges.length; i++) {
-            Object part = spanning(after, edges[i], edges[i + 1]);
-            if (part == null)
-                throw Errors.unknown(
-                        Reason.READBACK_MISMATCH,
-                        "No clip spans " + edges[i] + ".." + edges[i + 1] + " after the split; inspect arranger.list.");
-            if (i > 0) created.add(lanes.describe(part, after.indexOf(part)));
+        List<double[]> spans = new ArrayList<>();
+        for (Object part : after) {
+            double from = (Double) a.invoke(start, part);
+            spans.add(new double[] {from, from + (Double) a.invoke(length, part)});
         }
-        if (after.size() != before.size() + at.length)
-            throw Errors.unknown(
-                    Reason.READBACK_MISMATCH,
-                    "The lane holds " + after.size() + " clips after the split, not " + (before.size() + at.length)
-                            + "; inspect arranger.list.");
-        Object first = spanning(after, edges[0], edges[1]);
+        int[] parts = SplitReadback.parts(spans, before.size(), s, e, at);
+        JsonArray created = new JsonArray();
+        for (int i = 1; i < parts.length; i++) created.add(lanes.describe(after.get(parts[i]), parts[i]));
         JsonObject out = new JsonObject();
-        out.add("clip", lanes.describe(first, after.indexOf(first)));
+        out.add("clip", lanes.describe(after.get(parts[0]), parts[0]));
         out.add("created", created);
         a.provenance(out);
         return out;
-    }
-
-    /** The clip on the lane that starts at {@code from} and ends at {@code to}; null when there is none. */
-    private Object spanning(List<Object> clips, double from, double to) {
-        for (Object clip : clips) {
-            double s = (Double) a.invoke(start, clip), e = s + (Double) a.invoke(length, clip);
-            if (Math.abs(s - from) <= EPS && Math.abs(e - to) <= EPS) return clip;
-        }
-        return null;
     }
 
     /** Whether the two lists hold the same objects, by identity. */

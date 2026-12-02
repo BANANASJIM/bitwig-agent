@@ -134,7 +134,8 @@ public final class NoteModule implements HostModule {
      * main lane: the same native read and one-transaction write as a launcher clip; there is no public path.
      */
     private void arrangerNotes(HostOperation op, JsonObject ref, NoteRange range, List<NotePlan.Listed> listed) {
-        NativeNotes.Access access = natives.require(op);
+        // Arranger clips have no public note path: an unbound port is the call's refusal.
+        NativeNotes.Access access = natives.port.get(op);
         if (listed != null) refuseUnread(listed, access.unread(), true);
         ArrangerModule.Session s = arranger.open(op, ref, listed != null);
         if (listed == null) {

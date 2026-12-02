@@ -59,7 +59,7 @@ public final class LauncherFake {
     public Consumer<String> onAction = id -> {};
     final LaneAccess lane = new LaneAccess();
     /** The track's arranger timeline, its selection and the arranger cursor clip. */
-    public final ArrangerTimeline arranger = new ArrangerTimeline(() -> this.trackId);
+    public final ArrangerTimeline arranger = new ArrangerTimeline(() -> this.trackId, tasks);
 
     NoteStepChangedCallback observer;
     public int scenes = 16;

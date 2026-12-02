@@ -13,6 +13,7 @@ import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TrackRefs;
@@ -290,12 +291,28 @@ public final class ArrangerModule implements HostModule {
         /** The check, then the request marked dispatched and arranger writes quarantined until {@link #settled}. */
         public final Runnable beforeWrite;
 
+        private volatile boolean dispatched;
+
         private Session(Track track, String id, JsonObject trackRef, Runnable check, Runnable beforeWrite) {
             this.track = track;
             this.id = id;
             this.trackRef = trackRef;
             this.check = check;
-            this.beforeWrite = beforeWrite;
+            this.beforeWrite = () -> {
+                beforeWrite.run();
+                dispatched = true;
+            };
+        }
+
+        /** Whether {@link #beforeWrite} ran: a later failure may have left a change behind. */
+        public boolean dispatched() {
+            return dispatched;
+        }
+
+        /** The unknown result of a failure after the dispatch, with the quarantine's next step. */
+        public JsonObject unresolved(Throwable failure) {
+            RpcException error = Errors.cause(failure);
+            return unresolved(error.reason, error.getMessage());
         }
 
         /** Lifts the quarantine: what was dispatched was read back, or its outcome is sent. */
@@ -308,8 +325,13 @@ public final class ArrangerModule implements HostModule {
             JsonObject out = Results.unknown();
             out.addProperty("reason", reason.wire());
             out.addProperty("message", message);
-            out.addProperty("next", holds.blocked(QUARANTINE, message, "Inspect arranger.list").next);
+            out.addProperty("next", next());
             return out;
+        }
+
+        /** What an unknown arranger write asks next: inspect arranger.list, then ack the quarantine. */
+        public String next() {
+            return holds.blocked(QUARANTINE, "", "Inspect arranger.list").next;
         }
 
         /** The clip ref of the arranger clip that starts at {@code start} on this track and is named {@code name}. */

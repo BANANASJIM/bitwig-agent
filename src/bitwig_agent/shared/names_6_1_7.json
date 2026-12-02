@@ -749,6 +749,7 @@
   "routing.sourceSelector.setHardwareAudio": {"owner": "routing.sourceSelector", "name": "beI", "desc": "(LZBG;)V"},
   "selection.base.clipCursor": {"owner": "selection.base", "name": "Efz", "desc": "()LTKq;"},
   "selection.base.items": {"owner": "selection.base", "name": "MgQ", "desc": "()Ljava/util/List;"},
+  "selection.base.setClipCursor": {"owner": "selection.base", "name": "Gef", "desc": "(LTKq;)V"},
   "selection.descriptor.invoke": {"owner": "selection.descriptor", "name": "beI", "desc": "(Llnd;ILjava/util/List;)Ljava/lang/Object;"},
   "selection.document.arranger": {"owner": "selection.document", "name": "DYQ", "desc": "()LExo;"},
   "selection.documentBase.tracks": {"owner": "selection.documentBase", "name": "LXi", "desc": "()LTgc;"},

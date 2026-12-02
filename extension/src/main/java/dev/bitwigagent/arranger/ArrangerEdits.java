@@ -50,6 +50,9 @@ public final class ArrangerEdits {
         /** The row (as arranger.list reads it) of the clip {@code ref} names, by start and name; nothing selected. */
         JsonObject locate(Object trackProxy, JsonObject ref, Runnable check);
 
+        /** Empties the arranger clip selection and its clip cursor, read back. */
+        void clear(Object trackProxy, JsonObject ref, Runnable check);
+
         /** Selects the clip {@code ref} names alone in the arranger clip selection, read back; its row. */
         JsonObject select(Object trackProxy, JsonObject ref, Runnable check);
 
@@ -202,7 +205,7 @@ public final class ArrangerEdits {
                 ref,
                 restore(),
                 false,
-                true,
+                Pick.VIA_CURSOR,
                 row -> {
                     requireNotes(row, kind);
                     before.addAll(read(reader, s, ref));
@@ -263,7 +266,7 @@ public final class ArrangerEdits {
                 ref,
                 restore(),
                 false,
-                true,
+                Pick.VIA_CURSOR,
                 row -> {
                     if (expect != null) {
                         JsonObject observed = new JsonObject();
@@ -406,7 +409,7 @@ public final class ArrangerEdits {
                 ref,
                 restore,
                 true,
-                true,
+                Pick.SELECT,
                 row -> {
                     ClipCommands.Verify verify = admit(command, row);
                     return verify == ClipCommands.Verify.NOTES ? read(reader, s, ref) : null;
@@ -568,7 +571,7 @@ public final class ArrangerEdits {
                 ref,
                 restore(),
                 false,
-                false,
+                Pick.NONE,
                 row -> {
                     double start = row.get("start").getAsDouble(),
                             end = row.get("end").getAsDouble();
@@ -615,12 +618,22 @@ public final class ArrangerEdits {
         void run(HostOperation step, T admitted, JsonObject row);
     }
 
+    /** How a step selects its clip: not at all, alone in the clip selection, or so the cursor clip must move to it. */
+    private enum Pick {
+        NONE,
+        SELECT,
+        VIA_CURSOR
+    }
+
     /**
      * One step on the clip {@code ref} names under {@code s}. On the native thread: the clip is located and {@code
      * admit} checks its row (a refusal fails {@code op} with nothing changed); the user's selection, and focus when
-     * {@code focused}, are recorded once per call; focus moves to the arranger timeline when {@code focused}; the clip
-     * is selected alone when {@code select}. Then {@code then} runs on the controller thread. Whatever the step ends
-     * with after that, the selection (and focus) is put back before {@code done} gets the result.
+     * {@code focused}, are recorded once per call; focus moves to the arranger timeline when {@code focused}; then the
+     * clip is selected as {@code pick} says. VIA_CURSOR first empties the selection and its clip cursor and waits for
+     * the API cursor clip to be observed empty, so the cursor clip seen afterwards has moved to this clip and is not a
+     * look-alike that held the previous selection. Then {@code then} runs on the controller thread. Whatever the step
+     * ends with after that, the selection (and focus) is put back before {@code done} gets the result; a failure after
+     * the write was dispatched is unknown and keeps arranger writes held.
      */
     private <T> void step(
             HostOperation op,
@@ -628,7 +641,7 @@ public final class ArrangerEdits {
             JsonObject ref,
             Restore restore,
             boolean focused,
-            boolean select,
+            Pick pick,
             Function<JsonObject, T> admit,
             Then<T> then,
             Consumer<JsonObject> done) {
@@ -642,7 +655,11 @@ public final class ArrangerEdits {
                 else op.fail(error);
                 return;
             }
-            putBack(access, commands, restore, error == null ? result : Errors.entryResult(error), done);
+            JsonObject out = error == null ? result : s.dispatched() ? s.unresolved(error) : Errors.entryResult(error);
+            // An unknown that the request's own failure handling built names only the read; the quarantine needs the
+            // ack.
+            if (s.dispatched() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
+            putBack(access, commands, restore, out, done);
         });
         scheduler.afterNative(
                 step,
@@ -663,9 +680,30 @@ public final class ArrangerEdits {
                         }
                     }
                     changing.set(true);
-                    return new Selected<>(admitted, select ? access.select(s.track, ref, s.check) : row);
+                    if (pick == Pick.VIA_CURSOR) access.clear(s.track, ref, s.check);
+                    return new Selected<>(admitted, pick == Pick.SELECT ? access.select(s.track, ref, s.check) : row);
                 },
-                selected -> then.run(step, selected.admitted, selected.row));
+                selected -> {
+                    if (pick != Pick.VIA_CURSOR) {
+                        then.run(step, selected.admitted, selected.row);
+                        return;
+                    }
+                    scheduler.poll(
+                            step,
+                            scheduler.observeUntil(step),
+                            () -> !cursor.exists().get(),
+                            () -> scheduler.afterNative(
+                                    step,
+                                    access::execute,
+                                    () -> access.select(s.track, ref, s.check),
+                                    row -> then.run(step, selected.admitted, row)),
+                            () -> {
+                                throw Errors.notApplied(
+                                        Reason.NOT_READY,
+                                        "Bitwig's arranger cursor clip was not observed leaving the previous selection;"
+                                                + " nothing was sent.");
+                            });
+                });
     }
 
     /** What a step's native part hands to its controller part. */

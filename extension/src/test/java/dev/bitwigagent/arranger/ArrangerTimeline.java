@@ -4,6 +4,7 @@ import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.FakeHost;
+import dev.bitwigagent.ScheduledTasks;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.RangeEdit;
 import dev.bitwigagent.core.Reason;
@@ -37,37 +38,47 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     }
 
     public final List<Clip> clips = new ArrayList<>();
-    public List<Clip> selection = new ArrayList<>();
+    private List<Clip> selection = new ArrayList<>(), shown = new ArrayList<>();
+    /** Host time the API cursor clip takes to show a changed selection; until then it shows the previous one. */
+    public long lagMs;
+
+    private long changedAt;
+    /** Added to what the cursor clip reports for a field (loopEnabled flips when present). */
+    public final Map<String, Double> skew = new HashMap<>();
+
+    public boolean restoreThrows, failReadAfterWrite;
+    /** Host time a native note read takes, in milliseconds. */
+    public long readMs;
+    /** Host time the restore takes, in milliseconds. */
+    public long restoreMs;
+
     public double timeFrom, timeTo;
     /** Whether the cursor clip follows the selection, the selection takes a clip, and writes land. */
     public boolean follow = true, selectable = true, restorable = true, applyCursor = true, applySplit = true;
 
-    public int selects, splits, cursorWrites, reads;
+    public int selects, clears, splits, cursorWrites, reads;
     public Runnable onSelect = () -> {};
     private final Supplier<String> trackId;
+    private final ScheduledTasks tasks;
     private final FakeHost cursor = FakeHost.of(com.bitwig.extension.controller.api.Clip.class, "arrangerCursor");
 
-    public ArrangerTimeline(Supplier<String> trackId) {
+    public ArrangerTimeline(Supplier<String> trackId, ScheduledTasks tasks) {
         this.trackId = trackId;
+        this.tasks = tasks;
         FakeHost track = FakeHost.of(Track.class, "arrangerCursorTrack");
         track.live("channelId", () -> followed() == null ? "" : trackId.get());
         cursor.on("getTrack", a -> track.proxy(Track.class));
         cursor.live("exists", () -> followed() != null);
         cursor.on(
                 "isLoopEnabled",
-                a -> setting(SettableBooleanValue.class, c -> c.loopEnabled, (c, v) -> c.loopEnabled = (Boolean) v));
-        cursor.on(
-                "getLoopStart",
-                a -> setting(SettableBeatTimeValue.class, c -> c.loopStart, (c, v) -> c.loopStart = (Double) v));
-        cursor.on(
-                "getLoopLength",
-                a -> setting(SettableBeatTimeValue.class, c -> c.loopLength, (c, v) -> c.loopLength = (Double) v));
-        cursor.on(
-                "getPlayStart",
-                a -> setting(SettableBeatTimeValue.class, c -> c.playStart, (c, v) -> c.playStart = (Double) v));
-        cursor.on(
-                "getPlayStop",
-                a -> setting(SettableBeatTimeValue.class, c -> c.playStop, (c, v) -> c.playStop = (Double) v));
+                a -> setting(
+                        SettableBooleanValue.class,
+                        c -> skew.containsKey("loopEnabled") != c.loopEnabled,
+                        (c, v) -> c.loopEnabled = (Boolean) v));
+        cursor.on("getLoopStart", a -> beats("loopStart", c -> c.loopStart, (c, v) -> c.loopStart = v));
+        cursor.on("getLoopLength", a -> beats("loopLength", c -> c.loopLength, (c, v) -> c.loopLength = v));
+        cursor.on("getPlayStart", a -> beats("playStart", c -> c.playStart, (c, v) -> c.playStart = v));
+        cursor.on("getPlayStop", a -> beats("playStop", c -> c.playStop, (c, v) -> c.playStop = v));
         cursor.on("transpose", a -> {
             cursorWrites++;
             if (applyCursor) replace(n -> n.transposed((Integer) a[0]));
@@ -93,8 +104,36 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         return clip;
     }
 
+    /** The clips selected now. */
+    public List<Clip> selection() {
+        return selection;
+    }
+
+    /** Sets the selection; the cursor clip shows it {@link #lagMs} later. */
+    public void select(List<Clip> clips) {
+        shown = visible();
+        selection = new ArrayList<>(clips);
+        changedAt = tasks.now();
+    }
+
+    private List<Clip> visible() {
+        return tasks.now() >= changedAt + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(lagMs) ? selection : shown;
+    }
+
     private Clip followed() {
-        return follow && selection.size() == 1 ? selection.get(0) : null;
+        List<Clip> now = visible();
+        return follow && now.size() == 1 ? now.get(0) : null;
+    }
+
+    private interface Beats {
+        void set(Clip clip, double value);
+    }
+
+    private SettableBeatTimeValue beats(String field, Function<Clip, Double> get, Beats set) {
+        return setting(
+                SettableBeatTimeValue.class,
+                c -> get.apply(c) + skew.getOrDefault(field, 0.0),
+                (c, v) -> set.set(c, (Double) v));
     }
 
     private interface Write {
@@ -168,10 +207,12 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public boolean restore(Object prior, Runnable check) {
         check.run();
         if (!restorable) return false;
+        tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(restoreMs));
+        if (restoreThrows) throw new IllegalStateException("fixture restore failure");
         Object[] p = (Object[]) prior;
         @SuppressWarnings("unchecked")
         List<Clip> before = (List<Clip>) p[0];
-        selection = new ArrayList<>(before);
+        select(before);
         timeFrom = (Double) p[1];
         timeTo = (Double) p[2];
         return true;
@@ -191,8 +232,16 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         selects++;
         onSelect.run();
         if (!selectable) throw Errors.notApplied(Reason.NOT_READY, "fixture: the selection did not take the clip");
-        selection = new ArrayList<>(List.of(clip));
+        select(List.of(clip));
         return row(clip);
+    }
+
+    @Override
+    public void clear(Object trackProxy, JsonObject ref, Runnable check) {
+        check.run();
+        find(ref);
+        clears++;
+        select(List.of());
     }
 
     @Override
@@ -209,7 +258,7 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
             created.add(row(part));
         }
         clip.length = at[0] - clip.start;
-        selection = new ArrayList<>(List.of(clips.get(clips.size() - 1)));
+        select(List.of(clips.get(clips.size() - 1)));
         timeFrom = timeTo = at[at.length - 1];
         JsonObject out = new JsonObject();
         out.add("clip", row(clip));
@@ -220,7 +269,10 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     // ---- the native note binding's arranger half ----
 
     public NativeNotes.Observed read(JsonObject ref, Runnable check) {
+        tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(readMs));
         check.run();
+        if (failReadAfterWrite && cursorWrites > 0)
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: the lane changed under the readback");
         Clip clip = find(ref);
         if (!clip.kind.equals("instrument"))
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "fixture: the clip is not a note clip");

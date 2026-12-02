@@ -84,7 +84,7 @@ public final class NativeNotes {
                 Runnable beforeWrite);
     }
 
-    private final PortHandle<Access> port;
+    final PortHandle<Access> port;
     private String unavailable;
 
     public NativeNotes(PortHandle<Access> port) {
@@ -100,11 +100,6 @@ public final class NativeNotes {
             unavailable = error.getMessage();
             return null;
         }
-    }
-
-    /** The bindings, or the native_unavailable refusal: arranger clips have no public note path. */
-    Access require(HostOperation op) {
-        return port.get(op);
     }
 
     /** Why the native bindings are unavailable; null when they are bound or not yet tried. */

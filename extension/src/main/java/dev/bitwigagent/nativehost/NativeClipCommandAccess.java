@@ -26,7 +26,11 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
     private final Class<?> instrumentClip, audioClip, arrangerPanel, arrangerKind;
-    private final Method application, mainWindow, view, panel, arrangerWidget, launcherWidget, timelinePanel, timeline;
+    private final Method application, mainWindow, view, panel, arrangerWidget, launcherWidget;
+    /** The arranger timeline's widget links, bound on first use so launcher commands never depend on them. */
+    private final LazyBinding<Method[]> timeline =
+            new LazyBinding<>("Exact arranger timeline focus bindings unavailable: ");
+
     private final Method requestFocus, focusState, focusedWidget, isInside;
 
     public NativeClipCommandAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -43,8 +47,6 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         panel = a.exactMethod("ui.mainView.panel", a.type("ui.panel"), false, Class.class);
         arrangerWidget = a.exactMethod("ui.arrangerPanel.widget", a.type("ui.arrangerWidget"), false);
         launcherWidget = a.exactMethod("ui.arrangerWidget.launcher", a.type("ui.launcherWidget"), false);
-        timelinePanel = a.exactMethod("ui.arrangerWidget.timeline", a.type("ui.timelinePanel"), false);
-        timeline = a.exactMethod("ui.timelinePanel.timeline", a.type("ui.timeline"), false);
         requestFocus = a.exactMethod("ui.widget.requestFocus", void.class, false);
         focusState = a.exactMethod("ui.focusable.focusState", a.type("ui.focusState"), false);
         focusedWidget = a.exactMethod("ui.windowRoot.focusedWidget", widget, false);
@@ -82,7 +84,11 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
      */
     @Override
     public boolean focusArranger(Runnable check) {
-        return focusInArranger(check, w -> a.invoke(timelinePanel, w), p -> a.invoke(timeline, p));
+        Method[] links = timeline.get(() -> new Method[] {
+            a.exactMethod("ui.arrangerWidget.timeline", a.type("ui.timelinePanel"), false),
+            a.exactMethod("ui.timelinePanel.timeline", a.type("ui.timeline"), false)
+        });
+        return focusInArranger(check, w -> a.invoke(links[0], w), p -> a.invoke(links[1], p));
     }
 
     /** Focuses the Arrange panel's sub-widget the links reach from its arranger widget, and reads it back. */
