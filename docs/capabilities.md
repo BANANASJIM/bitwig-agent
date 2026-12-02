@@ -207,6 +207,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Bounce in place | ◔ Available, not yet verified | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce to a new track, keeping the source † | ◔ Available, not yet verified | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ○ Not supported | — |
 | Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 

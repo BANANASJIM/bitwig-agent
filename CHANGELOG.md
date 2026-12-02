@@ -17,6 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- `tracks.bounce {inPlace:false}` bounces each track onto a new audio track right after it and leaves the track unchanged (the Bounce dialog with In-Place off, on fresh options, so the dialog's remembered settings are untouched); the result names the new track in `tracks[].newTrack`.
 - Arranger clip editing: `notes.get`/`notes.set` on arranger clips (same record and range rule, native path); `clips.transpose`, `clips.quantize`, `clips.set` `loopEnabled`/`loop` and `clips.transform` (`reverse`, `legato`, `quantizeToKey`, note clips) on arranger clips; new `clips.split {target, at}` returning the new refs.
 - `automation.points.get/set` on the transport lanes: `{kind:"parameter", owner:{kind:"transport"}, id:"tempo"|"timeSignature"|"rootKey"|"scale"}`, with values such as `{display:"128 bpm"}`, `{display:"7/8"}` and `{display:"D"}`; and with `scope:{clip}` on the launcher automation clip under a launcher clip. `arranger.list` `bar` follows the time signature lane's changes.
 - `arranger.list` results carry `barSource`: `timeSignatureLane`, `currentTimeSignature`, or `currentTimeSignatureLaneUnread` when the time signature lane could not be read and bars use the current time signature.

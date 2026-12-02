@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.render.RenderModule;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
@@ -17,6 +18,10 @@ import java.util.concurrent.CountDownLatch;
  * sampleRate 0 = current.</li>
  * <li>Bounce in Place: static {@code render.bouncer.bounce(project, tracks, start, end, tap)}, which builds a
  * bounce job that replaces the range on each track's main lane with the bounced audio in one undoable action.</li>
+ * <li>Bounce to new tracks: the Bounce dialog's operation with In-Place off, {@code render.bounceOperation.create(
+ * requests, options)} then {@code perform}, on a fresh {@code render.bounceOptions.create(tap)} (not the dialog's
+ * remembered options). Its job inserts one audio track after each source, carrying the bounced range, in one undoable
+ * action, and leaves the source unchanged.</li>
  * </ul>
  * Both create a render job that registers itself as {@code project.renderJob()} synchronously when nothing is wrong,
  * and count down {@code render.job.latch()} when finished (also on failure). Refused first, as Bitwig would refuse
@@ -35,6 +40,39 @@ public final class NativeRenderAccess implements RenderModule.Access {
     private final Object mp3, vorbis, opus;
     private final LazyBinding<NativeArrangerAccess> arranger =
             new LazyBinding<>("Exact arranger bindings unavailable: ");
+    private final LazyBinding<NewTrack> newTrack =
+            new LazyBinding<>("Exact bounce-to-new-track bindings unavailable: ");
+
+    /**
+     * One request per source over {@code [start, end]}, timed by the project's arranger selection state as Bounce in
+     * Place times its own requests.
+     */
+    final class NewTrack {
+        final Constructor<?> request;
+        final Method selections, arranger, options, inPlace, operation, perform;
+        final Class<?> job;
+
+        NewTrack() throws ReflectiveOperationException {
+            Class<?> optionsType = a.type("render.bounceOptions"), operationType = a.type("render.bounceOperation");
+            request = a.exactConstructor(
+                    "render.bounceRequest",
+                    a.type("track.player"),
+                    double.class,
+                    double.class,
+                    a.type("render.bounceTimeline"));
+            selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
+            arranger = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
+            options = a.exactMethod("render.bounceOptions.create", optionsType, true, a.type("render.tap"));
+            inPlace = a.exactMethod("render.bounceOptions.setInPlace", void.class, false, boolean.class);
+            operation = a.exactMethod("render.bounceOperation.create", operationType, true, List.class, optionsType);
+            perform = a.exactMethod("render.bounceOperation.perform", void.class, false);
+            job = a.type("render.newTrackBounceJob");
+        }
+    }
+
+    NewTrack newTrack() {
+        return newTrack.get(NewTrack::new);
+    }
 
     /** The exact bindings, or native_unavailable when a descriptor does not match the loaded host. */
     NativeRenderAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -256,6 +294,7 @@ public final class NativeRenderAccess implements RenderModule.Access {
             double start,
             double end,
             String tap,
+            boolean inPlace,
             Runnable check,
             Runnable beforeDispatch) {
         a.documentThread();
@@ -266,9 +305,20 @@ public final class NativeRenderAccess implements RenderModule.Access {
         for (int i = 0; i < tracks.size(); i++) {
             channels.add(channel(project, tracks.get(i), ids.get(i), NativeTrackResolver.Kind.CHANNEL));
         }
+        if (inPlace) {
+            beforeDispatch.run();
+            a.invoke(bounceCall, null, project, channels, start, end, taps.get(tap));
+            return started(project, bounceJob);
+        }
+        NewTrack bindings = newTrack();
         beforeDispatch.run();
-        a.invoke(bounceCall, null, project, channels, start, end, taps.get(tap));
-        return started(project, bounceJob);
+        Object timing = a.invoke(bindings.arranger, a.invoke(bindings.selections, project));
+        List<Object> requests = new ArrayList<>();
+        for (Object channel : channels) requests.add(a.construct(bindings.request, channel, start, end, timing));
+        Object options = a.invoke(bindings.options, null, taps.get(tap));
+        a.invoke(bindings.inPlace, options, false);
+        a.invoke(bindings.perform, a.invoke(bindings.operation, null, requests, options));
+        return started(project, bindings.job);
     }
 
     @Override
