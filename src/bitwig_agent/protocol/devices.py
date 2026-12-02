@@ -69,8 +69,12 @@ class ChainInsertArgs(StatusArgs):
 
 
 class DevicesCatalogArgs(StatusArgs):
-    query: Nonempty = omitted(description="Case-insensitive substring of a device's name or category.")
-    category: Nonempty = omitted(description="Only devices of this category (case-insensitive, exact), e.g. Drum.")
+    query: Nonempty = omitted(
+        description="Case-insensitive substring of a device's or plug-in's name, vendor or category."
+    )
+    category: Nonempty = omitted(
+        description="Only rows of this category (case-insensitive, exact), e.g. Drum or Synth."
+    )
 
 
 class DeviceTargetArgs(StatusArgs):
@@ -190,7 +194,7 @@ DEVICES_SET_DESCRIPTION = "Enable or bypass one device: target is a device ref, 
 DEVICES_SELECT_DESCRIPTION = (
     "Select this device in the host UI. Unlike reads, this intentionally changes selection. Result outcome sent."
 )
-DEVICES_CATALOG_DESCRIPTION = "List installed Bitwig factory device files (about 150: name, category, description, path) using the host's installationRoot; query (substring of name or category) and category (exact) narrow the list; texts are read from Bitwig's own resources at runtime. Pass a row's insert {kind: file, path} to devices.insert unchanged. kind=bitwig UUIDs are not discoverable here (bitwigIdAvailable=false); no guessed UUIDs or exhaustive plug-in inventory. File presence is not insertion or musical verification."
+DEVICES_CATALOG_DESCRIPTION = "List installed Bitwig factory device files (about 150: name, category, description; insert {kind: file, path} from the host's installationRoot, texts from Bitwig's own resources) and the VST2, VST3 and CLAP plug-ins of Bitwig's last scan (name, vendor, category, format; insert {kind: vst2|vst3|clap, id}), read from Bitwig's plug-in caches in its user settings directory on every call. query (substring of name, vendor or category) and category (exact) narrow the list. Pass a row's insert to devices.insert unchanged. A plug-in file whose scan failed is listed with scanError and path and has no insert. The list is Bitwig's last scan, not a rescan; a cache that cannot be read is named in pluginCacheUnreadable. kind=bitwig UUIDs are not discoverable here (bitwigIdAvailable=false). A listed row is not proof it loads or sounds."
 INSERT_CAUTION = "Insertion can load plug-ins or produce audio; observe before retrying."
 DEVICES_INSERT_DESCRIPTION = "Insert a native device, plug-in or preset into a track's device chain or into one chain of a layer device. to is the track ref or chain ref; position is start, end (default), {before: deviceRef} or {after: deviceRef} of a device in it (indexes are not accepted). insert is {kind, id|path}, the insert object of a presets.search or devices.catalog row passed unchanged: kind=bitwig requires a canonical UUID id; vst2 a signed int32 decimal id; vst3 32 hex digits; clap printable ASCII; kind=file an absolute normalized path instead of id (a .bwdevice, a .bwpreset, or an audio file: Bitwig loads it into a new Sampler, as when a sample is dropped on the chain, and may rename an empty or auto-named track or chain after the file). The result has the new device's ref (inserted) and verification api_readback (the count grew by one, the devices before the point are unchanged and those after it shifted) or, in a chain inside a device, native_readback (the new device object is at the point and everything else kept its order). It does not prove the requested native UUID: inspect requestedIdentifierVerified. Insertion can load plug-ins or produce audio; observe before retrying."
 DEVICES_INSERT_PARAMS_DESCRIPTION = (
