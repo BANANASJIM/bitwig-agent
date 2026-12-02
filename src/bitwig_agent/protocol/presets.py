@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
-from bitwig_agent.protocol.base import StatusArgs, ToolSpec, omitted
+from bitwig_agent.protocol.annotations import ADD
+from bitwig_agent.protocol.base import NOT_RECORDING, Nonempty, StatusArgs, ToolSpec, omitted, validate_local_path
+from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE
+from bitwig_agent.protocol.refs import DeviceRef
 
 
 class PresetSearchArgs(StatusArgs):
@@ -30,7 +33,38 @@ class PresetSearchArgs(StatusArgs):
     offset: int = Field(default=0, ge=0, le=1000000)
 
 
-PRESETS_SEARCH_DESCRIPTION = "Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. User-library presets expose device, deviceType, category, creator and comment from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads."
+PRESET_EXTENSION = ".bwpreset"
+
+
+class PresetSaveArgs(StatusArgs):
+    target: DeviceRef
+    path: str = Field(
+        max_length=4096,
+        description="The new .bwpreset file; its name is the preset's name. Absolute; no ~ expansion; refused if it exists; missing folders are created. To make it a library preset, put it in <a presets.search user root>/Presets/<device name>/, where Bitwig's own Save Preset puts it.",
+    )
+    creator: Nonempty = omitted(
+        description="Creator; by default the one the device's preset already names, else Bitwig's own user name, as the Save Preset dialog fills in."
+    )
+    category: Nonempty = omitted(
+        description="Preset category, e.g. Pad or Bass; by default the one the device's preset already names."
+    )
+    tags: Nonempty = omitted(
+        description="Tags as words separated by spaces, e.g. 'dark warm'; saved as the dialog saves them: lower case, sorted, each once. By default the device's preset's tags."
+    )
+    description: Nonempty = omitted(description="Free text; by default the device's preset's description.")
+
+    @model_validator(mode="after")
+    def validate_path(self) -> Self:
+        path = validate_local_path(self.path)
+        if path.suffix.lower() != PRESET_EXTENSION:
+            raise ValueError("path must name a .bwpreset file")
+        return self
+
+
+PRESETS_SEARCH_DESCRIPTION = "Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads."
+
+
+PRESETS_SAVE_DESCRIPTION = "Save a device's current state as a new .bwpreset file through the calls Bitwig's own Save Preset dialog makes (version-gated), changing no setting and not the project: Grid, built-in and plug-in devices, at the root or inside a chain. The preset's name is the file's name; creator, category, tags and description are written into its header, which presets.search reads. External samples are embedded, as the dialog does by default. A path that exists is refused. applied {file, bytes, name, ref} once Bitwig's save job ended and the file reads as a Bitwig preset; load it with devices.insert {kind: file, path}. A job that does not end in time, or ends without a preset file, is unknown: inspect the file, never retry."
 
 
 SPECS: dict[str, ToolSpec] = {
@@ -41,5 +75,20 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"query": "warm pad", "deviceName": "Polymer", "limit": 10},),
         host=False,
         records="presets",
+    ),
+    "presets.save": ToolSpec(
+        PresetSaveArgs,
+        PRESETS_SAVE_DESCRIPTION,
+        False,
+        examples=(
+            {
+                "target": DEVICE_REF_EXAMPLE,
+                "path": "/home/me/Bitwig Studio/Library/Presets/Polymer/Night Pad.bwpreset",
+                "category": "Pad",
+                "tags": "dark warm",
+            },
+        ),
+        requires=NOT_RECORDING,
+        annotations=ADD,
     ),
 }

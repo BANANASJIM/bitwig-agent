@@ -28,6 +28,7 @@ import dev.bitwigagent.device.ModulatorModule;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.ParameterModule;
 import dev.bitwigagent.device.ParameterResolver;
+import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridModule;
@@ -465,6 +466,10 @@ public final class TestServices {
 
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
         return new ProjectModule(scheduler, application, project, projectState, port(access, natives.saveAs()), holds);
+    }
+
+    public PresetSaveModule presetSave(PresetSaveModule.Access access) {
+        return new PresetSaveModule(scheduler, chains, port(access, natives.presetSave()));
     }
 
     public MidiExportModule midiExport(MidiExportModule.Access access) {

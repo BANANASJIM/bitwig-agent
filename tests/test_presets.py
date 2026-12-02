@@ -149,3 +149,38 @@ def test_tool_is_client_side_with_bounded_args(library, monkeypatch):
     monkeypatch.setenv("BITWIG_PRESET_ROOTS", str(library[0][1]))
     result = asyncio.run(run("presets.search", None, {"query": "big hall"}, 5000))
     assert names(result) == ["Big Hall"]
+
+
+def test_tags_after_an_integer_value_are_read_and_searchable(tmp_path):
+    revision = struct.pack(">II", 1, 11) + b"revision_no" + b"\x03" + struct.pack(">I", 164824)
+    data = (
+        b"BtWg0003000200c6"
+        + struct.pack(">I", 4)
+        + b"meta"
+        + _string("device_name", "Poly Grid")
+        + revision
+        + _string("tags", "dark warm")
+    )
+    assert presets.read_meta(data) == {"device_name": "Poly Grid", "tags": "dark warm"}
+    (tmp_path / "Night.bwpreset").write_bytes(data)
+    found = presets.search({"query": "warm"}, [("user", tmp_path)])["presets"]
+    assert [(p["name"], p["tags"]) for p in found] == [("Night", ["dark", "warm"])]
+
+
+def test_save_takes_a_device_and_a_new_preset_path():
+    track = {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}
+    device = {"kind": "device", "track": track, "index": 0, "name": "Polymer"}
+    path = "/home/me/Bitwig Studio/Library/Presets/Polymer/Night.bwpreset"
+    args = {"target": device, "path": path, "tags": "dark warm", "creator": "Ada"}
+    assert validate_call("presets.save", args)[0] == args
+    assert "presets.save" not in CLIENT_SIDE
+    for bad in (
+        {"target": device, "path": "/p/Night.txt"},
+        {"target": device, "path": "/p/.bwpreset"},
+        {"target": device, "path": "relative/Night.bwpreset"},
+        {"target": device, "path": path, "tags": ""},
+        {"target": device, "path": path, "overwrite": True},
+        {"path": path},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("presets.save", bad)
