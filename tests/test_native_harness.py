@@ -1074,6 +1074,22 @@ JAR = next(entry["jarSha256"] for entry in shared("host") if entry["version"] ==
 RUN_ID = "2026-12-01-120000-6.1.7"
 
 
+CLI_LOG = f"""$ bitwig-agent status  # 12:00:01 port=61174 rc=0
+{STATUS}
+
+$ bitwig-agent project key get  # 12:00:02 port=61174 rc=0
+{{"key":"C","mode":"major"}}
+
+$ bitwig-agent project key set '--key="D"'  # 12:00:03 port=61174 rc=0
+{{"outcome":"applied","verification":"observer_after_write"}}
+
+$ bitwig-agent project save  # 12:00:04 port=61174 rc=0
+{{"outcome":"applied"}}
+
+"""
+"""Calls in bitwig.cli's cli.log format."""
+
+
 def recordable_run(tmp_path: Path, monkeypatch, **overrides) -> Path:
     """A finished run of a clean build, with this checkout at the build's commit and records going to tmp_path."""
     fields = {
@@ -1083,7 +1099,7 @@ def recordable_run(tmp_path: Path, monkeypatch, **overrides) -> Path:
         "started": "2026-12-01T12:00:00+0100",
     }
     run = finished_run(tmp_path / "state/runs" / RUN_ID, **{**fields, **overrides})
-    (run / "cli.log").write_text(f"$ bitwig-agent status\n{STATUS}\n", encoding="utf-8")
+    (run / "cli.log").write_text(CLI_LOG, encoding="utf-8")
     git = {"rev-parse": "2e1bd8c9" + "0" * 32, "status": ""}
     monkeypatch.setattr(record.build, "git_output", lambda *args: git[args[0]])
     monkeypatch.setattr(record, "RECORDS", tmp_path / "verification")
@@ -1151,7 +1167,7 @@ def test_a_build_of_no_clean_commit_is_refused(tmp_path, monkeypatch, build):
 def test_hashes_are_refused_from_a_checkout_other_than_the_build(tmp_path, monkeypatch, git):
     run = recordable_run(tmp_path, monkeypatch)
     monkeypatch.setattr(record.build, "git_output", lambda *args: git[args[0]])
-    with pytest.raises(SystemExit, match="check out the extension's commit 2e1bd8c9"):
+    with pytest.raises(SystemExit, match="at the extension's commit 2e1bd8c9"):
         record.verdict(run, "project.save", "pass", "agent")
 
 
@@ -1168,3 +1184,25 @@ def test_entry_point_records_verdicts_of_the_current_run(tmp_path, desktop, monk
     lock.clear_owner()
     assert entry.main(["record", RUN_ID]) == 0
     assert capsys.readouterr().out == f"{tmp_path / 'verification' / RUN_ID}.json\n"
+
+
+def test_a_pass_is_refused_for_a_method_the_run_never_called_successfully(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch)
+    (run / "cli.log").write_text(
+        f"$ bitwig-agent status  # 12:00:01 port=61174 rc=0\n{STATUS}\n\n"
+        "$ bitwig-agent project key get  # 12:00:02 port=61174 rc=0\n{}\n\n"
+        "$ bitwig-agent project key set --help  # 12:00:03 port=61174 rc=0\nusage\n\n"
+        "$ bitwig-agent project key set '--key=\"D\"'  # 12:00:04 port=61174 rc=1\n{}\n\n"
+        "$ bitwig-agent project key set\n",  # output that only looks like a call
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match=re.escape("each of ['project.key.set'] in cli.log")):
+        record.verdict(run, "project.key-signature", "pass", "agent")
+    assert record.verdict(run, "project.key-signature", "fail", "agent").result == "fail"
+
+
+def test_hashes_are_refused_from_another_checkouts_environment(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(record, "ROOT", tmp_path)
+    with pytest.raises(SystemExit, match="run from this checkout's environment"):
+        record.verdict(run, "project.save", "pass", "agent")

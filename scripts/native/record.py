@@ -2,12 +2,14 @@
 
 import datetime
 import re
+import shlex
 from pathlib import Path
-from typing import get_args
 
 from pydantic import ValidationError
 
+import bitwig_agent
 import build
+from bitwig_agent.frontends.cli import command_line
 from bitwig_agent.protocol.verification import (
     HEADLINE_PLATFORM,
     Check,
@@ -25,7 +27,10 @@ VERDICTS = "verdicts.jsonl"
 RECORDS = ROOT / "docs" / "verification"
 CLEAN_BUILD = re.compile(r"([0-9a-f]{7,40})\+[0-9a-f]+")
 """`<short sha>+<classes digest>`: an uncommitted build carries `-dirty`, one outside git `unknown`."""
-JUDGEMENTS = get_args(Check.model_fields["judgement"].annotation)
+JUDGEMENTS = ("agent", "tester")
+"""Who gives a harness verdict: an agent running a test checklist (the default) or a person."""
+CALL = re.compile(r"\$ (.+)  # \d\d:\d\d:\d\d port=\d+ rc=0")
+"""A cli.log command line (`bitwig.cli`) that succeeded."""
 
 
 def clean_commit(run: Path) -> str:
@@ -39,15 +44,41 @@ def clean_commit(run: Path) -> str:
 
 def checkout_at(commit: str) -> None:
     """Contract hashes come from this checkout, so it must be the extension's commit with unchanged sources."""
-    if not build.git_output("rev-parse", "HEAD").startswith(commit) or build.git_output(
-        "status", "--porcelain", "--", "src/bitwig_agent"
+    if (
+        not Path(bitwig_agent.__file__).resolve().is_relative_to(ROOT / "src")
+        or not build.git_output("rev-parse", "HEAD").startswith(commit)
+        or build.git_output("status", "--porcelain", "--", "src/bitwig_agent")
     ):
-        raise SystemExit(f"refusing: check out the extension's commit {commit} with unchanged src/ first")
+        raise SystemExit(
+            f"refusing: run from this checkout's environment, at the extension's commit {commit} with unchanged src/"
+        )
+
+
+def calls(run: Path) -> list[list[str]]:
+    """The argv of each successful CLI call of the run, help requests left out."""
+    found = (CALL.fullmatch(line) for line in (run / "cli.log").read_text(encoding="utf-8").splitlines())
+    argvs = [shlex.split(match.group(1)) for match in found if match]
+    return [argv for argv in argvs if "--help" not in argv]
+
+
+def called(method: str, argvs: list[list[str]]) -> bool:
+    """Whether one of the calls is of method: its command words followed by flags only."""
+    words = command_line(method).split()
+    return any(argv[: len(words)] == words and all(a.startswith("-") for a in argv[len(words) :]) for argv in argvs)
+
+
+def unexercised(run: Path, capability: str) -> list[str]:
+    """The capability's tagged methods the run never called successfully."""
+    argvs = calls(run)
+    return [method for method in tagged(capability) if not called(method, argvs)]
 
 
 def verdict(run: Path, capability: str, result: str, judgement: str) -> Check:
     """Append the verdict on capability for the run, with its methods' contract hashes at the extension's commit."""
     checkout_at(clean_commit(run))
+    missing = unexercised(run, capability) if result == "pass" else []
+    if missing:
+        raise SystemExit(f"refusing: a pass on {capability} needs a successful call of each of {missing} in cli.log")
     hashes = contract_hashes()
     try:
         check = Check.model_validate(
