@@ -91,7 +91,7 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
             ClipTempo.Clip target, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit) {
         Located at = new Located(target, check);
         boolean audio = audioClip.isInstance(at.clip);
-        double[] before = audio ? tempos(at.clip) : new double[0];
+        ClipTempo.Events before = audio ? events(at.clip) : null;
         at.guard.run();
         admit.admit(audio);
         Object selection = a.invoke(objects, a.invoke(editor, a.invoke(selections, at.project)));
@@ -99,7 +99,7 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         a.invoke(setTempo, operation, tempo);
         a.invoke(setKeepEnd, operation, keepEnd);
         a.invoke(perform, operation);
-        return new ClipTempo.Stretched(before, tempos(at.clip));
+        return new ClipTempo.Stretched(before, events(at.clip));
     }
 
     @Override
@@ -112,16 +112,20 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         return tempo;
     }
 
-    /** Each audio event's tempo, from its warp map: 60 times its length in beats over its audio seconds. */
-    private double[] tempos(Object clip) {
-        List<Double> out = new ArrayList<>();
+    /**
+     * Each audio event's length in beats and its tempo, from its warp map: 60 times its length over the audio seconds
+     * between its start and end.
+     */
+    private ClipTempo.Events events(Object clip) {
+        List<Object> all = new ArrayList<>();
         for (Object lane : (List<?>) a.invoke(lanes, a.invoke(content, clip)))
-            for (Object event : (List<?>) a.invoke(events, lane))
-                out.add(60
-                        * (Double) a.invoke(length, event)
-                        / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event)));
-        double[] tempos = new double[out.size()];
-        for (int i = 0; i < tempos.length; i++) tempos[i] = out.get(i);
-        return tempos;
+            all.addAll((List<?>) a.invoke(events, lane));
+        double[] tempo = new double[all.size()], beats = new double[all.size()];
+        for (int i = 0; i < beats.length; i++) {
+            Object event = all.get(i);
+            beats[i] = (Double) a.invoke(length, event);
+            tempo[i] = 60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
+        }
+        return new ClipTempo.Events(tempo, beats);
     }
 }

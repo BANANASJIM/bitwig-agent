@@ -28,7 +28,7 @@ public final class ClipTempo {
 
         /**
          * Gives every audio event of {@code clip} the fixed tempo {@code tempo} (keeping its audio end, or its length
-         * in beats) in one Undo step; the events' tempos before and after.
+         * in beats) in one Undo step; the events' tempos and lengths before and after.
          */
         Stretched stretch(Clip clip, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit);
 
@@ -56,11 +56,21 @@ public final class ClipTempo {
         }
     }
 
-    /** Each audio event's tempo (beats per minute) before and after Set Event Tempo, in the clip's order. */
-    public static final class Stretched {
-        public final double[] before, after;
+    /** The clip's audio events in order: each one's tempo (beats per minute) and length (beats). */
+    public static final class Events {
+        public final double[] tempo, length;
 
-        public Stretched(double[] before, double[] after) {
+        public Events(double[] tempo, double[] length) {
+            this.tempo = tempo;
+            this.length = length;
+        }
+    }
+
+    /** The clip's audio events before and after Set Event Tempo. */
+    public static final class Stretched {
+        public final Events before, after;
+
+        public Stretched(Events before, Events after) {
             this.before = before;
             this.after = after;
         }
@@ -103,11 +113,8 @@ public final class ClipTempo {
                 write,
                 (step, result) -> {
                     Stretched stretched = (Stretched) result.value;
-                    JsonObject events = new JsonObject();
-                    events.add("before", array(stretched.before));
-                    events.add("after", array(stretched.after));
                     JsonObject out;
-                    if (matches(stretched.after, tempo)) {
+                    if (matches(stretched.after.tempo, tempo)) {
                         result.settle.run();
                         out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
                     } else
@@ -117,7 +124,8 @@ public final class ClipTempo {
                                         + " BPM.");
                     out.addProperty("tempo", tempo);
                     out.addProperty("keepEnd", keepEnd);
-                    out.add("eventTempo", events);
+                    out.add("eventTempo", compared(stretched.before.tempo, stretched.after.tempo));
+                    out.add("eventLength", compared(stretched.before.length, stretched.after.length));
                     out.add("ref", p.getAsJsonObject("target"));
                     step.result.complete(out);
                 },
@@ -293,6 +301,13 @@ public final class ClipTempo {
     static boolean matches(double[] tempos, double tempo) {
         for (double t : tempos) if (Math.abs(t - tempo) > EPS) return false;
         return true;
+    }
+
+    private static JsonObject compared(double[] before, double[] after) {
+        JsonObject out = new JsonObject();
+        out.add("before", array(before));
+        out.add("after", array(after));
+        return out;
     }
 
     private static JsonArray array(double[] values) {

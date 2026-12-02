@@ -977,7 +977,7 @@ public final class LauncherFake {
      */
     public final class TempoAccess implements ClipTempo.Access {
         public boolean audio = true, apply = true;
-        public double eventTempo = 120, clipTempo = 120;
+        public double eventTempo = 120, eventLength = 8, clipTempo = 120;
         public int dispatched;
         public boolean keepEnd;
         /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
@@ -999,13 +999,22 @@ public final class LauncherFake {
         public ClipTempo.Stretched stretch(
                 ClipTempo.Clip clip, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit) {
             locate(clip, check);
-            double before = eventTempo;
+            ClipTempo.Events before = events();
             admit.admit(audio);
             dispatched++;
             this.keepEnd = keepEnd;
-            if (apply) eventTempo = 60.0 * (float) (SECONDS * tempo / 60) / SECONDS;
+            if (apply) {
+                // keepEnd keeps the audio end, so the length in beats follows the tempo; else the length stays.
+                double seconds = keepEnd ? SECONDS : 60 * eventLength / tempo;
+                eventLength = (float) (seconds * tempo / 60);
+                eventTempo = 60 * eventLength / seconds;
+            }
             afterWrite.run();
-            return new ClipTempo.Stretched(new double[] {before}, new double[] {eventTempo});
+            return new ClipTempo.Stretched(before, events());
+        }
+
+        private ClipTempo.Events events() {
+            return new ClipTempo.Events(new double[] {eventTempo}, new double[] {eventLength});
         }
 
         @Override

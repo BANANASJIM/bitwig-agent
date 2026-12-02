@@ -48,6 +48,9 @@ final class ClipTempoTest {
         double after = events.getAsJsonArray("after").get(0).getAsDouble();
         assertNotEquals(140, after, "read back from a float length, as natively");
         assertEquals(140, after, ClipTempo.EPS);
+        JsonObject length = out.getAsJsonObject("eventLength");
+        assertEquals(8, length.getAsJsonArray("before").get(0).getAsDouble());
+        assertEquals(28 / 3.0, length.getAsJsonArray("after").get(0).getAsDouble(), 1e-6, "the audio end is kept");
         assertEquals(f.clip(2), out.get("ref"));
         assertTrue(f.tempo.keepEnd);
         assertEquals(-1, f.selected, "nothing is selected");
@@ -61,6 +64,16 @@ final class ClipTempoTest {
         JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 90, "keepEnd", false));
         assertFalse(out.get("keepEnd").getAsBoolean());
         assertFalse(f.tempo.keepEnd);
+        assertEquals(
+                8,
+                out.getAsJsonObject("eventLength")
+                        .getAsJsonArray("after")
+                        .get(0)
+                        .getAsDouble());
+        assertEquals(
+                90,
+                out.getAsJsonObject("eventTempo").getAsJsonArray("after").get(0).getAsDouble(),
+                1e-6);
     }
 
     @Test
