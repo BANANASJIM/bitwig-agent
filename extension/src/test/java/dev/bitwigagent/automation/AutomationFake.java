@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationLane.Observed;
 import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -122,6 +124,8 @@ final class AutomationFake implements AutomationModule.Access {
     int inserts;
     /** The parameter's current value, which a new automation clip starts from. */
     double current = 0.5;
+    /** Whether the parameter's range is one the adapter refuses (a boolean), as its read before a write finds. */
+    boolean unsupportedRange;
 
     /**
      * Bitwig's Create Automation Clip, as observed on 6.1.7 and 6.1.4: a clip holding one linear point at beat 0 with
@@ -134,6 +138,10 @@ final class AutomationFake implements AutomationModule.Access {
         lastTarget = target;
         lastProxy = track;
         lastId = id;
+        if (unsupportedRange)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "Only decimal, option and time signature automation lanes are supported.");
         Observed before = observed(exists, lane, List.of());
         if (exists) return new AutomationModule.Inserted(before, before, false);
         beforeWrite.run();

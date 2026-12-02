@@ -68,6 +68,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Transport> transport = new LazyBinding<>("Transport lane bindings unavailable: ");
     private final LazyBinding<Steps> steps = new LazyBinding<>("Option and time signature lane bindings unavailable: ");
     private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
+    private final LazyBinding<Creation> creation =
+            new LazyBinding<>("Launcher automation clip creation bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -205,19 +207,34 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     /** Launcher automation clips (X11), bound on first use so a failure leaves arranger lanes working. */
     private final class Clips {
         final NativeLauncherClip launcher;
-        final NativeClipTiming timing;
-        final Method laneSlots, laneSlot, slotClip, clipPoints, playerSlot, create;
+        final Method laneSlots, laneSlot, slotClip, clipPoints, playerSlot;
 
         Clips() throws ReflectiveOperationException {
             launcher = new NativeLauncherClip(a);
-            timing = new NativeClipTiming(a);
             laneSlots = a.exactMethod("automation.lane.slots", a.type("automation.laneSlots"), false);
             laneSlot = a.exactMethod("automation.laneSlots.slot", a.type("automation.launcherSlot"), false, int.class);
             slotClip = a.exactMethod("automation.launcherSlot.clip", a.type("automation.clip"), false);
             clipPoints = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
             playerSlot = a.exactMethod("track.player.slot", a.type("launcher.slotBase"), false, int.class);
+        }
+    }
+
+    /**
+     * Creating a launcher automation clip, bound on first use apart from {@link Clips}, so a failure leaves scoped
+     * reads and point writes working.
+     */
+    private final class Creation {
+        final NativeClipTiming timing;
+        final Method create;
+
+        Creation() throws ReflectiveOperationException {
+            timing = new NativeClipTiming(a);
             create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
         }
+    }
+
+    Creation creation() {
+        return creation.get(Creation::new);
     }
 
     Transport transport() {
@@ -767,7 +784,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     public AutomationModule.Inserted insert(
             Object proxy, String trackId, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
         Lane lane = new Lane(proxy, trackId, target, check);
-        AutomationLane.Observed before = lane.observe(List.of(), false);
+        AutomationLane.Observed before = lane.observe(List.of(), true);
         lane.guard();
         if (before.exists) return new AutomationModule.Inserted(before, before, false);
         boolean[] created = new boolean[1];
@@ -775,7 +792,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         beforeWrite.run();
         lane.transaction("Create Automation Clip", () -> {
             created[0] = lane.ensure();
-            a.invoke(clips().create, lane.lane, target.clip.scene, length);
+            a.invoke(creation().create, lane.lane, target.clip.scene, length);
             lane.attach(lane.lane);
         });
         lane.guard();
@@ -784,7 +801,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     /** A launcher clip's length: where its playback stops. */
     private double clipLength(Object clip) {
-        NativeClipTiming t = clips().timing;
+        NativeClipTiming t = creation().timing;
         return (Double) a.invoke(t.doubleGet, a.invoke(t.position, a.invoke(t.playStop, a.invoke(t.timing, clip))));
     }
 
