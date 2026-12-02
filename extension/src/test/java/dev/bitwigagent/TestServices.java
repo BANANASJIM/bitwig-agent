@@ -55,6 +55,7 @@ import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.nativehost.NativePorts;
 import dev.bitwigagent.project.ContextModule;
 import dev.bitwigagent.project.KeySignatureModule;
+import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
 import dev.bitwigagent.recovery.AckModule;
 import dev.bitwigagent.render.RenderModule;
@@ -344,7 +345,8 @@ public final class TestServices {
                         host.createArrangerCursorClip(1, 1),
                         port(edits, natives.arrangerEdits()),
                         port(commands, natives.clipCommands()),
-                        port(notes, natives.noteWrites())),
+                        port(notes, natives.noteWrites()),
+                        transport),
                 new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())));
     }
 
@@ -427,6 +429,10 @@ public final class TestServices {
 
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
         return new ProjectModule(scheduler, application, project, projectState, port(access, natives.saveAs()), holds);
+    }
+
+    public MidiExportModule midiExport(MidiExportModule.Access access) {
+        return new MidiExportModule(scheduler, project, port(access, natives.midiExport()));
     }
 
     public KeySignatureModule keySignature(KeySignatureModule.Access access) {

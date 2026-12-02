@@ -153,22 +153,24 @@ def test_map_is_an_upsert_whose_omitted_fields_stay_omitted():
     full = {
         **base,
         "target": MODULATOR_TARGET,
-        "amount": 1,
+        "amount": 12,
         "transfer": "rectify_pos",
         "enabled": False,
         "outputId": "OUT",
-        "expect": {"amount": -1},
+        "expect": {"amount": -0.5},
     }
+    # an amount is in the target's own units (12 semitones on Polysynth Pitch, observed natively): the host bounds it
     assert validate_call("modulators.map", full)[0] == full
     for bad in (
-        {"amount": 1.5},
+        {"amount": float("inf")},
+        {"amount": float("nan")},
         {},
         {"amount": "0.5"},
         {"amount": 0.5, "transfer": "log"},
         {"amount": 0.5, "extra": 1},
         {"amount": True},
         {"amount": 0.5, "expect": {}},
-        {"amount": 0.5, "expect": {"amount": 2}},
+        {"amount": 0.5, "expect": {"amount": float("nan")}},
         {"amount": 0.5, "expectedAmount": None},
         {"amount": 0.5, "modulatorId": MOD},
         {

@@ -70,6 +70,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
     private final LazyBinding<Creation> creation =
             new LazyBinding<>("Launcher automation clip creation bindings unavailable: ");
+    private final LazyBinding<Spread> spread = new LazyBinding<>("Automation point spread bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -235,6 +236,33 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     Creation creation() {
         return creation.get(Creation::new);
+    }
+
+    /**
+     * A decimal point's spread: {@code automation.decimalPoint.spread} reads what Bitwig's own {@code
+     * decimal_value_event/spread} property reads (observed on 6.1.7 and 6.1.4). Bitwig keeps it in the decimal range's
+     * plain units, 0 to max - min (its Adjust Spread clamps it there), so it is normalized by that span: observed natively
+     * on track volume and EQ-5 frequency, gain and Q; other decimal ranges map linearly (offline, 6.1.7 bytecode). Only decimal (continuous)
+     * lanes have it. Bound on first use, so a failure leaves option and time signature lanes working.
+     */
+    private final class Spread {
+        final Method get, set, min, max;
+
+        Spread() throws ReflectiveOperationException {
+            get = a.exactMethod("automation.decimalPoint.spread", double.class, false);
+            set = a.exactMethod("automation.decimalPoint.setSpread", void.class, false, double.class);
+            min = a.exactMethod("parameter.floatDefinition.min", double.class, false);
+            max = a.exactMethod("parameter.floatDefinition.max", double.class, false);
+        }
+
+        /** The decimal range's span, max - min, which a normalized spread of 1 is. */
+        double span(Object range) {
+            return (Double) a.invoke(max, range) - (Double) a.invoke(min, range);
+        }
+    }
+
+    Spread spread() {
+        return spread.get(Spread::new);
     }
 
     Transport transport() {
@@ -578,6 +606,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         (Double) a.invoke(normalized, r, point),
                         mode == linear,
                         (Double) a.invoke(curve, point),
+                        values.normalizedSpread(point),
                         point));
             }
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
@@ -698,6 +727,13 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             }
         }
 
+        /** A point's spread normalized by the decimal range's span; an option point has none. */
+        double normalizedSpread(Object point) {
+            if (kind != AutomationLane.Values.CONTINUOUS) return 0;
+            Spread s = spread();
+            return (Double) a.invoke(s.get, point) / s.span(range);
+        }
+
         /**
          * A time signature point's value, from its own code: the range cannot normalize a point ({@code
          * value.scale.normalized} throws for it), and the point's raw value is its code.
@@ -773,6 +809,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 Object point = a.invoke(newPoint, valueRange, p.beat, p.value, p.linear ? linear : hold, p.curve);
                 if (point == null)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create an automation point.");
+                if (p.spread != 0) a.invoke(spread().set, point, p.spread * spread().span(valueRange));
                 a.invoke(insert, lane.timeline, point, write.at.get(i));
             }
         });

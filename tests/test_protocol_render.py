@@ -82,12 +82,13 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
         k: v for k, v in bounce.items() if k != "inPlace"
     }
     assert TOOLS["tracks.bounce"].model.model_json_schema()["properties"]["inPlace"]["default"] is True
+    assert validate_call("tracks.bounce", bounce | {"inPlace": False})[0]["inPlace"] is False
     for bad in (
         {"targets": ["master"]},
         {"targets": [track]},
         {"targets": [ref(track), ref(track)]},
         {"trackIds": [track]},
-        {"inPlace": False},
+        {"inPlace": "no"},
         {"tap": "custom"},
         {"end": 8},
     ):

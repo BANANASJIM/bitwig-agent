@@ -214,6 +214,12 @@ public final class AutomationModule implements HostModule {
         return new double[] {start, end};
     }
 
+    /** A point's spread, normalized like its value. */
+    private static double spread(double spread) {
+        if (!(spread >= 0 && spread <= 1)) throw Errors.invalid("points[].spread must be from 0 to 1.");
+        return spread;
+    }
+
     /** A point's curve, within what Bitwig stores. */
     private static double curve(double curve) {
         if (!(Math.abs(curve) <= HostLimits.LIMITS.maxCurve))
@@ -247,6 +253,7 @@ public final class AutomationModule implements HostModule {
                             ? n.get("interpolation").getAsString().equals("linear")
                             : null,
                     n.has("curve") ? curve(n.get("curve").getAsDouble()) : null,
+                    n.has("spread") ? spread(n.get("spread").getAsDouble()) : null,
                     ordinal));
         }
         return out;
