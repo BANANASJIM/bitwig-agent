@@ -157,6 +157,7 @@ public final class ModulatorEditorTest {
         final DeviceSources.Native natives;
         int dispatched;
         boolean ignoreWrites, rejectInsert, wrongType, canModulate = true, insertAlso, deleteAlso;
+        int updates;
         /** The track id the last mixer lookup asked for. */
         String mixerTrack;
 
@@ -484,14 +485,26 @@ public final class ModulatorEditorTest {
         public Runnable prepareMap(Object source, Object target, double amount, boolean enabled, String transfer) {
             return () -> {
                 if (ignoreWrites) return;
+                // As natively: Bitwig's map of an existing mapping sets only its amount.
                 for (Mapping m : ((Source) source).mappings)
                     if (m.target == target) {
                         m.amount = amount;
-                        m.transfer = transfer;
-                        m.enabled = enabled;
                         return;
                     }
                 ((Source) source).mappings.add(new Mapping((Param) target, amount, transfer, enabled));
+            };
+        }
+
+        @Override
+        public Runnable prepareUpdate(
+                Object source, Object target, Object mapping, double amount, boolean enabled, String transfer) {
+            updates++;
+            return () -> {
+                if (ignoreWrites) return;
+                Mapping m = (Mapping) mapping;
+                m.amount = amount;
+                m.transfer = transfer;
+                m.enabled = enabled;
             };
         }
 
@@ -784,6 +797,7 @@ public final class ModulatorEditorTest {
         assertEquals("cubic", m.transfer, "an omitted transfer keeps the existing one");
         assertFalse(m.enabled, "an omitted enabled keeps the existing one");
         assertEquals(1, d[0]);
+        assertEquals(0, e.f.updates, "an amount alone goes through Bitwig's map");
         assertEquals(
                 0.5,
                 amount.value.getAsJsonObject("previousMapping").get("amount").getAsDouble());
@@ -797,6 +811,7 @@ public final class ModulatorEditorTest {
         assertTrue(m.enabled);
         assertEquals("rectify_pos", m.transfer);
         assertEquals(3, d[0]);
+        assertEquals(2, e.f.updates, "a transfer or enabled change goes through the mapping's own setters");
         assertEquals("applied", enabled.value.get("outcome").getAsString());
     }
 

@@ -29,7 +29,8 @@ import java.util.function.Consumer;
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
  * observed through its proxy; those of a device inside a chain are read and written natively through
- * {@link NativeChains} on each request. A Remote Control and a modulator control are written by their own modules.
+ * {@link NativeChains} on each request, and so are a root plug-in's values and writes, whose new value the proxy never
+ * reports. A Remote Control and a modulator control are written by their own modules.
  */
 public final class ParameterModule implements HostModule, ParameterResolver.DirectParameters {
     static final Set<String> METHODS = Set.of("parameters.list", "parameters.set");
@@ -152,7 +153,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             HostOperation op, DeviceSources.Source device, ParameterSource source, RequestSnapshot snapshot) {
         String[] ids = source.parameterIds.toArray(new String[0]);
         if (ids.length == 0 || source.displayOwner != null) {
-            op.result.complete(listing(device, source, -1));
+            finish(op, device, listing(device, source, -1));
             return;
         }
         long mark = displaySequence;
@@ -166,7 +167,30 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     for (String id : ids) if (source.parameter(id).displaySequence <= mark) return false;
                     return true;
                 },
-                complete -> op.result.complete(listing(device, source, mark)));
+                complete -> finish(op, device, listing(device, source, mark)));
+    }
+
+    /**
+     * Completes a listing; a plug-in's values are read natively first, because the proxy never reports a plug-in
+     * parameter's new value (its display it does).
+     */
+    private void finish(HostOperation op, DeviceSources.Source device, JsonObject listed) {
+        if (!device.plugin()) {
+            op.result.complete(listed);
+            return;
+        }
+        JsonObject deviceRef = listed.getAsJsonObject("target");
+        chains.run(op, deviceRef, walk -> {
+            Object root = walk.owner(deviceRef);
+            for (JsonElement element : listed.getAsJsonArray("parameters")) {
+                JsonObject row = element.getAsJsonObject();
+                Object parameter = walk.a.parameter(
+                        root, row.getAsJsonObject("ref").get("id").getAsString());
+                Double value = parameter == null ? null : finite(walk.a.value(parameter));
+                row.getAsJsonObject("value").add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+            }
+            return listed;
+        });
     }
 
     private void claimDisplays(HostOperation op, ParameterSource source) {
@@ -216,7 +240,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     "parameters.set does not take a parameter owned by a " + owner + ".",
                     owner.equals(ParameterRefs.TRACK) ? "tracks.set" : "grid.apply");
         ParameterResolver.Resolved resolved = resolver.resolve(target);
-        if (resolved instanceof ParameterResolver.Nested) nestedSet(op, target, input, expect);
+        if (resolved instanceof ParameterResolver.Nested) nativeSet(op, target, input, expect, false);
         else if (resolved instanceof ParameterResolver.Direct)
             direct(op, (ParameterResolver.Direct) resolved, target, input, expect);
         else if (resolved instanceof ParameterResolver.Remote)
@@ -226,6 +250,17 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
     private void direct(
             HostOperation op, ParameterResolver.Direct target, JsonObject ref, ValueInput input, JsonObject expect) {
+        if (target.device.plugin()) {
+            // The API never reports a plug-in parameter's new value (only its display), so the value is written and
+            // read back natively, and a display, which is solved against the reported value, is not taken.
+            if (input.form == ValueInput.Form.DISPLAY)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "A plug-in parameter takes a normalized value: Bitwig does not report its new value, which"
+                                + " solving a display needs.");
+            nativeSet(op, ref, input, expect, true);
+            return;
+        }
         ParameterSource source = parameterSources.get(target.device);
         ParameterState parameter = source.parameters == null ? null : source.parameters.get(target.id);
         if (parameter == null || parameter.value == null)
@@ -404,7 +439,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         op.result.complete(result);
     }
 
-    // ---------------------------------------------------------------- devices inside chains
+    // ---------------------------------------------------------------- devices inside chains, and plug-in writes
 
     /** Every direct parameter of a device inside a chain, with value and display, read natively in one pass. */
     private void nestedList(HostOperation op, JsonObject parentRef) {
@@ -429,8 +464,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         });
     }
 
-    /** Written and read back in one document-thread pass: the native value reflects the write at once. */
-    private void nestedSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect) {
+    /**
+     * A parameter of a device inside a chain, or a plug-in's: written and read back in one document-thread pass; the
+     * native value reflects the write at once. A plug-in's display text follows only later, so its result has none.
+     */
+    private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect, boolean plugin) {
         if (input.form == ValueInput.Form.DISPLAY) {
             nestedSolve(op, ref, input.text, expect);
             return;
@@ -460,7 +498,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     ref,
                     asked,
                     seen,
-                    walk.a.display(parameter),
+                    plugin ? null : walk.a.display(parameter),
                     ok ? Outcome.APPLIED : Outcome.UNKNOWN,
                     ok ? null : Reason.READBACK_MISMATCH,
                     Verification.NATIVE_READBACK);

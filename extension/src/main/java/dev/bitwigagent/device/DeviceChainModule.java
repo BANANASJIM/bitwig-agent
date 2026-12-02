@@ -19,6 +19,8 @@ import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Set;
 import java.util.UUID;
@@ -301,6 +303,7 @@ public final class DeviceChainModule implements HostModule {
         JsonObject insert = p.getAsJsonObject("insert");
         String kind = insert.get("kind").getAsString();
         String value = insert.get(kind.equals("file") ? "path" : "id").getAsString();
+        requireFile(kind, value);
         Edit edit = new Edit(parent, DeviceChainEdit.Plan.insert(index, state.before), state, index);
         edit.extra.addProperty("requestedIdentifierVerified", false);
         edit.extra.add("parent", parent.ref());
@@ -316,6 +319,15 @@ public final class DeviceChainModule implements HostModule {
         boolean before = anchored.has("before");
         DeviceSources.Source anchor = sources.device(anchored.getAsJsonObject(before ? "before" : "after"), false);
         return before ? anchor.device.beforeDeviceInsertionPoint() : anchor.device.afterDeviceInsertionPoint();
+    }
+
+    /**
+     * The public insertion point takes a file path without checking it, and a missing file inserts nothing, so it is
+     * refused before dispatch (the native chain insertion refuses it the same way).
+     */
+    private static void requireFile(String kind, String path) {
+        if (kind.equals("file") && !Files.isRegularFile(Path.of(path)))
+            throw Errors.notApplied(Reason.INVALID_TARGET, "No file at " + path + ".");
     }
 
     private static void insertAt(InsertionPoint point, String kind, String value) {
@@ -377,6 +389,7 @@ public final class DeviceChainModule implements HostModule {
         JsonObject insert = p.getAsJsonObject("insert");
         String kind = insert.get("kind").getAsString();
         String value = insert.get(kind.equals("file") ? "path" : "id").getAsString();
+        requireFile(kind, value);
         Edit edit = new Edit(
                 parent,
                 DeviceChainEdit.Plan.replace(

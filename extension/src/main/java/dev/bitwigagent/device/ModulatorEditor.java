@@ -118,7 +118,12 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
         Runnable prepareSet(Object parameter, String kind, double raw);
 
+        /** Bitwig's map: creates a mapping with all three, but of an existing mapping changes only the amount. */
         Runnable prepareMap(Object source, Object target, double amount, boolean enabled, String transfer);
+
+        /** Sets an existing mapping's amount, transfer and enabled in one native undo step. */
+        Runnable prepareUpdate(
+                Object source, Object target, Object mapping, double amount, boolean enabled, String transfer);
 
         Runnable prepareUnmap(Object source, Object target);
 
@@ -869,7 +874,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 ? null
                 : r.unmap
                         ? a.prepareUnmap(source, target.parameter)
-                        : a.prepareMap(source, target.parameter, r.amount, enabled, transfer);
+                        : existing != null && (!transfer.equals(a.transfer(existing)) || a.enabled(existing) != enabled)
+                                ? a.prepareUpdate(source, target.parameter, existing, r.amount, enabled, transfer)
+                                : a.prepareMap(source, target.parameter, r.amount, enabled, transfer);
         s.guard();
         if (s.modulator(r.modulatorId) != modulator
                 || source(modulator, r.outputId) != source

@@ -9,8 +9,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 87 |
-| ◔ Available, not yet verified | 1 |
-| ◑ Partial | 27 |
+| ◔ Available, not yet verified | 0 |
+| ◑ Partial | 28 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 1 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 0 | 10 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -160,7 +160,7 @@ Tasks marked † are less common and not counted above.
 | Track and project Remote Controls pages † | ◑ Partial, verified on 6.1.7 Linux: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. (also verified on 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.7 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set plug-in parameters | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set plug-in parameters | ◑ Partial, not yet verified: Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig 6.1.4 and 6.1.7): plug-in values are read and written natively, elsewhere native_unavailable. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Configure a sliced Sampler | ◑ Partial, not yet verified: Parameters only; slice points cannot be edited. | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Move a device in its chain † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 

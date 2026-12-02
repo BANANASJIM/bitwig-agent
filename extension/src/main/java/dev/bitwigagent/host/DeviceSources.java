@@ -169,7 +169,7 @@ public final class DeviceSources {
         public final int slot;
         public final Device device;
         public final List<Listener> listeners = new ArrayList<>(2);
-        public Boolean exists;
+        public Boolean exists, plugin;
         public String name, type;
         public Integer position;
         public long epoch, revision, nameSequence;
@@ -210,6 +210,7 @@ public final class DeviceSources {
                 if (replaced) retire();
                 else changed(change, false);
             });
+            device.isPlugin().addValueObserver((BooleanValueChangedCallback) value -> plugin = value);
             device.name().addValueObserver((StringValueChangedCallback) value -> {
                 boolean change = name != null && !name.equals(value);
                 name = (String) value;
@@ -218,8 +219,13 @@ public final class DeviceSources {
             });
         }
 
+        /** Whether the device is a VST2, VST3 or CLAP plug-in. */
+        public boolean plugin() {
+            return Boolean.TRUE.equals(plugin);
+        }
+
         public boolean metadataReady() {
-            return exists != null && name != null && position != null && type != null;
+            return exists != null && name != null && position != null && type != null && plugin != null;
         }
 
         public boolean present() {

@@ -299,6 +299,7 @@ public final class HostFixture {
     public static void emptyDevice(FakeHost device, int position) {
         remotePage(device);
         device.child("isEnabled").data = true;
+        device.child("isPlugin").data = false;
         device.child("exists").data = false;
         device.child("name").data = "";
         device.child("position").data = position;

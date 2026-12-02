@@ -627,6 +627,8 @@
   "modulation.mappingBase.enabled": {"owner": "modulation.mappingBase", "name": "LaE", "desc": "()Z"},
   "modulation.mappingBase.polyphonic": {"owner": "modulation.mappingBase", "name": "PD3", "desc": "()Z"},
   "modulation.mappingBase.scaled": {"owner": "modulation.mappingBase", "name": "E3", "desc": "()Z"},
+  "modulation.mappingBase.setEnabled": {"owner": "modulation.mappingBase", "name": "cfM", "desc": "(Z)V"},
+  "modulation.mappingBase.setTransfer": {"owner": "modulation.mappingBase", "name": "cfM", "desc": "(LcS2;)V"},
   "modulation.mappingBase.target": {"owner": "modulation.mappingBase", "name": "Nnn", "desc": "()Lcom/bitwig/flt/document/core/master/iok;"},
   "modulation.mappingBase.transfer": {"owner": "modulation.mappingBase", "name": "Esj", "desc": "()LcS2;"},
   "modulation.source.accepts": {"owner": "modulation.source", "name": "cfM", "desc": "(Lv3U;)Z"},

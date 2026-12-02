@@ -265,6 +265,39 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void aPluginParameterIsWrittenAndReadBackNativelyAndItsDisplayIsNotSolved() {
+        Fixture f = new Fixture();
+        f.compNode.child("isPlugin").emit(true);
+        FakeChains.Param ratio = f.host.services
+                .nativeChains
+                .root(0, 1, FakeChains.device("Comp"))
+                .param("ratio", "Ratio", .1);
+        JsonObject written = f.run("parameters.set", params(Refs.parameter(comp, "ratio", "Ratio"), "0.5"));
+        assertEquals("applied", written.get("outcome").getAsString(), written.toString());
+        assertEquals("native_readback", written.get("verification").getAsString());
+        assertEquals(.5, ratio.value, 1e-4);
+        JsonObject observed =
+                written.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
+        assertFalse(observed.has("display"), "a plug-in's display lags its write: " + observed);
+        assertEquals(0, f.compParameters.writes, "the proxy, which never reports a plug-in's new value, is not used");
+        JsonObject row = f.run("parameters.list", list(comp))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(.5, row.getAsJsonObject("value").get("value").getAsDouble(), 1e-4, "listed natively: " + row);
+        assertEquals(
+                "already_matched",
+                f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"))
+                        .get("outcome")
+                        .getAsString());
+        f.refused(
+                "unsupported_scope",
+                "parameters.set",
+                params(Refs.parameter(comp, "ratio", null), "{\"display\":\"4:1\"}"));
+        assertEquals(1, ratio.writes, "a display is refused before any write");
+    }
+
+    @Test
     void aBareValueIsWrittenOnceAndAMatchingOneIsNotWritten() {
         Fixture f = new Fixture();
         JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.75"));

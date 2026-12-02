@@ -109,6 +109,9 @@ public final class NativeTrackResolverTest {
                 tempo.stretchBindings() != null && tempo.projectBindings() != null,
                 "Set Event Tempo and the project tempo bind on first use");
         assertNotNull(
+                ((NativeModulatorEditAccess) ports.modulatorEdits().get(op)).update(),
+                "the modulation mapping setters bind on first use");
+        assertNotNull(
                 ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).filePath(),
                 "the project's file binds on first use");
         assertTrue(
