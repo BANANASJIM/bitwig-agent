@@ -268,6 +268,25 @@ def _replace_rects(spec: Spec, replaced: list[dict[str, Any]]) -> list[Rect]:
     return rects
 
 
+def _deferred(
+    current: dict[str, Cell], target: dict[str, Cell], sizes: dict[str, Cell], blocked: list[Rect]
+) -> set[str]:
+    """The modules that wait for the settle moves after the replacements instead of pre-moving: one whose spec position
+    lies where a replacement stands, then, until nothing changes, one whose spec position lies on a waiting module's
+    current cell (it stays there through the pre-moves)."""
+
+    def rect(n: str, at: Cell) -> Rect:
+        return (at[0], at[1], *sizes.get(n, (1, 1)))
+
+    deferred: set[str] = set()
+    while True:
+        held = [*blocked, *(rect(m, current[m]) for m in deferred)]
+        more = {n for n in target if n not in deferred and any(overlaps(rect(n, target[n]), r) for r in held)}
+        if not more:
+            return deferred
+        deferred |= more
+
+
 def _capacity_problems(caps: dict[str, Any], total: int) -> list[str]:
     limit = module_limit(caps)
     return [f"the device would hold {total} modules; the host limit is {limit}"] if total > limit else []
@@ -303,10 +322,7 @@ def build_plan(spec: Spec, caps: dict[str, Any], graph: Graph, dry: bool) -> Pla
     current = {n: (r["x"], r["y"]) for n, r in existing.items()}
     target = {n: spec.position(n) for n in existing}
     blocked = _replace_rects(spec, match.replaced)
-    # A module whose spec position lies where a replacement will stand waits for the settle moves after it.
-    deferred = {
-        n for n in existing if any(overlaps((*target[n], *layout.known_sizes.get(n, (1, 1))), r) for r in blocked)
-    }
+    deferred = _deferred(current, target, layout.known_sizes, blocked)
     return Plan(
         existing_by_name=existing,
         external_rows=match.ext_rows,

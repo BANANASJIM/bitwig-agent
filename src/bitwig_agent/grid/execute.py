@@ -58,7 +58,7 @@ class Executor:
         await self._voicing()
         await self._delete()
         await self._name_existing()
-        await self._premove()  # planned around each replaced module at its larger footprint, so replace pushes nothing
+        await self._premove()  # planned around each replaced module at its larger footprint; settle fixes any push left
         await self._replace()
         await self._insert()
         if self.plan.inserts or self.plan.replaces:  # insertion and replacement can displace modules

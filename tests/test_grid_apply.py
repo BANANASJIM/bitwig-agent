@@ -829,6 +829,56 @@ def test_pre_moves_avoid_the_replaced_module_at_its_new_footprint():
     assert (host.named("A")["x"], host.named("A")["y"], host.named("B")["x"]) == (10, 4, 1)
 
 
+def _chain(new_type, d_wants):
+    host = FakeGrid()
+    host.add("Add", "A", 0, 0)
+    host.add("Add", "D", 6, 0)
+    host.add("Add", "X", 8, 0)
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "A", "type": new_type, "x": 10, "y": 4, "replace": True},
+            {"name": "D", "type": "Add", "x": d_wants[0], "y": d_wants[1]},
+            {"name": "X", "type": "Add", "x": 6, "y": 0},  # D's current cell: waits with D
+        ],
+    }
+    return host, spec
+
+
+@pytest.mark.parametrize(("new_type", "d_wants"), [("Accents", (1, 0)), ("Multiply", (0, 0))])
+def test_a_module_waiting_for_a_replacement_holds_back_whatever_wants_its_cell(new_type, d_wants):
+    host, spec = _chain(new_type, d_wants)  # P4 (3 wide) and P4b (same size)
+    result = apply_grid(host, spec)
+    assert result["outcome"] == "applied"
+    assert [(host.named(n)["x"], host.named(n)["y"]) for n in "ADX"] == [(10, 4), d_wants, (6, 0)]
+    ops = [s["op"] for s in result["steps"]]
+    assert "move" not in ops[: ops.index("replace")]  # nothing pre-moved: D and X both wait for the settle moves
+
+
+def test_a_pre_move_into_the_replaced_modules_old_cell_waits_for_the_replacement():
+    host = FakeGrid()
+    host.add("Add", "A", 0, 0)
+    host.add("Add", "B", 6, 0)  # wants (0, 0), where A still stands until it is replaced and moved away
+    spec = {
+        "target": DEVICE,
+        "modules": [
+            {"name": "A", "type": "Multiply", "x": 10, "y": 4, "replace": True},
+            {"name": "B", "type": "Add", "x": 0, "y": 0},
+        ],
+    }
+    result = apply_grid(host, spec)
+    assert result["outcome"] == "applied"
+    assert [(host.named(n)["x"], host.named(n)["y"]) for n in "AB"] == [(10, 4), (0, 0)]
+
+
+def test_a_stopped_replace_leaves_insert_and_the_later_phases_not_started():
+    host = replace_host()
+    host.fail["grid.modules.replace"] = {"outcome": "not_applied", "reason": "busy", "message": "busy"}
+    result = apply_grid(host, REPLACE_SPEC, replace=True)
+    assert result["failure"]["phase"] == "replace"
+    assert result["notReached"]["phasesNotStarted"] == ["insert", "rename", "move", "params", "connections"]
+
+
 def test_a_replace_only_spec_still_moves_the_new_module_to_its_spec_position():
     host = replace_host()
     spec = copy.deepcopy(REPLACE_SPEC)
