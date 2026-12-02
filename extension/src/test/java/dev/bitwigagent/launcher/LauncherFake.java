@@ -117,6 +117,9 @@ public final class LauncherFake {
     boolean applyDelete = true, applyCopy = true, applyClipOp = true, quantizeMoves = true, applyColor = true;
     boolean applyLoop = true;
     float[] color = {0f, 0f, 0f};
+    /** What the host stores instead of the requested color, when set: natively #ff8800 is stored as #fe8800. */
+    float[] storedColor;
+
     String launchQuant = "default", launchMode = "from_group";
     boolean useLoopStart, applyLaunch = true, emitLaunch = true;
     int launchSets;
@@ -294,7 +297,8 @@ public final class LauncherFake {
         colorNode.on("blue", a -> color[2]);
         colorNode.on("set", a -> {
             colorSets++;
-            if (applyColor) color = new float[] {(Float) a[0], (Float) a[1], (Float) a[2]};
+            if (applyColor)
+                color = storedColor != null ? storedColor : new float[] {(Float) a[0], (Float) a[1], (Float) a[2]};
             return null;
         });
         clip.on("color", a -> colorNode.proxy());

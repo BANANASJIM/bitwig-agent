@@ -438,8 +438,7 @@ final class PublicNotes {
     /** The write-grid window of each beat, in order: window k is the 128 cells of beat k. */
     private static List<NoteGrid.Window> fine(java.util.SortedSet<Long> beats) {
         List<NoteGrid.Window> out = new ArrayList<>();
-        for (long beat : beats)
-            out.add(new NoteGrid.Window(0, NoteGrid.BEAT_GRID, (int) (beat * STEPS), STEPS, 0, 128));
+        for (long beat : beats) out.add(new NoteGrid.Window(NoteGrid.BEAT_GRID, (int) (beat * STEPS), STEPS, 0, 128));
         return out;
     }
 

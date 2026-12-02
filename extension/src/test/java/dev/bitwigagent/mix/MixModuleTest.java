@@ -629,6 +629,54 @@ public final class MixModuleTest {
     }
 
     @Test
+    void armOnATrackWhoseInputIsNoneIsRefusedBeforeAnyWrite() {
+        // Natively (6.1.4, 6.1.7) Bitwig leaves arm off on an audio or instrument track whose input is none.
+        for (String type : List.of("Audio", "Instrument", "Hybrid")) {
+            HostFixture f = new HostFixture();
+            MixModule module = f.services.mix();
+            f.tracks[0].child("trackType").emit(type);
+            f.tracks[0].child("sourceSelector").child("hasAudioInputSelected").emit(false);
+            HostOperation op = f.submit(module, "tracks.set", set(HostFixture.A, "{\"name\":\"Rec\",\"arm\":true}"));
+            f.next();
+            RpcException error = assertRpcError("no_input", op);
+            assertEquals("tracks.routing.get", error.next);
+            assertEquals(0, f.tracks[0].child("arm").writes, type);
+            assertEquals(0, f.tracks[0].child("name").writes, "no other field of the call is written");
+        }
+
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        f.tracks[0].child("sourceSelector").child("hasAudioInputSelected").emit(false);
+        JsonObject off = f.call(module, "tracks.set", set(HostFixture.A, "{\"arm\":false}"));
+        assertEquals("already_matched", off.get("outcome").getAsString(), "disarming is never refused");
+        f.tracks[0].child("trackType").emit("Effect");
+        f.call(module, "tracks.set", set(HostFixture.A, "{\"arm\":true}"));
+        assertEquals(1, f.tracks[0].child("arm").writes, "a track type without an input chooser is not checked");
+
+        f = new HostFixture();
+        module = f.services.mix();
+        f.tracks[0].child("sourceSelector").child("hasNoteInputSelected").emit(true);
+        f.tracks[0].child("sourceSelector").child("hasAudioInputSelected").emit(false);
+        assertEquals(
+                "applied",
+                f.call(module, "tracks.set", set(HostFixture.A, "{\"arm\":true}"))
+                        .get("outcome")
+                        .getAsString(),
+                "a note input is an input");
+    }
+
+    @Test
+    void armIsNotSentWhileTheInputIsUnobserved() {
+        HostFixture f = new HostFixture();
+        f.tracks[0].child("sourceSelector").child("hasAudioInputSelected").notifyInitial = false;
+        MixModule module = f.services.mix();
+        HostOperation op = f.submit(module, "tracks.set", set(HostFixture.A, "{\"arm\":true}"));
+        f.next();
+        assertRpcError("not_ready", op);
+        assertEquals(0, f.tracks[0].child("arm").writes);
+    }
+
+    @Test
     void expiredAndCancelledWritesAreNotApplied() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();
