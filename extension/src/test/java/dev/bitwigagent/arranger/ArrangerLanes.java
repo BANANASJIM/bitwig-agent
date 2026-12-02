@@ -9,9 +9,10 @@ import java.util.*;
 /**
  * The main clip lanes of several tracks in memory, by track id, with the pattern each clip uses, the arranger time
  * selection and clip selection: a stand-in for the native copy and time adapters, for consumer tests. It answers as the
- * adapters' contracts say (refusals before a write, the lanes read back after it), never as evidence of what Bitwig
- * does: copies sharing a pattern until made unique and the Time menu's clip movements are hypotheses on the X9b
- * native E2E's must-prove list.
+ * adapters' contracts say (refusals before a write, the lanes read back after it) and as the PR 182 native E2E observed:
+ * a plain copy gets its own pattern, an alias shares it, a moved clip does not keep the pattern object (6.1.4, 6.1.7);
+ * the Time menu changes only the listed lanes, as {@link TimeEdit} expects, and moves the play position to the range
+ * (6.1.4).
  */
 final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access {
     /** A pattern, shared by its alias clips. */
@@ -37,6 +38,9 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
     boolean timeSelectable = true, restorable = true, restoreThrows;
 
     int writes, restores;
+    /** Runs with the range start and end when a Time menu command runs: where the play position goes. */
+    java.util.function.BiConsumer<Double, Double> onCommand = (start, end) -> {};
+
     String lastCommand;
     Object selection = "user selection";
 
@@ -115,7 +119,7 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
         if (!applyWrites) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new arranger clip");
         Clip copy = new Clip(start, source.length, source.name);
         copy.kind = source.kind;
-        copy.pattern = mode == ArrangerCopies.Mode.COPY && !copiesShare ? new Pattern() : source.pattern;
+        copy.pattern = mode == ArrangerCopies.Mode.ALIAS || copiesShare ? source.pattern : new Pattern();
         to.add(copy);
         if (mode == ArrangerCopies.Mode.MOVE)
             lane(ref.getAsJsonObject("track").get("id").getAsString()).remove(source);
@@ -191,6 +195,7 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
         beforeWrite.run();
         writes++;
         lastCommand = op;
+        onCommand.accept(start, end);
         double length = end - start;
         if (applyWrites)
             for (String id : ids) {

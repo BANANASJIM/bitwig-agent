@@ -146,15 +146,15 @@ final class ArrangerCopiesTest {
     // ---- move ----
 
     @Test
-    void aMoveToAnotherTrackKeepsThePatternAndLeavesTheTrack() {
-        ArrangerLanes.Pattern pattern = verse.pattern;
+    void aMoveToAnotherTrackKeepsTheClipAndLeavesTheTrack() {
         JsonObject out = call("clips.move", params("target", ref(A, 8, "Verse"), "to", to(B, 32)));
         assertVerified(out);
         assertEquals("move", out.get("op").getAsString());
         assertEquals(ref(B, 32, "Verse"), out.get("ref"));
         assertEquals(ref(A, 8, "Verse"), out.get("previous"));
         assertTrue(lanes.lane(A).isEmpty());
-        assertSame(pattern, lanes.lane(B).get(0).pattern);
+        assertEquals(4, lanes.lane(B).get(0).length);
+        assertTrue(f.services.holds.list().isEmpty(), "a moved clip need not keep the pattern object");
     }
 
     @Test
@@ -193,6 +193,40 @@ final class ArrangerCopiesTest {
         assertEquals(1, lanes.writes);
         assertNotNull(solo.pattern);
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void makeUniqueRefusesAClipThatIsNeitherANoteNorAnAudioClipBeforeAnyWrite() {
+        lanes.add(B, 8, 4, "Verse").pattern = verse.pattern;
+        lanes.add(A, 32, 4, "Odd").kind = "other";
+        JsonObject refused = assertRpcError(
+                        "unsupported_scope",
+                        start(
+                                "clips.transform",
+                                params("targets", refs(ref(A, 8, "Verse"), ref(A, 32, "Odd")), "op", "makeUnique")))
+                .entries
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(1, refused.get("index").getAsInt());
+        assertEquals(0, lanes.writes);
+    }
+
+    @Test
+    void aTargetOnATrackThatIsGoneRefusesTheBatch() {
+        JsonObject refused = assertRpcError(
+                        "target_not_found",
+                        start(
+                                "clips.transform",
+                                params(
+                                        "targets",
+                                        refs(ref(A, 8, "Verse"), ref(HostFixture.C, 8, "Verse")),
+                                        "op",
+                                        "makeUnique")))
+                .entries
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(1, refused.get("index").getAsInt());
+        assertEquals(0, lanes.writes);
     }
 
     @Test

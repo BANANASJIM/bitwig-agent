@@ -36,7 +36,7 @@ import java.util.function.Consumer;
  */
 public final class ArrangerModule implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.list");
-    private static final Set<String> LANE_TYPES = Set.of("Audio", "Instrument", "Hybrid");
+    static final Set<String> LANE_TYPES = Set.of("Audio", "Instrument", "Hybrid");
 
     public interface Access {
         void execute(Runnable work);
@@ -433,6 +433,18 @@ public final class ArrangerModule implements HostModule {
             out.addProperty("reason", reason.wire());
             out.addProperty("message", message);
             out.addProperty("next", next());
+            return out;
+        }
+
+        /**
+         * The answer of a step on this session that ended with {@code result} or {@code error}: a failure after the
+         * dispatch is unknown, one before it the step's not_applied result. An unknown carries the quarantine's next
+         * step, also one the request's own failure handling built (it names only the read).
+         */
+        public JsonObject finish(JsonObject result, Throwable error) {
+            JsonObject out = error == null ? result : dispatched ? unresolved(error) : Errors.entryResult(error);
+            if (held() && Results.outcomeOf(out) == dev.bitwigagent.core.Outcome.UNKNOWN)
+                out.addProperty("next", next());
             return out;
         }
 

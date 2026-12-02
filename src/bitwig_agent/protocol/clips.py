@@ -796,8 +796,9 @@ CLIPS_MOVE_DESCRIPTION = (
     "Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with "
     "another clip is refused. Same track: one native undoable edit verified by native readback; already_matched "
     "when it is already there. Another track (a note clip needs an instrument or hybrid track, an audio clip an "
-    "audio or hybrid track): in one Undo step the clip appears on to.track at to.start with the same pattern and "
-    "leaves its own track, read back natively; the result's ref is the new one. " + ARRANGER_STRUCTURE
+    "audio or hybrid track): in one Undo step the clip appears on to.track at to.start with its content (not the "
+    "source's pattern, so an alias is not known to stay an alias) and leaves its own track, read back natively; the "
+    "result's ref is the new one. " + ARRANGER_STRUCTURE
 )
 CLIPS_RECORD_DESCRIPTION = (
     "Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The "

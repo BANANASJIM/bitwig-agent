@@ -14,7 +14,8 @@ import java.util.List;
  * until it is made unique ({@code clip.event.makeUnique}), which Bitwig's copy engine calls for a plain copy and not
  * for an alias. A pattern counts the clips that use it ({@code clip.pattern.users}, {@code clip.patternUsers.count});
  * clips that use the same pattern are alias clips. A move is the copy put on the other lane and the clip deleted, in
- * one transaction, so the moved clip keeps its pattern. No selection is read or changed.
+ * one transaction: the moved clip keeps its content but not the source's pattern object (PR 182 native E2E, 6.1.4 and
+ * 6.1.7), so a move is read back by the new clip and the source being gone. No selection is read or changed.
  */
 public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     static final String COPY_LABEL = "Copy Arranger Clip",
@@ -85,7 +86,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
             throw NativeArrangerAccess.mismatch("the clip is still on its own track");
         if (mode == ArrangerCopies.Mode.COPY && (now == shared || a.invoke(pattern, source.clip) != shared))
             throw NativeArrangerAccess.mismatch("the copy did not get a pattern of its own");
-        if (mode != ArrangerCopies.Mode.COPY && now != shared)
+        if (mode == ArrangerCopies.Mode.ALIAS && now != shared)
             throw NativeArrangerAccess.mismatch("the clip does not use the source clip's pattern");
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(clip, after.indexOf(clip)));

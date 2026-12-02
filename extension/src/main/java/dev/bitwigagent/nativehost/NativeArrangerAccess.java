@@ -30,7 +30,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final NativeHost.Access a;
     private final NativeReadContext context;
     private final NativeTrackResolver resolver;
-    private final Class<?> clipType, slotType, projectType, instrumentClip, audioClip;
+    private final Class<?> clipType, slotType, projectType, instrumentClip, audioClip, timelineType;
     private final Method slotTarget, slotClip, lane, timeline, events, start, length, name, rename;
     private final Method setStart, setLength, insert, delete, newClip, newNote, addNote, noteTimeline, noteRows;
     private final Method rowChannel, rowKey, velocity, copy, arrangeLength, slotLane, clipSlot, begin, end;
@@ -47,6 +47,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         projectType = a.type("project");
         instrumentClip = a.type("clip.instrument");
         audioClip = a.type("clip.audio");
+        timelineType = a.type("timeline");
         Class<?> laneType = a.type("arranger.lane"), event = a.type("event"), clip = a.type("clip");
         Class<?> noteClip = a.type("arranger.noteClip"), note = a.type("note"), poly = a.type("note.polyTimeline");
         Class<?> selection = a.type("note.selection"), mode = a.type("clip.copyMode");
@@ -157,6 +158,11 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     /** The main clip lane of the track {@code trackId} names behind {@code proxy}. */
     Lane lane(Object proxy, String trackId, Runnable check) {
         return new Lane(proxy, trackId, check);
+    }
+
+    /** Whether {@code clip} is still on a timeline (a deleted clip has none above it). */
+    boolean onTimeline(Object clip) {
+        return resolver.owner(clip, timelineType) != null;
     }
 
     double start(Object event) {

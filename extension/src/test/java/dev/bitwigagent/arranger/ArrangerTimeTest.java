@@ -36,8 +36,12 @@ public final class ArrangerTimeTest {
 
     private HostOperation start(String op, JsonObject range) {
         HostOperation result = f.submit(time, "arranger.time", params("range", range, "op", op));
-        f.drain();
+        while (!f.tasks.isEmpty()) f.next();
         return result;
+    }
+
+    private double position() {
+        return ((Number) f.transport.child("playPosition").data).doubleValue();
     }
 
     private JsonObject call(String op, JsonObject range) {
@@ -72,6 +76,34 @@ public final class ArrangerTimeTest {
         assertTrue(f.services.holds.list().isEmpty());
     }
 
+    @Test
+    void thePlayPositionTheCommandMovesIsPutBack() {
+        f.transport.child("playPosition").emit(3.0);
+        lanes.onCommand = (start, end) -> f.transport.child("playPosition").emit(start);
+        JsonObject out = call("insertSilence", range(8, 16, A));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("restored", out.get("positionSideEffect").getAsString());
+        assertEquals(3.0, position());
+    }
+
+    @Test
+    void aPlayPositionThatDoesNotComeBackIsReportedAndLeavesTheOutcomeAlone() {
+        lanes.onCommand = (start, end) -> f.transport.child("playPosition").emit(end);
+        f.transport.on("setPosition", a -> null);
+        JsonObject out = call("duplicate", range(0, 8, A));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("moved", out.get("positionSideEffect").getAsString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+    }
+
+    @Test
+    void aTrackWithoutClipLanesIsRefused() {
+        f.tracks[1].child("trackType").data = "Effect";
+        assertRpcError("unsupported_scope", start("insertSilence", range(8, 16, A, B)));
+        assertEquals(0, lanes.writes);
+    }
+
+    /** Observed natively (PR 182 E2E, 6.1.4): each op left the unlisted track, the markers and the tempo unchanged. */
     @Test
     void onlyTheListedTracksChange() {
         call("remove", range(8, 16, A));

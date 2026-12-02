@@ -114,13 +114,19 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.documentThread();
         check.run();
         Prior p = (Prior) prior;
+        // A clip the step deleted (a move, Remove Time) is not put back into the selection.
+        List<Object> objects = new ArrayList<>(p.objects);
+        objects.removeIf(clip -> !lanes.onTimeline(clip));
+        Object cursor = p.cursor != null && lanes.onTimeline(p.cursor) ? p.cursor : null;
         a.invoke(set, p.selections.time, p.lanes);
         a.invoke(setRange, p.selections.time, p.from, p.to);
-        a.invoke(set, p.selections.objects, p.objects);
+        a.invoke(set, p.selections.objects, objects);
         // Setting the selection moves the clip cursor; it is put back after, as it was.
-        a.invoke(setClipCursor, p.selections.objects, p.cursor);
-        return same(p.selections.selected(p.selections.objects), p.objects)
-                && a.invoke(clipCursor, p.selections.objects) == p.cursor
+        a.invoke(setClipCursor, p.selections.objects, cursor);
+        return objects.size() == p.objects.size()
+                && cursor == p.cursor
+                && same(p.selections.selected(p.selections.objects), objects)
+                && a.invoke(clipCursor, p.selections.objects) == cursor
                 && same(p.selections.selected(p.selections.time), p.lanes)
                 && (Double) a.invoke(from, p.selections.time) == p.from
                 && (Double) a.invoke(to, p.selections.time) == p.to;

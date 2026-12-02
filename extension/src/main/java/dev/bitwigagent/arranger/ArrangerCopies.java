@@ -22,7 +22,10 @@ import java.util.function.Supplier;
  * the clips use. Clips that use the same pattern are alias clips.
  */
 public final class ArrangerCopies {
-    /** What a copy makes: its own pattern, an alias of the source, or the source itself on another lane. */
+    /**
+     * What a copy makes: its own pattern, an alias of the source, or the clip moved to another lane with its content
+     * (the moved clip does not keep the source's pattern object: PR 182 native E2E, 6.1.4 and 6.1.7).
+     */
     public enum Mode {
         COPY,
         ALIAS,
@@ -120,6 +123,7 @@ public final class ArrangerCopies {
         write(
                 op,
                 s,
+                access,
                 () -> {
                     admit(access.locate(s.track, from, s.check), toType);
                     return access.copy(
@@ -135,19 +139,25 @@ public final class ArrangerCopies {
                     if (mode == Mode.MOVE) out.add("previous", from);
                     out.add("pattern", pattern(result));
                     out.addProperty("op", mode == Mode.MOVE ? "move" : "copy");
-                    undoStep(out);
+                    undoStep(out, true);
                     return out;
                 },
                 done);
     }
 
+    /** The kind of the clip {@code row} reads, refused unless it is a note or audio clip. */
+    private static String kind(JsonObject row) {
+        String kind = row.get("kind").getAsString();
+        if (!LANES.containsKey(kind))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE, "Only note and audio clips are taken; this arranger clip is neither.");
+        return kind;
+    }
+
     /** A clip of {@code row}'s kind may land on a track of type {@code toType}; anything else is refused. */
     private static void admit(JsonObject row, String toType) {
-        String kind = row.get("kind").getAsString();
+        String kind = kind(row);
         Set<String> takes = LANES.get(kind);
-        if (takes == null)
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE, "Only note and audio clips are copied; this arranger clip is neither.");
         if (!takes.contains(toType))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
@@ -170,8 +180,8 @@ public final class ArrangerCopies {
                     scheduler.afterNative(
                             check,
                             access::execute,
-                            () -> access.locate(s.track, ref, s.check),
-                            row -> check.result.complete(new JsonObject()));
+                            () -> kind(access.locate(s.track, ref, s.check)),
+                            kind -> check.result.complete(new JsonObject()));
                 },
                 this::unique,
                 done);
@@ -183,6 +193,7 @@ public final class ArrangerCopies {
         write(
                 op,
                 s,
+                access,
                 () -> access.makeUnique(s.track, ref, s.check, s.beforeWrite),
                 result -> {
                     boolean changed = result.get("changed").getAsBoolean();
@@ -192,8 +203,7 @@ public final class ArrangerCopies {
                     out.add("ref", ref);
                     out.add("pattern", pattern(result));
                     out.addProperty("op", "makeUnique");
-                    undoStep(out);
-                    if (!changed) out.addProperty("nativeUndo", false);
+                    undoStep(out, changed);
                     return out;
                 },
                 done);
@@ -206,9 +216,9 @@ public final class ArrangerCopies {
         return out;
     }
 
-    private static void undoStep(JsonObject out) {
+    private static void undoStep(JsonObject out, boolean written) {
         out.addProperty("selectionSideEffect", NONE);
-        out.addProperty("nativeUndo", true);
+        out.addProperty("nativeUndo", written);
         out.addProperty("undoGroupingVerified", false);
     }
 
@@ -219,21 +229,14 @@ public final class ArrangerCopies {
     private void write(
             HostOperation op,
             ArrangerModule.Session s,
+            Access access,
             Supplier<JsonObject> work,
             Function<JsonObject, JsonObject> shape,
             Consumer<JsonObject> done) {
-        Access access = port.get(op);
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {
-            if (error != null && !s.dispatched()) {
-                op.fail(error);
-                return;
-            }
-            JsonObject out = error == null ? result : s.unresolved(error);
-            // An unknown that the request's own failure handling built names only the read; the quarantine needs the
-            // ack.
-            if (s.held() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
-            done.accept(out);
+            if (error != null && !s.dispatched()) op.fail(error);
+            else done.accept(s.finish(result, error));
         });
         scheduler.afterNative(step, access::execute, work, result -> step.result.complete(shape.apply(result)));
     }

@@ -20,7 +20,6 @@ import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.launcher.Note;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -66,7 +65,7 @@ public final class ArrangerEdits {
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
 
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
-    private static final long RESTORE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+    private static final long RESTORE_NANOS = ArrangerRestore.NANOS;
     private static final double EPS = ArrangerNotes.EPS;
     private static final Map<String, ValueMatch> EXPECT =
             Map.of("name", ValueMatch.EXACT, "length", ValueMatch.raw(EPS));
@@ -601,11 +600,7 @@ public final class ArrangerEdits {
                 else op.fail(error);
                 return;
             }
-            JsonObject out = error == null ? result : s.dispatched() ? s.unresolved(error) : Errors.entryResult(error);
-            // An unknown that the request's own failure handling built names only the read; the quarantine needs the
-            // ack.
-            if (s.held() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
-            putBack(access, commands, restore, out, done);
+            putBack(access, commands, restore, s.finish(result, error), done);
         });
         scheduler.afterNative(
                 step,
@@ -663,34 +658,16 @@ public final class ArrangerEdits {
         }
     }
 
-    /** Puts focus and the selection back on their own short operation, recording each in {@code out}. */
+    /** Puts focus (when a command moved it) and the selection back on their own short operation ({@link ArrangerRestore}). */
     private void putBack(
             Access access, ClipCommands.Access commands, Restore restore, JsonObject out, Consumer<JsonObject> done) {
-        HostOperation back = new HostOperation(scheduler.now() + RESTORE_NANOS);
-        back.result.whenComplete((r, e) -> {
-            if (commands != null && !out.has(FOCUS)) out.addProperty(FOCUS, "arranger");
-            if (!out.has(SELECTION)) out.addProperty(SELECTION, "replaced");
-            done.accept(out);
-        });
-        Runnable check = () -> scheduler.check(back);
-        scheduler.afterNative(
-                back,
-                access::execute,
-                () -> {
-                    boolean refocused = commands != null && refocus(commands, restore, check);
-                    boolean restored;
-                    try {
-                        restored = access.restore(restore.prior, check);
-                    } catch (RuntimeException failure) {
-                        restored = false;
-                    }
-                    return new boolean[] {refocused, restored};
-                },
-                put -> {
-                    if (commands != null) out.addProperty(FOCUS, put[0] ? "restored" : "arranger");
-                    out.addProperty(SELECTION, put[1] ? "restored" : "replaced");
-                    back.result.complete(out);
-                });
+        List<ArrangerRestore.Item> items = new ArrayList<>();
+        if (commands != null)
+            items.add(new ArrangerRestore.Item(
+                    FOCUS, "restored", "arranger", check -> commands.refocus(restore.focus, check)));
+        items.add(new ArrangerRestore.Item(
+                SELECTION, "restored", "replaced", check -> access.restore(restore.prior, check)));
+        ArrangerRestore.run(scheduler, access::execute, items, out, done);
     }
 
     /** Moves focus back to what it was before the call; false when that is not confirmed or the binding throws. */

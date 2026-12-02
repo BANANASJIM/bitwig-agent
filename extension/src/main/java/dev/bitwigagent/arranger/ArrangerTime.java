@@ -1,5 +1,6 @@
 package dev.bitwigagent.arranger;
 
+import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -13,7 +14,6 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -26,7 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ArrangerTime implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.time");
-    private static final long RESTORE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+    private static final String POSITION = "positionSideEffect";
 
     /** The native time commands; every method but {@link #execute} runs on the native document thread. */
     public interface Access {
@@ -58,11 +58,14 @@ public final class ArrangerTime implements HostModule {
     private final Scheduler scheduler;
     private final ArrangerModule arranger;
     private final PortHandle<Access> port;
+    private final Transport transport;
 
-    public ArrangerTime(Scheduler scheduler, ArrangerModule arranger, PortHandle<Access> port) {
+    public ArrangerTime(Scheduler scheduler, ArrangerModule arranger, PortHandle<Access> port, Transport transport) {
         this.scheduler = scheduler;
         this.arranger = arranger;
         this.port = port;
+        this.transport = transport;
+        transport.playPosition().markInterested();
     }
 
     @Override
@@ -90,20 +93,23 @@ public final class ArrangerTime implements HostModule {
         List<JsonObject> refs = new ArrayList<>();
         for (JsonElement track : range.getAsJsonArray("tracks")) refs.add(track.getAsJsonObject());
         ArrangerModule.Session s = arranger.open(op, refs, true);
+        for (int i = 0; i < s.tracks.size(); i++)
+            if (!ArrangerModule.LANE_TYPES.contains(s.tracks.get(i).trackType().get()))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "range.tracks[" + i + "] is a "
+                                + s.tracks.get(i).trackType().get()
+                                + " track; the Time menu takes audio, instrument and hybrid tracks.");
         List<Object> tracks = new ArrayList<>(s.tracks);
         Access access = port.get(op);
+        // Bitwig's Time menu moves the play position to the range (PR 182 native E2E, 6.1.4); it is put back.
+        double position = transport.playPosition().get();
         HostOperation step = op.child();
         AtomicBoolean changing = new AtomicBoolean();
         Object[] prior = new Object[1];
         step.result.whenComplete((result, error) -> {
-            if (!changing.get()) {
-                if (error == null) op.result.complete(result);
-                else op.fail(error);
-                return;
-            }
-            JsonObject out = error == null ? result : s.dispatched() ? s.unresolved(error) : Errors.entryResult(error);
-            if (s.held() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
-            putBack(op, access, prior[0], out);
+            if (!changing.get()) op.fail(error);
+            else putBack(op, access, prior[0], position, s.finish(result, error));
         });
         scheduler.afterNative(
                 step,
@@ -157,27 +163,40 @@ public final class ArrangerTime implements HostModule {
         return out;
     }
 
-    /** Puts the user's selections back on their own short operation, recording it in {@code out}, then answers. */
-    private void putBack(HostOperation op, Access access, Object prior, JsonObject out) {
-        HostOperation back = new HostOperation(scheduler.now() + RESTORE_NANOS);
+    /**
+     * Puts the user's selections back ({@link ArrangerRestore}) and then the play position on their own short
+     * operations, recording each in {@code out} ({@code selectionSideEffect}, {@code positionSideEffect}), then answers.
+     */
+    private void putBack(HostOperation op, Access access, Object prior, double position, JsonObject out) {
+        ArrangerRestore.run(
+                scheduler,
+                access::execute,
+                List.of(new ArrangerRestore.Item(
+                        "selectionSideEffect", "restored", "replaced", check -> access.restore(prior, check))),
+                out,
+                put -> putPosition(op, position, put));
+    }
+
+    private void putPosition(HostOperation op, double position, JsonObject out) {
+        HostOperation back = new HostOperation(scheduler.now() + 2 * ArrangerRestore.NANOS);
         back.result.whenComplete((r, e) -> {
-            if (!out.has("selectionSideEffect")) out.addProperty("selectionSideEffect", "replaced");
+            if (!out.has(POSITION)) out.addProperty(POSITION, "moved");
             op.result.complete(out);
         });
-        Runnable check = () -> scheduler.check(back);
-        scheduler.afterNative(
+        long until = scheduler.now() + ArrangerRestore.NANOS;
+        scheduler.schedule(
                 back,
-                access::execute,
                 () -> {
-                    try {
-                        return access.restore(prior, check);
-                    } catch (RuntimeException failure) {
-                        return false;
-                    }
+                    transport.setPosition(position);
+                    scheduler.poll(
+                            back,
+                            until,
+                            () -> Math.abs(transport.playPosition().get() - position) <= TimeEdit.EPS,
+                            restored -> {
+                                out.addProperty(POSITION, restored ? "restored" : "moved");
+                                back.result.complete(out);
+                            });
                 },
-                restored -> {
-                    out.addProperty("selectionSideEffect", restored ? "restored" : "replaced");
-                    back.result.complete(out);
-                });
+                0);
     }
 }

@@ -340,7 +340,7 @@ public final class TestServices {
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
     public ArrangerTime arrangerTime(ArrangerModule.Access lanes, ArrangerTime.Access access) {
-        return new ArrangerTime(scheduler, arranger(lanes), port(access, natives.arrangerTime()));
+        return new ArrangerTime(scheduler, arranger(lanes), port(access, natives.arrangerTime()), transport);
     }
 
     public ContextModule context(MixModule mix, TransportModule transport) {

@@ -113,6 +113,9 @@ public final class ClipModule implements HostModule {
             case "clips.set":
                 validateSet(p);
                 break;
+            case "clips.copy":
+                validateCopy(p);
+                break;
             case "clips.move":
                 if (!isArranger(p.getAsJsonObject("target")))
                     throw Errors.notApplied(
@@ -148,6 +151,17 @@ public final class ClipModule implements HostModule {
         if (arrangerTargets && (command == null || !command.arranger && !command.arrangerNative))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE, p.get("op").getAsString() + " takes launcher clips only.");
+    }
+
+    /** An arranger clip copies onto a timeline, not into a slot; alias takes an arranger clip. */
+    private static void validateCopy(JsonObject p) {
+        if (isArranger(p.getAsJsonObject("from"))) {
+            if (isSlot(p.getAsJsonObject("to")))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot");
+        } else if (p.has("alias"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "alias takes an arranger clip (from: lane ref)");
     }
 
     private static boolean isSlot(JsonObject destination) {
