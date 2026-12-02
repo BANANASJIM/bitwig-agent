@@ -84,11 +84,16 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
      */
     @Override
     public boolean focusArranger(Runnable check) {
-        Method[] links = timeline.get(() -> new Method[] {
+        Method[] links = timeline();
+        return focusInArranger(check, w -> a.invoke(links[0], w), p -> a.invoke(links[1], p));
+    }
+
+    /** The timeline widget links, bound on first use. */
+    Method[] timeline() {
+        return timeline.get(() -> new Method[] {
             a.exactMethod("ui.arrangerWidget.timeline", a.type("ui.timelinePanel"), false),
             a.exactMethod("ui.timelinePanel.timeline", a.type("ui.timeline"), false)
         });
-        return focusInArranger(check, w -> a.invoke(links[0], w), p -> a.invoke(links[1], p));
     }
 
     /** Focuses the Arrange panel's sub-widget the links reach from its arranger widget, and reads it back. */

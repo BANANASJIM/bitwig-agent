@@ -658,7 +658,7 @@ public final class ArrangerEdits {
             JsonObject out = error == null ? result : s.dispatched() ? s.unresolved(error) : Errors.entryResult(error);
             // An unknown that the request's own failure handling built names only the read; the quarantine needs the
             // ack.
-            if (s.dispatched() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
+            if (s.held() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
             putBack(access, commands, restore, out, done);
         });
         scheduler.afterNative(

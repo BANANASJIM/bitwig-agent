@@ -189,6 +189,7 @@ final class ArrangerEditsTest {
         assertEquals("unknown", out.get("outcome").getAsString());
         assertEquals("not_observed", out.get("reason").getAsString());
         assertTrue(f.services.holds.list().isEmpty());
+        assertFalse(out.has("next"), "nothing is held, so there is nothing to ack: " + out);
         out = f.call("clips.quantize", params("target", verse(), "amount", 0.5));
         assertEquals("unknown", out.get("outcome").getAsString());
         heldThenRefused();

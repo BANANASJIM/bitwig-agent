@@ -291,7 +291,7 @@ public final class ArrangerModule implements HostModule {
         /** The check, then the request marked dispatched and arranger writes quarantined until {@link #settled}. */
         public final Runnable beforeWrite;
 
-        private volatile boolean dispatched;
+        private volatile boolean dispatched, settled;
 
         private Session(Track track, String id, JsonObject trackRef, Runnable check, Runnable beforeWrite) {
             this.track = track;
@@ -317,7 +317,13 @@ public final class ArrangerModule implements HostModule {
 
         /** Lifts the quarantine: what was dispatched was read back, or its outcome is sent. */
         public void settled() {
+            settled = true;
             holds.release(QUARANTINE);
+        }
+
+        /** Whether this operation's write placed the quarantine and has not lifted it. */
+        public boolean held() {
+            return dispatched && !settled;
         }
 
         /** An unknown result: arranger writes stay refused until the agent inspects arranger.list and acks. */

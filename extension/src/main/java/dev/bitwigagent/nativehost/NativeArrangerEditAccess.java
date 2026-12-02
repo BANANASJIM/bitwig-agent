@@ -72,15 +72,20 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         }
     }
 
-    /** What {@link #restore} puts back: the clip selection, the time range and the time selection's lanes. */
+    /**
+     * What {@link #restore} puts back: the clip selection and its clip cursor (which the API cursor clip follows), the
+     * time range and the time selection's lanes.
+     */
     private static final class Prior {
         final Selections selections;
         final List<Object> objects, lanes;
+        final Object cursor;
         final double from, to;
 
-        Prior(Selections selections, List<Object> objects, List<Object> lanes, double from, double to) {
+        Prior(Selections selections, List<Object> objects, Object cursor, List<Object> lanes, double from, double to) {
             this.selections = selections;
             this.objects = objects;
+            this.cursor = cursor;
             this.lanes = lanes;
             this.from = from;
             this.to = to;
@@ -91,8 +96,12 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     public Object prior(Object trackProxy, JsonObject ref, Runnable check) {
         Selections now = new Selections(lanes.locate(trackProxy, ref, check).lane.project);
         return new Prior(
-                now, now.selected(now.objects), now.selected(now.time), (Double) a.invoke(from, now.time), (Double)
-                        a.invoke(to, now.time));
+                now,
+                now.selected(now.objects),
+                a.invoke(clipCursor, now.objects),
+                now.selected(now.time),
+                (Double) a.invoke(from, now.time),
+                (Double) a.invoke(to, now.time));
     }
 
     @Override
@@ -103,7 +112,10 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.invoke(set, p.selections.time, p.lanes);
         a.invoke(setRange, p.selections.time, p.from, p.to);
         a.invoke(set, p.selections.objects, p.objects);
+        // Setting the selection moves the clip cursor; it is put back after, as it was.
+        a.invoke(setClipCursor, p.selections.objects, p.cursor);
         return same(p.selections.selected(p.selections.objects), p.objects)
+                && a.invoke(clipCursor, p.selections.objects) == p.cursor
                 && same(p.selections.selected(p.selections.time), p.lanes)
                 && (Double) a.invoke(from, p.selections.time) == p.from
                 && (Double) a.invoke(to, p.selections.time) == p.to;

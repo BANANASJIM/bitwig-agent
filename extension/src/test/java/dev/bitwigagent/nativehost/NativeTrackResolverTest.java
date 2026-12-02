@@ -77,6 +77,11 @@ public final class NativeTrackResolverTest {
         assertNotNull(((NativeRoutingAccess) ports.routing().get(op)).hardware(), "hardware inputs bind on first use");
         assertEquals(
                 List.of(), ports.noteWrites().get(op).unread(), "note operators and expressions bind on first use");
+        assertNotNull(
+                ((NativeNoteWriteAccess) ports.noteWrites().get(op)).arranger(), "arranger notes bind on first use");
+        assertNotNull(
+                ((NativeClipCommandAccess) ports.clipCommands().get(op)).timeline(),
+                "the arranger timeline focus links bind on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

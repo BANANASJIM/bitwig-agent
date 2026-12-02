@@ -123,7 +123,8 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
         return edit(located.clip, located.lane.project, located::guard, plan, beforeWrite);
     }
 
-    private NativeArrangerAccess arranger() {
+    /** The arranger clip resolution, bound on first use. */
+    NativeArrangerAccess arranger() {
         return arranger.get(() -> new NativeArrangerAccess(a));
     }
 
