@@ -212,7 +212,7 @@ public final class AutomationModule implements HostModule {
 
     static void validateParams(String method, JsonObject p) {
         range(p);
-        if (method.equals(SET)) linearOnTempo(p.getAsJsonObject("target"), points(p));
+        if (method.equals(SET)) points(p);
     }
 
     /**
@@ -220,8 +220,7 @@ public final class AutomationModule implements HostModule {
      * them (6.1.4 and 6.1.7), so such a point is refused before anything is written.
      */
     private static void linearOnTempo(JsonObject ref, List<AutomationPlan.Request> requests) {
-        if (!Refs.kind(ref.getAsJsonObject("owner")).equals("transport")
-                || !ref.get("id").getAsString().equals("tempo")) return;
+        if (!ref.get("id").getAsString().equals("tempo")) return;
         for (AutomationPlan.Request r : requests)
             if (Boolean.FALSE.equals(r.linear)
                     || (r.curve != null && r.curve != 0)
@@ -446,6 +445,7 @@ public final class AutomationModule implements HostModule {
                 scope.has("automationClip") ? span(scope.getAsJsonObject("automationClip")) : null;
         if (kind == Target.Kind.TRANSPORT) {
             if (p.has("scope")) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A transport lane takes no scope.");
+            if (method.equals(SET)) linearOnTempo(ref, points(p));
             Runnable check = () -> {
                 scheduler.check(op);
                 if (write) transportSafety.recheck(op);

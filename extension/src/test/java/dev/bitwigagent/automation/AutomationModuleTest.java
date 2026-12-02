@@ -393,21 +393,20 @@ public final class AutomationModuleTest {
     /** Measured on 6.1.4 and 6.1.7: the tempo lane reads hold, a curve and a spread back as linear, 0, 0. */
     @Test
     void theTempoLaneTakesOnlyLinearPointsWithoutACurveOrSpread() {
-        JsonObject hold = transport("tempo");
-        hold.add("points", points(point(0, 0.25, "hold")));
-        hold.addProperty("range", "all");
+        JsonObject hold = point(0, 0.25, "hold");
         JsonObject curved = point(0, 0.25, "linear");
         curved.addProperty("curve", 0.5);
         JsonObject spread = point(0, 0.25, "linear");
         spread.addProperty("spread", 0.1);
-        for (JsonObject shaped : new JsonObject[] {curved, spread}) {
+        Fixture f = new Fixture(false);
+        for (JsonObject shaped : new JsonObject[] {hold, curved, spread}) {
             JsonObject write = transport("tempo");
             write.add("points", points(shaped));
-            assertRpcError("unsupported_scope", () -> accepted("automation.points.set", write));
+            write.addProperty("range", "all");
+            accepted("automation.points.set", write);
+            assertRpcError("unsupported_scope", f.start("automation.points.set", write));
         }
-        Fixture f = new Fixture(false);
-        assertRpcError("unsupported_scope", f.start("automation.points.set", hold));
-        assertEquals(0, f.lane.edits, "refused before any write");
+        assertTrue(f.lane.edits == 0 && f.host.services.holds.list().isEmpty(), "refused before any write or hold");
         JsonObject flat = point(4, 0.5, "linear");
         flat.addProperty("curve", 0);
         flat.addProperty("spread", 0);
@@ -415,10 +414,13 @@ public final class AutomationModuleTest {
         omitted.remove("interpolation");
         JsonObject linear = transport("tempo");
         linear.add("points", points(flat, omitted));
-        accepted("automation.points.set", linear);
+        assertEquals(
+                "applied",
+                f.call("automation.points.set", linear).get("outcome").getAsString());
         JsonObject key = transport("rootKey");
         key.add("points", points(point(0, 0.25, "hold")));
-        accepted("automation.points.set", key);
+        assertEquals(
+                "applied", f.call("automation.points.set", key).get("outcome").getAsString());
     }
 
     @Test
