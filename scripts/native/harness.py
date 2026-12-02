@@ -9,9 +9,11 @@ import signal
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
+import build
 from bitwig_agent.audio import pipewire
 
 from . import audio, bitwig, doctor, evidence, lock, monitor, sandbox
@@ -78,6 +80,16 @@ def install_extension(iso: Path, extension: str) -> str | None:
     if extension:
         shutil.copy2(Path(os.environ.get("INIT_CWD", ".")) / extension, target)
     return evidence.sha256(target) if target.is_file() else None
+
+
+def require_adapter(host: Host, extension: Path) -> None:
+    """Refuse an extension built without the per-host adapter of this host (the default build leaves it out)."""
+    entry = build.adapter_class(host.name)
+    if entry not in zipfile.ZipFile(extension).namelist():
+        raise SystemExit(
+            f"refusing: {extension} has no {entry}, so host-specific features are unavailable; "
+            "build it with BITWIG_HOST_JARS=<dir with <version>.jar files> python scripts/build.py --release"
+        )
 
 
 def refuse_running() -> None:
@@ -198,6 +210,13 @@ def up(config: Config, name: str, extension: str) -> Path:
         raise SystemExit(f"refusing: {host.root}/bin/bitwig.jar sha256 {found} is not {name}'s {expected}")
     if not (config.iso(host) / "BitwigStudio/prefs").is_dir():
         raise SystemExit(f"refusing: {config.iso(host)} is not initialised; run native-init {name}")
+    installed = (
+        Path(os.environ.get("INIT_CWD", ".")) / extension
+        if extension
+        else config.iso(host) / "BWS/Extensions" / EXTENSION
+    )
+    if installed.is_file():
+        require_adapter(host, installed)
     refuse_running()
     fd = lock.acquire()
     if fd is None:
