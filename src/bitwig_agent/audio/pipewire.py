@@ -324,13 +324,13 @@ async def isolate(bridge: Any, args: dict[str, Any], timeout_ms: int, stopped: l
             "stop the others or pass stopOthers:true",
             otherTracksPlaying=[t["name"] for t in others],
         )
-    out: dict[str, Any] = {"otherTracksPlaying": [t["name"] for t in others] if solo or len(others) > 1 else []}
+    out: dict[str, Any] = {"otherTracksPlaying": [t["name"] for t in others]}
     if stopped:
         out["stoppedTracks"] = stopped
-    if out["otherTracksPlaying"]:
+    if others:
         out["warnings"] = [
-            f"launcher clips are playing on {out['otherTracksPlaying']}: the recording is a mix, not one patch; "
-            "pass soloTrack (and stopOthers) to isolate it"
+            f"launcher clips are playing on {out['otherTracksPlaying']}: they are in the recording; "
+            "pass soloTrack (and stopOthers) to record one track"
         ]
     return out
 
