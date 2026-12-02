@@ -128,6 +128,8 @@ Launcher regressions in `ClipModuleTest` and `LauncherModuleTest` cover queued a
 
 Native E2E runs on an isolated test instance through `scripts/native` (Linux only; it needs `bwrap`, `xdotool`, `pw-link`, `pw-dump`, `pactl` and `magick` from the system). Copy `native-hosts.example.toml` to `native-hosts.local.toml` (git-ignored) and point it at your own install roots, a dedicated test display, a disposable project and a state directory outside any repository. `pixi run native-init <host>` builds that host's isolated home there by copying the activation and EULA files, the first-run markers (`has-*`; without them Bitwig shows its first-run welcome and never starts the audio engine) and JACK prefs from your own installation; licence copies, fixtures and evidence never enter a repository.
 
+Native E2E needs the complete extension: the default `pixi run extension` build leaves out the per-host adapters (on 6.1.7 every grid insert is then refused as unavailable). Build it with `BITWIG_HOST_JARS=<dir holding 6.1.4.jar and 6.1.7.jar> python scripts/build.py --release`; `native-up` refuses an extension without the adapter of its host, and `native-doctor` reports whether `BITWIG_HOST_JARS` holds every jar.
+
 ```sh
 pixi run native-doctor               # tools, pixi, host jar sha256 against shared/host.json, initialised homes
 pixi run native-up 6.1.7 build/BitwigAgent.bwextension

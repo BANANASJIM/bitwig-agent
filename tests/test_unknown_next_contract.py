@@ -129,6 +129,14 @@ def grid(method):
     return "grid.apply", SPEC, lambda: apply_grid(host, SPEC)
 
 
+def grid_replace():
+    host = FakeGrid()
+    host.add("Add", "R: a", 0, 0)
+    host.fail["grid.modules.replace"] = UNKNOWN
+    spec = {"target": SPEC["target"], "modules": [{"name": "R: a", "type": "Multiply", "x": 0, "y": 0}]}
+    return "grid.apply", spec, lambda: apply_grid(host, spec, replace=True)
+
+
 BATCH_OF_INSERT = {"calls": [{"method": "devices.insert", "params": DEVICE}, test_batch.WRITE]}
 CASES = {
     "devices.insert insert": inserts("devices.insert", DEVICE, **{"devices.insert": UNKNOWN}),
@@ -152,6 +160,7 @@ CASES = {
     ),
     "grid.apply insert": grid("grid.modules.insert"),
     "grid.apply params": grid("grid.parameters.set"),
+    "grid.apply replace": grid_replace(),
 }
 
 

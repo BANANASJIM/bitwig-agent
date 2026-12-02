@@ -491,6 +491,7 @@
   "grid.patchGraph.modules": {"owner": "grid.patchGraph", "name": "cj_", "desc": "()Ljava/util/stream/Stream;"},
   "grid.patchGraph.move": {"owner": "grid.patchGraph", "name": "cfM", "desc": "(Lcom/bitwig/flt/document/core/master/device/rSf;Ljava/util/Collection;IIZLcom/bitwig/base/async/oRV;)V"},
   "grid.patchGraph.place": {"owner": "grid.patchGraph", "name": "cfM", "desc": "(Ljava/util/Collection;IIZLcom/bitwig/base/async/oRV;)V"},
+  "grid.patchGraph.replace": {"owner": "grid.patchGraph", "name": "cfM", "desc": "(Lcom/bitwig/flt/document/core/master/device/rSf;Lcom/bitwig/flt/document/core/master/device/rSf;ZLcom/bitwig/base/async/oRV;)V"},
   "insertion.copyKind.copy": {"owner": "insertion.copyKind", "name": "MRY", "desc": "LpHE;"},
   "insertion.devicesPayload.of": {"owner": "insertion.devicesPayload", "name": "cfM", "desc": "(Ljava/util/List;)Lcom/bitwig/flt/document/core/iface/clipboard/device/Uev;"},
   "insertion.modifiers.none": {"owner": "insertion.modifiers", "name": "cfM", "desc": "LXuI;"},

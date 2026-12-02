@@ -144,6 +144,7 @@ final class ResultContractTest {
             "grid.connections.set",
             "grid.modules.delete",
             "grid.modules.insert",
+            "grid.modules.replace",
             "grid.modules.move",
             "grid.modules.set",
             "grid.parameters.set",

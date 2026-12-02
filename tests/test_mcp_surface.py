@@ -29,6 +29,7 @@ HIDDEN = {
     "grid.voicing.get",
     "grid.voicing.set",
     "grid.modules.insert",
+    "grid.modules.replace",
     "grid.modules.set",
     "grid.modules.move",
     "grid.modules.delete",

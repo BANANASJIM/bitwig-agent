@@ -186,6 +186,7 @@ class FakeGrid:
                     "verification": "native_readback",
                     "moduleId": iid,
                     "actualPosition": {"x": spec["x"] + self.shift, "y": spec["y"]},
+                    **({"file": spec["file"], "fileContentReadBack": False} if "file" in spec else {}),
                 }
             )
             added.append(self.row(self.mods[iid], False))
@@ -194,6 +195,51 @@ class FakeGrid:
             **({"verification": "native_readback"} if cap >= len(p["modules"]) else {}),
             "modules": entries,
             "modulesAdded": added,
+        }
+
+    def h_modules_replace(self, p):
+        """Replace Module: another type is a fresh module at the old place keeping the cords of shared port keys; the
+        same type keeps the module and resets it to the loaded defaults."""
+        old = self.mods[p["moduleId"]]
+        name = next(n for n, m in self.catalog.items() if m["typeId"] == p["typeId"])
+        same = old["typeId"] == p["typeId"]
+        iid = self.add(name, "", old["x"], old["y"])
+        if same:
+            self.mods[iid]["instanceId"] = old["instanceId"]
+            self.mods[old["instanceId"]] = self.mods.pop(iid)
+            iid = old["instanceId"]
+        else:
+            self.mods.pop(old["instanceId"])
+        info = self.mods[iid]["info"]
+        for o in self.mods.values():  # a wider module pushes what it now covers right on its row, like native reflow
+            if o["instanceId"] != iid and o["y"] == old["y"] and old["x"] <= o["x"] < old["x"] + info["width"]:
+                o["x"] = old["x"] + info["width"]
+        ins, outs = {i["key"] for i in info["inputs"]}, {o["key"] for o in info["outputs"]}
+        kept, dropped, conns = [], [], {}
+        for (t, tp), (s, sp) in self.conns.items():
+            if old["instanceId"] not in (t, s):
+                conns[(t, tp)] = (s, sp)
+                continue
+            cord = {"from": f"{s}.{sp}", "to": f"{t}.{tp}"}
+            if (t != old["instanceId"] or tp in ins) and (s != old["instanceId"] or sp in outs):
+                swap = {old["instanceId"]: iid}
+                conns[(swap.get(t, t), tp)] = (swap.get(s, s), sp)
+                kept.append(cord)
+            else:
+                dropped.append(cord)
+        self.conns = conns
+        return {
+            "outcome": "applied",
+            "verification": "native_readback",
+            "operation": "replace",
+            "moduleId": iid,
+            "replacedModuleId": old["instanceId"],
+            "sameModule": same,
+            "customName": "",
+            "connectionsKept": kept,
+            "connectionsDropped": dropped,
+            "actualPosition": {"x": old["x"], "y": old["y"]},
+            **({"file": p["file"], "fileContentReadBack": False} if "file" in p else {}),
         }
 
     def h_modules_set(self, p):

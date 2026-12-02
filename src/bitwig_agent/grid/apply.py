@@ -84,7 +84,7 @@ class Session:
         # Spec-detectable parameter problems of existing modules surface before the first write.
         rows = await self.channel.read(read_params, params_to_read(spec, plan), full=spec.has_steps, require=True)
         plan.params = plan_module_params(spec, plan, rows)
-        ledger.unreached = {"deleted": len(plan.deletes), "inserted": len(plan.inserts)}
+        ledger.unreached = {"deleted": len(plan.deletes), "replaced": len(plan.replaces), "inserted": len(plan.inserts)}
         return await (self._dry_run(plan) if spec.dry_run else self._write(plan))
 
     async def _dry_run(self, plan: Plan) -> dict[str, Any]:
