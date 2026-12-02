@@ -344,6 +344,126 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void collectValidationIsStrict() {
+        for (String good : List.of("{\"external\":true}", "{\"packaged\":true,\"external\":false}"))
+            ProjectModule.validateParams("project.save", collectParams(good));
+        for (String bad :
+                List.of("true", "{}", "{\"external\":false}", "{\"external\":1}", "{\"samples\":true}", "null"))
+            assertRpcError("invalid_params", () -> ProjectModule.validateParams("project.save", collectParams(bad)));
+    }
+
+    @Test
+    void collectSavesTheOpenProjectInPlaceAndListsTheCopies() throws IOException {
+        Sim sim = new Sim();
+        Path folder = sim.openProject("Song");
+        Files.createDirectories(folder.resolve("auto-backups/Song"));
+        Files.write(folder.resolve("auto-backups/Song/old.bwproject"), new byte[] {1});
+        sim.fixture.project.child("isModified").emit(true);
+        JsonObject result = assertOutcome("applied", sim.collect("{\"external\":true}"));
+        assertTrue(
+                sim.dispatches == 1 && sim.dispatched.equals(sim.file) && sim.collected[0] && !sim.collected[1],
+                "one dispatch of the project's own file with the external flag");
+        assertEquals("[\"samples/Song-kick.wav\"]", result.get("copied").toString(), "the copy, not the backup");
+        assertEquals(
+                "{\"external\":true,\"packaged\":false}", result.get("collect").toString());
+        assertTrue(
+                result.get("fileWritten").getAsBoolean()
+                        && !result.get("createdProjectFolder").getAsBoolean(),
+                "written in place");
+        assertTrue(Files.exists(sim.externals.get(0)), "the original stays");
+        Path moved = Files.move(folder, folder.resolveSibling("Moved"));
+        assertTrue(
+                sim.job("saveAs:1").get("copied").isJsonNull(),
+                "a folder that cannot be listed reads null, not an error");
+        Files.move(moved, folder);
+        JsonObject job = sim.job("saveAs:1");
+        assertTrue(
+                job.get("method").getAsString().equals("project.save")
+                        && job.get("outcome").getAsString().equals("applied")
+                        && job.get("copied").getAsJsonArray().size() == 1,
+                "jobs.get follows a collect like a save-as");
+        Sim packagedOnly = new Sim();
+        packagedOnly.openProject("Kit");
+        JsonObject packaged = assertOutcome("applied", packagedOnly.collect("{\"packaged\":true}"));
+        assertTrue(
+                !packagedOnly.collected[0]
+                        && packagedOnly.collected[1]
+                        && packaged.get("copied").getAsJsonArray().isEmpty(),
+                "packaged alone leaves external samples where they are");
+    }
+
+    @Test
+    void collectRefusesWhatWouldOpenADialogOrMoveTheProject() throws IOException {
+        Sim untitled = new Sim();
+        RpcException error = assertRpcError("invalid_target", untitled.collect("{\"external\":true}"));
+        assertTrue(
+                error.getMessage().contains("untitled") && error.next.contains("project.saveAs"),
+                "an untitled project is refused with project.saveAs as next");
+        Sim backup = new Sim();
+        Path folder = backup.openProject("Song");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song")).resolve("Song [1].bwproject"),
+                new byte[] {1});
+        assertTrue(
+                assertRpcError("invalid_target", backup.collect("{\"external\":true}"))
+                        .getMessage()
+                        .contains("auto-backups"),
+                "an auto-backups copy would open the Save dialog");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song/versions"))
+                        .resolve("Song [2].bwproject"),
+                new byte[] {1});
+        assertTrue(
+                assertRpcError("invalid_target", backup.collect("{\"external\":true}"))
+                        .getMessage()
+                        .contains("auto-backups"),
+                "a versions copy inside auto-backups is refused too");
+        Sim loose = new Sim();
+        loose.file = Files.write(loose.home.resolve("Loose.bwproject"), new byte[] {1});
+        assertTrue(
+                assertRpcError("invalid_target", loose.collect("{\"external\":true}"))
+                        .getMessage()
+                        .contains("not inside a project folder"),
+                "a file outside a project folder would be moved");
+        assertTrue(
+                untitled.dispatches + backup.dispatches + loose.dispatches == 0
+                        && untitled.holds().isEmpty()
+                        && backup.holds().isEmpty()
+                        && loose.holds().isEmpty(),
+                "nothing dispatched or held");
+    }
+
+    @Test
+    void aFailedCollectSaysWhatMayAlreadyBeCopied() throws IOException {
+        Sim failed = new Sim();
+        failed.openProject("Song");
+        failed.failure = "IOException: disk full";
+        JsonObject result = assertUnknown("job_failed", failed.collect("{\"external\":true}"));
+        assertTrue(
+                result.get("message").getAsString().contains("samples it already copied"),
+                "the failure names the partial copy");
+        assertFalse(failed.job("saveAs:1").has("copied"), "a failed collect has no folder diff");
+    }
+
+    @Test
+    void aRunningCollectKeepsProjectSavesBusy() throws IOException {
+        Sim silent = new Sim();
+        silent.openProject("Song");
+        silent.silent = true;
+        JsonObject result = assertUnknown("deadline", silent.collect("{\"external\":true}"));
+        assertEquals("saveAs:1", result.get("job").getAsString());
+        assertTrue(result.has("collect") && !result.has("copied"), "no folder diff before Bitwig reports completion");
+        HostOperation busy = silent.fixture.submit(silent.module, "project.save", new JsonObject());
+        silent.drain();
+        assertTrue(
+                assertRpcError("busy", busy).getMessage().contains("project.save is still running"),
+                "the busy message names the running method");
+        assertTrue(
+                silent.holds().get(0).description.contains("project.save to the open project's file"),
+                "the hold names it too");
+    }
+
+    @Test
     void saveAndActivateReportOutcomes() throws IOException {
         Sim sim = new Sim();
         boolean[] works = {true};
@@ -398,7 +518,9 @@ public final class ProjectModuleTest {
         final Path home, root;
         final ProjectModule module;
         final JobsModule jobs;
-        Path dispatched;
+        final List<Path> externals = new ArrayList<>();
+        Path dispatched, file;
+        boolean[] collected;
         int dispatches;
         boolean renames = true, silent, executeFails, throwAfter;
         String refusal, failure;
@@ -422,8 +544,19 @@ public final class ProjectModuleTest {
                     return root;
                 }
 
-                public void saveAs(Object proxy, Path path, Runnable beforeDispatch, ProjectModule.Completion done) {
+                public Path projectFile(Object proxy) {
+                    return file;
+                }
+
+                public void save(
+                        Object proxy,
+                        Path path,
+                        boolean external,
+                        boolean packaged,
+                        Runnable beforeDispatch,
+                        ProjectModule.Completion done) {
                     beforeDispatch.run();
+                    collected = new boolean[] {external, packaged};
                     dispatches++;
                     dispatched = path;
                     if (throwAfter) throw new IllegalStateException("simulated native save threw");
@@ -440,11 +573,14 @@ public final class ProjectModuleTest {
                         return;
                     }
                     try {
-                        Path folder = path.getParent()
-                                .resolve(path.getFileName().toString().replace(".bwproject", ""));
-                        Files.createDirectories(folder);
-                        Files.createFile(folder.resolve(ProjectSaveAsPlan.MARKER));
-                        Files.write(folder.resolve(path.getFileName()), new byte[] {42});
+                        if (external || packaged) collectInPlace(path, external);
+                        else {
+                            Path folder = path.getParent()
+                                    .resolve(path.getFileName().toString().replace(".bwproject", ""));
+                            Files.createDirectories(folder);
+                            Files.createFile(folder.resolve(ProjectSaveAsPlan.MARKER));
+                            Files.write(folder.resolve(path.getFileName()), new byte[] {42});
+                        }
                     } catch (IOException error) {
                         throw new AssertionError(error);
                     }
@@ -457,6 +593,36 @@ public final class ProjectModuleTest {
                 }
             });
             jobs = new JobsModule(module);
+        }
+
+        /**
+         * Collect and Save as observed natively: the file is rewritten where it is and each external sample is copied
+         * into the project folder's samples folder; the originals stay.
+         */
+        void collectInPlace(Path path, boolean external) throws IOException {
+            Files.write(path, new byte[] {42, 43});
+            if (!external) return;
+            Path samples = Files.createDirectories(path.getParent().resolve("samples"));
+            for (Path sample : externals) Files.copy(sample, samples.resolve(sample.getFileName()));
+        }
+
+        /** An open project at root/name/name.bwproject (marker, file) with one external sample beside the root. */
+        Path openProject(String name) throws IOException {
+            Path folder = Files.createDirectories(root.resolve(name));
+            Files.createFile(folder.resolve(ProjectSaveAsPlan.MARKER));
+            file = Files.write(folder.resolve(name + ".bwproject"), new byte[] {1});
+            externals.add(Files.write(home.resolve(name + "-kick.wav"), new byte[] {7}));
+            fixture.application.child("projectName").emit(name);
+            fixture.project.child("isModified").emit(false);
+            return folder;
+        }
+
+        HostOperation collect(String collect) {
+            JsonObject p = new JsonObject();
+            p.add("collect", com.google.gson.JsonParser.parseString(collect));
+            HostOperation op = fixture.submit(module, "project.save", p, fixture.tasks.after(5000));
+            drainUntil(op);
+            return op;
         }
 
         HostOperation start(Path path, boolean overwrite) {
@@ -522,6 +688,12 @@ public final class ProjectModuleTest {
     private static JsonObject params(String path) {
         JsonObject p = new JsonObject();
         p.addProperty("path", path);
+        return p;
+    }
+
+    private static JsonObject collectParams(String collect) {
+        JsonObject p = new JsonObject();
+        p.add("collect", com.google.gson.JsonParser.parseString(collect));
         return p;
     }
 

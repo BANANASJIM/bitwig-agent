@@ -496,6 +496,7 @@
   "document.channel.uuid": {"owner": "document.channel", "name": "kFU", "desc": "()Ljava/util/UUID;"},
   "document.delete": {"owner": "document", "name": "MRY", "desc": "(Ljava/util/Collection;)V"},
   "document.end": {"owner": "document", "name": "cfM", "desc": "(Z)V"},
+  "document.filePath": {"owner": "document", "name": "wZs", "desc": "()Ljava/lang/String;"},
   "document.identified.id": {"owner": "document.identified", "name": "aA_", "desc": "()Ljava/lang/String;"},
   "document.keyboardInput": {"owner": "document", "name": "JhA", "desc": "()LDzw;"},
   "document.named.rename": {"owner": "document.named", "name": "d_", "desc": "(Ljava/lang/String;)V"},

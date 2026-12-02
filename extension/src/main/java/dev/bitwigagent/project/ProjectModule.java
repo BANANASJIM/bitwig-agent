@@ -6,6 +6,8 @@ import static dev.bitwigagent.core.Results.*;
 import com.bitwig.extension.controller.api.Action;
 import com.bitwig.extension.controller.api.Application;
 import com.bitwig.extension.controller.api.Project;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
@@ -23,13 +25,16 @@ import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.recovery.JobsModule;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * project.activateEngine: the native activate-engine action, confirmed only by an observed hasActiveEngine true.
  * project.save: the native Save action, confirmed only by an observed Project.isModified() change to false.
  * project.saveAs: the native Save Project pipeline to an explicit path without the dialog, confirmed by its
  * completion callback plus the written file, isModified=false and the new project name.
+ * project.save {collect}: Collect and Save, the same pipeline to the open project's own file with its collect flags.
  */
 public final class ProjectModule implements HostModule, JobsModule.Source {
     static final String SAVE = "project.save", SAVE_AS = "project.saveAs";
@@ -37,6 +42,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     static final Set<String> METHODS = Set.of(SAVE, SAVE_AS, ACTIVATE);
     static final String ACTIVATE_ACTION = "Activate Engine For Project";
     static final String SAVE_ACTION = "Save";
+    static final String COLLECT = "collect", EXTERNAL = "external", PACKAGED = "packaged";
 
     public interface Completion {
         void completed();
@@ -50,8 +56,19 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         void provenance(JsonObject out);
         /** Bitwig's configured projects folder; native document thread. */
         Path projectsRoot();
-        /** Dispatch once on the native document thread; failures before beforeDispatch are not_applied. */
-        void saveAs(Object projectProxy, Path dispatchPath, Runnable beforeDispatch, Completion done);
+        /** The open project's file, or null while it is untitled; native document thread. */
+        Path projectFile(Object projectProxy);
+        /**
+         * Dispatch once on the native document thread, collecting external and/or packaged samples into the project
+         * folder; failures before beforeDispatch are not_applied.
+         */
+        void save(
+                Object projectProxy,
+                Path dispatchPath,
+                boolean collectExternal,
+                boolean collectPackaged,
+                Runnable beforeDispatch,
+                Completion done);
     }
 
     private final Scheduler scheduler;
@@ -86,6 +103,36 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         return METHODS;
     }
 
+    /** The collect flags of project.save {collect}; none for project.saveAs (the dialog's default). */
+    static final class Collect {
+        static final Collect NONE = new Collect(false, false);
+        final boolean external, packaged;
+
+        private Collect(boolean external, boolean packaged) {
+            this.external = external;
+            this.packaged = packaged;
+        }
+
+        JsonObject json() {
+            JsonObject out = new JsonObject();
+            out.addProperty(EXTERNAL, external);
+            out.addProperty(PACKAGED, packaged);
+            return out;
+        }
+    }
+
+    /** project.save's collect {external?, packaged?}, at least one true. */
+    static Collect collect(JsonObject params) {
+        if (!params.get(COLLECT).isJsonObject())
+            throw Errors.invalid("collect must be an object {external?, packaged?}.");
+        JsonObject collect = params.getAsJsonObject(COLLECT);
+        Params.fields(collect, Set.of(), Set.of(EXTERNAL, PACKAGED));
+        boolean external = collect.has(EXTERNAL) && Params.bool(collect, EXTERNAL);
+        boolean packaged = collect.has(PACKAGED) && Params.bool(collect, PACKAGED);
+        if (!external && !packaged) throw Errors.invalid("collect needs external or packaged true.");
+        return new Collect(external, packaged);
+    }
+
     @Override
     public void validate(String method, JsonObject params) {
         validateParams(method, params);
@@ -93,8 +140,13 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
 
     static void validateParams(String method, JsonObject params) {
         if (!METHODS.contains(method)) throw Errors.notApplied(Reason.UNKNOWN_METHOD, "Unknown project method.");
-        if (method.equals(SAVE) || method.equals(ACTIVATE)) {
+        if (method.equals(ACTIVATE)) {
             Params.fields(params, Set.of(), Set.of());
+            return;
+        }
+        if (method.equals(SAVE)) {
+            Params.fields(params, Set.of(), Set.of(COLLECT));
+            if (params.has(COLLECT)) collect(params);
             return;
         }
         Params.fields(params, Set.of("path"), Set.of("overwrite", "allowAnyPath"));
@@ -110,7 +162,8 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         if (holds.held(PENDING))
             throw Errors.notApplied(
                     Reason.BUSY,
-                    "A project.saveAs is still running natively (" + running.path + "); no request was queued.",
+                    "A " + running.method + " is still running natively (" + running.target
+                            + "); no request was queued.",
                     "Follow it with jobs.get " + running.id + ".");
         if (method.equals(SAVE_AS)) {
             saveAs(op, params);
@@ -118,6 +171,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         }
         if (method.equals(ACTIVATE)) {
             activateEngine(op);
+            return;
+        }
+        if (params.has(COLLECT)) {
+            collectAndSave(op, collect(params));
             return;
         }
         if (Boolean.FALSE.equals(projectState.modified())) {
@@ -218,16 +275,19 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         return result;
     }
 
-    /** One project.saveAs: its plan once resolved, and Bitwig's completion callback. */
+    /** One project.saveAs or project.save {collect}: its plan once resolved, and Bitwig's completion callback. */
     private final class SaveJob implements Completion {
         final String id = JobsModule.id(kind(), ++sequence);
-        final Path path;
+        final String method, target;
+        final Collect collect;
         volatile ProjectSaveAsPlan plan;
         volatile boolean dispatched, done, refused, returned;
         volatile String failure;
 
-        SaveJob(Path path) {
-            this.path = path;
+        SaveJob(String method, String target, Collect collect) {
+            this.method = method;
+            this.target = target;
+            this.collect = collect;
         }
 
         @Override
@@ -257,22 +317,48 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         boolean overwrite = params.has("overwrite") && params.get("overwrite").getAsBoolean();
         boolean anyPath =
                 params.has("allowAnyPath") && params.get("allowAnyPath").getAsBoolean();
-        SaveAsAccess bridge = access.get(op);
         Path home = Path.of(System.getProperty("user.home"));
-        SaveJob previous = job, next = new SaveJob(path);
+        startSave(
+                op,
+                SAVE_AS,
+                path.toString(),
+                Collect.NONE,
+                bridge -> ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath));
+    }
+
+    private void collectAndSave(HostOperation op, Collect collect) {
+        Path home = Path.of(System.getProperty("user.home"));
+        startSave(
+                op,
+                SAVE,
+                "the open project's file",
+                collect,
+                bridge -> ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home));
+    }
+
+    private void startSave(
+            HostOperation op,
+            String method,
+            String target,
+            Collect collect,
+            Function<SaveAsAccess, ProjectSaveAsPlan> planner) {
+        SaveAsAccess bridge = access.get(op);
+        SaveJob previous = job, next = new SaveJob(method, target, collect);
         job = next;
-        String held = "A project.saveAs to " + path + " has no native completion callback yet; follow it with jobs.get "
-                + next.id + ".";
+        String held = "A " + next.method + " to " + next.target
+                + " has no native completion callback yet; follow it with jobs.get " + next.id + ".";
         holds.job(PENDING, () -> held, () -> next.returned, () -> holds.release(PENDING));
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
             bridge.execute(() -> {
                 try {
                     scheduler.check(op);
-                    next.plan = ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath);
-                    bridge.saveAs(
+                    next.plan = planner.apply(bridge);
+                    bridge.save(
                             project,
                             next.plan.dispatchPath,
+                            next.collect.external,
+                            next.collect.packaged,
                             () -> {
                                 scheduler.check(op);
                                 op.markDispatched();
@@ -331,7 +417,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                         Errors.unknown(
                                 Reason.JOB_FAILED,
                                 prefix
-                                        + ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder."));
+                                        + (current.plan.contents != null
+                                                ? ". Bitwig restores the previous project file from its backup; samples it already copied may be in the project folder and the project may refer to some of them; inspect the folder and status."
+                                                : ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder.")));
             return;
         }
         JsonObject result;
@@ -345,11 +433,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                             : "Bitwig has not reported completion (plugin state collection or a large copy can be slow); further project saves stay busy until it does.");
             result.addProperty("nativeCompletion", done ? "completed" : "pending");
         }
-        evidence(result, current.plan, bridge);
+        evidence(result, current, bridge);
         op.result.complete(result);
     }
 
-    private void evidence(JsonObject result, ProjectSaveAsPlan plan, SaveAsAccess bridge) {
+    private void evidence(JsonObject result, SaveJob current, SaveAsAccess bridge) {
+        ProjectSaveAsPlan plan = current.plan;
         ProjectSaveAsPlan.Stat file = ProjectSaveAsPlan.Stat.of(plan.file);
         result.addProperty("file", plan.file.toString());
         result.addProperty("projectFolder", plan.folder.toString());
@@ -360,6 +449,19 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         result.addProperty("expectedProjectName", plan.name);
         result.addProperty("projectName", application.projectName().get());
         result.add("projectModified", Results.modified(projectState.modified()));
+        if (plan.contents != null) {
+            result.add(COLLECT, current.collect.json());
+            // Only a finished, successful save has a meaningful folder diff; an unreadable folder reads as null.
+            if (current.done && current.failure == null) {
+                List<String> files = plan.copied();
+                if (files == null) result.add("copied", JsonNull.INSTANCE);
+                else {
+                    JsonArray copied = new JsonArray();
+                    files.forEach(copied::add);
+                    result.add("copied", copied);
+                }
+            }
+        }
         bridge.provenance(result);
         result.addProperty("verificationScope", "native_callback_file_and_model_flags_not_reopen");
     }
@@ -378,7 +480,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         SaveAsAccess bridge = access.get(op);
         JsonObject row = new JsonObject();
         row.addProperty("id", current.id);
-        row.addProperty("method", SAVE_AS);
+        row.addProperty("method", current.method);
         boolean done = current.done;
         row.addProperty("state", done ? "completed" : "running");
         if (done) {
@@ -392,7 +494,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 row.addProperty("failure", failure);
             } else if (outcome == Outcome.UNKNOWN) row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
         }
-        evidence(row, current.plan, bridge);
+        evidence(row, current, bridge);
         op.result.complete(JobsModule.job(row));
     }
 }

@@ -4,13 +4,19 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import java.io.File;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.*;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Host-free resolution of a project.saveAs target. Bitwig 6.1.4's save job (ewo.run, iYN.Hnt) keeps a file whose
  * parent lies inside a project folder (an ancestor holding ".bitwig-project") where it is, and otherwise creates
  * "parent/Name/" and writes "parent/Name/Name.bwproject". The requested path is always the final file, so a new
- * project must be named "dir/Name/Name.bwproject" and is dispatched as "dir/Name.bwproject".
+ * project must be named "dir/Name/Name.bwproject" and is dispatched as "dir/Name.bwproject". A project.save
+ * {collect} plan is the open project's own file, saved in place.
  */
 public final class ProjectSaveAsPlan {
     static final String EXTENSION = ".bwproject", MARKER = ".bitwig-project", BACKUPS = "auto-backups";
@@ -19,13 +25,17 @@ public final class ProjectSaveAsPlan {
     final String name;
     final boolean newFolder;
     final Stat before;
+    /** The project folder's files before a collect (auto-backups left out); null for a save-as. */
+    final Set<Path> contents;
 
-    private ProjectSaveAsPlan(Path file, Path folder, Path dispatchPath, String name, boolean newFolder) {
+    private ProjectSaveAsPlan(
+            Path file, Path folder, Path dispatchPath, String name, boolean newFolder, Set<Path> contents) {
         this.file = file;
         this.folder = folder;
         this.dispatchPath = dispatchPath;
         this.name = name;
         this.newFolder = newFolder;
+        this.contents = contents;
         before = Stat.of(file);
     }
 
@@ -74,7 +84,7 @@ public final class ProjectSaveAsPlan {
                 throw Errors.notApplied(
                         Reason.INVALID_TARGET,
                         "Folder " + parent + " inside project folder " + owner + " does not exist.");
-            plan = new ProjectSaveAsPlan(path, owner, path, name, false);
+            plan = new ProjectSaveAsPlan(path, owner, path, name, false, null);
         } else {
             if (!parent.getFileName().toString().equals(name))
                 throw Errors.notApplied(
@@ -89,7 +99,7 @@ public final class ProjectSaveAsPlan {
                 throw Errors.notApplied(
                         Reason.TARGET_EXISTS,
                         parent + " already exists and is not a Bitwig project folder (no " + MARKER + ").");
-            plan = new ProjectSaveAsPlan(path, parent, container.resolve(path.getFileName()), name, !exists);
+            plan = new ProjectSaveAsPlan(path, parent, container.resolve(path.getFileName()), name, !exists, null);
         }
         if (Files.isSymbolicLink(path) || Files.isDirectory(path))
             throw Errors.notApplied(Reason.INVALID_TARGET, path + " is a directory or symbolic link.");
@@ -99,6 +109,70 @@ public final class ProjectSaveAsPlan {
                     path
                             + " already exists; pass overwrite:true (Bitwig moves the old file into the project's auto-backups folder).");
         return plan;
+    }
+
+    /**
+     * The open project's file saved in place, as Bitwig's Collect and Save does without a dialog only when the project
+     * has a file that is not an auto-backups copy (6.1.7 Hvv.beI(aCG,Z,Z,dwF,Pv), qAF.BBg). A file outside any project
+     * folder would be moved into a new "Name" folder by the save job, so it is refused too.
+     */
+    static ProjectSaveAsPlan current(Path file, Path projectsRoot, Path home) {
+        String saveAs = "Save it with project.saveAs {path} first, then call project.save {collect} again.";
+        if (file == null)
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET,
+                    "The project is untitled: Bitwig would open its Save dialog to collect.",
+                    saveAs);
+        Path root = projectsRoot == null ? null : projectsRoot.toAbsolutePath().normalize();
+        Path folder = projectFolder(file.getParent(), root, home);
+        if (folder == null)
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET,
+                    file + " is not inside a project folder (no " + MARKER
+                            + "): Bitwig would move it into a new folder.",
+                    saveAs);
+        if (file.startsWith(folder.resolve(BACKUPS)))
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET,
+                    "The project was opened from an auto-backups copy: Bitwig would open its Save dialog.",
+                    saveAs);
+        String text = file.getFileName().toString();
+        String name = text.endsWith(EXTENSION) ? text.substring(0, text.length() - EXTENSION.length()) : text;
+        try {
+            return new ProjectSaveAsPlan(file, folder, file, name, false, contents(folder));
+        } catch (IOException | UncheckedIOException error) {
+            throw Errors.notApplied(Reason.INVALID_TARGET, "Cannot list " + folder + ": " + error.getMessage());
+        }
+    }
+
+    /**
+     * Files new in the project folder since dispatch, relative to it and sorted: what the collect copied, plus anything
+     * else written there during the save. Null when the folder cannot be listed now (a file or folder vanishing during
+     * the walk), so a late read never turns into an error.
+     */
+    List<String> copied() {
+        try {
+            return contents(folder).stream()
+                    .filter(path -> !contents.contains(path))
+                    .map(path -> folder.relativize(path).toString())
+                    .sorted()
+                    .collect(Collectors.toList());
+        } catch (IOException | UncheckedIOException error) {
+            return null;
+        }
+    }
+
+    /**
+     * Regular files under the project folder, auto-backups left out. The pre-dispatch listing runs on Bitwig's document
+     * thread (with the plan); a project folder is small, but a huge one delays that thread for the walk.
+     */
+    private static Set<Path> contents(Path folder) throws IOException {
+        Path backups = folder.resolve(BACKUPS);
+        try (Stream<Path> walk = Files.walk(folder)) {
+            return walk.filter(
+                            path -> !path.startsWith(backups) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+                    .collect(Collectors.toSet());
+        }
     }
 
     /**

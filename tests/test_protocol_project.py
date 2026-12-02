@@ -13,11 +13,26 @@ def test_context_get_takes_no_parameters():
         validate_call("context.get", {"trackId": TRACK})
 
 
-def test_project_save_is_a_write_tool_without_arguments():
+def test_project_save_is_a_write_tool_with_optional_collect():
     assert TOOLS["project.save"].read_only is False
-    assert validate_call("project.save", {})[0] == {}
-    with pytest.raises(ValidationError):
-        validate_call("project.save", {"force": True})
+    assert validate_call("project.save", {}) == ({}, 5000)
+    assert validate_call("project.save", {"collect": {"external": True}}) == ({"collect": {"external": True}}, 30000)
+    assert validate_call("project.save", {"collect": {"external": True}, "timeoutMs": 60000}) == (
+        {"collect": {"external": True}},
+        60000,
+    )
+    assert validate_call("project.save", {"collect": {"packaged": True, "external": False}})[0] == {
+        "collect": {"packaged": True, "external": False}
+    }
+    bad_calls: list[dict[str, object]] = [
+        {"force": True},
+        {"collect": {}},
+        {"collect": {"external": False}},
+        {"collect": {"samples": True}},
+    ]
+    for bad in bad_calls:
+        with pytest.raises(ValidationError):
+            validate_call("project.save", bad)
 
 
 def test_project_save_as_takes_a_final_bwproject_path_and_explicit_flags():
