@@ -1,0 +1,288 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "08ed97bc",
+    "build": "08ed97bc+049139376676"
+  },
+  "checks": [
+    {
+      "capability": "browser.preset-search",
+      "methods": {
+        "presets.search": "sha256:e2b8c2471732c495b8eb46605e59721041409ede5970a816a94f38ea1b0260c7"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.insert-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.sample-to-sampler",
+      "methods": {
+        "tracks.insert": "sha256:7148acbf2ee0527643a7f0e20587a40a8f9e03180ccf7ad3bc8418b41544f5fc",
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.sends",
+      "methods": {
+        "tracks.sends.set": "sha256:99feeae2f6a1ab57f1635a8c3168a12863e3e512f07a6093c9bd19e02717608c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.send-mode",
+      "methods": {
+        "tracks.sends.set": "sha256:99feeae2f6a1ab57f1635a8c3168a12863e3e512f07a6093c9bd19e02717608c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.enable",
+      "methods": {
+        "devices.set": "sha256:e0bfa360dd7e33709261dd51e31016eb3441087fb0a95e07bdf38aedb8c23951"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.list-select",
+      "methods": {
+        "devices.list": "sha256:bfcb5dd77be42573b64006384aac4d91e4cf682cd93e9115dfc8ebc88e8bc92c",
+        "devices.get": "sha256:903c2ffac38f666dc0ba1e4796b87f8cca8ae100402ef276a3a06334691610fb",
+        "devices.select": "sha256:5b267c4a1d5ae037015f9b0e2053b805059d0ed038e304f9ebdd7e649d8f37e0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.delete",
+      "methods": {
+        "devices.delete": "sha256:2133e70ab1ecf8b04f2c0652f59c67b6b3367866837f71aba091d55dc0930ad5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.duplicate",
+      "methods": {
+        "devices.duplicate": "sha256:2133e70ab1ecf8b04f2c0652f59c67b6b3367866837f71aba091d55dc0930ad5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.parameters",
+      "methods": {
+        "parameters.list": "sha256:0c6a6a12fd2200ea4dd6c0d3af4c7275791d25f44a8f47f4f6300b0968b28e1a",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.preset-load",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "devices.replace": "sha256:fe2ad0d730697e21e2181af42f16852b33c1e372a4ea8d9dcfe7e4c8bfce1a9a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.synths",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-machine",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.effects",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.grid-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.layers-insert-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.layers-new",
+      "methods": {
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-pad-content",
+      "methods": {
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1",
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-chain-mix",
+      "methods": {
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-read",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.describe": "sha256:b190be9bec1703707a372b84aea8a581f839490b2aaefaa389a308ef32a07acb",
+        "modulators.get": "sha256:6c3ec6b2c8bf103a8170b8e0cbd5bf3092d146f73671a43f69dbefb2d6b3225a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-insert-delete",
+      "methods": {
+        "modulators.insert": "sha256:0f59a75c83b2de4ce8353cf64874580da27385db3d2ac54c7f615ba2b26fb2fc",
+        "modulators.delete": "sha256:631309cf4d4f78aa616594a95a6ef209b65e2a72545e2517874ca6169f31a6bf"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-params",
+      "methods": {
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-internal",
+      "methods": {
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.remote-define",
+      "methods": {
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28",
+        "devices.remote.delete": "sha256:b1b0e295e7389ed114b862845dbd254e991e012ef49aaa380010ec1fc0f0b2d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.sidechain",
+      "methods": {
+        "devices.sidechain.get": "sha256:5f47d9537026aa984df4d8ca882808fbe22d0172311949cf169a8718185fef86",
+        "devices.sidechain.set": "sha256:53b74017bbd131f17388487113b564f89d47598aa11f55aaa082b2ef1e905a5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.track-modulators",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.insert": "sha256:0f59a75c83b2de4ce8353cf64874580da27385db3d2ac54c7f615ba2b26fb2fc",
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.track-remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28",
+        "devices.remote.delete": "sha256:b1b0e295e7389ed114b862845dbd254e991e012ef49aaa380010ec1fc0f0b2d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.move",
+      "methods": {
+        "devices.move": "sha256:b68e9505d7fce2c44b637b1c6c25d88c6baf6cbd8d1eb82e88f728018f92a4d7"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-native",
+      "methods": {
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "fail",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.plugin-params",
+      "methods": {
+        "parameters.list": "sha256:0c6a6a12fd2200ea4dd6c0d3af4c7275791d25f44a8f47f4f6300b0968b28e1a",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "fail",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:33bec645d9715526"
+}
