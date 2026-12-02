@@ -276,6 +276,9 @@ public final class ParameterModuleTest {
         assertEquals("applied", written.get("outcome").getAsString(), written.toString());
         assertEquals("native_readback", written.get("verification").getAsString());
         assertEquals(.5, ratio.value, 1e-4);
+        JsonObject observed =
+                written.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
+        assertFalse(observed.has("display"), "a plug-in's display lags its write: " + observed);
         assertEquals(0, f.compParameters.writes, "the proxy, which never reports a plug-in's new value, is not used");
         assertEquals(
                 "already_matched",

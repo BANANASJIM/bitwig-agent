@@ -216,7 +216,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     "parameters.set does not take a parameter owned by a " + owner + ".",
                     owner.equals(ParameterRefs.TRACK) ? "tracks.set" : "grid.apply");
         ParameterResolver.Resolved resolved = resolver.resolve(target);
-        if (resolved instanceof ParameterResolver.Nested) nativeSet(op, target, input, expect);
+        if (resolved instanceof ParameterResolver.Nested) nativeSet(op, target, input, expect, false);
         else if (resolved instanceof ParameterResolver.Direct)
             direct(op, (ParameterResolver.Direct) resolved, target, input, expect);
         else if (resolved instanceof ParameterResolver.Remote)
@@ -234,7 +234,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                         Reason.UNSUPPORTED_SCOPE,
                         "A plug-in parameter takes a normalized value: Bitwig does not report its new value, which"
                                 + " solving a display needs.");
-            nativeSet(op, ref, input, expect);
+            nativeSet(op, ref, input, expect, true);
             return;
         }
         ParameterSource source = parameterSources.get(target.device);
@@ -442,9 +442,9 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
     /**
      * A parameter of a device inside a chain, or a plug-in's: written and read back in one document-thread pass; the
-     * native value reflects the write at once.
+     * native value reflects the write at once. A plug-in's display text follows only later, so its result has none.
      */
-    private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect) {
+    private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect, boolean plugin) {
         if (input.form == ValueInput.Form.DISPLAY) {
             nestedSolve(op, ref, input.text, expect);
             return;
@@ -474,7 +474,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     ref,
                     asked,
                     seen,
-                    walk.a.display(parameter),
+                    plugin ? null : walk.a.display(parameter),
                     ok ? Outcome.APPLIED : Outcome.UNKNOWN,
                     ok ? null : Reason.READBACK_MISMATCH,
                     Verification.NATIVE_READBACK);
