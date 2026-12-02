@@ -1239,7 +1239,7 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5},
         ),
         annotations=EDIT,
-        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. Needs a moved start with the notes otherwise unchanged. An arranger audio clip runs Quantize Audio (grid, sensitivity) instead, verified by its beat markers. Below amount 1 an unobserved result holds; never retry.",
+        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. An arranger audio clip runs Quantize Audio (grid, sensitivity), verified by its beat markers. Below amount 1 an unobserved result holds; never retry.",
     ),
     "clips.transform": ToolSpec(
         ClipTransformArgs,
