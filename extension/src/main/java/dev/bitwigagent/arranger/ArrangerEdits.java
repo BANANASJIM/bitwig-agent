@@ -84,6 +84,9 @@ public final class ArrangerEdits {
             "1/8", "EIGHTH",
             "1/16", "SIXTEENTH",
             "1/32", "THIRTY_SECONDS");
+    /** The beats between the lines of each note grid; Slice in Place cuts on the arranger's lines, not the clip's. */
+    private static final Map<String, Double> GRID_BEATS =
+            Map.of("1/2", 2.0, "1/4", 1.0, "1/8", 0.5, "1/16", 0.25, "1/32", 0.125);
 
     /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
@@ -594,7 +597,8 @@ public final class ArrangerEdits {
      * found) reads back as the clip alone: unknown/not_observed without a hold.
      */
     public void sliceInPlace(
-            HostOperation op, JsonObject ref, String mode, double sensitivity, Consumer<JsonObject> done) {
+            HostOperation op, JsonObject ref, String by, double sensitivity, Consumer<JsonObject> done) {
+        String mode = IN_PLACE_MODES.get(by);
         ArrangerModule.Session s = arranger.open(op, ref, true);
         Access access = port.get(op);
         step(
@@ -608,6 +612,7 @@ public final class ArrangerEdits {
                     if (!"audio".equals(row.get("kind").getAsString()))
                         throw Errors.notApplied(
                                 Reason.UNSUPPORTED_SCOPE, "clips.slice to inPlace takes an audio clip.");
+                    requireGridLine(by, row);
                     return row;
                 },
                 (step, located, row) -> scheduler.afterNative(
@@ -621,6 +626,17 @@ public final class ArrangerEdits {
                 done);
     }
 
+    /** Refuses a note grid with no line strictly inside the clip: Bitwig would cut nothing. */
+    private static void requireGridLine(String by, JsonObject row) {
+        Double step = GRID_BEATS.get(by);
+        if (step == null) return;
+        double start = row.get("start").getAsDouble(), end = row.get("end").getAsDouble();
+        if (Math.ceil((start + EPS) / step) * step >= end - EPS)
+            throw Errors.notApplied(
+                    Reason.INVALID_PARAMS,
+                    "No " + by + " grid line lies inside the clip (" + start + ".." + end + "); nothing was sliced.");
+    }
+
     private static JsonObject sliced(ArrangerModule.Session s, JsonArray parts) {
         if (parts.size() == 1) {
             JsonObject out = Results.unknown();
@@ -630,12 +646,19 @@ public final class ArrangerEdits {
         }
         JsonArray clips = new JsonArray();
         for (JsonElement part : parts) {
-            JsonObject row = part.getAsJsonObject();
-            clips.add(s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
+            JsonObject row = part.getAsJsonObject(), clip = new JsonObject();
+            clip.add(
+                    "ref",
+                    s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
+            clip.add("start", row.get("start"));
+            clip.add("length", row.get("length"));
+            clips.add(clip);
         }
         JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+        out.addProperty("op", "slice");
         out.add("clips", clips);
         out.addProperty("slices", clips.size());
+        out.addProperty("nativeUndo", true);
         return out;
     }
 

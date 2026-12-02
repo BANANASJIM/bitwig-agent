@@ -32,6 +32,9 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     private final Method selections, arranger, objects, time, items, set, clipCursor, setClipCursor, setRange, split;
     private final Method from, to;
     private final Method start, length;
+    /** The item handler's {@code strict} flag: an item it cannot handle is an error, not skipped. */
+    private static final boolean STRICT = true;
+
     private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -282,25 +285,26 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
         double s = (Double) a.invoke(start, clip.clip), e = s + (Double) a.invoke(length, clip.clip);
         Selections selections = new Selections(clip.lane.project);
-        List<Object> others = clip.lane.clips();
+        Set<Object> others = Collections.newSetFromMap(new IdentityHashMap<>());
+        others.addAll(clip.lane.clips());
         others.remove(clip.clip);
         List<Object> target = new ArrayList<>(List.of(clip.clip));
-        Object handler = a.invoke(bound.handler, selections.objects, target, true);
+        Object handler = a.invoke(bound.handler, selections.objects, target, STRICT);
         clip.guard();
         beforeWrite.run();
         a.invoke(bound.slice, handler, target, bound.modes.get(mode), bound.straight, selections.editor, sensitivity);
         clip.lane.guard(check);
-        List<Object> after = clip.lane.clips(), parts = new ArrayList<>();
+        List<Object> after = clip.lane.clips();
+        List<Integer> parts = new ArrayList<>();
         List<double[]> spans = new ArrayList<>();
-        for (Object part : after)
-            if (!others.contains(part)) {
-                double from = (Double) a.invoke(start, part);
-                parts.add(part);
-                spans.add(new double[] {from, from + (Double) a.invoke(length, part)});
+        for (int i = 0; i < after.size(); i++)
+            if (!others.contains(after.get(i))) {
+                double from = (Double) a.invoke(start, after.get(i));
+                parts.add(i);
+                spans.add(new double[] {from, from + (Double) a.invoke(length, after.get(i))});
             }
         JsonArray out = new JsonArray();
-        for (int i : SplitReadback.tiling(spans, s, e))
-            out.add(lanes.describe(parts.get(i), after.indexOf(parts.get(i))));
+        for (int i : SplitReadback.tiling(spans, s, e)) out.add(lanes.describe(after.get(parts.get(i)), parts.get(i)));
         return out;
     }
 

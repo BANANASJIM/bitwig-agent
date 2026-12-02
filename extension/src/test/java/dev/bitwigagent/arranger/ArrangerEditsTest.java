@@ -438,8 +438,17 @@ final class ArrangerEditsTest {
         JsonObject out = f.call("clips.slice", inPlace("by", "1/4"));
         assertEquals("applied", out.get("outcome").getAsString(), out.toString());
         assertEquals("native_readback", out.get("verification").getAsString());
-        assertEquals(array(ref(16, "Loop"), ref(17, "Loop"), ref(18, "Loop"), ref(19, "Loop")), out.get("clips"));
+        JsonArray clips = out.getAsJsonArray("clips");
+        assertEquals(4, clips.size());
+        for (int i = 0; i < 4; i++) {
+            JsonObject clip = clips.get(i).getAsJsonObject();
+            assertEquals(ref(16 + i, "Loop"), clip.get("ref"));
+            assertEquals(16 + i, clip.get("start").getAsDouble());
+            assertEquals(1, clip.get("length").getAsDouble());
+        }
         assertEquals(4, out.get("slices").getAsInt());
+        assertEquals("slice", out.get("op").getAsString());
+        assertTrue(out.get("nativeUndo").getAsBoolean());
         assertEquals("QUARTERS", timeline.sliceMode);
         assertEquals(1.0, timeline.sliceSensitivity);
         assertEquals(0, timeline.selects, "no clip is selected");
@@ -470,6 +479,27 @@ final class ArrangerEditsTest {
         assertRpcError(
                 "unsupported_scope", f.startAndDrain("clips.slice", params("target", f.clip(0), "to", "inPlace")));
         assertNull(timeline.sliceMode, "nothing reached the native access");
+    }
+
+    @Test
+    void aNoteGridWithNoLineInsideTheClipIsRefusedBeforeAnythingIsSent() {
+        ArrangerTimeline.Clip hit = timeline.add(24, 0.5, "Hit");
+        hit.kind = "audio";
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain("clips.slice", params("target", ref(24, "Hit"), "to", "inPlace", "by", "1/2")));
+        assertNull(timeline.sliceMode, "nothing reached the native access");
+        timeline.sliceAt = new double[] {24.25};
+        assertEquals(
+                2,
+                f.call("clips.slice", params("target", ref(24, "Hit"), "to", "inPlace", "by", "1/16"))
+                        .get("slices")
+                        .getAsInt());
+    }
+
+    @Test
+    void sliceInPlaceTakesTheSameByValuesAsTheOtherSlices() {
+        assertEquals(dev.bitwigagent.launcher.ClipSlicer.MODES.keySet(), ArrangerEdits.IN_PLACE_MODES.keySet());
     }
 
     @Test
