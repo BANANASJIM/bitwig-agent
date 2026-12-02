@@ -154,11 +154,21 @@ public final class TrackWindow {
 
     public int trackSlot(String trackId) {
         if (!observed) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
-        for (int i = 0; i < TRACKS; i++) {
-            if (trackMatches(trackId, at(i))) return i;
-        }
+        int slot = find(trackId);
+        if (slot >= 0) return slot;
         throw Errors.notApplied(
                 Reason.OUTSIDE_WINDOW, "Track UUID is absent from the current " + TRACKS + "-track window.");
+    }
+
+    /** The window slot of the track with channel id {@code trackId}; -1 while the window does not show it. */
+    public int find(String trackId) {
+        for (int i = 0; i < TRACKS; i++) if (trackMatches(trackId, at(i))) return i;
+        return -1;
+    }
+
+    /** Whether every slot of the window holds a track, so a new one could not be observed. */
+    public boolean full() {
+        return total() >= TRACKS;
     }
 
     public boolean trackMatches(String trackId, Track track) {
