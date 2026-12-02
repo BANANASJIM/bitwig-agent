@@ -68,6 +68,11 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for f in ("length", "mask")
     },
     **{
+        ("arranger.time", f"range.{f}", "accept"): "range.end must exceed range.start, so start at the beat cap and "
+        "end at 0 have no partner; rejects still run"
+        for f in ("start", "end")
+    },
+    **{
         (
             m,
             f,

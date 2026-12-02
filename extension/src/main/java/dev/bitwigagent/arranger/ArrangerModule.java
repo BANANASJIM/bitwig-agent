@@ -374,6 +374,11 @@ public final class ArrangerModule implements HostModule {
         public final Track track;
         public final String id;
         public final JsonObject trackRef;
+        /** Every track the operation is on, the first being {@link #track}, in the order they were opened. */
+        public final List<Track> tracks;
+
+        public final List<String> ids;
+        public final List<JsonObject> trackRefs;
         /** The request is live, the track window did not move and, for a write, the transport is still safe. */
         public final Runnable check;
         /** The check, then the request marked dispatched and arranger writes quarantined until {@link #settled}. */
@@ -381,10 +386,18 @@ public final class ArrangerModule implements HostModule {
 
         private volatile boolean dispatched, settled;
 
-        private Session(Track track, String id, JsonObject trackRef, Runnable check, Runnable beforeWrite) {
-            this.track = track;
-            this.id = id;
-            this.trackRef = trackRef;
+        private Session(
+                List<Track> tracks,
+                List<String> ids,
+                List<JsonObject> trackRefs,
+                Runnable check,
+                Runnable beforeWrite) {
+            this.tracks = tracks;
+            this.ids = ids;
+            this.trackRefs = trackRefs;
+            track = tracks.get(0);
+            id = ids.get(0);
+            trackRef = trackRefs.get(0);
             this.check = check;
             this.beforeWrite = () -> {
                 beforeWrite.run();
@@ -432,17 +445,38 @@ public final class ArrangerModule implements HostModule {
         public JsonObject clipRef(double start, String name) {
             return Refs.arrangerClip(trackRef, start, name);
         }
+
+        /** An arranger.list row of the track {@code i} opened (clipIndex dropped), as a ref plus values. */
+        public JsonObject row(int i, JsonObject row) {
+            return ArrangerModule.row(trackRefs.get(i), row);
+        }
     }
 
     /** Opens a native arranger operation on the track {@code clipRef} names, held until {@code op} completes. */
     public Session open(HostOperation op, JsonObject clipRef, boolean write) {
-        int index = trackRefs.resolve(clipRef.getAsJsonObject("track"), false);
-        Track track = window.at(index);
-        String id = track.channelId().get();
-        Runnable[] guards = guards(op, new int[] {index}, -1, write, id);
-        holds.inFlight(PENDING, "A native arranger operation on track " + id + " is running.");
+        return open(op, List.of(clipRef.getAsJsonObject("track")), write);
+    }
+
+    /**
+     * Opens a native arranger operation on the tracks {@code refs} name (resolved now; the first is the session's
+     * track), held until {@code op} completes: any of them changing fails its check.
+     */
+    public Session open(HostOperation op, List<JsonObject> refs, boolean write) {
+        int[] indexes = new int[refs.size()];
+        List<Track> tracks = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        List<JsonObject> current = new ArrayList<>();
+        for (int i = 0; i < indexes.length; i++) {
+            indexes[i] = trackRefs.resolve(refs.get(i), false);
+            tracks.add(window.at(indexes[i]));
+            ids.add(tracks.get(i).channelId().get());
+            current.add(trackRefs.ref(indexes[i]));
+        }
+        String where = ids.size() == 1 ? "track " + ids.get(0) : ids.size() + " tracks";
+        Runnable[] guards = guards(op, indexes, -1, write, where);
+        holds.inFlight(PENDING, "A native arranger operation on " + where + " is running.");
         op.result.whenComplete((r, e) -> holds.release(PENDING));
-        return new Session(track, id, trackRefs.ref(index), guards[0], guards[1]);
+        return new Session(tracks, ids, current, guards[0], guards[1]);
     }
 
     /** The check and the before-write step of an operation on the tracks at {@code indexes}; refuses while blocked. */

@@ -1,0 +1,121 @@
+package dev.bitwigagent.nativehost;
+
+import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
+
+import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.ArrangerCopies;
+import java.lang.reflect.Method;
+import java.util.List;
+
+/**
+ * Exact bindings for copies of arranger clips and the pattern each clip uses. Bitwig copies a timeline event by
+ * asking it for a copy ({@code event.timed.copy}), setting its start and inserting it into the destination timeline
+ * (its own time range copy does exactly that); a clip copy uses the source clip's pattern ({@code clip.event.pattern})
+ * until it is made unique ({@code clip.event.makeUnique}), which Bitwig's copy engine calls for a plain copy and not
+ * for an alias. A pattern counts the clips that use it ({@code clip.pattern.users}, {@code clip.patternUsers.count});
+ * clips that use the same pattern are alias clips. A move is the copy put on the other lane and the clip deleted, in
+ * one transaction, so the moved clip keeps its pattern. No selection is read or changed.
+ */
+public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
+    static final String COPY_LABEL = "Copy Arranger Clip",
+            MOVE_LABEL = "Move Arranger Clip",
+            UNIQUE_LABEL = "Make Unique";
+
+    private final NativeHost.Access a;
+    private final NativeArrangerAccess lanes;
+    private final Method copy, makeUnique, pattern, users, count;
+
+    public NativeArrangerCopyAccess(NativeHost.Access a) throws ReflectiveOperationException {
+        this.a = a;
+        lanes = new NativeArrangerAccess(a);
+        copy = a.exactMethod("event.timed.copy", a.type("event"), false);
+        makeUnique = a.exactMethod("clip.event.makeUnique", void.class, false);
+        pattern = a.exactMethod("clip.event.pattern", a.type("clip.pattern"), false);
+        users = a.exactMethod("clip.pattern.users", a.type("clip.patternUsers"), false);
+        count = a.exactMethod("clip.patternUsers.count", int.class, false);
+    }
+
+    @Override
+    public void execute(Runnable work) {
+        a.execute(work);
+    }
+
+    @Override
+    public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
+        return lanes.locate(trackProxy, ref, check).row();
+    }
+
+    @Override
+    public JsonObject copy(
+            Object fromProxy,
+            JsonObject ref,
+            Object toProxy,
+            String toId,
+            double start,
+            ArrangerCopies.Mode mode,
+            Runnable check,
+            Runnable beforeWrite) {
+        NativeArrangerAccess.Located source = lanes.locate(fromProxy, ref, check);
+        NativeArrangerAccess.Lane to = lanes.lane(toProxy, toId, check);
+        double length = lanes.length(source.clip);
+        String name = lanes.name(source.clip);
+        Object shared = a.invoke(pattern, source.clip);
+        List<Object> before = to.clips();
+        lanes.requireFree(to, before, null, start, start + length);
+        source.guard();
+        to.guard(check);
+        beforeWrite.run();
+        Object[] made = new Object[1];
+        to.transaction(mode == ArrangerCopies.Mode.MOVE ? MOVE_LABEL : COPY_LABEL, () -> {
+            made[0] = a.invoke(copy, source.clip);
+            lanes.place(to, made[0], start);
+            if (mode == ArrangerCopies.Mode.MOVE) lanes.remove(source.lane, source.clip);
+            else if (mode == ArrangerCopies.Mode.COPY) a.invoke(makeUnique, made[0]);
+        });
+        to.guard(check);
+        source.lane.guard(check);
+        List<Object> after = to.clips();
+        Object clip = lanes.added(before, after);
+        if (clip != made[0]) throw NativeArrangerAccess.mismatch("the new clip is not the copy that was inserted");
+        if (Math.abs(lanes.start(clip) - start) > EPS) throw NativeArrangerAccess.mismatch("start");
+        if (Math.abs(lanes.length(clip) - length) > EPS) throw NativeArrangerAccess.mismatch("length");
+        if (!name.equals(lanes.name(clip))) throw NativeArrangerAccess.mismatch("name");
+        Object now = a.invoke(pattern, clip);
+        if (mode == ArrangerCopies.Mode.MOVE && source.lane.clips().contains(source.clip))
+            throw NativeArrangerAccess.mismatch("the clip is still on its own track");
+        if (mode == ArrangerCopies.Mode.COPY && (now == shared || a.invoke(pattern, source.clip) != shared))
+            throw NativeArrangerAccess.mismatch("the copy did not get a pattern of its own");
+        if (mode != ArrangerCopies.Mode.COPY && now != shared)
+            throw NativeArrangerAccess.mismatch("the clip does not use the source clip's pattern");
+        JsonObject out = new JsonObject();
+        out.add("clip", lanes.describe(clip, after.indexOf(clip)));
+        out.addProperty("patternClips", clips(now));
+        a.provenance(out);
+        return out;
+    }
+
+    @Override
+    public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        Object before = a.invoke(pattern, clip.clip);
+        JsonObject out = new JsonObject();
+        if (clips(before) > 1) {
+            beforeWrite.run();
+            clip.lane.transaction(UNIQUE_LABEL, () -> a.invoke(makeUnique, clip.clip));
+            clip.guard();
+        }
+        Object now = a.invoke(pattern, clip.clip);
+        if (clips(before) > 1 && (now == before || clips(now) != 1))
+            throw NativeArrangerAccess.mismatch("the clip still shares its pattern");
+        out.addProperty("changed", now != before);
+        out.add("clip", clip.row());
+        out.addProperty("patternClips", clips(now));
+        a.provenance(out);
+        return out;
+    }
+
+    /** How many clips use {@code pattern}. */
+    private int clips(Object pattern) {
+        return (Integer) a.invoke(count, a.invoke(users, pattern));
+    }
+}

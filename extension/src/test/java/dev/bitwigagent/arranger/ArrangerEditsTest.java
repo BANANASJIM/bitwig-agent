@@ -316,7 +316,7 @@ final class ArrangerEditsTest {
                 f.startAndDrain("clips.transform", params("targets", array(verse(), f.clip(0)), "op", "reverse")));
         assertRpcError(
                 "unsupported_scope",
-                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "makeUnique")));
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "autoFade")));
     }
 
     @Test

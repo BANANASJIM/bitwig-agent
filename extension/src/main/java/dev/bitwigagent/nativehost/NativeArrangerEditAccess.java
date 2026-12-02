@@ -94,7 +94,12 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
 
     @Override
     public Object prior(Object trackProxy, JsonObject ref, Runnable check) {
-        Selections now = new Selections(lanes.locate(trackProxy, ref, check).lane.project);
+        return prior(lanes.locate(trackProxy, ref, check).lane.project);
+    }
+
+    /** The clip selection, its clip cursor and the time selection of {@code project}, for {@link #restore}. */
+    Object prior(Object project) {
+        Selections now = new Selections(project);
         return new Prior(
                 now,
                 now.selected(now.objects),
@@ -149,6 +154,23 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
                     "The arranger clip selection did not take the clip; nothing was sent. A time selection in the "
                             + "arranger blocks it: click a clip (clearing the time selection) and retry.");
         return clip.row();
+    }
+
+    /**
+     * Sets the time selection of {@code project} to [from, to) on {@code timeLanes} and reads it back; the time
+     * selection, on which Bitwig's Time menu commands run. A time selection that does not read back is not_ready with
+     * nothing sent.
+     */
+    Object timeSelection(Object project, List<Object> timeLanes, double from, double to) {
+        Selections selections = new Selections(project);
+        a.invoke(set, selections.time, new ArrayList<>(timeLanes));
+        a.invoke(setRange, selections.time, from, to);
+        if (!same(selections.selected(selections.time), timeLanes)
+                || (Double) a.invoke(this.from, selections.time) != from
+                || (Double) a.invoke(this.to, selections.time) != to)
+            throw Errors.notApplied(
+                    Reason.NOT_READY, "The arranger time selection did not take the range; nothing was sent.");
+        return selections.time;
     }
 
     @Override

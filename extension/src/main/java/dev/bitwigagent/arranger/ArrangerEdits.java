@@ -6,7 +6,6 @@ import com.bitwig.extension.controller.api.Track;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -474,81 +473,29 @@ public final class ArrangerEdits {
     }
 
     /**
-     * {@code command} on each arranger clip of {@code refs} in order. Every target is located and its kind checked
-     * before any is written; one that fails refuses the whole batch. Writing stops at the first entry that does not
-     * succeed, and past the deadline the entries written so far are the answer.
+     * {@code command} on each arranger clip of {@code refs} in order ({@link ArrangerBatch}): every target is located
+     * and its kind checked before any is written.
      */
     public void transform(HostOperation op, JsonArray refs, ClipCommands.Command command, Consumer<JsonObject> done) {
-        checkAll(op, refs, 0, new JsonArray(), new Reason[1], command, () -> {
-            Batch batch = new Batch(refs.size());
-            next(op, refs, 0, batch, command, restore(), done);
-        });
-    }
-
-    private void checkAll(
-            HostOperation op,
-            JsonArray refs,
-            int i,
-            JsonArray refused,
-            Reason[] first,
-            ClipCommands.Command command,
-            Runnable proceed) {
-        if (i == refs.size()) {
-            Batch.requireChecked(refused, first, refs.size());
-            proceed.run();
-            return;
-        }
-        JsonObject ref = refs.get(i).getAsJsonObject();
-        HostOperation check = op.child();
-        check.result.whenComplete((r, error) -> {
-            if (error != null) Batch.refuse(refused, first, i, Errors.cause(error));
-            scheduler.schedule(op, () -> checkAll(op, refs, i + 1, refused, first, command, proceed), 0);
-        });
-        try {
-            ArrangerModule.Session s = arranger.open(check, ref, true);
-            Access access = port.get(check);
-            scheduler.afterNative(
-                    check,
-                    access::execute,
-                    () -> {
-                        admit(command, access.locate(s.track, ref, s.check));
-                        return true;
-                    },
-                    admitted -> check.result.complete(new JsonObject()));
-        } catch (RpcException failure) {
-            check.fail(failure);
-        }
-    }
-
-    private void next(
-            HostOperation op,
-            JsonArray refs,
-            int i,
-            Batch batch,
-            ClipCommands.Command command,
-            Restore restore,
-            Consumer<JsonObject> done) {
-        if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
-            done.accept(batch.result());
-            return;
-        }
-        HostOperation entry = new HostOperation(op.deadline);
-        entry.result.whenComplete((result, error) -> {
-            if (entry.dispatched()) op.markDispatched();
-            if (batch.record(error == null ? result : Errors.entryResult(error)))
-                scheduler.schedule(op, () -> next(op, refs, i + 1, batch, command, restore, done), 0);
-            else done.accept(batch.result());
-        });
-        scheduler.schedule(
+        Restore restore = restore();
+        ArrangerBatch.run(
+                scheduler,
                 op,
-                () -> {
-                    try {
-                        command(entry, refs.get(i).getAsJsonObject(), command, restore, entry.result::complete);
-                    } catch (RuntimeException failure) {
-                        entry.fail(failure);
-                    }
+                refs,
+                (check, ref) -> {
+                    ArrangerModule.Session s = arranger.open(check, ref, true);
+                    Access access = port.get(check);
+                    scheduler.afterNative(
+                            check,
+                            access::execute,
+                            () -> {
+                                admit(command, access.locate(s.track, ref, s.check));
+                                return true;
+                            },
+                            admitted -> check.result.complete(new JsonObject()));
                 },
-                0);
+                (entry, ref, written) -> command(entry, ref, command, restore, written),
+                done);
     }
 
     // ---- split ----

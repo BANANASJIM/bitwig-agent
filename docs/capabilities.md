@@ -9,9 +9,9 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 14 |
-| ◔ Available, not yet verified | 73 |
-| ◑ Partial | 22 |
-| ○ Not supported | 7 |
+| ◔ Available, not yet verified | 74 |
+| ◑ Partial | 23 |
+| ○ Not supported | 5 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -27,7 +27,7 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 8 | 0 | 1 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 0 | 8 | 4 | 3 | `◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○○○○` |
+| [Arranger clips](#arranger-clips) | 15 | 0 | 9 | 5 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑○` |
 | [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
@@ -63,6 +63,7 @@ Tasks marked † are less common and not counted above.
 | Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ◔ Available, not yet verified | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
 | Tempo, time signature, key and scale automation lanes | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Insert silence, remove or duplicate time across tracks † | ◑ Partial, not yet verified: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ◔ Available, not yet verified | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ◔ Available, not yet verified | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Select a track † | ● Verified on 6.1.7 Linux | [`tracks.select`](../PROTOCOL.md#domain-controls) |
@@ -84,8 +85,8 @@ Tasks marked † are less common and not counted above.
 | Read the clips on a track's timeline | ◑ Partial, verified on 6.1.7 Linux: The main clip lane only; automation clips and take or comp lanes are not read. | [`arranger.list`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Create a MIDI clip with notes on the timeline | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Place an audio or MIDI file on the timeline | ◔ Available, not yet verified | [`clips.import`](../PROTOCOL.md#domain-controls) |
-| Move a clip on the timeline | ◑ Partial, not yet verified: Same track only. | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Copy a timeline clip, also to another track | ○ Not supported | — |
+| Move a clip on the timeline | ◔ Available, not yet verified | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Copy a timeline clip, also to another track | ◑ Partial, not yet verified: The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Resize a timeline clip | ◑ Partial, not yet verified: Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ◔ Available, not yet verified | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -95,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Quantize audio to beat markers | ○ Not supported | — |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Make alias clips, make a clip unique | ○ Not supported | — |
+| Make alias clips, make a clip unique | ◑ Partial, not yet verified: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
 

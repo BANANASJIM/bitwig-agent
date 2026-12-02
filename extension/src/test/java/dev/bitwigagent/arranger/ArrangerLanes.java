@@ -1,0 +1,211 @@
+package dev.bitwigagent.arranger;
+
+import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Refs;
+import java.util.*;
+
+/**
+ * The main clip lanes of several tracks in memory, by track id, with the pattern each clip uses, the arranger time
+ * selection and clip selection: a stand-in for the native copy and time adapters, for consumer tests. It answers as the
+ * adapters' contracts say (refusals before a write, the lanes read back after it), never as evidence of what Bitwig
+ * does: copies sharing a pattern until made unique and the Time menu's clip movements are hypotheses on the X9b
+ * native E2E's must-prove list.
+ */
+final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access {
+    /** A pattern, shared by its alias clips. */
+    static final class Pattern {}
+
+    static final class Clip {
+        double start, length;
+        final String name;
+        String kind = "instrument";
+        Pattern pattern = new Pattern();
+
+        Clip(double start, double length, String name) {
+            this.start = start;
+            this.length = length;
+            this.name = name;
+        }
+    }
+
+    final Map<String, List<Clip>> lanes = new LinkedHashMap<>();
+    /** Whether a write lands, whether a copy keeps sharing the pattern, and a failure after the write. */
+    boolean applyWrites = true, copiesShare = false, failAfterWrite;
+    /** Whether the time selection takes a range, whether the user's selections are put back, a restore that throws. */
+    boolean timeSelectable = true, restorable = true, restoreThrows;
+
+    int writes, restores;
+    String lastCommand;
+    Object selection = "user selection";
+
+    Clip add(String track, double start, double length, String name) {
+        Clip clip = new Clip(start, length, name);
+        lanes.computeIfAbsent(track, k -> new ArrayList<>()).add(clip);
+        return clip;
+    }
+
+    List<Clip> lane(String track) {
+        return lanes.computeIfAbsent(track, k -> new ArrayList<>());
+    }
+
+    int users(Pattern pattern) {
+        int n = 0;
+        for (List<Clip> lane : lanes.values()) for (Clip clip : lane) if (clip.pattern == pattern) n++;
+        return n;
+    }
+
+    private Clip find(JsonObject ref) {
+        double start = ref.get("start").getAsDouble();
+        for (Clip clip : lane(ref.getAsJsonObject("track").get("id").getAsString())) {
+            if (clip.start != start) continue;
+            if (!clip.name.equals(ref.get("name").getAsString()))
+                throw Errors.targetChanged(
+                        "fixture: another clip starts there",
+                        Refs.arrangerClip(ref.getAsJsonObject("track"), clip.start, clip.name));
+            return clip;
+        }
+        throw Errors.targetNotFound(ref, "fixture: no arranger clip starts there");
+    }
+
+    private JsonObject row(List<Clip> lane, Clip clip) {
+        JsonObject row = new JsonObject();
+        row.addProperty("clipIndex", lane.indexOf(clip));
+        row.addProperty("start", clip.start);
+        row.addProperty("length", clip.length);
+        row.addProperty("end", clip.start + clip.length);
+        row.addProperty("name", clip.name);
+        row.addProperty("kind", clip.kind);
+        return row;
+    }
+
+    @Override
+    public void execute(Runnable work) {
+        work.run();
+    }
+
+    // ---- copies ----
+
+    @Override
+    public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
+        check.run();
+        Clip clip = find(ref);
+        return row(lane(ref.getAsJsonObject("track").get("id").getAsString()), clip);
+    }
+
+    @Override
+    public JsonObject copy(
+            Object fromProxy,
+            JsonObject ref,
+            Object toProxy,
+            String toId,
+            double start,
+            ArrangerCopies.Mode mode,
+            Runnable check,
+            Runnable beforeWrite) {
+        check.run();
+        Clip source = find(ref);
+        List<Clip> to = lane(toId);
+        for (Clip clip : to)
+            if (start < clip.start + clip.length && clip.start < start + source.length)
+                throw Errors.notApplied(Reason.OVERLAP, "fixture: the range overlaps " + clip.name);
+        beforeWrite.run();
+        writes++;
+        if (!applyWrites) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new arranger clip");
+        Clip copy = new Clip(start, source.length, source.name);
+        copy.kind = source.kind;
+        copy.pattern = mode == ArrangerCopies.Mode.COPY && !copiesShare ? new Pattern() : source.pattern;
+        to.add(copy);
+        if (mode == ArrangerCopies.Mode.MOVE)
+            lane(ref.getAsJsonObject("track").get("id").getAsString()).remove(source);
+        if (failAfterWrite) throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: the lane changed after the copy");
+        if (mode == ArrangerCopies.Mode.COPY && copy.pattern == source.pattern)
+            throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: the copy did not get a pattern of its own");
+        JsonObject out = new JsonObject();
+        out.add("clip", row(to, copy));
+        out.addProperty("patternClips", users(copy.pattern));
+        return out;
+    }
+
+    @Override
+    public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
+        check.run();
+        Clip clip = find(ref);
+        boolean shared = users(clip.pattern) > 1;
+        if (shared) {
+            beforeWrite.run();
+            writes++;
+            if (applyWrites) clip.pattern = new Pattern();
+            else throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: the clip still shares its pattern");
+        }
+        JsonObject out = new JsonObject();
+        out.add("clip", row(lane(ref.getAsJsonObject("track").get("id").getAsString()), clip));
+        out.addProperty("patternClips", users(clip.pattern));
+        out.addProperty("changed", shared);
+        return out;
+    }
+
+    // ---- time ----
+
+    @Override
+    public List<List<JsonObject>> rows(List<Object> trackProxies, List<String> ids, Runnable check) {
+        check.run();
+        List<List<JsonObject>> out = new ArrayList<>();
+        for (String id : ids) {
+            List<JsonObject> rows = new ArrayList<>();
+            for (Clip clip : lane(id)) rows.add(row(lane(id), clip));
+            out.add(rows);
+        }
+        return out;
+    }
+
+    @Override
+    public Object prior(Object trackProxy, String trackId, Runnable check) {
+        check.run();
+        return selection;
+    }
+
+    @Override
+    public boolean restore(Object prior, Runnable check) {
+        check.run();
+        restores++;
+        if (restoreThrows) throw new IllegalStateException("fixture restore failure");
+        if (restorable) selection = prior;
+        return restorable;
+    }
+
+    @Override
+    public List<List<JsonObject>> run(
+            String op,
+            List<Object> trackProxies,
+            List<String> ids,
+            double start,
+            double end,
+            Runnable check,
+            Runnable beforeWrite) {
+        check.run();
+        selection = "time selection " + start + ".." + end;
+        if (!timeSelectable)
+            throw Errors.notApplied(Reason.NOT_READY, "fixture: the time selection did not take the range");
+        beforeWrite.run();
+        writes++;
+        lastCommand = op;
+        double length = end - start;
+        if (applyWrites)
+            for (String id : ids) {
+                List<Clip> lane = lane(id);
+                for (Clip clip : new ArrayList<>(lane)) {
+                    boolean inside = clip.start >= start && clip.start < end;
+                    if (op.equals("insertSilence") && clip.start >= start) clip.start += length;
+                    else if (!op.equals("insertSilence") && clip.start >= end)
+                        clip.start += op.equals("remove") ? -length : length;
+                    else if (op.equals("remove") && inside) lane.remove(clip);
+                    else if (op.equals("duplicate") && inside) add(id, clip.start + length, clip.length, clip.name);
+                }
+            }
+        if (failAfterWrite)
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: the lane changed after the command");
+        return rows(trackProxies, ids, check);
+    }
+}
