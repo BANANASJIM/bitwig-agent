@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 16 of 116 common tasks (14%).**
+**Verified on Bitwig 6.1.7 (Linux): 17 of 116 common tasks (15%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 16 |
-| ◔ Available, not yet verified | 72 |
+| ● Verified | 17 |
+| ◔ Available, not yet verified | 71 |
 | ◑ Partial | 23 |
 | ○ Not supported | 5 |
 
@@ -35,7 +35,7 @@ Tasks marked † are less common and not counted above.
 | [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
-| [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 1 | 1 | `◔◔◔◔◔◔◔◑◑◑◑◑◑○○○○○○○` |
+| [Notes and audio](#notes-and-audio) | 3 | 1 | 0 | 1 | 1 | `●●●●●●●◑◑◑◑◑◑○○○○○○○` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
 | [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
@@ -207,7 +207,8 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Bounce in place | ◔ Available, not yet verified | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce in place | ● Verified on 6.1.7 Linux | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce to a new track, keeping the source † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ○ Not supported | — |
 | Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
@@ -220,6 +221,7 @@ Tasks marked † are less common and not counted above.
 | Save the project as a new file | ◔ Available, not yet verified | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ◔ Available, not yet verified | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ Partial, not yet verified: No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Export the arrangement as a MIDI file † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`export.midi`](../PROTOCOL.md#domain-controls) |
 | Activate the audio engine † | ◔ Available, not yet verified | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
 
 ## The Grid

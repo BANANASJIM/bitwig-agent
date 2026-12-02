@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-01",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "e9e39173",
+    "build": "e9e39173+10b19ea23c8e"
+  },
+  "checks": [
+    {
+      "capability": "project.export-midi",
+      "methods": {
+        "export.midi": "sha256:43d56ba67fc843dec7ffd7fbb81cf07fac64e0f8b5888ab82fc6893ae5b078ff"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:ed2f66a8a8a2a735"
+}

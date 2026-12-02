@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-01",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "597761a5",
+    "build": "597761a5+cb999d71fb4d"
+  },
+  "checks": [
+    {
+      "capability": "notes-audio.bounce-new-track",
+      "methods": {
+        "tracks.bounce": "sha256:7e59799fc9c0be5d4356d1a962e685b98d43eda61441fa416099f29ae88857f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:0e57931b3adba382"
+}

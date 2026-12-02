@@ -759,7 +759,8 @@ CLIPS_IMPORT_ARRANGER = (
 ARRANGER_CURSOR = (
     "the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be "
     "observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip "
-    "selection is set back: selectionSideEffect restored or replaced. Arranger writes need a stopped transport and a "
+    "selection is set back: selectionSideEffect restored or replaced, then the play position the selection moves: "
+    "positionSideEffect restored or moved. Arranger writes need a stopped transport and a "
     "settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack."
 )
 CLIPS_SET_DESCRIPTION = (
@@ -858,8 +859,9 @@ ARRANGER_COMMAND = (
     "ran the command on the previously selected clip): focus moves to the arranger timeline "
     "(focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read "
     "back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or "
-    "replaced). While the arranger holds a time selection, only the first arranger command is taken; the next is "
-    "not_applied/not_ready until a clip click clears it. Arranger writes need a stopped transport and a settled project."
+    "replaced), then the play position the selection moves (positionSideEffect restored or moved). While the "
+    "arranger holds a time selection, only the first arranger command is taken; the next is not_applied/not_ready "
+    "until a clip click clears it. Arranger writes need a stopped transport and a settled project."
 )
 CLIPS_TRANSFORM_DESCRIPTION = (
     "Apply op to each clip of targets in order. doubleContent doubles the loop and repeats the content "
@@ -909,7 +911,8 @@ CLIPS_SPLIT_DESCRIPTION = (
     "Split on the arranger time selection, set to each point on the clip's lane in turn; no focus moves. All cuts are "
     "one Undo step. Verified by native readback: the lane holds one more clip per point, starting at each point, "
     "and created lists the refs of the clips from the first point on (the clip keeps its ref). The arranger time "
-    "selection and clip selection are set back afterwards (selectionSideEffect restored or replaced). Needs a "
+    "selection and clip selection are set back afterwards (selectionSideEffect restored or replaced), then the play "
+    "position the split moves (positionSideEffect restored or moved). Needs a "
     "stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect "
     "arranger.list and ack."
 )

@@ -144,7 +144,8 @@ public final class ModulatorEditorTest {
         final Param level = new Param("LEVEL", "Level", "float", 0.4, 0, 1, new Object());
         final Param farAway = new Param("FAR", "Far", "float", 0.4, 0, 1, new Object());
         /** A direct parameter of the device; TEXT is one that is no modulation target. */
-        final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 0.3, 0, 1, device);
+        // Polysynth's Filter Frequency, observed natively: range 3.92..142.1 (semitones), default 2.59 kHz (99.66)
+        final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 99.66, 3.92, 142.1, device);
         /** What a Track Controls modulator reaches: another device's parameter and a track's volume. */
         final Param elsewhere = new Param("CONTENTS/RES", "Resonance", "float", 0.1, 0, 1, other);
 
@@ -383,7 +384,7 @@ public final class ModulatorEditorTest {
 
         @Override
         public double range(Object target) {
-            return 1.0;
+            return ((Param) target).max - ((Param) target).min;
         }
 
         @Override
@@ -680,6 +681,7 @@ public final class ModulatorEditorTest {
         assertTrue(mapping.get("enabled").getAsBoolean());
         assertFalse(mapping.get("polyphonic").getAsBoolean());
         assertFalse(mapping.get("scaledByAnotherSource").getAsBoolean());
+        assertEquals(1.0, mapping.get("modulationRange").getAsDouble());
         JsonArray lfoMappings = rows.get(1)
                 .getAsJsonObject()
                 .getAsJsonArray("outputs")
@@ -945,6 +947,7 @@ public final class ModulatorEditorTest {
                 .getAsJsonObject();
         assertEquals(e.cutoff, read.get("target"));
         assertEquals(0.3, read.get("amount").getAsDouble());
+        assertEquals(142.1 - 3.92, read.get("modulationRange").getAsDouble());
         JsonObject unnamed = Refs.parameter(e.device, "CONTENTS/CUTOFF", null);
         assertEquals(
                 "already_matched",
@@ -953,6 +956,20 @@ public final class ModulatorEditorTest {
                         .get("outcome")
                         .getAsString());
         assertEquals(1, d[0], "an unchanged mapping is not dispatched");
+    }
+
+    @Test
+    void anAmountIsInTheTargetsOwnUnitsUpToItsWholeRange() {
+        Env e = new Env();
+        int[] d = {0};
+        Outcome wide = e.upsert(e.lfo, e.cutoff, "\"amount\":12", d);
+        assertNull(wide.error);
+        assertEquals(12, e.f.source(1).mappings.get(0).amount);
+        JsonObject mapping = wide.value.getAsJsonObject("mapping");
+        assertEquals(12, mapping.get("amount").getAsDouble());
+        assertEquals(142.1 - 3.92, mapping.get("modulationRange").getAsDouble());
+        assertEquals("invalid_params", code(e.upsert(e.lfo, e.cutoff, "\"amount\":-138.2", d)));
+        assertEquals(1, d[0], "a refused amount is not dispatched");
     }
 
     @Test

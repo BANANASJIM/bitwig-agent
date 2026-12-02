@@ -9,7 +9,6 @@ from bitwig_agent.protocol.base import (
     MAX_BEAT,
     STOPPED,
     TRACK,
-    OnlyTrue,
     StrictModel,
     ToolSpec,
     has_control_character,
@@ -87,11 +86,12 @@ class ExportAudioArgs(RenderRangeArgs):
 
 class TracksBounceArgs(RenderRangeArgs):
     targets: Annotated[list[TrackRef], Field(min_length=1, max_length=TRACK_WINDOW)] = Field(
-        description="Audio/instrument track refs from tracks.list whose main arranger lane gets the bounced audio."
+        description="Audio/instrument track refs from tracks.list to bounce: in place each one's main arranger lane gets the audio, otherwise a new track right after each one."
     )
     tap: Literal["pre_fx", "pre_fader", "post_fader"]
-    inPlace: OnlyTrue = Field(
-        default=True, description="Only true: the bounced audio replaces the range in the track's own lane."
+    inPlace: bool = Field(
+        default=True,
+        description="true: the bounced audio replaces the range in the track's own lane. false: it goes onto a new audio track inserted right after the track, which is left unchanged.",
     )
 
     @model_validator(mode="after")
@@ -107,7 +107,7 @@ EXPORT_AUDIO_DESCRIPTION = (
     + " ms; a longer render returns outcome unknown, reason deadline and job: follow it with jobs.get; further renders are busy until it completes or you ack its job hold after inspecting. Never retry unknown."
 )
 TRACKS_BOUNCE_DESCRIPTION = (
-    "Bounce a beat range of audio/instrument tracks in place (version-gated; Bitwig's Bounce in Place shows no dialog): each track's main arranger lane gets one audio clip over [start, end) replacing what was there, in one undoable action; the audio lives in the project's managed audio folder. Same refusals as export.audio before dispatch (group tracks: unsupported_scope). outcome applied only after the job's completion latch and arranger readback of every track: exactly one new audio clip at the range and nothing else overlapping it (the new clip is in tracks[].clip, its ref in tracks[].clipRef, the track in tracks[].track). An instrument track becomes Hybrid (tracks[].trackTypeBefore/trackTypeAfter, warning); Undo reverts that, deleting the clip does not. Completed with no lane changed: job_failed (an error, nothing changed); any other readback difference: outcome unknown, reason readback_mismatch, and further bounces are refused until you inspect arranger.list and ack the hold. The call waits up to "
+    "Bounce a beat range of audio/instrument tracks (version-gated; no dialog). inPlace true (default, Bitwig's Bounce in Place): each track's main arranger lane gets one audio clip over [start, end) replacing what was there; an instrument track becomes Hybrid (tracks[].trackTypeBefore/trackTypeAfter, warning), which Undo reverts and deleting the clip does not. inPlace false (the Bounce dialog with In-Place off, on fresh options: the dialog's remembered settings are untouched): each track is left unchanged and a new audio track right after it, named ^<track name>, gets one audio clip over the range (tracks[].newTrack); with post_fader its fader is set to 0 dB; it needs the new tracks inside the track window (outside_window). Default-named tracks below a new track are renumbered by Bitwig: re-read tracks.list. Either way one undoable action; the audio lives in the project's managed audio folder. Same refusals as export.audio before dispatch (group tracks: unsupported_scope). outcome applied only after the job's completion latch and arranger readback of every track: in place, exactly one new audio clip at the range and nothing else overlapping it; to a new track, the track's lane unchanged and the new track holding exactly one audio clip at the range (the clip is in tracks[].clip, its ref in tracks[].clipRef, the track in tracks[].track). Completed with nothing changed: job_failed (an error, nothing changed); any other readback difference: outcome unknown, reason readback_mismatch, and further bounces are refused until you inspect arranger.list and ack the hold. The call waits up to "
     + str(LONG_DEFAULT_TIMEOUT_MS)
     + " ms; a longer job returns outcome unknown, reason deadline and job: follow it with jobs.get, which also verifies it. Never retry unknown; undo with the Undo action."
 )
@@ -155,9 +155,12 @@ SPECS: dict[str, ToolSpec] = {
         TracksBounceArgs,
         TRACKS_BOUNCE_DESCRIPTION,
         False,
-        examples=({"targets": [TRACK_REF], "start": 0, "end": 16, "tap": "post_fader", "inPlace": True},),
+        examples=(
+            {"targets": [TRACK_REF], "start": 0, "end": 16, "tap": "post_fader", "inPlace": True},
+            {"targets": [TRACK_REF], "start": 0, "end": 16, "tap": "post_fader", "inPlace": False},
+        ),
         annotations=EDIT,
-        summary="Bounce a beat range of audio/instrument track refs in place: each target's main arranger lane gets one audio clip over the range, one undoable action; an instrument track becomes Hybrid. Needs a stopped transport; group tracks are refused. A job longer than the wait returns unknown with job: follow it with jobs.get; never retry unknown.",
+        summary="Bounce a beat range of audio/instrument track refs, one undoable action: in place (one audio clip replaces the range; an instrument track becomes Hybrid) or, inPlace false, onto a new track right after each target, which stays unchanged. Needs a stopped transport; groups are refused. A longer job returns unknown with job: follow it with jobs.get; never retry unknown.",
         requires=STOPPED,
     ),
 }
