@@ -325,7 +325,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.launch": ("launcher.launch-clip",),
     "clips.record": ("launcher.record-slot",),
     "clips.transpose": ("notes.transpose", "arranger-clips.transpose"),
-    "clips.quantize": ("notes.quantize", "arranger-clips.quantize"),
+    "clips.quantize": ("notes.quantize", "arranger-clips.quantize", "arranger-clips.quantize-audio"),
     "clips.transform": (
         "launcher.double-content",
         "launcher.clip-commands",
@@ -335,7 +335,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "audio.event-tempo",
     ),
     "clips.duplicate": ("launcher.duplicate",),
-    "clips.slice": ("notes-audio.slice-to-drum", "notes-audio.slice-to-sampler"),
+    "clips.slice": ("notes-audio.slice-to-drum", "notes-audio.slice-to-sampler", "audio.slice-in-place"),
     "clips.stretch": ("audio.event-tempo",),
     "clips.gain": ("launcher.clip-commands",),
     "clips.split": ("arranger-clips.split",),
@@ -378,6 +378,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
 
 PARTIAL = {
     "notes.quantize-to-key": Partial("scope", "The whole clip only, not a note selection."),
+    "arranger-clips.quantize-audio": Partial("scope", "Arranger audio clips only; the other Quantize Audio settings stay at their defaults."),
     "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available."),
     "notes-audio.slice-to-sampler": Partial("scope", "Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available."),
     "audio.event-tempo": Partial("fields", "Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported."),

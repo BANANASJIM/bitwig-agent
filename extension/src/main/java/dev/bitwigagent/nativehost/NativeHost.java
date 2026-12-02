@@ -13,6 +13,10 @@ import java.lang.invoke.MethodType;
 import java.lang.reflect.*;
 import java.nio.file.*;
 import java.security.MessageDigest;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
@@ -262,6 +266,21 @@ public final class NativeHost {
                         "Native model thread predicate failed: "
                                 + (current == null ? "null" : current.getClass().getName()));
         }
+    }
+
+    /** The constants of the host enum {@code type} named {@code names}, by name; a missing one fails the binding. */
+    static Map<String, Object> constants(Class<?> type, Collection<String> names) throws NoSuchFieldException {
+        Map<String, Object> out = new HashMap<>();
+        for (Object constant : type.getEnumConstants())
+            if (names.contains(((Enum<?>) constant).name())) out.put(((Enum<?>) constant).name(), constant);
+        for (String name : names)
+            if (!out.containsKey(name)) throw new NoSuchFieldException(type.getName() + "." + name + " absent");
+        return out;
+    }
+
+    /** The constant of the host enum {@code type} named {@code name}. */
+    static Object constant(Class<?> type, String name) throws NoSuchFieldException {
+        return constants(type, List.of(name)).get(name);
     }
 
     public static Object invoke(Method method, Object object, Object... args) {

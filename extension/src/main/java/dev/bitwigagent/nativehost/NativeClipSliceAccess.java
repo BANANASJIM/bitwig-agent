@@ -5,7 +5,6 @@ import dev.bitwigagent.launcher.AudioClipWrite;
 import dev.bitwigagent.launcher.ClipSlicer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -25,7 +24,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
     private final NativeHost.Access a;
     private final NativeAudioClip clips;
     private final NativeTrackList tracks;
-    private final Map<String, Object> modes = new HashMap<>();
+    private final Map<String, Object> modes;
     private final Constructor<?> launcherSource, arrangerSource, drumMachine, multisample;
     private final Method slicer, slices, create;
 
@@ -34,9 +33,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         clips = new NativeAudioClip(a);
         tracks = new NativeTrackList(a, clips.launcher().resolver);
         Class<?> mode = a.type("slice.mode"), content = a.type("note.clipContent"), root = a.type("track.root");
-        for (Object constant : mode.getEnumConstants()) modes.put(((Enum<?>) constant).name(), constant);
-        for (String name : ClipSlicer.MODES.values())
-            if (!modes.containsKey(name)) throw new NoSuchFieldException("slice.mode." + name + " absent");
+        modes = NativeHost.constants(mode, ClipSlicer.MODES.values());
         launcherSource = a.exactConstructor("slice.launcherSource", content);
         arrangerSource = a.exactConstructor("slice.arrangerSource", content);
         drumMachine = a.exactConstructor("slice.drumMachine", root);

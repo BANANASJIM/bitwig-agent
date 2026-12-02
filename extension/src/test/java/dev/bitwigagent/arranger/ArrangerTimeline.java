@@ -27,6 +27,8 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         public String name, kind = "instrument";
         public boolean loopEnabled = true;
         public final List<Note> notes = new ArrayList<>();
+        /** An audio clip's beat markers: {sample time, tempo}. */
+        public final List<double[]> markers = new ArrayList<>();
 
         Clip(double start, double length, String name) {
             this.start = start;
@@ -57,6 +59,30 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public boolean follow = true, selectable = true, restorable = true, applyCursor = true, applySplit = true;
 
     public int selects, clears, splits, cursorWrites, reads;
+    /** Where a slice in place cuts (beats inside the clip, increasing; empty cuts nothing), and whether it lands. */
+    public double[] sliceAt = {};
+
+    public boolean applySlice = true;
+    /** The mode and sensitivity of the last slice in place. */
+    public String sliceMode;
+
+    public double sliceSensitivity;
+    /** The sample times a Quantize Audio leaves markers at (null changes nothing), and whether settings come back. */
+    public double[] quantizedAt;
+
+    /**
+     * For reporting tests only, not native behaviour: the settingsSideEffect the native restore reports (restored on
+     * every native run), and whether Bitwig computes the markers' tempos and whether the call fails after the write.
+     */
+    public String settingsResult = "restored";
+
+    public boolean computeTempos = true, failQuantize;
+    public int quantizes;
+    /** The values of the last Quantize Audio. */
+    public double quantizeAmount;
+
+    public String quantizeGrid;
+    public Double quantizeSensitivity;
     /** Runs as a clip is selected alone, with that clip. */
     public java.util.function.Consumer<Clip> onSelect = clip -> {};
     /** Runs at each cut of a split, with its beat. */
@@ -271,6 +297,69 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         return out;
     }
 
+    /**
+     * Cuts the clip at {@link #sliceAt} into clips on the lane and empties the clip selection, as Slice in Place does
+     * natively (X12f probe, 6.1.7: the clip cursor stays, the time selection is untouched).
+     */
+    @Override
+    public JsonArray sliceInPlace(
+            Object trackProxy, JsonObject ref, String mode, double sensitivity, Runnable check, Runnable beforeWrite) {
+        check.run();
+        Clip clip = find(ref);
+        beforeWrite.run();
+        sliceMode = mode;
+        sliceSensitivity = sensitivity;
+        if (!applySlice) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: the slices do not cover the clip");
+        double end = clip.start + clip.length;
+        JsonArray out = new JsonArray();
+        List<Clip> parts = new ArrayList<>(List.of(clip));
+        for (int i = 0; i < sliceAt.length; i++)
+            parts.add(add(sliceAt[i], (i + 1 < sliceAt.length ? sliceAt[i + 1] : end) - sliceAt[i], clip.name));
+        if (sliceAt.length > 0) clip.length = sliceAt[0] - clip.start;
+        for (Clip part : parts) out.add(row(part));
+        selection = new ArrayList<>();
+        return out;
+    }
+
+    /** The beat markers; a marker Quantize Audio left gets its tempo after this read (X12g probe, 6.1.7). */
+    @Override
+    public List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check) {
+        check.run();
+        List<double[]> out = new ArrayList<>();
+        for (double[] marker : find(ref).markers) {
+            out.add(marker.clone());
+            if (marker[1] == 0 && computeTempos) marker[1] = 60;
+        }
+        return out;
+    }
+
+    /** Leaves markers at {@link #quantizedAt} with their tempos not yet computed. */
+    @Override
+    public void quantizeAudio(
+            Object trackProxy,
+            JsonObject ref,
+            double amount,
+            String grid,
+            Double sensitivity,
+            JsonObject settings,
+            Runnable check,
+            Runnable beforeWrite) {
+        check.run();
+        Clip clip = find(ref);
+        beforeWrite.run();
+        quantizes++;
+        quantizeAmount = amount;
+        quantizeGrid = grid;
+        quantizeSensitivity = sensitivity;
+        settings.addProperty(ArrangerEdits.SETTINGS, settingsResult);
+        if (settingsResult.equals("changed")) settings.add("settingsChanged", array("swing"));
+        if (failQuantize) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: the quantize call failed");
+        if (quantizedAt != null) {
+            clip.markers.clear();
+            for (double at : quantizedAt) clip.markers.add(new double[] {at, 0});
+        }
+    }
+
     // ---- the native note binding's arranger half ----
 
     public NativeNotes.Observed read(JsonObject ref, Runnable check) {
@@ -303,5 +392,11 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     /** The track's id, as the clips' refs carry it. */
     public String trackId() {
         return trackId.get();
+    }
+
+    private static JsonArray array(String... items) {
+        JsonArray out = new JsonArray();
+        for (String item : items) out.add(item);
+        return out;
     }
 }

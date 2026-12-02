@@ -97,11 +97,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
         end = a.exactMethod("project.end", void.class, false, boolean.class);
         clipTiming = new NativeClipTiming(a);
-        Object found = null;
-        for (Object value : mode.getEnumConstants())
-            if (((Enum<?>) value).name().equals("COPY")) found = value;
-        if (found == null) throw new NoSuchFieldException("clip.copyMode.COPY absent");
-        copyMode = found;
+        copyMode = NativeHost.constant(mode, "COPY");
     }
 
     @Override

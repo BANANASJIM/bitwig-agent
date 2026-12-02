@@ -383,6 +383,8 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "by": "onset", "sensitivity": 0.5}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": "project"}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": 140}),
         ("clips.stretch", {"target": ARRANGER_CLIP_REF, "tempo": 90.5, "keepEnd": False}),
@@ -400,6 +402,7 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "maxSlices": 129}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 1.5, "by": "onset"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "maxSlices": 4}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": MIN_EVENT_TEMPO - 1}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": MAX_EVENT_TEMPO + 1}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": "fast"}),
@@ -427,6 +430,18 @@ def test_set_project_tempo_takes_one_clip_launcher_or_arranger():
 
 def test_a_sliced_sampler_takes_a_launcher_clip_only():
     assert reason("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}) == "unsupported_scope"
+
+
+def test_quantize_audio_settings_take_an_arranger_clip():
+    args = {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5}
+    assert validate_call("clips.quantize", args)[0] == args
+    assert reason("clips.quantize", {"target": CLIP_REF, "amount": 1, "grid": "1/8"}) == "unsupported_scope"
+    with pytest.raises(ValidationError):
+        validate_call("clips.quantize", {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/64"})
+
+
+def test_a_slice_in_place_takes_an_arranger_clip_only():
+    assert reason("clips.slice", {"target": CLIP_REF, "to": "inPlace"}) == "unsupported_scope"
 
 
 def test_clips_edit_is_gone_and_its_ops_are_methods():

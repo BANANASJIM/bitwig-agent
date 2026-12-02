@@ -640,8 +640,23 @@ class ClipTransposeArgs(AnyClipTargetArgs):
         return self
 
 
+QuantizeGrid = Literal["1/2", "1/4", "1/8", "1/16", "1/32"]
+
+
 class ClipQuantizeArgs(AnyClipTargetArgs):
     amount: float = Field(gt=0, le=1)
+    grid: QuantizeGrid = omitted(
+        description="Arranger audio clips: the grid transients move toward; default Bitwig's own (1/16)."
+    )
+    sensitivity: Unit = omitted(
+        description="Arranger audio clips: 0..1, higher finds more transients; default Bitwig's own (1)."
+    )
+
+    @model_validator(mode="after")
+    def validate_audio_settings(self) -> Self:
+        if (self.grid is not None or self.sensitivity is not None) and not isinstance(self.target, ArrangerClipRef):
+            raise ReasonError("unsupported_scope", "grid and sensitivity take an arranger audio clip")
+        return self
 
 
 class ClipOp(NamedTuple):
@@ -734,11 +749,11 @@ SliceBy = Literal["onset", "bar", "1/2", "1/4", "1/8", "1/16", "1/32"]
 
 class ClipSliceArgs(StatusArgs):
     target: ClipRef = Field(
-        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher."
+        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher; inPlace: arranger."
     )
-    to: Literal["drumMachine", "multisample", "slicedSampler"]
+    to: Literal["drumMachine", "multisample", "slicedSampler", "inPlace"]
     by: SliceBy = omitted(
-        description="drumMachine/multisample: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
+        description="drumMachine/multisample/inPlace: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
     )
     sensitivity: Unit = omitted(description="With by onset: 0..1, higher finds more transients; default 1.")
     maxSlices: int = omitted(
@@ -752,6 +767,11 @@ class ClipSliceArgs(StatusArgs):
                 raise ReasonError("unsupported_scope", "slicedSampler takes a launcher clip")
             if self.by is not None or self.sensitivity is not None or self.maxSlices is not None:
                 raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
+        if self.to == "inPlace":
+            if not isinstance(self.target, ArrangerClipRef):
+                raise ReasonError("unsupported_scope", "inPlace takes an arranger clip")
+            if self.maxSlices is not None:
+                raise ValueError("inPlace takes no maxSlices")
         if self.sensitivity is not None and self.by != "onset":
             raise ValueError("sensitivity goes with by onset")
         return self
@@ -979,7 +999,17 @@ CLIPS_QUANTIZE_DESCRIPTION = (
     "(sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, "
     "no hold). Below amount 1 an unobserved outcome holds the slot; never retry. Arranger clip: verified by native "
     "readback (same notes by channel, pitch, velocity and duration, at least one start moved); amount 1 with nothing "
-    "moved is unknown/not_observed without a hold; " + ARRANGER_CURSOR
+    "moved is unknown/not_observed without a hold; "
+    + ARRANGER_CURSOR
+    + " Arranger audio clip: Bitwig's Quantize Audio without its dialog, in one Undo step: beat markers on the "
+    "clip's transients move toward grid (default 1/16) by amount, detected with sensitivity (default 1); the other "
+    "Quantize Audio settings are Bitwig's defaults. The project's Quantize Audio settings are used for the call and "
+    "put back right after it, also when the call fails (settingsSideEffect restored, changed with settingsChanged "
+    "naming the properties, or unknown). Selects nothing and leaves the arranger selection as it is. Verified by the "
+    "clip's beat markers read back natively once Bitwig has computed them (compared: markersBefore, markersAfter); "
+    "nothing changed is unknown/not_observed without a hold at any amount (probably already quantized to this grid); "
+    "markers Bitwig has not finished by the deadline hold arranger writes. grid and sensitivity take an audio clip "
+    "(a note clip is unsupported_scope); launcher audio clips are not supported."
 )
 NATIVE_COMMAND = (
     "Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back "
@@ -1047,9 +1077,21 @@ CLIPS_SLICE_DESCRIPTION = (
     "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
     "the ref can carry the pre-rename name. "
     + NATIVE_COMMAND
-    + " clips.slice is a track factory: while it or another track creation runs, tracks.insert, tracks.group, "
-    "tracks.duplicate and clips.slice are refused (busy); while one is unattributed, refused (unresolved). An "
-    "unobserved slice is unknown and holds the slot (arranger: arranger writes) and the track factories; never retry."
+    + " drumMachine, multisample and slicedSampler are track factories: while one or another track creation runs, "
+    "tracks.insert, tracks.group, tracks.duplicate and these slices are refused (busy); while one is unattributed, "
+    "refused (unresolved). An unobserved one is unknown and holds the slot (arranger: arranger writes) and the track "
+    "factories: inspect tracks.list; never retry."
+    " to:inPlace (arranger clips only) is Bitwig's Slice in Place without its dialog, an arranger write and not a "
+    "track factory: the clip is cut into clips on its own lane, by onset or on the arranger's grid lines (a cut falls "
+    "on the line, not a step from the clip's start), with no slice limit; no new track and no dialog settings. A note "
+    "grid with no line strictly inside the clip is refused (invalid_params) before anything is sent. Verified by "
+    "reading the lane back: the clips that now cover the clip's span end to end, as clips ({ref, start, length} in "
+    "time order) and slices (their count). Onset slices can be very short, such as a sliver of a few thousandths of a "
+    "beat when the first transient lies just after the clip's start: check each length. One Bitwig Undo step. Nothing "
+    "cut (no onset found, or no bar line inside) is unknown/not_observed without a hold and adds no Undo step. Bitwig "
+    "empties the arranger clip selection as it slices; the user's selection and play position are put back afterwards "
+    "(selectionSideEffect, positionSideEffect). An unread slice in place is unknown and holds arranger writes: "
+    "inspect arranger.list (the method's inspect field names tracks.list, which cannot vary by to)."
 )
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one audio clip's tempo. A tempo in BPM is Bitwig's Set Event Tempo on a launcher or arranger clip, without "
@@ -1243,9 +1285,13 @@ SPECS: dict[str, ToolSpec] = {
         ClipQuantizeArgs,
         CLIPS_QUANTIZE_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "amount": 0.5}, {"target": ARRANGER_CLIP_REF, "amount": 1}),
+        examples=(
+            {"target": CLIP_REF, "amount": 0.5},
+            {"target": ARRANGER_CLIP_REF, "amount": 1},
+            {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5},
+        ),
         annotations=EDIT,
-        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. Needs a moved start with the notes otherwise unchanged. Below amount 1 an unobserved result holds; never retry.",
+        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. An arranger audio clip runs Quantize Audio (grid, sensitivity), verified by its beat markers. Below amount 1 an unobserved result holds; never retry.",
     ),
     "clips.transform": ToolSpec(
         ClipTransformArgs,
@@ -1278,10 +1324,11 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0.5},
             {"target": CLIP_REF, "to": "multisample", "by": "1/4", "maxSlices": 4},
             {"target": CLIP_REF, "to": "slicedSampler"},
+            {"target": ARRANGER_CLIP_REF, "to": "inPlace", "by": "1/4"},
         ),
         annotations=EDIT,
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only.",
+        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only. inPlace: cut an arranger audio clip into clips on its lane.",
     ),
     "clips.stretch": ToolSpec(
         ClipStretchArgs,

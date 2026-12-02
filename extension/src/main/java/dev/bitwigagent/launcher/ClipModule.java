@@ -148,6 +148,11 @@ public final class ClipModule implements HostModule {
             case "clips.stretch":
                 validateStretch(p);
                 break;
+            case "clips.quantize":
+                if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an arranger audio clip");
+                break;
             case "clips.split":
                 JsonArray at = p.getAsJsonArray("at");
                 for (int i = 1; i < at.size(); i++)
@@ -158,16 +163,35 @@ public final class ClipModule implements HostModule {
         }
     }
 
-    /** A sliced Sampler takes a launcher clip and no slice settings; sensitivity goes with onset slicing. */
+    /**
+     * A sliced Sampler takes a launcher clip and no slice settings, a slice in place an arranger clip and no slice
+     * limit; sensitivity goes with onset slicing.
+     */
     private static void validateSlice(JsonObject p) {
-        if (p.get("to").getAsString().equals("slicedSampler")) {
+        String to = p.get("to").getAsString();
+        if (to.equals("slicedSampler")) {
             if (isArranger(p.getAsJsonObject("target")))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "slicedSampler takes a launcher clip");
             if (p.has("by") || p.has("sensitivity") || p.has("maxSlices"))
                 throw Errors.invalid("slicedSampler takes no by, sensitivity or maxSlices");
         }
+        if (to.equals("inPlace")) {
+            if (!isArranger(p.getAsJsonObject("target")))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "inPlace takes an arranger clip");
+            if (p.has("maxSlices")) throw Errors.invalid("inPlace takes no maxSlices");
+        }
         if (p.has("sensitivity") && !(p.has("by") && p.get("by").getAsString().equals("onset")))
             throw Errors.invalid("sensitivity goes with by onset");
+    }
+
+    /** clips.slice: Bitwig's sliced Sampler command, a slice in place, or a slice to a new instrument track. */
+    private void slice(HostOperation op, String method, JsonObject p) {
+        String to = p.get("to").getAsString();
+        if (to.equals("slicedSampler")) command(op, method, p, ClipCommands.slice());
+        else if (to.equals("inPlace"))
+            edits.sliceInPlace(
+                    op, p.getAsJsonObject("target"), ClipSlicer.by(p), ClipSlicer.sensitivity(p), op.result::complete);
+        else slicer.run(op, p, op.result::complete);
     }
 
     /** detected and project are launcher clip commands; keepEnd goes with a tempo in BPM. */
@@ -353,8 +377,7 @@ public final class ClipModule implements HostModule {
                         ClipCommands.duplicate(p.has("alias") && p.get("alias").getAsBoolean()));
                 break;
             case "clips.slice":
-                if (p.get("to").getAsString().equals("slicedSampler")) command(op, method, p, ClipCommands.slice());
-                else slicer.run(op, p, op.result::complete);
+                slice(op, method, p);
                 break;
             case "clips.stretch":
                 if (p.get("tempo").getAsJsonPrimitive().isNumber()) tempo.stretch(op, p, op.result::complete);

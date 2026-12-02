@@ -48,8 +48,7 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
 
     /** The Set Event Tempo bindings. */
     final class Stretch {
-        final Method create, setTempo, setKeepEnd, perform, selections, editor, objects;
-        final Method content, lanes, events, length, sampleStart, sampleEnd, warpMap, warpPoints;
+        final Method create, setTempo, setKeepEnd, perform, length, sampleStart, sampleEnd, warpPoints;
 
         Stretch() throws ReflectiveOperationException {
             create = a.exactMethod(
@@ -62,16 +61,10 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
             setTempo = a.exactMethod("stretch.operation.setTempo", void.class, false, double.class);
             setKeepEnd = a.exactMethod("stretch.operation.setKeepEnd", void.class, false, boolean.class);
             perform = a.exactMethod("stretch.operation.perform", void.class, false);
-            selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
-            editor = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
-            objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
-            content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
-            lanes = a.exactMethod("audio.content.lanes", List.class, false);
-            events = a.exactMethod("audio.lane.events", List.class, false);
             length = a.exactMethod("event.enduring.length", double.class, false);
             sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
             sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
-            warpMap = a.exactMethod("audio.event.warpMap", a.type("audio.warpMap"), false);
+            clips.model();
             warpPoints = a.exactMethod("audio.warpMap.points", List.class, false);
         }
 
@@ -82,14 +75,12 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
          * event after Set Event Tempo, X12b probe).
          */
         ClipTempo.Events events(Object clip) {
-            List<Object> all = new ArrayList<>();
-            for (Object lane : (List<?>) a.invoke(lanes, a.invoke(content, clip)))
-                all.addAll((List<?>) a.invoke(events, lane));
+            List<Object> all = clips.events(clip);
             double[] tempo = new double[all.size()], beats = new double[all.size()];
             boolean linear = true;
             for (int i = 0; i < beats.length; i++) {
                 Object event = all.get(i);
-                linear &= ((List<?>) a.invoke(warpPoints, a.invoke(warpMap, event))).size() == LINEAR;
+                linear &= ((List<?>) a.invoke(warpPoints, clips.warpMap(event))).size() == LINEAR;
                 beats[i] = (Double) a.invoke(length, event);
                 tempo[i] =
                         60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
@@ -119,7 +110,7 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         ClipTempo.Events before = at.audio ? b.events(at.clip) : null;
         at.guard.run();
         admit.admit(before);
-        Object selection = a.invoke(b.objects, a.invoke(b.editor, a.invoke(b.selections, at.project)));
+        Object selection = clips.arrangerObjects(at.project);
         Object operation = a.invoke(b.create, null, new ArrayList<>(List.of(at.clip)), selection, null);
         a.invoke(b.setTempo, operation, tempo);
         a.invoke(b.setKeepEnd, operation, keepEnd);

@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "8b8839da",
+    "build": "8b8839da+93df685f3fb2"
+  },
+  "checks": [
+    {
+      "capability": "arranger-clips.quantize-audio",
+      "methods": {
+        "clips.quantize": "sha256:69297b8c77d366992ab4ee7dd790c0af0f860ada430c22b41d4c3cabe98c2125"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:349d300b081dc192"
+}

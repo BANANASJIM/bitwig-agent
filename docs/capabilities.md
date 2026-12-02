@@ -4,14 +4,14 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 21 of 116 common tasks (18%).**
+**Verified on Bitwig 6.1.7 (Linux): 22 of 116 common tasks (19%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 21 |
+| ● Verified | 22 |
 | ◔ Available, not yet verified | 68 |
-| ◑ Partial | 24 |
-| ○ Not supported | 3 |
+| ◑ Partial | 25 |
+| ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -27,12 +27,12 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 4 | 7 | 0 | 1 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 5 | 1 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑○` |
+| [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 6 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 2 | 2 | 2 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
-| [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
+| [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 | [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
@@ -93,7 +93,7 @@ Tasks marked † are less common and not counted above.
 | Set a timeline clip's loop on/off, start and length | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ Partial, not yet verified: Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Quantize audio to beat markers | ○ Not supported | — |
+| Quantize audio to beat markers | ◑ Partial, verified on 6.1.7 Linux: Arranger audio clips only; the other Quantize Audio settings stay at their defaults. (also verified on 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -181,7 +181,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Detect an audio event's tempo, set it as the project tempo | ◑ Partial, verified on 6.1.7 Linux: Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. (also verified on 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
-| Slice audio in place | ○ Not supported | — |
+| Slice audio in place | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: auto-fade and reset fades; fade lengths and curves cannot be set, and clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
 ## Notes

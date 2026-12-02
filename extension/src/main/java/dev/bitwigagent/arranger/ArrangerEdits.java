@@ -60,7 +60,67 @@ public final class ArrangerEdits {
          * reads the lane back: {clip: the first part's row, created: the other parts' rows}.
          */
         JsonObject split(Object trackProxy, JsonObject ref, double[] at, Runnable check, Runnable beforeWrite);
+
+        /**
+         * Slices the audio clip {@code ref} names in place with Bitwig's Slice in Place, by {@code mode} (the name of
+         * its slice-in-place mode constant) and the onset {@code sensitivity}, in one undo step, and reads the lane
+         * back: the rows of the clips that now cover the clip's span, in time order (one row when nothing was cut).
+         */
+        JsonArray sliceInPlace(
+                Object trackProxy,
+                JsonObject ref,
+                String mode,
+                double sensitivity,
+                Runnable check,
+                Runnable beforeWrite);
+
+        /** The beat markers of every audio event of the audio clip {@code ref} names, in order: {sample time, tempo}. */
+        List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check);
+
+        /**
+         * Bitwig's Quantize Audio on the audio clip {@code ref} names, in its own Undo step, with fresh Quantize Audio
+         * settings apart from the position {@code amount}, {@code grid} (the name of its quantize grid constant, null for
+         * the fresh value) and the onset {@code sensitivity} (null for the fresh value). Into {@code settings}, also when
+         * the call fails after the write: {@link #SETTINGS} restored, changed (with settingsChanged, the properties that
+         * differ) or unknown, for the project's Quantize Audio settings.
+         */
+        void quantizeAudio(
+                Object trackProxy,
+                JsonObject ref,
+                double amount,
+                String grid,
+                Double sensitivity,
+                JsonObject settings,
+                Runnable check,
+                Runnable beforeWrite);
     }
+
+    /** The result key saying whether the project's Quantize Audio settings came back as they were. */
+    public static final String SETTINGS = "settingsSideEffect";
+
+    /**
+     * Bitwig's quantize grids by clips.quantize's grid: a quantize grid enum of its own, with no bar and other constant
+     * names than the slice-in-place modes.
+     */
+    public static final Map<String, String> GRIDS = Map.of(
+            "1/2", "HALFS",
+            "1/4", "QUARTERS",
+            "1/8", "EIGHTH",
+            "1/16", "SIXTEENTH",
+            "1/32", "THIRTY_SECONDS");
+
+    /** Bitwig's slice-in-place modes by clips.slice's by. */
+    public static final Map<String, String> IN_PLACE_MODES = Map.of(
+            "onset", "ONSET",
+            "bar", "BARS",
+            "1/2", "HALFS",
+            "1/4", "QUARTERS",
+            "1/8", "EIGHTH",
+            "1/16", "SIXTEENTH",
+            "1/32", "THIRTY_SECONDS");
+    /** The beats between the lines of each note grid; Slice in Place cuts on the arranger's lines, not the clip's. */
+    private static final Map<String, Double> GRID_BEATS =
+            Map.of("1/2", 2.0, "1/4", 1.0, "1/8", 0.5, "1/16", 0.25, "1/32", 0.125);
 
     /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
@@ -135,9 +195,11 @@ public final class ArrangerEdits {
     /** clips.transpose on an arranger clip: every note moves by semitones, read back natively. */
     public void transpose(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         int semitones = p.get("semitones").getAsInt();
+        JsonObject ref = p.getAsJsonObject("target");
         noteEdit(
                 op,
-                p.getAsJsonObject("target"),
+                arranger.open(op, ref, true),
+                ref,
                 "transpose",
                 before -> {
                     int low = before.stream().mapToInt(n -> n.pitch).min().getAsInt(),
@@ -158,28 +220,43 @@ public final class ArrangerEdits {
                 done);
     }
 
-    /**
-     * clips.quantize on an arranger clip: verified by the same notes apart from their starts (by channel, pitch,
-     * velocity and duration) with at least one start moved. Amount 1 snaps to the host grid and is idempotent, so
-     * nothing moved there is not_observed without a hold.
-     */
+    /** clips.quantize on an arranger clip: Quantize Audio on an audio clip, the cursor clip's quantize otherwise. */
     public void quantize(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        JsonObject ref = p.getAsJsonObject("target");
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        scheduler.afterNative(op, access::execute, () -> access.locate(s.track, ref, s.check), row -> {
+            if ("audio".equals(row.get("kind").getAsString())) quantizeAudio(op, s, ref, p, done);
+            else quantizeNotes(op, s, ref, p, done);
+        });
+    }
+
+    /**
+     * Verified by the same notes apart from their starts (by channel, pitch, velocity and duration) with at least one
+     * start moved. Amount 1 snaps to the host grid and is idempotent, so nothing moved there is not_observed without a
+     * hold.
+     */
+    private void quantizeNotes(
+            HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
+        if (p.has("grid") || p.has("sensitivity"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an audio clip");
         double amount = p.get("amount").getAsDouble();
         noteEdit(
                 op,
-                p.getAsJsonObject("target"),
+                s,
+                ref,
                 "quantize",
                 before -> now -> !now.equals(before) && unplaced(now).equals(unplaced(before)),
                 () -> cursor.quantize(amount),
-                (s, before, now) -> {
+                (session, before, now) -> {
                     if (amount == 1 && now.equals(before)) {
-                        s.settled();
+                        session.settled();
                         JsonObject out = Results.unknown();
                         out.addProperty("reason", Reason.NOT_OBSERVED.wire());
                         out.addProperty("note", "no start moved: already on the host quantize grid; nothing is held");
                         return out;
                     }
-                    return s.unresolved(
+                    return session.unresolved(
                             now.equals(before) ? Reason.NOT_OBSERVED : Reason.READBACK_MISMATCH,
                             "The quantize was sent but the notes did not read back as quantized; arranger writes are"
                                     + " held.");
@@ -195,13 +272,13 @@ public final class ArrangerEdits {
     /** Selects the note clip, sends {@code write} through the cursor clip and waits for {@code plan}'s readback. */
     private void noteEdit(
             HostOperation op,
+            ArrangerModule.Session s,
             JsonObject ref,
             String kind,
             Function<List<Note>, Predicate<List<Note>>> plan,
             Runnable write,
             Unmatched unmatched,
             Consumer<JsonObject> done) {
-        ArrangerModule.Session s = arranger.open(op, ref, true);
         NativeNotes.Access reader = notes.get(op);
         List<Note> before = new ArrayList<>();
         step(
@@ -253,6 +330,87 @@ public final class ArrangerEdits {
         for (Note n : notes)
             out.merge(List.of(n.channel, n.pitch, n.velocity, n.duration, n.features), 1, Integer::sum);
         return out;
+    }
+
+    // ---- quantize audio ----
+
+    /**
+     * Quantize Audio on an arranger audio clip with fresh settings: Bitwig moves beat markers on the clip's transients
+     * toward the grid and computes their tempos after its Undo step (X12g probe, 6.1.7), so the markers are read until
+     * every tempo is set and then compared with before. Nothing is selected and the arranger selection is left as it was
+     * (X12g native run with a clip selected). The project's Quantize Audio settings are set for the call and put back in
+     * the same native task; settingsSideEffect says whether they read back as before, on success and failure alike.
+     */
+    private void quantizeAudio(
+            HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
+        double amount = p.get("amount").getAsDouble();
+        String grid = p.has("grid") ? GRIDS.get(p.get("grid").getAsString()) : null;
+        Double sensitivity = p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : null;
+        Access access = port.get(op);
+        JsonObject settings = new JsonObject();
+        HostOperation step = op.child();
+        step.result.whenComplete((result, error) -> {
+            if (error != null && !s.dispatched()) op.fail(error);
+            else {
+                JsonObject out = s.finish(result, error);
+                for (Map.Entry<String, JsonElement> entry : settings.entrySet())
+                    out.add(entry.getKey(), entry.getValue());
+                out.addProperty("op", "quantize");
+                out.add("ref", ref);
+                done.accept(out);
+            }
+        });
+        List<double[]> before = new ArrayList<>();
+        scheduler.afterNative(
+                step,
+                access::execute,
+                () -> {
+                    before.addAll(access.markers(s.track, ref, s.check));
+                    access.quantizeAudio(s.track, ref, amount, grid, sensitivity, settings, s.check, s.beforeWrite);
+                    return true;
+                },
+                sent -> awaitMarkers(step, s, ref, access, before));
+    }
+
+    /** Reads the clip's beat markers until every tempo is set or the deadline passes, then compares them. */
+    private void awaitMarkers(
+            HostOperation step, ArrangerModule.Session s, JsonObject ref, Access access, List<double[]> before) {
+        long until = scheduler.deadlineUntil(step);
+        scheduler.afterNative(step, access::execute, () -> access.markers(s.track, ref, s.check), now -> {
+            boolean set = now.stream().allMatch(marker -> marker[1] > 0);
+            if (set || scheduler.now() >= until) step.result.complete(quantized(s, before, now, set));
+            else scheduler.schedule(step, () -> awaitMarkers(step, s, ref, access, before), Scheduler.POLL_MS);
+        });
+    }
+
+    /**
+     * Markers that changed are applied. Markers set and unchanged are not_observed without a hold at any amount: Bitwig
+     * computed them and nothing moved. Markers whose tempos are still unset at the deadline hold arranger writes.
+     */
+    private static JsonObject quantized(
+            ArrangerModule.Session s, List<double[]> before, List<double[]> now, boolean set) {
+        boolean same = before.size() == now.size()
+                && java.util.stream.IntStream.range(0, now.size())
+                        .allMatch(i -> Arrays.equals(before.get(i), now.get(i)));
+        if (set && !same) {
+            s.settled();
+            JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+            JsonObject compared = new JsonObject();
+            compared.addProperty("markersBefore", before.size());
+            compared.addProperty("markersAfter", now.size());
+            out.add("compared", compared);
+            return out;
+        }
+        if (set) {
+            s.settled();
+            JsonObject out = Results.unknown();
+            out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+            out.addProperty("note", "no beat marker changed; probably already quantized to this grid; nothing is held");
+            return out;
+        }
+        return s.unresolved(
+                Reason.NOT_OBSERVED,
+                "Quantize Audio was sent but Bitwig did not finish its beat markers in time; arranger writes are held.");
     }
 
     // ---- loop and play fields ----
@@ -561,6 +719,79 @@ public final class ArrangerEdits {
                     out.addProperty("op", "split");
                     done.accept(out);
                 });
+    }
+
+    // ---- slice in place ----
+
+    /**
+     * clips.slice to inPlace: the audio clip cut into clips on its lane by {@code mode} and {@code sensitivity}, read
+     * back as the clips that cover its span end to end; clips lists their refs in time order. Nothing cut (no onset
+     * found) reads back as the clip alone: unknown/not_observed without a hold.
+     */
+    public void sliceInPlace(
+            HostOperation op, JsonObject ref, String by, double sensitivity, Consumer<JsonObject> done) {
+        String mode = IN_PLACE_MODES.get(by);
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                Pick.NONE,
+                row -> {
+                    if (!"audio".equals(row.get("kind").getAsString()))
+                        throw Errors.notApplied(
+                                Reason.UNSUPPORTED_SCOPE, "clips.slice to inPlace takes an audio clip.");
+                    requireGridLine(by, row);
+                    return row;
+                },
+                (step, located, row) -> scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> access.sliceInPlace(s.track, ref, mode, sensitivity, s.check, s.beforeWrite),
+                        parts -> {
+                            s.settled();
+                            step.result.complete(sliced(s, parts));
+                        }),
+                done);
+    }
+
+    /** Refuses a note grid with no line strictly inside the clip: Bitwig would cut nothing. */
+    private static void requireGridLine(String by, JsonObject row) {
+        Double step = GRID_BEATS.get(by);
+        if (step == null) return;
+        double start = row.get("start").getAsDouble(), end = row.get("end").getAsDouble();
+        if (Math.ceil((start + EPS) / step) * step >= end - EPS)
+            throw Errors.notApplied(
+                    Reason.INVALID_PARAMS,
+                    "No " + by + " grid line lies inside the clip (" + start + ".." + end + "); nothing was sliced.");
+    }
+
+    private static JsonObject sliced(ArrangerModule.Session s, JsonArray parts) {
+        if (parts.size() == 1) {
+            JsonObject out = Results.unknown();
+            out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+            out.addProperty("note", "nothing was cut: no slice point inside the clip; nothing is held");
+            return out;
+        }
+        JsonArray clips = new JsonArray();
+        for (JsonElement part : parts) {
+            JsonObject row = part.getAsJsonObject(), clip = new JsonObject();
+            clip.add(
+                    "ref",
+                    s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
+            clip.add("start", row.get("start"));
+            clip.add("length", row.get("length"));
+            clips.add(clip);
+        }
+        JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+        out.addProperty("op", "slice");
+        out.add("clips", clips);
+        out.addProperty("slices", clips.size());
+        out.addProperty("nativeUndo", true);
+        return out;
     }
 
     // ---- the shared step ----
