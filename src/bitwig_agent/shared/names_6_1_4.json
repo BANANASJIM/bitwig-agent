@@ -407,6 +407,7 @@
   "automation.lane.content": {"owner": "automation.lane", "name": "LaE", "desc": "()LGVR;"},
   "automation.lane.createClip": {"owner": "automation.lane", "name": "MRY", "desc": "(ID)V"},
   "automation.lane.slots": {"owner": "automation.lane", "name": "ODA", "desc": "()LJQZ;"},
+  "automation.laneContent.insertClip": {"owner": "automation.laneContent", "name": "Hnt", "desc": "(DDLBz;)V"},
   "automation.laneContent.points": {"owner": "automation.laneContent", "name": "tSS", "desc": "()LPQT;"},
   "automation.laneSet.add": {"owner": "automation.laneSet", "name": "MRY", "desc": "(Lcom/bitwig/flt/document/core/iface/z2y;ZZZ)Llkr;"},
   "automation.laneSet.find": {"owner": "automation.laneSet", "name": "Hnt", "desc": "(Lcom/bitwig/flt/document/core/iface/z2y;)Llkr;"},

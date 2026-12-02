@@ -70,6 +70,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** The shared services a module test needs, wired as {@link HostBridge} wires them, with a factory per module. */
@@ -204,6 +205,7 @@ public final class TestServices {
                     Object proxy,
                     String trackId,
                     AutomationModule.Target target,
+                    Predicate<AutomationLane.Observed> create,
                     Runnable check,
                     Runnable beforeWrite) {
                 throw new UnsupportedOperationException("a listing only reads");
