@@ -55,10 +55,12 @@ def test_generated_map_is_current():
 
 def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out():
     text = render([])
-    assert "**Verified on Bitwig 6.1.7 (Linux): 0 of 116 common tasks (0%).**" in text
-    assert "| ◔ Available, not yet verified | 86 |" in text
-    assert "| ◑ Partial | 20 |" in text
-    assert "| ○ Not supported | 10 |" in text
+    common = sum(c.tier == "high" for c in TAXONOMY)
+    assert f"**Verified on Bitwig 6.1.7 (Linux): 0 of {common} common tasks (0%).**" in text
+    rows = dict(re.findall(r"^\| ([^|]+) \| (\d+) \|$", text, re.MULTILINE))
+    assert (
+        sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
+    )
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
     assert "| Copy a timeline clip, also to another track | ○ Not supported | — |" in text
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
@@ -143,7 +145,7 @@ def test_the_newest_current_verdict_decides_and_a_failure_wins_a_tie():
 
 def test_the_queue_lists_every_available_or_partial_unverified_capability_common_tasks_first():
     gaps = Verdicts([]).gaps(HEADLINE)
-    assert len(gaps) == 123
+    assert {g.capability.id for g in gaps} == {c.id for c in TAXONOMY if tagged(c.id)}
     assert {g.capability.id for g in gaps} >= PARTIAL.keys()
     assert all(tagged(g.capability.id) for g in gaps)
     tiers = [g.capability.tier for g in gaps]
@@ -244,29 +246,26 @@ def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys
     monkeypatch.setattr(sys, "argv", ["capabilities.py", "--to-verify", "--json"])
     generator.main()
     queue = json.loads(capsys.readouterr().out)
-    assert queue["summary"] == {
-        "host": HEADLINE,
-        "records": 0,
-        "tasks": 116,
-        "weight": 145,
-        "verified": {"tasks": 0, "weight": 0},
-        "available": {"tasks": 86, "weight": 106},
-        "partial": {"tasks": 20, "weight": 27},
-        "none": {"tasks": 10, "weight": 12},
-    }
+    summary, high = queue["summary"], [c for c in TAXONOMY if c.tier == "high"]
+    assert (summary["host"], summary["records"], summary["tasks"]) == (HEADLINE, 0, len(high))
+    assert summary["weight"] == sum(c.weight for c in high)
+    assert summary["verified"] == {"tasks": 0, "weight": 0}
+    kinds = [summary[k] for k in ("verified", "available", "partial", "none")]
+    assert sum(k["tasks"] for k in kinds) == summary["tasks"]
+    assert sum(k["weight"] for k in kinds) == summary["weight"]
     assert queue["capabilities"][0] == {
-        "id": "concepts.transport",
+        "id": TAXONOMY[0].id,
         "title": TAXONOMY[0].title,
-        "tier": "high",
-        "methods": ["transport.get", "transport.set"],
+        "tier": TAXONOMY[0].tier,
+        "methods": tagged(TAXONOMY[0].id),
         "reason": "never verified",
     }
     monkeypatch.setattr(sys, "argv", ["capabilities.py", "--to-verify"])
     generator.main()
     lines = capsys.readouterr().out.splitlines()
     assert json.loads(lines[0]) == queue["summary"]
-    assert lines[1] == "To verify on 6.1.7 Linux: 123"
-    assert len(lines) == 2 + 123
+    assert lines[1] == f"To verify on 6.1.7 Linux: {len(queue['capabilities'])}"
+    assert len(lines) == 2 + len(queue["capabilities"])
 
 
 def test_json_alone_is_refused(monkeypatch):

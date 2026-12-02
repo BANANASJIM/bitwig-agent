@@ -147,7 +147,9 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 natives.arranger(),
                 holds,
                 markers,
-                transport);
+                transport,
+                project,
+                natives.automation());
         NoteModule notes = new NoteModule(launcher, new NativeNotes(natives.noteWrites()), arranger);
         register(notes);
         register(new ClipModule(
@@ -176,7 +178,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);
         register(new AutomationModule(
-                scheduler, window, parameterResolver, transportSafety, natives.automation(), holds));
+                scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);

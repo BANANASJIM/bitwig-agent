@@ -138,7 +138,10 @@ public final class MethodSpecs {
         }
     }
 
-    /** How a ref kind's fields are used: locate finds the object, compared must match, targetOnly when written. */
+    /**
+     * How a ref kind's fields are used: locate finds the object, compared must match, targetOnly when written. A kind
+     * without fields (the transport) is a singleton its kind alone names.
+     */
     public static final class RefRoles {
         public final List<String> locate, compared, targetOnly;
 
@@ -146,7 +149,8 @@ public final class MethodSpecs {
             locate = Vocabulary.strings(object.getAsJsonArray("locate"));
             compared = Vocabulary.strings(object.getAsJsonArray("compared"));
             targetOnly = Vocabulary.strings(object.getAsJsonArray("targetOnly"));
-            if (locate.isEmpty()) throw new IllegalStateException("a ref kind needs a locating field");
+            if (locate.isEmpty() && !(compared.isEmpty() && targetOnly.isEmpty()))
+                throw new IllegalStateException("a ref kind with fields needs a locating field");
         }
     }
 

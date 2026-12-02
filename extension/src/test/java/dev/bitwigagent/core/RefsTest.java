@@ -23,6 +23,7 @@ public final class RefsTest {
         JsonObject page = Refs.remotePage(device, 0, "Main");
         JsonObject module = Refs.gridModule(device, UUID, "F: lp");
         JsonObject modulator = Refs.modulator(device, UUID, "LFO");
+        JsonObject transport = Refs.transport();
         return List.of(
                 track,
                 scene,
@@ -47,7 +48,9 @@ public final class RefsTest {
                 Refs.sidechain(device, 1, "component", null, UUID),
                 modulator,
                 module,
-                Refs.marker(2, "Verse", 16));
+                Refs.marker(2, "Verse", 16),
+                transport,
+                Refs.parameter(transport, "tempo", null));
     }
 
     @Test

@@ -1,11 +1,14 @@
 package dev.bitwigagent.automation;
 
+import static dev.bitwigagent.RpcAssert.assertRpcError;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationFake.Native;
 import dev.bitwigagent.automation.AutomationLane.Observed;
+import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
+import dev.bitwigagent.automation.AutomationLane.Values;
 import dev.bitwigagent.core.RpcException;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -331,5 +334,100 @@ final class AutomationPlanTest {
                 () -> AutomationPlan.verify(write, AutomationFake.observed(true, after, List.of())));
         assertTrue(e.reason.wire().equals("readback_mismatch") && e.unknown, "a readback mismatch is unknown");
         assertTrue(e.getMessage().contains(message), e.getMessage());
+    }
+
+    static Observed stepped(Values values, Map<String, Parsed> parsed) {
+        return new Observed(true, List.of(), parsed, n -> "C", new JsonObject(), values, n -> Math.rint(n * 11) / 11);
+    }
+
+    @Test
+    void aSteppedLaneHoldsAndSnapsItsOptions() {
+        Observed key = stepped(Values.OPTIONS, Map.of("D", new Parsed(2, 2 / 11.0, 2, "D"), "H", Parsed.UNPARSEABLE));
+        AutomationPlan.Write write = new AutomationPlan(null, List.of(r(0, 0.3, null), shown(4, "D")), null).apply(key);
+        assertEquals(
+                List.of(new Point(0, 3 / 11.0, false, 0), new Point(4, 2 / 11.0, false, 0)),
+                write.desired,
+                "a stepped point holds by default; a normalized value snaps to an option, a label is that option");
+        assertRpcError("invalid_params", () -> new AutomationPlan(null, List.of(r(0, 0.3, true)), null).apply(key));
+        assertRpcError(
+                "invalid_params",
+                () -> new AutomationPlan(null, List.of(new AutomationPlan.Request(0, 0.3, null, null, 0.5)), null)
+                        .apply(key));
+        assertRpcError("unsupported_unit", () -> new AutomationPlan(null, List.of(shown(0, "H")), null).apply(key));
+    }
+
+    /** Bitwig's time signature codes (its codec on 6.1.4 and 6.1.7) by display. */
+    static final Map<String, Integer> CODES = Map.ofEntries(
+            Map.entry("4/4", 268435492),
+            Map.entry("3/4", 201326628),
+            Map.entry("2/2", 134217748),
+            Map.entry("3/2", 201326612),
+            Map.entry("5/8", 335544372),
+            Map.entry("6/8", 402653236),
+            Map.entry("7/8", 469762100),
+            Map.entry("9/8", 603979828),
+            Map.entry("12/8", 805306420),
+            Map.entry("13/8", 872415284),
+            Map.entry("7/16", 469762116),
+            Map.entry("3+3+2/8", 204505140));
+
+    static final double MAX = Integer.MAX_VALUE;
+
+    /** A time signature lane as the adapter reads it: each point's value is its code / MAX, unrounded. */
+    static Observed signatures(List<Point> points, String display) {
+        int c = CODES.get(display);
+        return new Observed(
+                true,
+                points,
+                Map.of(display, new Parsed(c, c / MAX, c, display)),
+                n -> "",
+                new JsonObject(),
+                Values.CODED,
+                n -> (int) (n * MAX) / MAX);
+    }
+
+    @Test
+    void aTimeSignatureIsWrittenAndComparedByItsCode() {
+        for (Map.Entry<String, Integer> signature : CODES.entrySet()) {
+            String display = signature.getKey();
+            AutomationPlan.Write write = new AutomationPlan(null, List.of(shown(32, display)), AutomationLane.ALL)
+                    .apply(signatures(List.of(), display));
+            int stored = (int) (write.insert.get(0).value * MAX);
+            assertEquals((int) signature.getValue(), stored, display + " is stored as its own code");
+            Observed after = signatures(List.of(Point.coded(32, stored / MAX, new Object())), display);
+            AutomationPlan.verify(write, after);
+            assertTrue(
+                    new AutomationPlan(null, List.of(shown(32, display)), AutomationLane.ALL).apply(after).empty,
+                    display + " written again is already matched");
+            assertTrue(
+                    new AutomationPlan(null, List.of(r(32, after.points.get(0).value, null)), AutomationLane.ALL)
+                            .apply(after)
+                            .empty,
+                    display + ": the value a read returned writes back as already matched");
+            Observed neighbour = signatures(List.of(Point.coded(32, (stored - 1) / MAX, new Object())), display);
+            assertThrows(
+                    RpcException.class,
+                    () -> AutomationPlan.verify(write, neighbour),
+                    display + ": a neighbouring code reads back as a mismatch, not as the same point");
+        }
+        assertFalse(Values.CONTINUOUS.stepped());
+    }
+
+    @Test
+    void aNormalizedTimeSignatureMustNameOneARealSignatureHas() {
+        Observed lane = new Observed(true, List.of(), Map.of(), n -> "", new JsonObject(), Values.CODED, n -> {
+            int code = (int) (n * MAX);
+            if (!CODES.containsValue(code)) throw dev.bitwigagent.core.Errors.invalid(n + " names no time signature");
+            return code / MAX;
+        });
+        for (double arbitrary : new double[] {0.5, 0.0, 0.1, 0.25, 0.999, 1.0})
+            assertRpcError(
+                    "invalid_params",
+                    () -> new AutomationPlan(null, List.of(r(32, arbitrary, null)), null).apply(lane));
+        double read = CODES.get("7/8") / MAX;
+        assertEquals(
+                List.of(Point.coded(32, read, null)),
+                new AutomationPlan(null, List.of(r(32, read, null)), null).apply(lane).desired,
+                "the value a read returned is accepted as its own code");
     }
 }

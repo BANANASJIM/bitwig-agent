@@ -14,7 +14,6 @@ import dev.bitwigagent.host.NativeReadContext;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
-import java.util.function.DoubleFunction;
 import java.util.function.Function;
 
 /**
@@ -37,6 +36,25 @@ import java.util.function.Function;
  * it with {@code midi.parameters.obtain}, Bitwig's own get-or-create, inside the same transaction as the lane (as
  * Bitwig's "Add MIDI Automation Lane" does, without its seed point), so one Undo removes both. No UI selection is read
  * or changed.
+ *
+ * <p>Transport lanes: the controller Project proxy's target is the project, whose transport ({@code
+ * project.state.transport}) has its own lane set ({@code project.transport.automationLanes}) and parameters: tempo
+ * ({@code project.transport.tempo}), time signature ({@code project.transport.timeSignature}) and the key signature's
+ * Root Key and Scale. Bitwig's own Issue6566Test finds the Root Key and Scale lanes this way. Tempo's value range is
+ * decimal; Root Key and Scale are option ranges ({@code parameter.enumDefinition}: a normalized value maps to an
+ * option's value with {@code valueAt} and back with {@code normalizedOf}); the time signature range maps a normalized
+ * value to the signature's int code ({@code parameter.timeSignatureDefinition.code}, code / Integer.MAX_VALUE), which
+ * Bitwig's codec formats ("7/8", "3+3+2/8") and parses (-1 for text it cannot read). Option and code points always hold
+ * with curve 0 (their point classes keep no interpolation or curve); a code point's value comes from its raw value
+ * ({@code automation.value.raw}, the code), since the range cannot normalize a point.
+ *
+ * <p>Launcher automation clips: a lane has one launcher slot per scene ({@code automation.lane.slots}, {@code
+ * automation.laneSlots.slot(scene)}, as Issue6566Test reads them); the slot's clip ({@code
+ * automation.launcherSlot.clip}) holds its points ({@code automation.clip.points}), in beats from the clip start. It is
+ * the automation clip under the track's launcher clip at the same scene, which is resolved and guarded as for notes
+ * and must be the track's slot at that scene ({@code track.player.slot}).
+ * Points are written into an existing automation clip only: Bitwig's "Create Automation Clip" also selects the new
+ * clip.
  */
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
@@ -45,6 +63,9 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Midi> midi = new LazyBinding<>("MIDI automation lane bindings unavailable: ");
     private final NativeReadContext context;
     private final NativeTrackResolver resolver;
+    private final LazyBinding<Transport> transport = new LazyBinding<>("Transport lane bindings unavailable: ");
+    private final LazyBinding<Steps> steps = new LazyBinding<>("Option and time signature lane bindings unavailable: ");
+    private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -122,6 +143,88 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             throw new NoSuchFieldException("automation.interpolation is not exactly {HOLD, LINEAR}");
         hold = h;
         linear = l;
+    }
+
+    /** The transport's lanes and parameters (X11), bound on first use so a failure leaves track lanes working. */
+    private final class Transport {
+        final Class<?> proxyType;
+        final Method target, transport, lanes, tempo, timeSignature, tonalSpace, keySignature, rootKey, scale;
+
+        Transport() throws ReflectiveOperationException {
+            proxyType = a.type("proxy.project");
+            target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
+            transport = a.exactMethod("project.state.transport", a.type("project.transport"), false);
+            lanes = a.exactMethod("project.transport.automationLanes", a.type("automation.laneSet"), false);
+            tempo = a.exactMethod("project.transport.tempo", a.type("transport.tempo"), false);
+            timeSignature = a.exactMethod("project.transport.timeSignature", a.type("transport.timeSignature"), false);
+            tonalSpace = a.exactMethod("project.transport.tonalSpace", a.type("project.tonalSpace"), false);
+            keySignature = a.exactMethod("project.tonalSpaceBase.keySignature", a.type("project.keySignature"), false);
+            rootKey = a.exactMethod("project.keySignatureBase.rootKey", a.type("project.rootKeyParam"), false);
+            scale = a.exactMethod("project.keySignatureBase.scale", a.type("project.scaleParam"), false);
+        }
+    }
+
+    /** Option and time signature value ranges (X11), bound on first use so a failure leaves decimal lanes working. */
+    private final class Steps {
+        final Class<?> options, coded;
+        final Method valueAt,
+                normalizedOf,
+                list,
+                optionValue,
+                optionLabel,
+                code,
+                codeNormalized,
+                format,
+                parse,
+                valid,
+                raw;
+
+        Steps() throws ReflectiveOperationException {
+            options = a.type("parameter.enumDefinition");
+            coded = a.type("parameter.timeSignatureDefinition");
+            Class<?> valueRange = a.type("parameter.range");
+            if (!valueRange.isAssignableFrom(options) || !valueRange.isAssignableFrom(coded))
+                throw new NoSuchMethodException("Inspected automation value range ancestry differs.");
+            valueAt = a.exactMethod("parameter.enumDefinition.valueAt", int.class, false, double.class);
+            normalizedOf = a.exactMethod("parameter.enumDefinition.normalizedOf", double.class, false, int.class);
+            list = a.exactMethod("parameter.enumDefinition.options", List.class, false);
+            optionValue = a.exactMethod("parameter.option.value", int.class, false);
+            optionLabel = a.exactMethod("parameter.option.label", String.class, false);
+            code = a.exactMethod("parameter.timeSignatureDefinition.code", int.class, false, double.class);
+            codeNormalized =
+                    a.exactMethod("parameter.timeSignatureDefinition.normalized", double.class, false, int.class);
+            format = a.exactMethod("transport.timeSignatureCodec.format", String.class, true, int.class);
+            parse = a.exactMethod("transport.timeSignatureCodec.parse", int.class, true, String.class);
+            valid = a.exactMethod("transport.timeSignatureCodec.valid", boolean.class, true, int.class);
+            raw = a.exactMethod("automation.value.raw", double.class, false);
+        }
+    }
+
+    /** Launcher automation clips (X11), bound on first use so a failure leaves arranger lanes working. */
+    private final class Clips {
+        final NativeLauncherClip launcher;
+        final Method laneSlots, laneSlot, slotClip, clipPoints, playerSlot;
+
+        Clips() throws ReflectiveOperationException {
+            launcher = new NativeLauncherClip(a);
+            laneSlots = a.exactMethod("automation.lane.slots", a.type("automation.laneSlots"), false);
+            laneSlot = a.exactMethod("automation.laneSlots.slot", a.type("automation.launcherSlot"), false, int.class);
+            slotClip = a.exactMethod("automation.launcherSlot.clip", a.type("automation.clip"), false);
+            clipPoints = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
+            playerSlot = a.exactMethod("track.player.slot", a.type("launcher.slotBase"), false, int.class);
+        }
+    }
+
+    Transport transport() {
+        return transport.get(Transport::new);
+    }
+
+    Steps steps() {
+        return steps.get(Steps::new);
+    }
+
+    Clips clips() {
+        return clips.get(Clips::new);
     }
 
     /**
@@ -246,13 +349,17 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     }
 
     /**
-     * One resolved parameter lane; every native call re-checks it against the proxy and the parameter source. A MIDI
+     * One resolved parameter lane, on a track or on the transport ({@code owner}), and its arranger timeline or the
+     * launcher automation clip's; every native call re-checks it against the proxy and the parameter source. A MIDI
      * lane's parameter (and so its reference) is null while the track has none.
      */
     private final class Lane {
-        final Object proxy, track, laneSet, project;
+        final Object proxy, owner, laneSet, project;
         final AutomationModule.Target spec;
         final GridSnapshotReader.ParameterBinding grid;
+        /** The launcher clip the automation clip sits under; null on the arranger. */
+        final NativeLauncherClip.Bound clip;
+
         final Object[] models;
         final String[] labels;
         final NativeReadContext.Capture capture;
@@ -265,22 +372,36 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             this.proxy = proxy;
             this.spec = spec;
             this.check = check;
-            track = channel(proxy, trackId, spec.kind);
-            laneSet = a.invoke(lanes, track);
-            if (laneSet == null)
-                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no automation lane set.");
-            grid = spec.kind == AutomationModule.Target.Kind.GRID
-                    ? gridAdapter().automationParameter(spec.device, spec.moduleId(), spec.parameterId(), check)
-                    : null;
-            project = resolver.owner(track, projectType);
-            Object found = resolve();
-            if (found == null) {
-                models = new Object[] {laneSet, track};
-                labels = new String[] {"lanesDeleted", "trackDeleted", "projectDeleted"};
+            if (spec.kind == AutomationModule.Target.Kind.TRANSPORT) {
+                Transport t = transport();
+                project = project(t, proxy);
+                owner = a.invoke(t.transport, project);
+                laneSet = a.invoke(t.lanes, owner);
+                grid = null;
+                clip = null;
+                reference(resolve());
+                models = new Object[] {parameter, laneSet, owner};
+                labels = new String[] {"parameterDeleted", "lanesDeleted", "transportDeleted", "projectDeleted"};
             } else {
-                bind(found);
-                models = new Object[] {parameter, laneSet, track};
-                labels = new String[] {"parameterDeleted", "lanesDeleted", "trackDeleted", "projectDeleted"};
+                owner = channel(proxy, trackId, spec.kind);
+                laneSet = a.invoke(lanes, owner);
+                if (laneSet == null)
+                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no automation lane set.");
+                grid = spec.kind == AutomationModule.Target.Kind.GRID
+                        ? gridAdapter().automationParameter(spec.device, spec.moduleId(), spec.parameterId(), check)
+                        : null;
+                project = resolver.owner(owner, projectType);
+                clip = spec.clip == null ? null : clips().launcher.clip(spec.clip.slot, trackId, spec.clip.name, check);
+                if (clip != null) requireClipAtScene();
+                Object found = resolve();
+                if (found == null) {
+                    models = new Object[] {laneSet, owner};
+                    labels = new String[] {"lanesDeleted", "trackDeleted", "projectDeleted"};
+                } else {
+                    bind(found);
+                    models = new Object[] {parameter, laneSet, owner};
+                    labels = new String[] {"parameterDeleted", "lanesDeleted", "trackDeleted", "projectDeleted"};
+                }
             }
             capture = context.capture(project, models, labels, check, false);
             attach(ref == null ? null : a.invoke(findLane, laneSet, ref));
@@ -290,8 +411,13 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         void bind(Object found) {
             if (!parameterType.isInstance(found))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Target is not an automatable native parameter.");
-            if (resolver.owner(found, resolver.channelType()) != track)
+            if (resolver.owner(found, resolver.channelType()) != owner)
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Parameter does not belong to the target track.");
+            reference(found);
+        }
+
+        /** Takes {@code found} as the lane's parameter, with its automation reference. */
+        private void reference(Object found) {
             Object target = a.invoke(reference, null, found);
             if (target == null)
                 throw Errors.notApplied(
@@ -302,35 +428,78 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
         private Object resolve() {
             switch (spec.kind) {
+                case TRANSPORT:
+                    return transportParameter();
                 case MIDI:
-                    return midi().find(track, spec.midi());
+                    return midi().find(owner, spec.midi());
                 case GRID:
                     return grid.parameter;
                 case DEVICE:
                     return parameters.device(spec.ref, spec.device, check)[1];
                 default:
-                    return parameters.mixer(track, spec.parameterId());
+                    return parameters.mixer(owner, spec.parameterId());
             }
+        }
+
+        private Object transportParameter() {
+            Transport t = transport();
+            switch (spec.parameterId()) {
+                case "tempo":
+                    return a.invoke(t.tempo, owner);
+                case "timeSignature":
+                    return a.invoke(t.timeSignature, owner);
+                default:
+                    Object signature = a.invoke(t.keySignature, a.invoke(t.tonalSpace, owner));
+                    return a.invoke(spec.parameterId().equals("rootKey") ? t.rootKey : t.scale, signature);
+            }
+        }
+
+        /**
+         * The guarded launcher clip sits in its track's slot at the scene whose lane slot is read: the track's slot at
+         * that index, as Bitwig's own "Create Automation Clip" pairs an automation slot with its track's slot.
+         */
+        private void requireClipAtScene() {
+            if (clip.track != owner || a.invoke(clips().playerSlot, owner, spec.clip.scene) != clip.slot)
+                throw Errors.notApplied(
+                        Reason.TARGET_CHANGED, "The launcher clip is not at that scene of the target track.");
+        }
+
+        /** The arranger timeline of a lane, or the points of its launcher automation clip (null without one). */
+        private Object timelineOf(Object found) {
+            if (found == null) return null;
+            if (spec.clip == null) return a.invoke(points, a.invoke(laneTimeline, found));
+            Clips c = clips();
+            Object automationClip =
+                    a.invoke(c.slotClip, a.invoke(c.laneSlot, a.invoke(c.laneSlots, found), spec.clip.scene));
+            return automationClip == null ? null : a.invoke(c.clipPoints, automationClip);
         }
 
         void attach(Object found) {
             lane = found;
-            timeline = found == null ? null : a.invoke(points, a.invoke(laneTimeline, found));
-            if (found != null && timeline == null)
+            timeline = timelineOf(found);
+            if (found != null && spec.clip == null && timeline == null)
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Automation lane has no point timeline.");
             if (timeline != null) a.requireModelThread(timeline);
         }
 
         void guard() {
             check.run();
-            a.requireModelThread(track);
+            a.requireModelThread(owner);
             context.guard(capture, models, labels, check);
             if (grid != null) gridAdapter().guardAutomationParameter(grid);
-            if (resolver.channel(resolver.target(proxy)) != track
-                    || a.invoke(lanes, track) != laneSet
+            if (clip != null) {
+                clip.guard();
+                requireClipAtScene();
+            }
+            boolean same = spec.kind == AutomationModule.Target.Kind.TRANSPORT
+                    ? a.invoke(transport().target, proxy) == project
+                            && a.invoke(transport().transport, project) == owner
+                            && a.invoke(transport().lanes, owner) == laneSet
+                    : resolver.channel(resolver.target(proxy)) == owner && a.invoke(lanes, owner) == laneSet;
+            if (!same
                     || resolve() != parameter
                     || (ref == null ? lane != null : a.invoke(findLane, laneSet, ref) != lane)
-                    || (lane != null && a.invoke(points, a.invoke(laneTimeline, lane)) != timeline))
+                    || timelineOf(lane) != timeline)
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Automation lane changed during the native operation.");
         }
 
@@ -345,44 +514,54 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
 
         /**
-         * The lane's value range, or the parameter's own while it has no lane; only decimal ones are supported. A MIDI
-         * lane without its parameter has none yet.
+         * The lane's value range, or the parameter's own while it has no lane. A MIDI lane without its parameter has
+         * none yet.
          */
         Object valueRange() {
             if (ref == null)
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_UNIT,
                         "This MIDI lane does not exist yet, so it has no display scale: create it with normalized values first.");
-            Object r = timeline == null ? a.invoke(referenceRange, ref) : a.invoke(range, timeline);
-            if (!rangeType.isInstance(r))
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE, "Only continuous (decimal) automation lanes are supported.");
-            return r;
+            return timeline == null ? a.invoke(referenceRange, ref) : a.invoke(range, timeline);
         }
 
-        AutomationLane.Observed observe(List<String> displays) {
+        /**
+         * The lane now. Its value range is resolved only when there are points, displays or a write ({@code write}) to
+         * a lane whose parameter exists, so a missing lane of a parameter with an unsupported range still reads as
+         * empty and a MIDI lane can be created from normalized values.
+         */
+        AutomationLane.Observed observe(List<String> displays, boolean write) {
             List<Object> natives = natives();
+            JsonObject provenance = new JsonObject();
+            a.provenance(provenance);
+            if (natives.isEmpty() && displays.isEmpty() && !(write && ref != null))
+                return new AutomationLane.Observed(
+                        timeline != null, List.of(), Map.of(), n -> new Values(valueRange()).display(n), provenance);
+            Object r = valueRange();
+            Values values = new Values(r);
             List<AutomationLane.Point> out = new ArrayList<>();
-            Object r = natives.isEmpty() ? null : valueRange();
             for (Object point : natives) {
                 if (!pointType.isInstance(point))
                     throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Automation lane holds a non-point event.");
+                double beat = (Double) a.invoke(time, point);
+                if (values.kind == AutomationLane.Values.CODED) {
+                    out.add(AutomationLane.Point.coded(beat, values.codeValue(point), point));
+                    continue;
+                }
                 Object mode = a.invoke(interpolation, point);
                 if (mode != hold && mode != linear)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Unknown automation interpolation.");
                 out.add(new AutomationLane.Point(
-                        (Double) a.invoke(time, point),
+                        beat,
                         (Double) a.invoke(normalized, r, point),
                         mode == linear,
                         (Double) a.invoke(curve, point),
                         point));
             }
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
-            for (String shown : displays) parsed.computeIfAbsent(shown, t -> text().parse(valueRange(), t));
-            DoubleFunction<String> display = n -> text().display(valueRange(), n);
-            JsonObject provenance = new JsonObject();
-            a.provenance(provenance);
-            return new AutomationLane.Observed(lane != null, out, parsed, display, provenance);
+            for (String shown : displays) parsed.computeIfAbsent(shown, values::parse);
+            return new AutomationLane.Observed(
+                    timeline != null, out, parsed, values::display, provenance, values.kind, values::snap);
         }
 
         void transaction(String label, Runnable work) {
@@ -395,6 +574,131 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
     }
 
+    /** The project behind the controller Project proxy. */
+    private Object project(Transport t, Object projectProxy) {
+        if (!t.proxyType.isInstance(projectProxy))
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Controller Project is not the native project proxy.");
+        Object project = a.invoke(t.target, projectProxy);
+        if (!projectType.isInstance(project))
+            throw Errors.notApplied(Reason.NOT_READY, "Controller Project proxy is not bound to an open project.");
+        return project;
+    }
+
+    /**
+     * How one value range reads and writes: a decimal range through the host's text format and parser, an option range
+     * through its option labels, a time signature range through Bitwig's codec. Other ranges are unsupported.
+     */
+    private final class Values {
+        final Object range;
+        final AutomationLane.Values kind;
+        /** The option and time signature bindings; null for a decimal range, which needs none. */
+        final Steps steps;
+
+        Values(Object range) {
+            this.range = range;
+            if (rangeType.isInstance(range)) {
+                kind = AutomationLane.Values.CONTINUOUS;
+                steps = null;
+                return;
+            }
+            steps = steps();
+            if (steps.options.isInstance(range)) kind = AutomationLane.Values.OPTIONS;
+            else if (steps.coded.isInstance(range)) kind = AutomationLane.Values.CODED;
+            else
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Only decimal, option and time signature automation lanes are supported.");
+        }
+
+        String display(double normalized) {
+            switch (kind) {
+                case CONTINUOUS:
+                    return text().display(range, normalized);
+                case OPTIONS:
+                    int value = (Integer) a.invoke(steps.valueAt, range, normalized);
+                    return ((List<?>) a.invoke(steps.list, range))
+                            .stream()
+                                    .filter(option -> (Integer) a.invoke(steps.optionValue, option) == value)
+                                    .map(option -> (String) a.invoke(steps.optionLabel, option))
+                                    .findFirst()
+                                    .orElseThrow();
+                default:
+                    return format(code(normalized));
+            }
+        }
+
+        AutomationLane.Parsed parse(String shown) {
+            switch (kind) {
+                case CONTINUOUS:
+                    return text().parse(range, shown);
+                case OPTIONS:
+                    for (Object option : (List<?>) a.invoke(steps.list, range)) {
+                        String label = (String) a.invoke(steps.optionLabel, option);
+                        if (!label.equalsIgnoreCase(shown.trim())) continue;
+                        int value = (Integer) a.invoke(steps.optionValue, option);
+                        return new AutomationLane.Parsed(
+                                value, (Double) a.invoke(steps.normalizedOf, range, value), value, label);
+                    }
+                    return AutomationLane.Parsed.UNPARSEABLE;
+                default:
+                    int c = (Integer) a.invoke(steps.parse, null, shown.trim());
+                    if (c < 0) return AutomationLane.Parsed.UNPARSEABLE;
+                    return new AutomationLane.Parsed(c, normalized(c), c, format(c));
+            }
+        }
+
+        /**
+         * The normalized value the lane stores for a requested one: an option range keeps only its options', a time
+         * signature range its code's (code / Integer.MAX_VALUE exactly, which the range truncates back to the code).
+         */
+        double snap(double normalized) {
+            switch (kind) {
+                case OPTIONS:
+                    return (Double)
+                            a.invoke(steps.normalizedOf, range, (Integer) a.invoke(steps.valueAt, range, normalized));
+                case CODED:
+                    return normalized(signature(normalized));
+                default:
+                    return normalized;
+            }
+        }
+
+        /**
+         * A time signature point's value, from its own code: the range cannot normalize a point ({@code
+         * value.scale.normalized} throws for it), and the point's raw value is its code.
+         */
+        double codeValue(Object point) {
+            return normalized((int) (double) (Double) a.invoke(steps.raw, point));
+        }
+
+        /**
+         * The code a normalized time signature value names, accepted only when it is one a read could return: Bitwig's
+         * own validity check passes (numerator 1..99 in at most four groups of 0..63, denominator 2, 4, 8 or 16, ticks
+         * 8, 12, 16, 24, 32 or 48 and a multiple of the denominator) and its display parses back to the same code.
+         * Anything else is refused before the write: an arbitrary code stores a nonsense signature, and on 6.1.4 one
+         * wedged Bitwig's main thread.
+         */
+        private int signature(double normalized) {
+            int c = code(normalized);
+            if (!(Boolean) a.invoke(steps.valid, null, c) || (Integer) a.invoke(steps.parse, null, format(c)) != c)
+                throw Errors.invalid("A time signature value must be one a read returned; " + normalized
+                        + " names no time signature. Write {display: \"7/8\"} instead.");
+            return c;
+        }
+
+        private int code(double normalized) {
+            return (Integer) a.invoke(steps.code, range, normalized);
+        }
+
+        private double normalized(int code) {
+            return (Double) a.invoke(steps.codeNormalized, range, code);
+        }
+
+        private String format(int code) {
+            return (String) a.invoke(steps.format, null, code);
+        }
+    }
+
     private NativeGridAdapter gridAdapter() {
         if (gridAdapter == null) gridAdapter = new NativeGridAdapter(a);
         return gridAdapter;
@@ -402,32 +706,31 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     @Override
     public AutomationLane.Observed read(
-            Object trackProxy, String trackId, AutomationModule.Target target, List<String> displays, Runnable check) {
-        Lane lane = new Lane(trackProxy, trackId, target, check);
-        AutomationLane.Observed observed = lane.observe(displays);
+            Object proxy, String trackId, AutomationModule.Target target, List<String> displays, Runnable check) {
+        Lane lane = new Lane(proxy, trackId, target, check);
+        AutomationLane.Observed observed = lane.observe(displays, false);
         lane.guard();
         return observed;
     }
 
     @Override
     public AutomationModule.Edited edit(
-            Object trackProxy,
+            Object proxy,
             String trackId,
             AutomationModule.Target target,
             List<String> displays,
             Function<AutomationLane.Observed, AutomationPlan.Write> plan,
             Runnable check,
             Runnable beforeWrite) {
-        Lane lane = new Lane(trackProxy, trackId, target, check);
-        if (lane.ref != null) lane.valueRange();
-        AutomationLane.Observed before = lane.observe(displays);
+        Lane lane = new Lane(proxy, trackId, target, check);
+        AutomationLane.Observed before = lane.observe(displays, true);
         AutomationPlan.Write write = plan.apply(before);
         lane.guard();
         if (write.empty) return new AutomationModule.Edited(before, write, before, false);
         boolean created = lane.lane == null;
         beforeWrite.run();
         lane.transaction("Set Automation Points", () -> {
-            if (lane.ref == null) lane.bind(midi().obtain(lane.track, target.midi()));
+            if (lane.ref == null) lane.bind(midi().obtain(lane.owner, target.midi()));
             if (created) {
                 lane.attach(a.invoke(addLane, lane.laneSet, lane.ref, false, false, false));
                 if (lane.lane == null)
@@ -444,7 +747,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             }
         });
         lane.guard();
-        return new AutomationModule.Edited(before, write, lane.observe(List.of()), created);
+        return new AutomationModule.Edited(before, write, lane.observe(List.of(), false), created);
     }
 
     @Override

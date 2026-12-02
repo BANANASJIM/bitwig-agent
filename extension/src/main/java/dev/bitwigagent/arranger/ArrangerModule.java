@@ -3,6 +3,8 @@ package dev.bitwigagent.arranger;
 import com.bitwig.extension.callback.*;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
+import dev.bitwigagent.automation.AutomationLane;
+import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostLimits;
@@ -28,7 +30,10 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Consumer;
 
-/** Arranger timeline clips on a track's main clip lane through exact version-gated native bindings. */
+/**
+ * Arranger timeline clips on a track's main clip lane through exact version-gated native bindings. A listing's bar
+ * positions follow the time signature changes on the transport's time signature lane.
+ */
 public final class ArrangerModule implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.list");
     private static final Set<String> LANE_TYPES = Set.of("Audio", "Instrument", "Hybrid");
@@ -76,6 +81,8 @@ public final class ArrangerModule implements HostModule {
     private final Holds holds;
     private final MarkerModule markers;
     private final Transport transport;
+    private final Project project;
+    private final PortHandle<AutomationModule.Access> lanes;
     private final AtomicLongArray epochs = new AtomicLongArray(HostLimits.TRACKS);
     private volatile String signature;
     private volatile Double tempo;
@@ -90,7 +97,9 @@ public final class ArrangerModule implements HostModule {
             PortHandle<Access> access,
             Holds holds,
             MarkerModule markers,
-            Transport transport) {
+            Transport transport,
+            Project project,
+            PortHandle<AutomationModule.Access> lanes) {
         this.scheduler = scheduler;
         this.window = window;
         this.trackRefs = trackRefs;
@@ -100,6 +109,8 @@ public final class ArrangerModule implements HostModule {
         this.holds = holds;
         this.markers = markers;
         this.transport = transport;
+        this.project = project;
+        this.lanes = lanes;
         transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> tempo = v);
         transport.timeSignature().addValueObserver((StringValueChangedCallback) v -> signature = (String) v);
         for (int i = 0; i < HostLimits.TRACKS; i++) {
@@ -158,24 +169,96 @@ public final class ArrangerModule implements HostModule {
                 -1,
                 false,
                 (bridge, track, id, check, beforeWrite) -> bridge.list(track, id, check),
-                results -> op.result.complete(timeline(results, refs)));
+                results -> signatures(op, changes -> op.result.complete(timeline(results, refs, changes))));
+    }
+
+    /**
+     * The time signature lane's points as {beat, bar length in beats}, in lane order, read natively; null when the lane
+     * cannot be read (no binding, the transport changed, a display it cannot measure): bars then fall back to the
+     * current time signature, as the listing says. Any other failure (deadline, cancel, a bug) fails the listing.
+     */
+    private void signatures(HostOperation op, Consumer<List<double[]>> then) {
+        AutomationModule.Access lane;
+        try {
+            lane = lanes.get(op);
+        } catch (RpcException unavailable) {
+            if (!unread(unavailable)) throw unavailable;
+            then.accept(null);
+            return;
+        }
+        lane.execute(() -> {
+            List<double[]> changes;
+            try {
+                changes = new ArrayList<>();
+                AutomationLane.Observed read = lane.read(
+                        project,
+                        null,
+                        AutomationModule.Target.transport(Refs.parameter(Refs.transport(), "timeSignature", null)),
+                        List.of(),
+                        () -> scheduler.check(op));
+                for (AutomationLane.Point point : read.points)
+                    changes.add(new double[] {point.beat, barBeats(read.display.apply(point.value))});
+            } catch (RpcException error) {
+                if (!unread(error)) {
+                    op.fail(error);
+                    return;
+                }
+                changes = null;
+            } catch (NumberFormatException | ArrayIndexOutOfBoundsException unmeasured) {
+                changes = null;
+            } catch (RuntimeException | Error error) {
+                op.fail(error);
+                return;
+            }
+            List<double[]> result = changes;
+            scheduler.schedule(op, () -> then.accept(result), 0);
+        });
+    }
+
+    /** Why a lane read leaves bars at the current time signature: no binding, or the transport changed under it. */
+    private static boolean unread(RpcException error) {
+        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH) || error.is(Reason.TARGET_CHANGED);
+    }
+
+    /** A bar's length in quarter notes for Bitwig's time signature text: "7/8", "3+3+2/8", "4/4,16". */
+    static double barBeats(String signature) {
+        String[] parts = signature.split("[/,]");
+        int numerator = 0;
+        for (String group : parts[0].split("\\+")) numerator += Integer.parseInt(group.trim());
+        return numerator * 4.0 / Integer.parseInt(parts[1].trim());
+    }
+
+    /**
+     * The 1-based bar at {@code beat}: with no time signature changes (or none read) at {@code current} bar length
+     * (null while the time signature is unobserved), else at each change's bar length from its beat on, the first
+     * change's also before it (a lane holds its first value until its first point). A change off a bar line counts the
+     * bar before it fractionally; how Bitwig numbers bars there is not yet observed.
+     */
+    static Double bar(double beat, Double current, List<double[]> changes) {
+        if (changes == null || changes.isEmpty()) return current == null ? null : 1 + beat / current;
+        double bars = 0, at = 0, length = changes.get(0)[1];
+        for (double[] change : changes) {
+            if (change[0] >= beat) break;
+            bars += (change[0] - at) / length;
+            at = change[0];
+            length = change[1];
+        }
+        return 1 + bars + (beat - at) / length;
     }
 
     /** Every listed lane's rows in track order, each lane sorted by start, with markers, tempo and bar positions. */
-    private JsonObject timeline(List<JsonObject> results, JsonObject[] refs) {
+    private JsonObject timeline(List<JsonObject> results, JsonObject[] refs, List<double[]> changes) {
         JsonObject out = new JsonObject();
         JsonArray rows = new JsonArray();
         String signature = this.signature;
-        String[] parts = signature == null ? null : signature.split("/");
-        Double barBeats = parts == null ? null : Integer.parseInt(parts[0]) * 4.0 / Integer.parseInt(parts[1]);
+        Double barBeats = signature == null ? null : barBeats(signature);
         for (int i = 0; i < results.size(); i++) {
             JsonObject lane = shaped(results.get(i), refs[i]);
             List<JsonObject> clips = new ArrayList<>();
             for (JsonElement row : lane.remove("clips").getAsJsonArray()) clips.add(row.getAsJsonObject());
             clips.sort(Comparator.comparingDouble(c -> c.get("start").getAsDouble()));
             for (JsonObject clip : clips) {
-                clip.addProperty(
-                        "bar", barBeats == null ? null : 1 + clip.get("start").getAsDouble() / barBeats);
+                clip.addProperty("bar", bar(clip.get("start").getAsDouble(), barBeats, changes));
                 rows.add(clip);
             }
             for (Map.Entry<String, JsonElement> e : lane.entrySet()) out.add(e.getKey(), e.getValue());
@@ -187,6 +270,11 @@ public final class ArrangerModule implements HostModule {
         out.add("markersComplete", marked.get("observationsComplete"));
         out.addProperty("tempo", tempo);
         out.addProperty("timeSignature", signature);
+        out.addProperty(
+                "barSource",
+                changes == null
+                        ? "currentTimeSignatureLaneUnread"
+                        : changes.isEmpty() ? "currentTimeSignature" : "timeSignatureLane");
         out.add("window", Results.window(window.offset(), HostLimits.TRACKS, window.total()));
         return out;
     }

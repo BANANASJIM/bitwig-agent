@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
+import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostModule;
@@ -240,6 +241,67 @@ public final class ArrangerModuleTest {
         assertEquals(120.0, result.get("tempo").getAsDouble());
         assertEquals("3/4", result.get("timeSignature").getAsString());
         assertTrue(result.has("window") && result.has("markersComplete"));
+        assertEquals("currentTimeSignature", result.get("barSource").getAsString(), "no lane points: the current one");
+    }
+
+    @Test
+    void barsFollowTheTimeSignatureLane() {
+        Fixture x = new Fixture("Instrument");
+        x.lane.listed.add(x.lane.row(20, 4, "Drop"));
+        x.f.base.transport.child("timeSignature").emit("3/4");
+        x.f.modules.put(
+                "arranger.list",
+                x.f.services.arranger(x.lane, TestServices.signatures(Map.of(4.0, "4/4", 12.0, "7/8"))));
+        List<Double> bars = new ArrayList<>();
+        JsonObject listed = x.call("arranger.list", new JsonObject());
+        assertEquals("timeSignatureLane", listed.get("barSource").getAsString());
+        for (JsonElement row : listed.getAsJsonArray("clips"))
+            bars.add(row.getAsJsonObject().get("bar").getAsDouble());
+        assertEquals(
+                List.of(3.0, 6.285714285714286),
+                bars,
+                "4/4 from the lane's first point on (and before it), 7/8 from beat 12; the transport's 3/4 is not used");
+        assertEquals(4.0, ArrangerModule.barBeats("3+3+2/8"));
+        x.f.modules.put("arranger.list", x.f.services.arranger(x.lane, null));
+        JsonObject unbound = x.call("arranger.list", new JsonObject());
+        assertTrue(
+                unbound.get("barSource").getAsString().equals("currentTimeSignatureLaneUnread")
+                        && unbound.getAsJsonArray("clips")
+                                        .get(0)
+                                        .getAsJsonObject()
+                                        .get("bar")
+                                        .getAsDouble()
+                                == 1 + 8 / 3.0,
+                "without the lane binding bars fall back to the current 3/4: " + unbound);
+        x.f.modules.put(
+                "arranger.list",
+                x.f.services.arranger(x.lane, TestServices.signatures(Map.of(0.0, "not a signature"))));
+        assertEquals(
+                "currentTimeSignatureLaneUnread",
+                x.call("arranger.list", new JsonObject()).get("barSource").getAsString(),
+                "a display it cannot measure falls back too");
+        x.f.modules.put(
+                "arranger.list",
+                x.f.services.arranger(
+                        x.lane, TestServices.failing(Errors.notApplied(Reason.TARGET_CHANGED, "transport replaced"))));
+        assertEquals(
+                "currentTimeSignatureLaneUnread",
+                x.call("arranger.list", new JsonObject()).get("barSource").getAsString(),
+                "a transport changed under the read falls back");
+    }
+
+    @Test
+    void aDeadlineCancelOrBugInTheLaneReadStillFailsTheListing() {
+        Fixture x = new Fixture("Instrument");
+        Map<String, RuntimeException> failures = Map.of(
+                "deadline", Errors.of(Reason.DEADLINE, "late", false),
+                "cancelled", Errors.of(Reason.CANCELLED, "gone", false),
+                "internal", new IllegalStateException("a bug"));
+        for (Map.Entry<String, RuntimeException> failure : failures.entrySet()) {
+            x.f.modules.put("arranger.list", x.f.services.arranger(x.lane, TestServices.failing(failure.getValue())));
+            assertRpcError(failure.getKey(), x.f.startAndDrain("arranger.list", new JsonObject()));
+        }
+        assertEquals(3.0, ArrangerModule.barBeats("3/4,16"));
     }
 
     @Test
