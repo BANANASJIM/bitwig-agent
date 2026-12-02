@@ -11,10 +11,10 @@ import java.util.function.DoubleFunction;
 import java.util.function.DoubleUnaryOperator;
 
 /** Observed lanes for tests: a continuous arranger lane without automation clips unless given otherwise. */
-public final class Lanes {
+final class Lanes {
     private Lanes() {}
 
-    public static Observed observed(
+    static Observed observed(
             boolean exists, List<Point> points, Map<String, Parsed> parsed, DoubleFunction<String> display) {
         return observed(exists, points, parsed, display, Values.CONTINUOUS, DoubleUnaryOperator.identity());
     }
