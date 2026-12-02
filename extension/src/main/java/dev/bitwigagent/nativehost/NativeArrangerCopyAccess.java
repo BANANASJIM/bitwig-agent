@@ -2,9 +2,11 @@ package dev.bitwigagent.nativehost;
 
 import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -16,6 +18,7 @@ import java.util.List;
  * clips that use the same pattern are alias clips. A move is the copy put on the other lane and the clip deleted, in
  * one transaction: the moved clip keeps its content (its notes read back equal after the move) but not the source's
  * pattern object (PR 182 native E2E, 6.1.4 and 6.1.7), so a move is read back by the new clip and the source being gone. No selection is read or changed.
+ * A scene goes onto the arranger through Bitwig's copy of launcher clips to the arranger, given all its slots.
  */
 public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     static final String COPY_LABEL = "Copy Arranger Clip",
@@ -111,6 +114,26 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         out.addProperty("changed", now != before);
         out.add("clip", clip.row());
         out.addProperty("patternClips", clips(now));
+        a.provenance(out);
+        return out;
+    }
+
+    @Override
+    public JsonObject fromScene(
+            List<? extends Object> trackProxies,
+            List<String> trackIds,
+            List<? extends Object> slotProxies,
+            double start,
+            Runnable check,
+            Runnable beforeWrite) {
+        List<NativeArrangerAccess.Lane> on = new ArrayList<>();
+        for (int i = 0; i < trackProxies.size(); i++) on.add(lanes.lane(trackProxies.get(i), trackIds.get(i), check));
+        List<Object> made = lanes.copyLaunchers(on, slotProxies, start, check, beforeWrite);
+        JsonArray rows = new JsonArray();
+        for (int i = 0; i < made.size(); i++)
+            rows.add(lanes.describe(made.get(i), on.get(i).clips().indexOf(made.get(i))));
+        JsonObject out = new JsonObject();
+        out.add("clips", rows);
         a.provenance(out);
         return out;
     }

@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 16 of 116 common tasks (14%).**
+**Verified on Bitwig 6.1.7 (Linux): 15 of 116 common tasks (13%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 16 |
-| ◔ Available, not yet verified | 72 |
+| ● Verified | 15 |
+| ◔ Available, not yet verified | 73 |
 | ◑ Partial | 23 |
 | ○ Not supported | 5 |
 
@@ -28,7 +28,7 @@ Tasks marked † are less common and not counted above.
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 8 | 0 | 1 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 5 | 1 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑○` |
-| [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
+| [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 0 | 4 | 1 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
@@ -86,7 +86,7 @@ Tasks marked † are less common and not counted above.
 | Create a MIDI clip with notes on the timeline | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Place an audio or MIDI file on the timeline | ◔ Available, not yet verified | [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Move a clip on the timeline | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Copy a timeline clip, also to another track | ◑ Partial, verified on 6.1.7 Linux: The main clip lane only; automation clips and take or comp lanes are not copied. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Copy a timeline clip, also to another track | ◑ Partial, not yet verified: The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Resize a timeline clip | ◑ Partial, not yet verified: Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ◔ Available, not yet verified | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -96,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Quantize audio to beat markers | ○ Not supported | — |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Make alias clips, make a clip unique | ◑ Partial, not yet verified: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
 
@@ -112,8 +112,8 @@ Tasks marked † are less common and not counted above.
 | Set a launcher clip's name and color | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Create an empty clip or import a file into a launcher slot | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ◔ Available, not yet verified | [`clips.record`](../PROTOCOL.md#domain-controls) |
-| Copy a launcher clip to the arranger | ● Verified on 6.1.7 Linux | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: One clip at a time, on its own track: launcher to arranger, and arranger to an empty slot; not whole scenes. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy a launcher clip to the arranger | ◔ Available, not yet verified | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, not yet verified: On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |

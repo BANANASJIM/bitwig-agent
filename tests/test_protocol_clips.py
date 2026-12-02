@@ -277,6 +277,26 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
             validate_call("clips.copy", bad)
 
 
+def test_copy_goes_from_a_scene_to_the_arranger_and_from_a_range_into_a_scene():
+    timeline = {"start": 32}
+    span = {"range": {"tracks": [TRACK_REF], "start": 16, "end": 24}}
+    for args in ({"from": SCENE_REF, "to": timeline}, {"from": span, "to": SCENE_REF}):
+        assert validate_call("clips.copy", args)[0] == args
+    for bad in (
+        {"from": SCENE_REF, "to": SCENE_REF},
+        {"from": SCENE_REF, "to": START},
+        {"from": span, "to": timeline},
+        {"from": span, "to": SLOT},
+        {"from": CLIP_REF, "to": timeline},
+        {"from": ARRANGER_CLIP_REF, "to": SCENE_REF},
+        {"from": {"range": {"tracks": [TRACK_REF, TRACK_REF], "start": 16, "end": 24}}, "to": SCENE_REF},
+        {"from": {"range": {"tracks": [TRACK_REF], "start": 24, "end": 16}}, "to": SCENE_REF},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("clips.copy", bad)
+    assert reason("clips.copy", {"from": SCENE_REF, "to": timeline, "alias": True}) == "unsupported_scope"
+
+
 def test_move_takes_an_arranger_clip_and_a_start():
     for args in (
         {"target": ARRANGER_CLIP_REF, "to": {"start": 32}},

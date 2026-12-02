@@ -1106,6 +1106,81 @@ public final class ClipModuleTest {
         expectHeld(f.start("clips.insert", insertParams(f, 3)), "clips.copy", 3);
     }
 
+    // ---- clips.copy of a range into a scene, and of a scene onto the arranger ----
+
+    private static JsonObject range(LauncherFake f, double start, double end) {
+        JsonObject range = params("start", start, "end", end);
+        JsonArray tracks = new JsonArray();
+        tracks.add(f.track());
+        range.add("tracks", tracks);
+        return params("range", range);
+    }
+
+    @Test
+    void aRangeOfTheArrangerCopiesIntoOneScene() {
+        LauncherFake f = new LauncherFake();
+        verse(f);
+        f.lane.clips.add(new double[] {12, 2});
+        f.lane.names.add("Fill");
+        JsonObject out = f.call("clips.copy", params("from", range(f, 8, 16), "to", f.scene(3)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(f.scene(3), out.get("scene"));
+        JsonObject entry = out.getAsJsonArray("clips").get(0).getAsJsonObject();
+        assertEquals(f.track(), entry.get("track"));
+        assertEquals(Refs.launcherClip(f.track(), f.scene(3), ""), entry.get("ref"), "two clips in range make one");
+        assertEquals(8, entry.getAsJsonObject("clip").get("length").getAsDouble());
+        assertTrue(f.slots[3].content);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aRangeCopyIsCheckedBeforeAnythingIsWritten() {
+        LauncherFake f = new LauncherFake();
+        verse(f);
+        occupy(f, 1, "Taken");
+        assertRpcError(
+                "target_exists", f.startAndDrain("clips.copy", params("from", range(f, 8, 16), "to", f.scene(1))));
+        assertRpcError(
+                "target_not_found", f.startAndDrain("clips.copy", params("from", range(f, 32, 40), "to", f.scene(2))));
+        assertRpcError(
+                "target_not_found", f.startAndDrain("clips.copy", params("from", range(f, 8, 16), "to", f.scene(16))));
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain("clips.copy", params("from", range(f, 8, 16), "to", params("start", 0))));
+        assertEquals(0, f.launcherCopies.copies);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aRangeCopyThatDoesNotReadBackIsUnknownAndHoldsTheSlot() {
+        LauncherFake f = new LauncherFake();
+        verse(f);
+        f.launcherCopies.apply = false;
+        assertUnknown(
+                "readback_mismatch", f.startAndDrain("clips.copy", params("from", range(f, 8, 16), "to", f.scene(2))));
+        expectHeld(f.start("clips.insert", insertParams(f, 2)), "clips.copy", 2);
+    }
+
+    @Test
+    void aSceneCopiesOntoTheArrangerAtTheStart() {
+        LauncherFake f = new LauncherFake();
+        f.base.tracks[0].child("trackType").data = "Instrument";
+        occupy(f, 2, "Riff");
+        JsonObject out = f.call("clips.copy", params("from", f.scene(2), "to", params("start", 32)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(f.scene(2), out.get("scene"));
+        JsonObject entry = out.getAsJsonArray("clips").get(0).getAsJsonObject();
+        assertEquals(Refs.arrangerClip(f.track(), 32, "Riff"), entry.get("ref"));
+        assertEquals(1, f.sceneCopies.copies);
+        assertTrue(f.services.holds.list().isEmpty());
+        assertRpcError(
+                "target_not_found",
+                f.startAndDrain("clips.copy", params("from", f.scene(5), "to", params("start", 0))));
+        assertRpcError("invalid_params", f.startAndDrain("clips.copy", params("from", f.scene(2), "to", f.scene(3))));
+        assertEquals(1, f.sceneCopies.copies, "an empty scene and a wrong destination write nothing");
+    }
+
     @Test
     void anArrangerCopyRefersToTheTrackByTheNameItHasWhenTheCopyCompletes() {
         LauncherFake f = new LauncherFake();

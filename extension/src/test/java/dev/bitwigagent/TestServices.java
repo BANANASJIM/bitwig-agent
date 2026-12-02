@@ -327,6 +327,7 @@ public final class TestServices {
             ArrangerCopies.Access copies,
             LauncherCopies.Access launcherCopies) {
         ArrangerModule lanes = arranger(arranger);
+        ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
         return new ClipModule(
                 launcherState(),
                 trackRefs,
@@ -348,8 +349,9 @@ public final class TestServices {
                         port(edits, natives.arrangerEdits()),
                         port(commands, natives.clipCommands()),
                         port(notes, natives.noteWrites())),
-                new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())),
-                new LauncherCopies(launcherState(), port(launcherCopies, natives.launcherCopies())));
+                arrangerCopies,
+                new LauncherCopies(
+                        launcherState(), trackRefs, arrangerCopies, port(launcherCopies, natives.launcherCopies())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
