@@ -205,8 +205,8 @@ final class AutomationFake implements AutomationModule.Access {
 
     /**
      * Bitwig's Insert Clip on the arranger lane, as observed on 6.1.7 and 6.1.4 with lane points inside or after the
-     * clip, a ramp across it, or an empty lane. (With no lane point after the clip, 6.1.7 also turned the last point
-     * before it and the added end point to hold; that case is not encoded.) The clip's content starts at the bar line (4/4) at or before its start, so its play start is the rest, and
+     * clip, a ramp across it, or an empty lane. (Not encoded: with no lane point after the clip, 6.1.7 also turned the
+     * last point before it and the added end point to hold; between touching clips Bitwig keeps no lane point.) The clip's content starts at the bar line (4/4) at or before its start, so its play start is the rest, and
      * its loop is off over its play range. It gets the lane's automation over its range in content beats: the value at
      * its start (or the lane points there), the lane points inside it, and the value at its end (or the lane points
      * there) unless that equals the point before; a single point holds. The lane loses the points strictly inside the
