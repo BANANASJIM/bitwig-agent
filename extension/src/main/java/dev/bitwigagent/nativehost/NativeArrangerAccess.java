@@ -108,8 +108,54 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         a.execute(work);
     }
 
+    /**
+     * The arranger clip an arranger clip ref names, resolved on its track's main lane; {@link #guard} re-checks the lane
+     * and that the clip is still on it with the ref's start and name.
+     */
+    final class Located {
+        final Lane lane;
+        final Object clip;
+        private final Runnable check;
+        private final double start;
+        private final String name;
+
+        private Located(Lane lane, Object clip, Runnable check, double start, String name) {
+            this.lane = lane;
+            this.clip = clip;
+            this.check = check;
+            this.start = start;
+            this.name = name;
+        }
+
+        void guard() {
+            lane.guard(check);
+            if (!lane.clips().contains(clip)
+                    || !near((Double) a.invoke(NativeArrangerAccess.this.start, clip), start)
+                    || !name.equals(a.invoke(NativeArrangerAccess.this.name, clip)))
+                throw Errors.notApplied(
+                        Reason.TARGET_CHANGED, "The arranger clip changed during the native operation.");
+        }
+
+        /** The clip's row, as arranger.list reads it. */
+        JsonObject row() {
+            return describe(clip, lane.clips().indexOf(clip));
+        }
+    }
+
+    /** The clip {@code ref} names: the one that starts at its start on its track's main lane, with its name. */
+    Located locate(Object trackProxy, JsonObject ref, Runnable check) {
+        String trackId = ref.getAsJsonObject("track").get("id").getAsString(),
+                name = ref.get("name").getAsString();
+        double start = ref.get("start").getAsDouble();
+        Lane lane = new Lane(trackProxy, trackId, check);
+        List<Object> clips = lane.clips();
+        Located located = new Located(lane, clips.get(locate(clips, ref, start, name)), check, start, name);
+        located.guard();
+        return located;
+    }
+
     /** One resolved main clip lane; every native call re-checks it against the proxy. */
-    private final class Lane {
+    final class Lane {
         final Object proxy, track, lane, timeline, project;
         final String trackId;
         final Object[] models;

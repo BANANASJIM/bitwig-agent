@@ -58,6 +58,7 @@ EOF
 
 With MCP it is the same method: one `batch` tool call whose `calls` holds those objects in that order, e.g. `{"calls":[{"method":"markers.insert","params":{"beat":0,"name":"intro"}}, ...]}`.
 
+- Edit placed clips where they are: `notes get`/`notes set`, `clips transpose`, `clips quantize`, `clips transform` (reverse, legato, quantizeToKey on note clips) and `clips set` (loop fields) take the arranger clip ref from `arranger list`, and `clips split --at='[beats]'` cuts a clip on its track and returns the new refs. The selection-based ones need the arranger timeline shown and put your selection back.
 - To fill a section with one clip, copy it once and lengthen that copy with `clips set` `length`, not N copies. `clips.set` needs the new arranger clip ref the copy returned, so send the lengths as a second batch: `{"method":"clips.set","params":{"target":<new arranger clip ref>,"length":64}}`.
 - The same material in several places is one `clips.copy` per place.
 - The batch continues past `sent` and stops at the first error or at the first outcome that is neither `applied`, `already_matched` nor `sent`. There is one result per call, in order (CLI: one line each; MCP: `entries`), and every call after the stop is `{"outcome":"not_applied","reason":"not_reached"}`. Follow the result's `next`: fix the stopping call (inspect it if `unknown`, never resend that one) and send only the calls not done.

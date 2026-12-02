@@ -38,6 +38,30 @@ public final class Batch {
         return resolved;
     }
 
+    /** Adds a refused entry check to {@code refused} (with its index) and keeps the first refusal's reason. */
+    public static void refuse(JsonArray refused, Reason[] first, int index, RpcException failure) {
+        if (first[0] == null) first[0] = failure.reason;
+        JsonObject entry = Errors.error(failure);
+        entry.addProperty("index", index);
+        refused.add(entry);
+    }
+
+    /** Refuses the whole batch of {@code size} entries when any entry check was refused; nothing was written. */
+    public static void requireChecked(JsonArray refused, Reason[] first, int size) {
+        if (refused.size() > 0)
+            throw Errors.entries(
+                    first[0],
+                    refused.size() + " of " + size + " entries failed their checks; nothing was written.",
+                    refused);
+    }
+
+    /** The batch's result: the worst outcome of the entries, and the entries. */
+    public JsonObject result() {
+        JsonObject out = Results.ofEntries(entries());
+        out.add("entries", entries());
+        return out;
+    }
+
     /** Records the next entry's result; false when the batch stops here (an outcome that did not succeed). */
     public boolean record(JsonObject result) {
         entries.add(result);

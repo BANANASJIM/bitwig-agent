@@ -9,6 +9,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.ScheduledTasks;
 import dev.bitwigagent.TestServices;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerTimeline;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
@@ -57,6 +58,9 @@ public final class LauncherFake {
 
     public Consumer<String> onAction = id -> {};
     final LaneAccess lane = new LaneAccess();
+    /** The track's arranger timeline, its selection and the arranger cursor clip. */
+    public final ArrangerTimeline arranger = new ArrangerTimeline(() -> this.trackId, tasks);
+
     NoteStepChangedCallback observer;
     public int scenes = 16;
     /** Tracks that exist; the ones past the first only report content from {@link #extraContent}. */
@@ -437,6 +441,7 @@ public final class LauncherFake {
             return project.proxy(Project.class);
         });
         host.on("createLauncherCursorClip", a -> clip.proxy());
+        host.on("createArrangerCursorClip", a -> arranger.cursor());
         host.on("scheduleTask", a -> {
             Runnable action = (Runnable) a[0];
             long delay = ((Number) a[1]).longValue();
@@ -451,7 +456,7 @@ public final class LauncherFake {
         services = new TestServices(host.proxy(ControllerHost.class), tasks::now);
         launcher = services.launcher();
         noteModule = services.notes(nativeWrites ? nativeNotes : null);
-        clipModule = services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands);
+        clipModule = services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands, arranger);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -711,6 +716,14 @@ public final class LauncherFake {
         }
 
         @Override
+        public boolean focusArranger(Runnable check) {
+            check.run();
+            focusRequests++;
+            if (focusable || strandFocus) focus = "arranger";
+            return focusable;
+        }
+
+        @Override
         public boolean refocus(Object widget, Runnable check) {
             check.run();
             tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(refocusMs));
@@ -787,6 +800,23 @@ public final class LauncherFake {
                 for (Note n : change.written()) put(scene, n);
             }
             return observed(scene);
+        }
+
+        @Override
+        public NativeNotes.Observed readArranger(Object trackProxy, JsonObject ref, Runnable check) {
+            reads++;
+            return arranger.read(ref, check);
+        }
+
+        @Override
+        public NativeNotes.Observed editArranger(
+                Object trackProxy,
+                JsonObject ref,
+                Runnable check,
+                java.util.function.Function<NativeNotes.Observed, dev.bitwigagent.core.RangeEdit.Change<Note>> plan,
+                Runnable beforeWrite) {
+            edits++;
+            return arranger.edit(ref, check, plan, beforeWrite);
         }
 
         @Override

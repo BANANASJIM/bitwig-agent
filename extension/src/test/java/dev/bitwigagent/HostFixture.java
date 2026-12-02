@@ -169,6 +169,7 @@ public final class HostFixture {
             scenes.item(s).child("sceneIndex").data = s;
         }
         launcherCursorClip(host.child("createLauncherCursorClip"));
+        launcherCursorClip(host.child("createArrangerCursorClip"));
         bank.items(Track.class);
         bank.child("itemCount").data = 2;
         bank.child("scrollPosition").data = 0;
