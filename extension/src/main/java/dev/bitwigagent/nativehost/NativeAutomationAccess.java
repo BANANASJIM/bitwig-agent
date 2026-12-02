@@ -52,9 +52,11 @@ import java.util.function.Function;
  * automation.laneSlots.slot(scene)}, as Issue6566Test reads them); the slot's clip ({@code
  * automation.launcherSlot.clip}) holds its points ({@code automation.clip.points}), in beats from the clip start. It is
  * the automation clip under the track's launcher clip at the same scene, which is resolved and guarded as for notes
- * and must be the track's slot at that scene ({@code track.player.slot}).
- * Points are written into an existing automation clip only: Bitwig's "Create Automation Clip" also selects the new
- * clip.
+ * and must be the track's slot at that scene ({@code track.player.slot}). A point write needs the automation clip;
+ * {@link #insert} creates it with the lane's own "Create Automation Clip" ({@code automation.lane.createClip(scene,
+ * length)}, here the launcher clip's length), which does nothing when the slot holds a clip, takes the loop and play
+ * range of the track's clip at that scene and seeds one point at beat 0 with the parameter's current value; it changes
+ * no launcher selection or cursor clip (observed on 6.1.7 and 6.1.4).
  */
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
@@ -203,15 +205,18 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     /** Launcher automation clips (X11), bound on first use so a failure leaves arranger lanes working. */
     private final class Clips {
         final NativeLauncherClip launcher;
-        final Method laneSlots, laneSlot, slotClip, clipPoints, playerSlot;
+        final NativeClipTiming timing;
+        final Method laneSlots, laneSlot, slotClip, clipPoints, playerSlot, create;
 
         Clips() throws ReflectiveOperationException {
             launcher = new NativeLauncherClip(a);
+            timing = new NativeClipTiming(a);
             laneSlots = a.exactMethod("automation.lane.slots", a.type("automation.laneSlots"), false);
             laneSlot = a.exactMethod("automation.laneSlots.slot", a.type("automation.launcherSlot"), false, int.class);
             slotClip = a.exactMethod("automation.launcherSlot.clip", a.type("automation.clip"), false);
             clipPoints = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
             playerSlot = a.exactMethod("track.player.slot", a.type("launcher.slotBase"), false, int.class);
+            create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
         }
     }
 
@@ -564,6 +569,19 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     timeline != null, out, parsed, values::display, provenance, values.kind, values::snap);
         }
 
+        /**
+         * Inside the open transaction: the lane's MIDI parameter when it has none yet (Bitwig's get-or-create), and the
+         * arranger lane when it is missing. True when the lane was created.
+         */
+        boolean ensure() {
+            if (ref == null) bind(midi().obtain(owner, spec.midi()));
+            if (lane != null) return false;
+            attach(a.invoke(addLane, laneSet, ref, false, false, false));
+            if (lane == null)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create the automation lane.");
+            return true;
+        }
+
         void transaction(String label, Runnable work) {
             a.invoke(begin, project, label, false);
             try {
@@ -730,12 +748,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         boolean created = lane.lane == null;
         beforeWrite.run();
         lane.transaction("Set Automation Points", () -> {
-            if (lane.ref == null) lane.bind(midi().obtain(lane.owner, target.midi()));
-            if (created) {
-                lane.attach(a.invoke(addLane, lane.laneSet, lane.ref, false, false, false));
-                if (lane.lane == null)
-                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create the automation lane.");
-            }
+            lane.ensure();
             Object valueRange = lane.valueRange();
             for (Object point : write.delete) a.invoke(delete, lane.timeline, point);
             for (int i = 0; i < write.insert.size(); i++) {
@@ -748,6 +761,31 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         });
         lane.guard();
         return new AutomationModule.Edited(before, write, lane.observe(List.of(), false), created);
+    }
+
+    @Override
+    public AutomationModule.Inserted insert(
+            Object proxy, String trackId, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+        Lane lane = new Lane(proxy, trackId, target, check);
+        AutomationLane.Observed before = lane.observe(List.of(), false);
+        lane.guard();
+        if (before.exists) return new AutomationModule.Inserted(before, before, false);
+        boolean[] created = new boolean[1];
+        double length = clipLength(lane.clip.clip);
+        beforeWrite.run();
+        lane.transaction("Create Automation Clip", () -> {
+            created[0] = lane.ensure();
+            a.invoke(clips().create, lane.lane, target.clip.scene, length);
+            lane.attach(lane.lane);
+        });
+        lane.guard();
+        return new AutomationModule.Inserted(before, lane.observe(List.of(), false), created[0]);
+    }
+
+    /** A launcher clip's length: where its playback stops. */
+    private double clipLength(Object clip) {
+        NativeClipTiming t = clips().timing;
+        return (Double) a.invoke(t.doubleGet, a.invoke(t.position, a.invoke(t.playStop, a.invoke(t.timing, clip))));
     }
 
     @Override

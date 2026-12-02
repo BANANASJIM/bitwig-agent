@@ -127,6 +127,7 @@ final class ResultContractTest {
     private static final Set<String> MISSING = Set.of(
             "ack",
             "actions.invoke",
+            "automation.clips.insert",
             "automation.points.set",
             "clips.copy",
             "clips.delete",

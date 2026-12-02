@@ -29,7 +29,9 @@ final class AutomationFake implements AutomationModule.Access {
     private static final Pattern NUMBER = Pattern.compile("^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*[a-zA-Z%]*\\s*$");
 
     List<Native> lane = new ArrayList<>();
-    boolean exists;
+    /** Whether the lane exists (with a clip scope: its automation clip), and whether its arranger lane does. */
+    boolean exists, arrangerLane;
+
     private final Consumer<Runnable> executor;
     int reads, edits, writes;
     AutomationModule.Target lastTarget;
@@ -115,6 +117,33 @@ final class AutomationFake implements AutomationModule.Access {
         lane = execute(lane, write);
         afterWrite.accept(lane);
         return new AutomationModule.Edited(before, write, observed(true, lane, List.of()), created);
+    }
+
+    int inserts;
+    /** The parameter's current value, which a new automation clip starts from. */
+    double current = 0.5;
+
+    /**
+     * Bitwig's Create Automation Clip, as observed on 6.1.7 and 6.1.4: a clip holding one linear point at beat 0 with
+     * the parameter's current value, nothing when one is there; the arranger lane is created first.
+     */
+    @Override
+    public AutomationModule.Inserted insert(
+            Object track, String id, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+        check.run();
+        lastTarget = target;
+        lastProxy = track;
+        lastId = id;
+        Observed before = observed(exists, lane, List.of());
+        if (exists) return new AutomationModule.Inserted(before, before, false);
+        beforeWrite.run();
+        inserts++;
+        boolean created = !arrangerLane;
+        arrangerLane = true;
+        exists = true;
+        lane = natives(List.of(new Point(0, current, true, 0)));
+        afterWrite.accept(lane);
+        return new AutomationModule.Inserted(before, observed(exists, lane, List.of()), created);
     }
 
     /** The MIDI lane ids the track holds. */

@@ -357,17 +357,10 @@ public final class AutomationModuleTest {
 
     @Test
     void aClipScopeNamesTheLauncherClipOnTheParametersTrack() {
-        LauncherFake f = new LauncherFake();
-        f.slots[2].content = true;
-        f.slots[2].name = "Riff";
-        AutomationFake lane = new AutomationFake(f.tasks::add);
-        AutomationModule module = f.services.automation(lane);
-        for (String method : module.methods()) f.modules.put(method, module);
-        JsonObject p = new JsonObject();
-        p.add("target", Refs.parameter(f.track(), "volume", null));
-        JsonObject scope = new JsonObject();
-        scope.add("clip", f.clip(2));
-        p.add("scope", scope);
+        Scoped c = new Scoped(2);
+        LauncherFake f = c.f;
+        AutomationFake lane = c.lane;
+        JsonObject p = c.p, scope = c.scope;
         JsonObject read = f.call("automation.points.get", p);
         assertTrue(
                 lane.lastTarget.clip.scene == 2
@@ -388,11 +381,79 @@ public final class AutomationModuleTest {
         JsonObject write = p.deepCopy();
         write.add("points", points(point(0, 0.5, "hold")));
         HostOperation missing = f.startAndDrain("automation.points.set", write);
-        assertRpcError("target_not_found", missing);
+        assertEquals("automation.clips.insert", assertRpcError("target_not_found", missing).next);
         assertTrue(lane.writes == 0 && !missing.dispatched(), "no automation clip is created or written");
         lane.exists = true;
         JsonObject applied = f.call("automation.points.set", write);
         assertEquals("applied", applied.get("outcome").getAsString(), "an existing automation clip is written");
+    }
+
+    @Test
+    void insertCreatesTheAutomationClipOnceAndThenItTakesPoints() {
+        Scoped c = new Scoped(2);
+        LauncherFake f = c.f;
+        AutomationFake lane = c.lane;
+        JsonObject p = c.p, scope = c.scope;
+        accepted("automation.clips.insert", p);
+        JsonObject created = f.call("automation.clips.insert", p);
+        assertTrue(
+                created.get("outcome").getAsString().equals("applied")
+                        && created.get("verification").getAsString().equals("native_readback")
+                        && created.getAsJsonObject("lane").get("exists").getAsBoolean()
+                        && created.getAsJsonObject("lane").get("count").getAsInt() == 1
+                        && created.getAsJsonArray("points")
+                                        .get(0)
+                                        .getAsJsonObject()
+                                        .get("value")
+                                        .getAsDouble()
+                                == lane.current
+                        && created.get("laneCreated").getAsBoolean()
+                        && created.get("nativeUndo").getAsBoolean()
+                        && created.get("selectionSideEffect").getAsString().equals("none")
+                        && created.get("scope").equals(scope)
+                        && lane.lastTarget.clip.scene == 2
+                        && f.services.holds.list().isEmpty(),
+                created.toString());
+        JsonObject again = f.call("automation.clips.insert", p);
+        assertTrue(
+                again.get("outcome").getAsString().equals("already_matched")
+                        && !again.get("nativeUndo").getAsBoolean()
+                        && !again.get("laneCreated").getAsBoolean()
+                        && lane.inserts == 1,
+                "an existing automation clip is not created again: " + again);
+        JsonObject write = p.deepCopy();
+        write.add("points", points(point(0, 0.5, "hold")));
+        assertEquals(
+                "applied", f.call("automation.points.set", write).get("outcome").getAsString());
+    }
+
+    @Test
+    void insertNeedsAClipScopeOnATrackLaneAndAStoppedTransport() {
+        bad("automation.clips.insert", get("volume"));
+        Fixture f = new Fixture(false);
+        JsonObject tempo = transport("tempo");
+        JsonObject scope = new JsonObject();
+        scope.add("clip", Refs.launcherClip(TRACK, Refs.scene(0, null), "Riff"));
+        tempo.add("scope", scope);
+        assertRpcError("unsupported_scope", f.start("automation.clips.insert", tempo));
+        JsonObject volume = get("volume");
+        volume.add("scope", scope);
+        Fixture playing = new Fixture(true);
+        assertRpcError("unsafe_state", playing.start("automation.clips.insert", volume));
+        assertEquals(0, playing.lane.inserts + f.lane.inserts, "refused before native access");
+    }
+
+    @Test
+    void anInsertThatDoesNotReadBackIsUnknownAndHoldsWrites() {
+        Scoped c = new Scoped(0);
+        LauncherFake f = c.f;
+        AutomationFake lane = c.lane;
+        JsonObject p = c.p;
+        lane.afterWrite = points -> lane.exists = false;
+        HostOperation failed = f.startAndDrain("automation.clips.insert", p);
+        assertTrue(failed.dispatched(), "failure happened after dispatch");
+        assertUnknown("readback_mismatch", failed);
+        assertRpcError("unresolved", f.startAndDrain("automation.clips.insert", p));
     }
 
     @Test
@@ -551,6 +612,23 @@ public final class AutomationModuleTest {
 
     static void accepted(String m, JsonObject p) {
         AutomationModule.validateParams(m, HostBridge.checkSchema(HostFixture.SPECS, m, p));
+    }
+
+    /** A launcher clip "Riff" at {@code scene} and a volume target scoped to it, on a launcher fake. */
+    static final class Scoped {
+        final LauncherFake f = new LauncherFake();
+        final AutomationFake lane = new AutomationFake(f.tasks::add);
+        final JsonObject p = new JsonObject(), scope = new JsonObject();
+
+        Scoped(int scene) {
+            f.slots[scene].content = true;
+            f.slots[scene].name = "Riff";
+            AutomationModule module = f.services.automation(lane);
+            for (String method : module.methods()) f.modules.put(method, module);
+            p.add("target", Refs.parameter(f.track(), "volume", null));
+            scope.add("clip", f.clip(scene));
+            p.add("scope", scope);
+        }
     }
 
     static final class Fixture {

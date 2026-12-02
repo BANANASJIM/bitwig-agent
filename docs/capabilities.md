@@ -10,8 +10,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 |---|---:|
 | ● Verified | 16 |
 | ◔ Available, not yet verified | 72 |
-| ◑ Partial | 23 |
-| ○ Not supported | 5 |
+| ◑ Partial | 24 |
+| ○ Not supported | 4 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -31,7 +31,7 @@ Tasks marked † are less common and not counted above.
 | [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
-| [Automation](#automation) | 6 | 0 | 4 | 1 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
+| [Automation](#automation) | 6 | 0 | 4 | 2 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
@@ -172,7 +172,7 @@ Tasks marked † are less common and not counted above.
 | Automate any device or Remote Controls parameter | ◑ Partial, not yet verified: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ○ Not supported | — |
+| Create, wrap and flatten automation clips | ◑ Partial, not yet verified: Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events

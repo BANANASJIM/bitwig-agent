@@ -130,6 +130,7 @@ INSPECT: dict[str, str] = {
     "scenes.duplicate": "scenes.list",
     "scenes.delete": "scenes.list",
     "automation.points.set": "automation.points.get",
+    "automation.clips.insert": "automation.points.get",
     "actions.invoke": "context.get",
 }
 """By host write, the read method an `unknown` result points at: the place to look before another write."""

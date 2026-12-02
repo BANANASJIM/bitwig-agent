@@ -383,6 +383,7 @@
   "async.task.succeeded": {"owner": "async.task", "name": "cfM", "desc": "(Ljava/lang/Object;)V"},
   "automation.clip.points": {"owner": "automation.clip", "name": "tp2", "desc": "()LPQT;"},
   "automation.lane.content": {"owner": "automation.lane", "name": "LaE", "desc": "()LGVR;"},
+  "automation.lane.createClip": {"owner": "automation.lane", "name": "MRY", "desc": "(ID)V"},
   "automation.lane.slots": {"owner": "automation.lane", "name": "ODA", "desc": "()LJQZ;"},
   "automation.laneContent.points": {"owner": "automation.laneContent", "name": "tSS", "desc": "()LPQT;"},
   "automation.laneSet.add": {"owner": "automation.laneSet", "name": "MRY", "desc": "(Lcom/bitwig/flt/document/core/iface/z2y;ZZZ)Llkr;"},

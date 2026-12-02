@@ -29,10 +29,14 @@ import java.util.function.Function;
 
 /**
  * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
- * transport lane, or with {@code scope.clip} the launcher automation clip under a launcher clip.
+ * transport lane, or with {@code scope.clip} the launcher automation clip under a launcher clip, which {@code
+ * automation.clips.insert} creates.
  */
 public final class AutomationModule implements HostModule {
-    static final Set<String> METHODS = Set.of("automation.points.get", "automation.points.set");
+    static final String GET = "automation.points.get",
+            SET = "automation.points.set",
+            INSERT = "automation.clips.insert";
+    static final Set<String> METHODS = Set.of(GET, SET, INSERT);
 
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
@@ -117,6 +121,12 @@ public final class AutomationModule implements HostModule {
                 Runnable check,
                 Runnable beforeWrite);
 
+        /**
+         * The launcher automation clip of {@code target} (which has a clip): when there is none, runs {@code beforeWrite}
+         * and in one transaction creates the arranger lane when missing and the automation clip, then reads it again.
+         */
+        Inserted insert(Object proxy, String trackId, Target target, Runnable check, Runnable beforeWrite);
+
         /** The ref ids of the track's MIDI automation lanes, in Bitwig's order (a group's are on its own channel). */
         List<String> midiLanes(Object trackProxy, String trackId, Runnable check);
     }
@@ -132,6 +142,18 @@ public final class AutomationModule implements HostModule {
             this.write = write;
             this.after = after;
             this.created = created;
+        }
+    }
+
+    /** What an insert saw: the automation clip before and after (the same when one was there already). */
+    public static final class Inserted {
+        final Observed before, after;
+        final boolean laneCreated;
+
+        public Inserted(Observed before, Observed after, boolean laneCreated) {
+            this.before = before;
+            this.after = after;
+            this.laneCreated = laneCreated;
         }
     }
 
@@ -178,7 +200,7 @@ public final class AutomationModule implements HostModule {
 
     static void validateParams(String method, JsonObject p) {
         range(p);
-        if (method.equals("automation.points.set")) points(p);
+        if (method.equals(SET)) points(p);
     }
 
     /** What the schema cannot say: the range is ordered. Bounds snap to the beat grid; {@code "all"} is ALL. */
@@ -258,13 +280,13 @@ public final class AutomationModule implements HostModule {
         }
     }
 
-    /** A write into a launcher automation clip needs the clip: none is created here (Bitwig's own creation selects it). */
+    /** A write into a launcher automation clip needs the clip: a point write never creates it. */
     static AutomationPlan.Write inClip(AutomationPlan.Write write, Observed clip) {
         if (!write.empty && !clip.exists)
             throw Errors.notApplied(
                     Reason.TARGET_NOT_FOUND,
-                    "No launcher automation clip for this parameter under that clip; nothing was written. Record one"
-                            + " with launcher automation write, or draw it in Bitwig.");
+                    "No launcher automation clip for this parameter under that clip; nothing was written.",
+                    INSERT);
         return write;
     }
 
@@ -292,32 +314,47 @@ public final class AutomationModule implements HostModule {
         return out;
     }
 
+    /** The insert result: applied when the automation clip appeared, already_matched when it was there. */
+    static JsonObject inserted(Inserted inserted) {
+        boolean applied = !inserted.before.exists;
+        if (!inserted.after.exists)
+            throw Errors.unknown(
+                    Reason.READBACK_MISMATCH,
+                    "No launcher automation clip reads back after the insert; inspect automation.points.get.");
+        JsonObject out = AutomationLane.json(
+                Results.outcome(applied ? Outcome.APPLIED : Outcome.ALREADY_MATCHED, Verification.NATIVE_READBACK),
+                inserted.after,
+                null);
+        out.addProperty("laneCreated", inserted.laneCreated);
+        out.addProperty("nativeUndo", applied);
+        out.addProperty("undoGroupingVerified", false);
+        return out;
+    }
+
     // ---- dispatch ---------------------------------------------------------------------------------------------
 
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
-        boolean write = method.equals("automation.points.set");
+        boolean write = !method.equals(GET);
         if (holds.held(PENDING))
             throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
         if (write && holds.held(QUARANTINE))
             throw holds.blocked(
                     QUARANTINE,
-                    "An earlier automation point write has an unknown outcome; automation writes are refused.",
+                    "An earlier automation write has an unknown outcome; automation writes are refused.",
                     "Inspect automation.points.get");
         JsonObject ref = p.getAsJsonObject("target");
         Target.Kind kind = kind(ref);
         JsonObject clip = p.has("scope") ? p.getAsJsonObject("scope").getAsJsonObject("clip") : null;
         if (kind == Target.Kind.TRANSPORT) {
             if (clip != null)
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "A transport lane has no launcher automation clips here; omit scope.");
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A transport lane has no launcher automation clips.");
             Runnable check = () -> {
                 scheduler.check(op);
                 if (write) transportSafety.recheck(op);
             };
-            run(op, p, write, Target.transport(ref), project, null, check, () -> {});
+            run(op, p, method, Target.transport(ref), project, null, check, () -> {});
             return;
         }
         ParameterResolver.Resolved resolved = resolver.resolve(ref);
@@ -341,7 +378,7 @@ public final class AutomationModule implements HostModule {
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
         };
         if (clip == null) {
-            run(op, p, write, new Target(kind, resolved.device(), ref, null), track, id, check, after);
+            run(op, p, method, new Target(kind, resolved.device(), ref, null), track, id, check, after);
             return;
         }
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
@@ -359,7 +396,7 @@ public final class AutomationModule implements HostModule {
             run(
                     op,
                     p,
-                    write,
+                    method,
                     target,
                     track,
                     id,
@@ -378,19 +415,19 @@ public final class AutomationModule implements HostModule {
     private void run(
             HostOperation op,
             JsonObject p,
-            boolean write,
+            String method,
             Target target,
             Object proxy,
             String id,
             Runnable check,
             Runnable after) {
         Access bridge = access.get(op);
+        boolean write = !method.equals(GET);
         String what = id == null ? "the transport" : "track " + id;
         Runnable beforeWrite = () -> {
             check.run();
             op.markDispatched();
-            holds.place(
-                    QUARANTINE, "An automation point write on " + what + " has an unknown outcome until read back.");
+            holds.place(QUARANTINE, "An automation write on " + what + " has an unknown outcome until read back.");
         };
         double[] range = range(p);
         holds.inFlight(PENDING, "A native automation operation on " + what + " is running.");
@@ -399,7 +436,8 @@ public final class AutomationModule implements HostModule {
                 try {
                     check.run();
                     JsonObject result;
-                    if (write) {
+                    if (method.equals(INSERT)) result = inserted(bridge.insert(proxy, id, target, check, beforeWrite));
+                    else if (write) {
                         AutomationPlan plan = new AutomationPlan(
                                 p.has("expect")
                                         ? p.getAsJsonObject("expect")
