@@ -162,7 +162,17 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     /** Option and time signature value ranges (X11), bound on first use so a failure leaves decimal lanes working. */
     private final class Steps {
         final Class<?> options, coded;
-        final Method valueAt, normalizedOf, list, optionValue, optionLabel, code, codeNormalized, format, parse, raw;
+        final Method valueAt,
+                normalizedOf,
+                list,
+                optionValue,
+                optionLabel,
+                code,
+                codeNormalized,
+                format,
+                parse,
+                valid,
+                raw;
 
         Steps() throws ReflectiveOperationException {
             options = a.type("parameter.enumDefinition");
@@ -180,6 +190,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     a.exactMethod("parameter.timeSignatureDefinition.normalized", double.class, false, int.class);
             format = a.exactMethod("transport.timeSignatureCodec.format", String.class, true, int.class);
             parse = a.exactMethod("transport.timeSignatureCodec.parse", int.class, true, String.class);
+            valid = a.exactMethod("transport.timeSignatureCodec.valid", boolean.class, true, int.class);
             raw = a.exactMethod("automation.value.raw", double.class, false);
         }
     }
@@ -552,7 +563,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     return (Double)
                             a.invoke(steps.normalizedOf, range, (Integer) a.invoke(steps.valueAt, range, normalized));
                 case CODED:
-                    return normalized(code(normalized));
+                    return normalized(signature(normalized));
                 default:
                     return normalized;
             }
@@ -564,6 +575,21 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
          */
         double codeValue(Object point) {
             return normalized((int) (double) (Double) a.invoke(steps.raw, point));
+        }
+
+        /**
+         * The code a normalized time signature value names, accepted only when it is one a read could return: Bitwig's
+         * own validity check passes (numerator 1..99 in at most four groups of 0..63, denominator 2, 4, 8 or 16, ticks
+         * 8, 12, 16, 24, 32 or 48 and a multiple of the denominator) and its display parses back to the same code.
+         * Anything else is refused before the write: an arbitrary code stores a nonsense signature, and on 6.1.4 one
+         * wedged Bitwig's main thread.
+         */
+        private int signature(double normalized) {
+            int c = code(normalized);
+            if (!(Boolean) a.invoke(steps.valid, null, c) || (Integer) a.invoke(steps.parse, null, format(c)) != c)
+                throw Errors.invalid("A time signature value must be one a read returned; " + normalized
+                        + " names no time signature. Write {display: \"7/8\"} instead.");
+            return c;
         }
 
         private int code(double normalized) {

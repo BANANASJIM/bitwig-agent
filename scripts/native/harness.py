@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import build
+
 from bitwig_agent.audio import pipewire
 
 from . import audio, bitwig, doctor, evidence, lock, monitor, sandbox

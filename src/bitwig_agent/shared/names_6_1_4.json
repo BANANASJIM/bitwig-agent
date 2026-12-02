@@ -792,6 +792,7 @@
   "track.selections.device": {"owner": "track.selections", "name": "wGc", "desc": "()LEqN;"},
   "transport.timeSignatureCodec.format": {"owner": "transport.timeSignatureCodec", "name": "nVd", "desc": "(I)Ljava/lang/String;"},
   "transport.timeSignatureCodec.parse": {"owner": "transport.timeSignatureCodec", "name": "cfM", "desc": "(Ljava/lang/String;)I"},
+  "transport.timeSignatureCodec.valid": {"owner": "transport.timeSignatureCodec", "name": "cfM", "desc": "(I)Z"},
   "ui.arrangerPanel.widget": {"owner": "ui.arrangerPanel", "name": "gfw", "desc": "()LaYp;"},
   "ui.arrangerWidget.launcher": {"owner": "ui.arrangerWidget", "name": "abo", "desc": "()LaEZ;"},
   "ui.focusable.focusState": {"owner": "ui.focusable", "name": "OP", "desc": "()LdpI;"},

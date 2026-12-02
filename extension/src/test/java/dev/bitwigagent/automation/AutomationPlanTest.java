@@ -412,4 +412,22 @@ final class AutomationPlanTest {
         }
         assertFalse(Values.CONTINUOUS.stepped());
     }
+
+    @Test
+    void aNormalizedTimeSignatureMustNameOneARealSignatureHas() {
+        Observed lane = new Observed(true, List.of(), Map.of(), n -> "", new JsonObject(), Values.CODED, n -> {
+            int code = (int) (n * MAX);
+            if (!CODES.containsValue(code)) throw dev.bitwigagent.core.Errors.invalid(n + " names no time signature");
+            return code / MAX;
+        });
+        for (double arbitrary : new double[] {0.5, 0.0, 0.1, 0.25, 0.999, 1.0})
+            assertRpcError(
+                    "invalid_params",
+                    () -> new AutomationPlan(null, List.of(r(32, arbitrary, null)), null).apply(lane));
+        double read = CODES.get("7/8") / MAX;
+        assertEquals(
+                List.of(Point.coded(32, read, null)),
+                new AutomationPlan(null, List.of(r(32, read, null)), null).apply(lane).desired,
+                "the value a read returned is accepted as its own code");
+    }
 }
