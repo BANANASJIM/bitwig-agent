@@ -11,6 +11,8 @@ from pathlib import Path
 
 from bitwig_agent.protocol.limits import DEFAULT_PORT
 
+from . import evidence
+
 PROC = Path("/proc")
 COMM = "BitwigStudio"
 WINDOW = "^Bitwig Studio"
@@ -76,10 +78,12 @@ def alive(pid: int) -> bool:
 
 
 def cli(args: list[str], port: int, run: Path | None = None) -> subprocess.CompletedProcess[str]:
-    """Run the bitwig-agent CLI against port; within a run, append the call to its cli.log and keep the
-    CLI's client-side state (the audio route's saved links) in the run directory, never the user's."""
+    """Run the bitwig-agent CLI against port; within a run, append the call to its cli.log, keep the
+    CLI's client-side state (the audio route's saved links) in the run directory, never the user's, and read
+    the files the run's Bitwig uses (its client roots in run.json)."""
     command = ["bitwig-agent", *args]
-    env = {**os.environ, "BITWIG_AGENT_PORT": str(port), **({"XDG_CACHE_HOME": str(run)} if run else {})}
+    within = {"XDG_CACHE_HOME": str(run), **evidence.read_run(run).get("client", {})} if run else {}
+    env = {**os.environ, "BITWIG_AGENT_PORT": str(port), **within}
     done = subprocess.run(command, env=env, capture_output=True, text=True, encoding="utf-8", check=False)
     if run:
         with (run / "cli.log").open("a", encoding="utf-8") as handle:
