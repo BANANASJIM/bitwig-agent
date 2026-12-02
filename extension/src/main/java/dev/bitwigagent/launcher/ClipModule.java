@@ -63,6 +63,7 @@ public final class ClipModule implements HostModule {
             "nextActionLinkToLoop", ValueMatch.EXACT,
             "nextActionLoopCount", ValueMatch.EXACT,
             "nextActionDelay", ValueMatch.raw(1e-8));
+    private static final String SET_PROJECT_TEMPO = "setProjectTempo";
     private static final Set<String> LOOP_KEYS = Set.of("loopLength", "loopStart", "fields");
 
     private final LauncherState state;
@@ -77,6 +78,7 @@ public final class ClipModule implements HostModule {
     private final ArrangerEdits edits;
     private final ArrangerCopies copies;
     private final ClipSlicer slicer;
+    private final ClipTempo tempo;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -89,7 +91,8 @@ public final class ClipModule implements HostModule {
             ArrangerEdits edits,
             ArrangerCopies copies,
             LauncherCopies launcherCopies,
-            ClipSlicer slicer) {
+            ClipSlicer slicer,
+            ClipTempo tempo) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -102,6 +105,7 @@ public final class ClipModule implements HostModule {
         this.edits = edits;
         this.copies = copies;
         this.slicer = slicer;
+        this.tempo = tempo;
         this.launcherCopies = launcherCopies;
     }
 
@@ -140,6 +144,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.slice":
                 validateSlice(p);
+                break;
+            case "clips.stretch":
+                validateStretch(p);
                 break;
             case "clips.quantize":
                 if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
@@ -191,9 +198,24 @@ public final class ClipModule implements HostModule {
         else slicer.run(op, p, op.result::complete);
     }
 
-    /** Targets are all launcher clips or all arranger clips; arranger clips take the ops Bitwig runs on them. */
+    /** detected and project are launcher clip commands; keepEnd goes with a tempo in BPM. */
+    private static void validateStretch(JsonObject p) {
+        boolean bpm = p.get("tempo").getAsJsonPrimitive().isNumber();
+        if (!bpm && isArranger(p.getAsJsonObject("target")))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "tempo detected or project takes a launcher clip");
+        if (!bpm && p.has("keepEnd")) throw Errors.invalid("keepEnd goes with a tempo in BPM");
+    }
+
+    /**
+     * Targets are all launcher clips or all arranger clips; arranger clips take the ops Bitwig runs on them;
+     * setProjectTempo takes one clip.
+     */
     private void validateTransform(JsonObject p) {
         JsonArray targets = p.getAsJsonArray("targets");
+        if (p.get("op").getAsString().equals(SET_PROJECT_TEMPO)) {
+            if (targets.size() != 1) throw Errors.invalid("setProjectTempo takes one target");
+            return;
+        }
         boolean arrangerTargets = isArranger(targets.get(0).getAsJsonObject());
         for (JsonElement target : targets)
             if (isArranger(target.getAsJsonObject()) != arrangerTargets)
@@ -335,7 +357,9 @@ public final class ClipModule implements HostModule {
                 record(op, p.getAsJsonObject("target"));
                 break;
             case "clips.transform":
-                if (!isArranger(p.getAsJsonArray("targets").get(0).getAsJsonObject()))
+                if (p.get("op").getAsString().equals(SET_PROJECT_TEMPO))
+                    tempo.project(op, p.getAsJsonArray("targets").get(0).getAsJsonObject(), op.result::complete);
+                else if (!isArranger(p.getAsJsonArray("targets").get(0).getAsJsonObject()))
                     transform(
                             op,
                             p.getAsJsonArray("targets"),
@@ -360,7 +384,8 @@ public final class ClipModule implements HostModule {
                 slice(op, method, p);
                 break;
             case "clips.stretch":
-                command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));
+                if (p.get("tempo").getAsJsonPrimitive().isNumber()) tempo.stretch(op, p, op.result::complete);
+                else command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));
                 break;
             case "clips.gain":
                 command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));

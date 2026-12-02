@@ -362,10 +362,10 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
             content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
             lanes = a.exactMethod("audio.content.lanes", List.class, false);
             events = a.exactMethod("audio.lane.events", List.class, false);
-            warp = a.exactMethod("audio.event.warpMarkers", a.type("audio.warpTimeline"), false);
+            warp = a.exactMethod("audio.event.warpMap", a.type("audio.warpMap"), false);
             list = a.exactMethod("event.list.events", List.class, false);
-            time = a.exactMethod("audio.warpMarker.sampleTime", double.class, false);
-            tempo = a.exactMethod("audio.warpMarker.tempo", double.class, false);
+            time = a.exactMethod("audio.warpPoint.sampleTime", double.class, false);
+            tempo = a.exactMethod("audio.warpPoint.tempo", double.class, false);
             grids = NativeHost.constants(a.type("quantize.grid"), ArrangerEdits.GRIDS.values());
         }
 

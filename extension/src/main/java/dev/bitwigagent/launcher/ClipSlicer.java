@@ -28,23 +28,12 @@ import java.util.function.Consumer;
  */
 public final class ClipSlicer {
     /** The native slice; every method but {@link #execute} runs on the native document thread. */
-    public interface Access {
-        void execute(Runnable work);
-
+    public interface Access extends AudioClipWrite.Executor {
         /**
-         * Slices the audio clip in the launcher slot (track UUID and name checked) and makes the instrument track; the
-         * id of the one top-level track it added, or null when it did not add exactly one.
+         * Slices the audio clip and makes the instrument track; the id of the one top-level track it added, or null
+         * when it did not add exactly one.
          */
-        String launcher(Object slot, String trackId, String name, Slice slice, Runnable check, Admit admit);
-
-        /** Slices the arranger audio clip {@code ref} names, as {@link #launcher}. */
-        String arranger(Object trackProxy, JsonObject ref, Slice slice, Runnable check, Admit admit);
-    }
-
-    /** Runs right before the dispatch with whether the clip is an audio clip: it refuses, or marks the dispatch. */
-    @FunctionalInterface
-    public interface Admit {
-        void admit(boolean audio);
+        String slice(AudioClipWrite.Clip clip, Slice slice, Runnable check, AudioClipWrite.Admit admit);
     }
 
     /** How to slice: Bitwig's slicing mode (its enum constant's name), the onset sensitivity and the slice limit. */
@@ -82,7 +71,7 @@ public final class ClipSlicer {
     private final LauncherState state;
     private final Scheduler scheduler;
     private final TrackRefs trackRefs;
-    private final ArrangerModule arranger;
+    private final AudioClipWrite writes;
     private final PortHandle<Access> port;
     private final PortHandle<NativeNotes.Access> notes;
 
@@ -95,7 +84,7 @@ public final class ClipSlicer {
         this.state = state;
         this.scheduler = state.scheduler;
         this.trackRefs = trackRefs;
-        this.arranger = arranger;
+        writes = new AudioClipWrite(state, arranger);
         this.port = port;
         this.notes = notes;
     }
@@ -122,8 +111,29 @@ public final class ClipSlicer {
     public void run(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         JsonObject ref = p.getAsJsonObject("target");
         Slice slice = slice(p);
-        if (ArrangerEdits.isArranger(ref)) arranger(op, ref, slice, done);
-        else launcher(op, ref, slice, done);
+        boolean onArranger = ArrangerEdits.isArranger(ref);
+        NativeNotes.Access[] reader = new NativeNotes.Access[1];
+        writes.run(
+                op,
+                ref,
+                METHOD,
+                true,
+                () -> {
+                    reader[0] = notes.get(op);
+                    claim(op);
+                },
+                port,
+                (access, write, dispatch) -> access.slice(write.clip, slice, write.check, audio -> {
+                    AudioClipWrite.requireAudio(audio, METHOD);
+                    dispatch.run();
+                }),
+                (step, write, made) -> {
+                    if (onArranger)
+                        awaitArranger(
+                                step, write, reader[0], made, ref.get("start").getAsDouble());
+                    else awaitLauncher(step, write, reader[0], made);
+                },
+                out -> done.accept(onArranger ? withSliceNext(out) : out));
     }
 
     /**
@@ -139,55 +149,14 @@ public final class ClipSlicer {
         TrackFactories.claim(state.holds, op, METHOD);
     }
 
-    private void launcher(HostOperation op, JsonObject ref, Slice slice, Consumer<JsonObject> done) {
-        state.targets.enterClip(op, ref, false, at -> {
-            LauncherState.Target target = state.target(at);
-            LauncherState.ready(target.slot);
-            state.requireResolved(target.id(), target.scene());
-            Access access = port.get(op);
-            NativeNotes.Access reader = notes.get(op);
-            claim(op);
-            String id = target.id(), name = target.slot.api.name().get();
-            Runnable check = state.nativeCheck(op, target);
-            Object[] hold = new Object[1];
-            HostOperation step = op.child();
-            step.result.whenComplete((result, error) -> {
-                if (hold[0] == null) {
-                    if (error == null) done.accept(result);
-                    else op.fail(error);
-                    return;
-                }
-                if (Results.outcomeOf(result) == Outcome.UNKNOWN)
-                    result.addProperty(
-                            "next", state.heldNext(result.get("message").getAsString()));
-                done.accept(result);
-            });
-            scheduler.afterNative(
-                    step,
-                    access::execute,
-                    () -> access.launcher(target.slot.api, id, name, slice, check, audio -> {
-                        admit(audio);
-                        step.markDispatched();
-                        hold[0] = state.hold(target, METHOD);
-                    }),
-                    made -> awaitLauncher(step, at, made, reader, check, hold[0]));
-        });
-    }
-
     /** Waits for the new track and its clip in the source's scene, then reads that clip's notes natively. */
-    private void awaitLauncher(
-            HostOperation step,
-            LauncherTargets.Loc at,
-            String made,
-            NativeNotes.Access reader,
-            Runnable check,
-            Object hold) {
-        Runnable unobserved =
-                () -> step.result.complete(state.unresolved(new JsonObject(), Reason.NOT_OBSERVED, unobserved()));
+    private void awaitLauncher(HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, String made) {
+        Runnable unobserved = () -> step.result.complete(write.unresolved(Reason.NOT_OBSERVED, unobserved()));
         if (made == null) {
             unobserved.run();
             return;
         }
+        LauncherTargets.Loc at = write.at;
         scheduler.poll(
                 step,
                 state.until(step),
@@ -204,8 +173,8 @@ public final class ClipSlicer {
                     LauncherState.Slot slot = state.slots[track][at.position()];
                     String name = slot.api.name().get();
                     scheduler.afterNative(
-                            step, reader::execute, () -> reader.read(slot.api, made, name, check), clip -> {
-                                state.release(hold);
+                            step, reader::execute, () -> reader.read(slot.api, made, name, write.check), clip -> {
+                                write.settle();
                                 state.holds.release(TrackFactories.SLICE);
                                 LauncherTargets.Loc where = new LauncherTargets.Loc(
                                         track, at.scene, at.offset, trackRefs.ref(track), at.sceneRef);
@@ -216,31 +185,10 @@ public final class ClipSlicer {
                 unobserved);
     }
 
-    private void arranger(HostOperation op, JsonObject ref, Slice slice, Consumer<JsonObject> done) {
-        ArrangerModule.Session s = arranger.open(op, ref, true);
-        Access access = port.get(op);
-        NativeNotes.Access reader = notes.get(op);
-        claim(op);
-        double start = ref.get("start").getAsDouble();
-        HostOperation step = op.child();
-        step.result.whenComplete((result, error) -> {
-            if (error != null && !s.dispatched()) op.fail(error);
-            else done.accept(withSliceNext(s.finish(result, error)));
-        });
-        scheduler.afterNative(
-                step,
-                access::execute,
-                () -> access.arranger(s.track, ref, slice, s.check, audio -> {
-                    admit(audio);
-                    s.beforeWrite.run();
-                }),
-                made -> awaitArranger(step, s, reader, made, start));
-    }
-
     /** Waits for the new track, then reads its note clip at the source clip's start natively. */
     private void awaitArranger(
-            HostOperation step, ArrangerModule.Session s, NativeNotes.Access reader, String made, double start) {
-        Runnable unobserved = () -> step.result.complete(s.unresolved(Reason.NOT_OBSERVED, unobserved()));
+            HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, String made, double start) {
+        Runnable unobserved = () -> step.result.complete(write.unresolved(Reason.NOT_OBSERVED, unobserved()));
         if (made == null) {
             unobserved.run();
             return;
@@ -254,8 +202,8 @@ public final class ClipSlicer {
                     Track api = state.window.at(track);
                     JsonObject trackRef = trackRefs.ref(track), clip = Refs.arrangerClip(trackRef, start, NOTE_CLIP);
                     scheduler.afterNative(
-                            step, reader::execute, () -> reader.readArranger(api, clip, s.check), read -> {
-                                s.settled();
+                            step, reader::execute, () -> reader.readArranger(api, clip, write.check), read -> {
+                                write.settle();
                                 state.holds.release(TrackFactories.SLICE);
                                 step.result.complete(applied(trackRef, clip, read.notes.size()));
                             });
@@ -269,10 +217,6 @@ public final class ClipSlicer {
             out.addProperty(
                     "next", TrackFactories.next(state.holds, out.get("next").getAsString()));
         return out;
-    }
-
-    static void admit(boolean audio) {
-        if (!audio) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "clips.slice takes an audio clip.");
     }
 
     private static JsonObject applied(JsonObject track, JsonObject clip, int slices) {
