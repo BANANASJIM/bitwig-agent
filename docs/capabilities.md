@@ -9,9 +9,9 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 21 |
-| ◔ Available, not yet verified | 61 |
+| ◔ Available, not yet verified | 62 |
 | ◑ Partial | 21 |
-| ○ Not supported | 13 |
+| ○ Not supported | 12 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -25,7 +25,7 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 7 | 0 | 2 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔○○○` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 8 | 0 | 1 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 15 | 0 | 4 | 3 | 8 | `◔◔◔◔◔◑◑◑◑○○○○○○○○○○○` |
 | [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
@@ -62,7 +62,7 @@ Tasks marked † are less common and not counted above.
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ◔ Available, not yet verified | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ○ Not supported | — |
+| Tempo, time signature, key and scale automation lanes | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Convert a track to another type † | ◔ Available, not yet verified | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ◔ Available, not yet verified | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Select a track † | ● Verified on 6.1.7 Linux | [`tracks.select`](../PROTOCOL.md#domain-controls) |

@@ -14,6 +14,7 @@ import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.launcher.LauncherFake;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -315,6 +316,103 @@ public final class AutomationModuleTest {
         assertTrue(
                 cleared.getAsJsonObject("summary").get("removed").getAsInt() == 3 && f.lane.lane.isEmpty(),
                 "range all with no points clears the lane");
+    }
+
+    static JsonObject transport(String id) {
+        JsonObject p = new JsonObject();
+        p.add("target", Refs.parameter(Refs.transport(), id, null));
+        return p;
+    }
+
+    @Test
+    void aTransportLaneIsTheProjectsWithoutATrackOrAScope() {
+        Fixture f = new Fixture(false);
+        accepted("automation.points.get", transport("timeSignature"));
+        JsonObject read = f.call("automation.points.get", transport("tempo"));
+        assertTrue(
+                f.lane.lastTarget.kind == AutomationModule.Target.Kind.TRANSPORT
+                        && f.lane.lastTarget.device == null
+                        && f.lane.lastTarget.clip == null
+                        && f.lane.lastProxy instanceof Project
+                        && f.lane.lastId == null
+                        && read.get("ref").equals(transport("tempo").get("target")),
+                "a transport lane goes to the controller Project, with no track id: " + read);
+        JsonObject write = transport("tempo");
+        write.add("points", points(point(0, 0.25, "hold")));
+        JsonObject applied = f.call("automation.points.set", write);
+        assertTrue(
+                applied.get("outcome").getAsString().equals("applied")
+                        && f.host.services.holds.list().isEmpty(),
+                applied.toString());
+        JsonObject scoped = transport("tempo");
+        JsonObject scope = new JsonObject();
+        scope.add("clip", Refs.launcherClip(TRACK, Refs.scene(0, null), "Riff"));
+        scoped.add("scope", scope);
+        assertRpcError("unsupported_scope", f.start("automation.points.get", scoped));
+        assertEquals(1, f.lane.reads, "refused before native access");
+        Fixture playing = new Fixture(true);
+        assertRpcError("unsafe_state", playing.start("automation.points.set", write));
+        assertEquals(0, playing.lane.edits, "a transport lane write needs stopped transport too");
+    }
+
+    @Test
+    void aClipScopeNamesTheLauncherClipOnTheParametersTrack() {
+        LauncherFake f = new LauncherFake();
+        f.slots[2].content = true;
+        f.slots[2].name = "Riff";
+        AutomationFake lane = new AutomationFake(f.tasks::add);
+        AutomationModule module = f.services.automation(lane);
+        for (String method : module.methods()) f.modules.put(method, module);
+        JsonObject p = new JsonObject();
+        p.add("target", Refs.parameter(f.track(), "volume", null));
+        JsonObject scope = new JsonObject();
+        scope.add("clip", f.clip(2));
+        p.add("scope", scope);
+        JsonObject read = f.call("automation.points.get", p);
+        assertTrue(
+                lane.lastTarget.clip.scene == 2
+                        && lane.lastTarget.clip.name.equals("Riff")
+                        && lane.lastTarget.clip.slot != null
+                        && read.get("scope").equals(scope),
+                "the adapter gets the launcher clip's slot, name and scene: " + read);
+        JsonObject elsewhere = p.deepCopy();
+        elsewhere
+                .getAsJsonObject("scope")
+                .getAsJsonObject("clip")
+                .add("track", Refs.track("33333333-3333-3333-3333-333333333333", "Other"));
+        assertRpcError("invalid_target", f.startAndDrain("automation.points.get", elsewhere));
+        JsonObject renamed = p.deepCopy();
+        renamed.getAsJsonObject("scope").getAsJsonObject("clip").addProperty("name", "Hook");
+        assertRpcError("target_changed", f.startAndDrain("automation.points.get", renamed));
+        assertEquals(1, lane.reads, "a refused scope reaches no native access");
+        JsonObject write = p.deepCopy();
+        write.add("points", points(point(0, 0.5, "hold")));
+        HostOperation missing = f.startAndDrain("automation.points.set", write);
+        assertRpcError("target_not_found", missing);
+        assertTrue(lane.writes == 0 && !missing.dispatched(), "no automation clip is created or written");
+        lane.exists = true;
+        JsonObject applied = f.call("automation.points.set", write);
+        assertEquals("applied", applied.get("outcome").getAsString(), "an existing automation clip is written");
+    }
+
+    @Test
+    void anEmptyWriteNeedsNoAutomationClip() {
+        AutomationLane.Observed none = AutomationFake.observed(false, List.of(), List.of());
+        AutomationPlan.Write nothing = new AutomationPlan(null, List.of(), null).apply(none);
+        assertSame(nothing, AutomationModule.inClip(nothing, none), "nothing to write needs no clip");
+    }
+
+    @Test
+    void aClipScopeOnAnotherTrackIsAnInvalidTarget() {
+        Fixture f = new Fixture(false);
+        String other = "33333333-3333-3333-3333-333333333333";
+        f.host.tracks[1].child("channelId").emit(other);
+        JsonObject p = get("volume");
+        JsonObject scope = new JsonObject();
+        scope.add("clip", Refs.launcherClip(Refs.track(other, "Track 1"), Refs.scene(0, null), "Riff"));
+        p.add("scope", scope);
+        assertRpcError("invalid_target", f.start("automation.points.get", p));
+        assertEquals(0, f.lane.reads, "refused before any launcher or native access");
     }
 
     @Test

@@ -213,6 +213,11 @@ public final class Refs {
         return ref;
     }
 
+    /** The project's transport, a singleton: its kind alone names it. */
+    public static JsonObject transport() {
+        return of("transport");
+    }
+
     public static JsonObject marker(int index, String name, double beat) {
         JsonObject ref = of("marker");
         ref.addProperty("index", index);

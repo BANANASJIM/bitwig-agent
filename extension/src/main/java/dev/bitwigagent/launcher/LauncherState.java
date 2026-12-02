@@ -240,13 +240,13 @@ public final class LauncherState implements RenderModule.LauncherContent {
      * The check a native task on the document thread runs: the operation is live and the scene window has not moved
      * (the slot proxy follows its bank position). The task itself verifies the native track and clip.
      */
-    Runnable nativeCheck(HostOperation op, Target target) {
+    public Runnable nativeCheck(HostOperation op, Target target) {
         int offset = target.at.offset;
         return () -> {
             scheduler.check(op);
             if (offset >= 0 && window.sceneOffset() != offset)
                 throw Errors.notApplied(
-                        Reason.TARGET_CHANGED, "The scene window changed while the native note write was queued");
+                        Reason.TARGET_CHANGED, "The scene window changed while the native operation was queued");
         };
     }
 
@@ -267,7 +267,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
                 && slot.api.hasContent().get();
     }
 
-    static void ready(Slot slot) {
+    public static void ready(Slot slot) {
         if (!slot.ready()) throw Errors.notApplied(Reason.NOT_READY, "Launcher slot metadata has not been observed");
     }
 
