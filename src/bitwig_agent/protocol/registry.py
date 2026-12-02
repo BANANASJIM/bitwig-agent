@@ -121,6 +121,7 @@ INSPECT: dict[str, str] = {
     "clips.stretch": "clips.get",
     "clips.gain": "clips.get",
     "clips.split": "arranger.list",
+    "arranger.time": "arranger.list",
     "notes.get": "clips.get",
     "notes.set": "clips.get",
     "scenes.insert": "scenes.list",

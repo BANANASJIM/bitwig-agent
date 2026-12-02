@@ -117,7 +117,8 @@ final class ResultContractTest {
             "devices.duplicate", DeviceChainModuleTest::duplicateExample,
             "devices.replace", DeviceChainModuleTest::replaceExample,
             "tracks.convert", TrackReshapeModuleTest::convertExample,
-            "tracks.ungroup", TrackReshapeModuleTest::ungroupExample);
+            "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
+            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example);
 
     /**
      * Host writes with no fixture example here yet, to fill: each is still held to the leaf rule wherever a module

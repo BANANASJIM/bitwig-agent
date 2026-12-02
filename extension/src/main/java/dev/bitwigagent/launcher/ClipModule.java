@@ -2,6 +2,7 @@ package dev.bitwigagent.launcher;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
+import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Batch;
@@ -72,6 +73,7 @@ public final class ClipModule implements HostModule {
     private final ArrangerModule arranger;
     private final ClipCommands commands;
     private final ArrangerEdits edits;
+    private final ArrangerCopies copies;
 
     public ClipModule(
             LauncherState state,
@@ -80,7 +82,8 @@ public final class ClipModule implements HostModule {
             LauncherSettingsModule settings,
             ArrangerModule arranger,
             ClipCommands commands,
-            ArrangerEdits edits) {
+            ArrangerEdits edits,
+            ArrangerCopies copies) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -91,6 +94,7 @@ public final class ClipModule implements HostModule {
         this.arranger = arranger;
         this.commands = commands;
         this.edits = edits;
+        this.copies = copies;
     }
 
     @Override
@@ -108,6 +112,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.set":
                 validateSet(p);
+                break;
+            case "clips.copy":
+                validateCopy(p);
                 break;
             case "clips.move":
                 if (!isArranger(p.getAsJsonObject("target")))
@@ -141,9 +148,20 @@ public final class ClipModule implements HostModule {
             if (isArranger(target.getAsJsonObject()) != arrangerTargets)
                 throw Errors.invalid("targets are all launcher clips or all arranger clips");
         ClipCommands.Command command = commands.op(p.get("op").getAsString());
-        if (arrangerTargets && (command == null || !command.arranger))
+        if (arrangerTargets && (command == null || !command.arranger && !command.arrangerNative))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE, p.get("op").getAsString() + " takes launcher clips only.");
+    }
+
+    /** An arranger clip copies onto a timeline, not into a slot; alias takes an arranger clip. */
+    private static void validateCopy(JsonObject p) {
+        if (isArranger(p.getAsJsonObject("from"))) {
+            if (isSlot(p.getAsJsonObject("to")))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot");
+        } else if (p.has("alias"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "alias takes an arranger clip (from: lane ref)");
     }
 
     private static boolean isSlot(JsonObject destination) {
@@ -232,10 +250,12 @@ public final class ClipModule implements HostModule {
                 else deleteLauncher(op, p.getAsJsonObject("target"));
                 break;
             case "clips.copy":
-                copy(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+                if (isArranger(p.getAsJsonObject("from"))) copies.copy(op, p, op.result::complete);
+                else copy(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
                 break;
             case "clips.move":
-                move(op, p);
+                if (ArrangerCopies.crossTrack(p)) copies.move(op, p, op.result::complete);
+                else move(op, p);
                 break;
             case "clips.launch":
                 launch(op, p.getAsJsonObject("target"));
@@ -244,17 +264,19 @@ public final class ClipModule implements HostModule {
                 record(op, p.getAsJsonObject("target"));
                 break;
             case "clips.transform":
-                if (isArranger(p.getAsJsonArray("targets").get(0).getAsJsonObject()))
+                if (!isArranger(p.getAsJsonArray("targets").get(0).getAsJsonObject()))
+                    transform(
+                            op,
+                            p.getAsJsonArray("targets"),
+                            commands.op(p.get("op").getAsString()));
+                else if (commands.op(p.get("op").getAsString()).arrangerNative)
+                    copies.makeUnique(op, p.getAsJsonArray("targets"), op.result::complete);
+                else
                     edits.transform(
                             op,
                             p.getAsJsonArray("targets"),
                             commands.op(p.get("op").getAsString()),
                             op.result::complete);
-                else
-                    transform(
-                            op,
-                            p.getAsJsonArray("targets"),
-                            commands.op(p.get("op").getAsString()));
                 break;
             case "clips.duplicate":
                 command(

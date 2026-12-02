@@ -68,6 +68,11 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for f in ("length", "mask")
     },
     **{
+        ("arranger.time", f"range.{f}", "accept"): "range.end must exceed range.start, so start at the beat cap and "
+        "end at 0 have no partner; rejects still run"
+        for f in ("start", "end")
+    },
+    **{
         (
             m,
             f,
@@ -733,6 +738,20 @@ class Ledger:
         ]
 
 
+def cross_field_rejects():
+    """Requests each side must refuse by a rule across fields that the schema cannot say."""
+    copy = TOOLS["clips.copy"].examples
+    launcher_to_arranger, arranger_alias = copy[1], copy[2]
+    return (
+        ("clips.copy", {**launcher_to_arranger, "alias": True}),
+        ("clips.copy", {**arranger_alias, "to": copy[0]["to"]}),
+        ("clips.copy", {"from": arranger_alias["from"], "to": copy[0]["to"]}),
+    )
+
+
+CROSS_FIELD_REJECTS = cross_field_rejects()
+
+
 async def run(port):
     """Compare both validators on every vector; return the number checked."""
     checked = 0
@@ -749,6 +768,12 @@ async def run(port):
             java, error = await java_verdict(port, method, params)
             checked += 1
             ledger.judge(method, vector, py, java, error)
+    for method, params in CROSS_FIELD_REJECTS:
+        py = python_verdict(method, params)
+        java, error = await java_verdict(port, method, params)
+        checked += 1
+        if py or java:
+            ledger.problems.append(f"{method} {params} must be rejected by both: python={py} java={java} {error}")
     insert = TOOLS["grid.modules.insert"].examples[0]
     for name in ("<", "=", ">", "\u2260", "\u2264", "\u2265", "Slope \u2197", "---", "\u00b2"):
         for params in (

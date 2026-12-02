@@ -256,8 +256,12 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
     for destination in (SLOT, START):
         args = {"from": CLIP_REF, "to": destination}
         assert validate_call("clips.copy", args)[0] == args
+    for arranger in ({"from": ARRANGER_CLIP_REF, "to": START}, {"from": ARRANGER_CLIP_REF, "to": START, "alias": True}):
+        assert validate_call("clips.copy", arranger)[0] == arranger
+    # Arranger to launcher has no native path found on both jars; aliases are arranger copies only.
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT}) == "unsupported_scope"
+    assert reason("clips.copy", {"from": CLIP_REF, "to": START, "alias": True}) == "unsupported_scope"
     for bad in (
-        {"from": ARRANGER_CLIP_REF, "to": SLOT},
         {"from": CLIP_REF, "to": TRACK_REF},
         {"from": CLIP_REF},
         {"to": SLOT},
@@ -268,8 +272,11 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
 
 
 def test_move_takes_an_arranger_clip_and_a_start():
-    args = {"target": ARRANGER_CLIP_REF, "to": {"start": 32}}
-    assert validate_call("clips.move", args)[0] == args
+    for args in (
+        {"target": ARRANGER_CLIP_REF, "to": {"start": 32}},
+        {"target": ARRANGER_CLIP_REF, "to": {"start": 32, "track": TRACK_REF}},
+    ):
+        assert validate_call("clips.move", args)[0] == args
     assert reason("clips.move", {"target": CLIP_REF, "to": {"start": 32}}) == "unsupported_scope"
     for bad in ({"target": ARRANGER_CLIP_REF, "to": {"start": -1}}, {"target": ARRANGER_CLIP_REF, "to": {}}):
         with pytest.raises(ValidationError):
@@ -320,8 +327,10 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
         "action": "reverse",
         "verifiedBy": {"notes": "notes", "audio": "none"},
         "arranger": True,
+        "arrangerNative": False,
     }
     assert bundled["makeUnique"]["arranger"] is False
+    assert bundled["makeUnique"]["arrangerNative"] is True
     assert set(bundled) == set(CLIP_OPS)
     for clip_op in CLIP_OPS.values():
         assert set(clip_op.verified_by) <= {"notes", "audio"}
@@ -379,7 +388,9 @@ def test_arranger_targets_take_the_ops_bitwig_runs_on_arranger_clips():
     assert validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": "legato"})
     assert validate_call("clips.transpose", {"target": ARRANGER_CLIP_REF, "semitones": 12})
     assert validate_call("clips.quantize", {"target": ARRANGER_CLIP_REF, "amount": 1})
-    for op in ("doubleContent", "makeUnique", "autoFade", "normalize"):
+    # makeUnique on an arranger clip is a native model call on the clip, not a command under focus.
+    assert validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": "makeUnique"})
+    for op in ("doubleContent", "autoFade", "normalize"):
         assert reason("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": op}) == "unsupported_scope"
     # On an arranger audio clip Bitwig ran gain on the previously selected clip (X9a native run): launcher only.
     with pytest.raises(ValidationError):
