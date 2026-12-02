@@ -492,6 +492,19 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void anInsertOnAnUnsupportedRangeIsRefusedBeforeDispatch() {
+        Scoped c = new Scoped(0);
+        c.lane.unsupportedRange = true;
+        HostOperation refused = c.f.startAndDrain("automation.clips.insert", c.p);
+        assertRpcError("unsupported_scope", refused);
+        assertTrue(
+                !refused.dispatched()
+                        && c.lane.inserts == 0
+                        && c.f.services.holds.list().isEmpty(),
+                "nothing is created and no hold is left");
+    }
+
+    @Test
     void anEmptyWriteNeedsNoAutomationClip() {
         AutomationLane.Observed none = AutomationFake.observed(false, List.of(), List.of());
         AutomationPlan.Write nothing = new AutomationPlan(null, List.of(), null).apply(none);

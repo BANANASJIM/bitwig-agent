@@ -408,6 +408,28 @@ final class AutomationPlanTest {
                         .get(0)
                         .spread,
                 "a stepped point written back with spread 0 is accepted");
+        Point option = new Point(0, 3 / 11.0, false, 0);
+        Observed read = new Observed(
+                true,
+                List.of(option),
+                Map.of(),
+                n -> "D#",
+                new JsonObject(),
+                Values.OPTIONS,
+                n -> Math.rint(n * 11) / 11);
+        JsonObject row = option.json(read.display);
+        assertEquals(0, row.get("spread").getAsDouble(), "an option point reads with spread 0");
+        AutomationPlan.Request back = new AutomationPlan.Request(
+                0,
+                row.get("value").getAsDouble(),
+                null,
+                false,
+                0.0,
+                row.get("spread").getAsDouble(),
+                0);
+        assertTrue(
+                new AutomationPlan(null, List.of(back), AutomationLane.ALL).apply(read).empty,
+                "an option lane read written back whole is already matched");
     }
 
     /** Bitwig's time signature codes (its codec on 6.1.4 and 6.1.7) by display. */
