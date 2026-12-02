@@ -637,6 +637,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         row.addProperty("enabled", a.enabled(mapping));
         row.addProperty("polyphonic", a.polyphonic(mapping));
         row.addProperty("scaledByAnotherSource", a.scaled(mapping));
+        // Every target kind had a modulation range in native runs 2026-12-01-223117-6.1.7 and 2026-12-01-223606-6.1.4:
+        // track volume and
+        // pan, device parameters on this or another track, modulator and Grid module controls, enums and booleans.
         if (target != null) row.addProperty("modulationRange", a.range(target));
         return row;
     }

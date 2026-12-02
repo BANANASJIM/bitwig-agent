@@ -144,8 +144,8 @@ public final class ModulatorEditorTest {
         final Param level = new Param("LEVEL", "Level", "float", 0.4, 0, 1, new Object());
         final Param farAway = new Param("FAR", "Far", "float", 0.4, 0, 1, new Object());
         /** A direct parameter of the device; TEXT is one that is no modulation target. */
-        // Polysynth's Filter Frequency, observed natively: its value range is 3.92..142.1 (semitones)
-        final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 0.3, 3.92, 142.1, device);
+        // Polysynth's Filter Frequency, observed natively: range 3.92..142.1 (semitones), default 2.59 kHz (99.66)
+        final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 99.66, 3.92, 142.1, device);
         /** What a Track Controls modulator reaches: another device's parameter and a track's volume. */
         final Param elsewhere = new Param("CONTENTS/RES", "Resonance", "float", 0.1, 0, 1, other);
 
