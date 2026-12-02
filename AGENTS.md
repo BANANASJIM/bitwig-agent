@@ -19,6 +19,7 @@ Run a single layer with `pixi run python scripts/check.py --layer lint`. Other t
 - Writes fail closed. A write whose outcome is `unknown` is never retried, by API or GUI; stop, inspect state, then `ack` its hold.
 - Never commit Bitwig host JARs, factory assets, credentials or personal paths.
 - Java compiles with JDK 25 but generated classes target Java 11.
+- Before a native-write PR, run the failure-class checklist in [CONTRIBUTING.md](CONTRIBUTING.md#before-you-open-a-native-write-pr).
 - Method metadata lives only in `src/bitwig_agent/protocol/`; Java reads the generated `protocol.json`.
 
 ## Where things are documented
