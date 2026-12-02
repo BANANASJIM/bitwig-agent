@@ -45,6 +45,8 @@ from bitwig_agent.protocol.values import Expect
 
 MAX_ARRANGER_CLIP_BEATS = 65536
 MAX_TRANSFORM_TARGETS = 16
+MIN_EVENT_TEMPO, MAX_EVENT_TEMPO = 20, 9999
+"""Bitwig's Set Event Tempo clamps its tempo to this range."""
 MAX_GAIN_DB = 24
 MAX_SPLIT_POINTS = 16
 MAX_SLICES = 128
@@ -666,7 +668,11 @@ CLIP_OPS: dict[str, ClipOp] = {
     "resetFades": ClipOp("reset_fades", {"audio": "none"}),
 }
 """The native clips.transform ops (the bundle's clipOps, which the extension dispatches from)."""
-TRANSFORM_OPS = ("doubleContent", *CLIP_OPS)
+SET_PROJECT_TEMPO = "setProjectTempo"
+SET_PROJECT_TEMPO_NOTE = (
+    "Set Project Tempo temporarily overrides tempo automation, as in Bitwig (the result's note says so)."
+)
+TRANSFORM_OPS = ("doubleContent", SET_PROJECT_TEMPO, *CLIP_OPS)
 NATIVE_ARRANGER_OPS = ("makeUnique",)
 """Ops an arranger clip takes through a native model call on the clip, not a Bitwig command under focus."""
 
@@ -703,6 +709,10 @@ class ClipTransformArgs(StatusArgs):
 
     @model_validator(mode="after")
     def validate_arranger(self) -> Self:
+        if self.op == SET_PROJECT_TEMPO:
+            if len(self.targets) != 1:
+                raise ValueError("setProjectTempo takes one target")
+            return self
         arranger = [isinstance(t, ArrangerClipRef) for t in self.targets]
         if any(arranger) and not all(arranger):
             raise ValueError("targets are all launcher clips or all arranger clips")
@@ -747,8 +757,26 @@ class ClipSliceArgs(StatusArgs):
         return self
 
 
-class ClipStretchArgs(ClipTargetArgs):
-    tempo: Literal["detected", "project"]
+class ClipStretchArgs(StatusArgs):
+    target: ClipRef = Field(
+        description="An audio clip; tempo detected or project: launcher (slot ref), a BPM: launcher or arranger."
+    )
+    tempo: Literal["detected", "project"] | Annotated[float, Field(ge=MIN_EVENT_TEMPO, le=MAX_EVENT_TEMPO)] = Field(
+        description=f"detected, project, or a fixed tempo in BPM ({MIN_EVENT_TEMPO:g}..{MAX_EVENT_TEMPO:g})."
+    )
+    keepEnd: bool = omitted(
+        description="With a BPM: true (Bitwig's default) keeps each event's audio end, so its length in beats "
+        "changes; false keeps its length in beats, so it plays more or less of the audio."
+    )
+
+    @model_validator(mode="after")
+    def validate_stretch(self) -> Self:
+        if isinstance(self.tempo, str):
+            if isinstance(self.target, ArrangerClipRef):
+                raise ReasonError("unsupported_scope", "tempo detected or project takes a launcher clip")
+            if self.keepEnd is not None:
+                raise ValueError("keepEnd goes with a tempo in BPM")
+        return self
 
 
 class ClipGainArgs(ClipTargetArgs):
@@ -985,6 +1013,12 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     + NATIVE_COMMAND
     + " "
     + ARRANGER_COMMAND
+    + " setProjectTempo takes one audio clip, launcher or arranger, and sets the project tempo to the clip's tempo "
+    "(Bitwig's Set Project Tempo, the clip's own BPM, which Set Event Tempo does not change), without a selection "
+    "or focus; one Undo step, verified by the transport tempo reading back (api_readback, tempo {from, to}); "
+    "already_matched when the project already has that tempo; unobserved, it is unknown with nothing held: inspect "
+    "transport.get, never retry. "
+    + SET_PROJECT_TEMPO_NOTE
     + " Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it "
     "writes in order and stops at the first entry that is not applied, already_matched or sent (later entries "
     "not_applied, not_reached). An unobserved verified op is unknown and holds the slot; never retry."
@@ -1016,8 +1050,14 @@ CLIPS_SLICE_DESCRIPTION = (
     "unobserved slice is unknown and holds the slot (arranger: arranger writes) and the track factories; never retry."
 )
 CLIPS_STRETCH_DESCRIPTION = (
-    "Set one launcher audio clip's tempo: detected (Bitwig's Detect Event Tempo) or project (Set Event to current "
-    "Project Tempo). Outcome sent: nothing to read back; listen or capture to check. " + NATIVE_COMMAND
+    "Set one audio clip's tempo. A tempo in BPM is Bitwig's Set Event Tempo on a launcher or arranger clip, without "
+    "the dialog, a selection or focus: every audio event of the clip plays at that fixed tempo; keepEnd true (the "
+    "default, as in Bitwig) keeps each event's audio end, so its length in beats changes, false keeps its length. One "
+    "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01). "
+    "A clip that is not audio is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "
+    "refused while an unobserved result is unknown; never retry. Arranger clips need a stopped transport. "
+    "detected (Bitwig's Detect Event Tempo) and project (Set Event to current Project Tempo) are launcher clip "
+    "commands with outcome sent: nothing to read back; listen or capture to check. " + NATIVE_COMMAND
 )
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
@@ -1211,9 +1251,10 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "reverse"},
             {"targets": [ARRANGER_CLIP_REF], "op": "legato"},
             {"targets": [ARRANGER_CLIP_REF], "op": "makeUnique"},
+            {"targets": [CLIP_REF], "op": "setProjectTempo"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher) or a Bitwig clip command (reverse, legato, normalize, ...; focuses the launcher or arranger); makeUnique on arranger clips is native. Every target is checked first; stops at the first entry not applied, already_matched or sent.",
+        summary="Apply op to each clip in targets: doubleContent (launcher) or a Bitwig clip command (reverse, legato, normalize, ...; focuses the launcher or arranger); makeUnique on arranger clips is native; setProjectTempo sets the project tempo from one audio clip (overrides tempo automation). Every target is checked first; stops at the first entry not applied, already_matched or sent.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
@@ -1241,9 +1282,13 @@ SPECS: dict[str, ToolSpec] = {
         ClipStretchArgs,
         CLIPS_STRETCH_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "tempo": "detected"},),
+        examples=(
+            {"target": CLIP_REF, "tempo": 140},
+            {"target": ARRANGER_CLIP_REF, "tempo": 90, "keepEnd": False},
+            {"target": CLIP_REF, "tempo": "detected"},
+        ),
         annotations=EDIT,
-        summary="Set a launcher audio clip's tempo to the detected or the project tempo; outcome sent. Selects the clip and focuses the Clip Launcher.",
+        summary="Give an audio clip a fixed tempo in BPM (Set Event Tempo; launcher or arranger, no selection, read back natively), or set a launcher clip to its detected or the project tempo (outcome sent; selects the clip and focuses the Clip Launcher).",
     ),
     "clips.gain": ToolSpec(
         ClipGainArgs,

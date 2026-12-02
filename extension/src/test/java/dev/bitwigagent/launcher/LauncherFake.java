@@ -56,6 +56,7 @@ public final class LauncherFake {
     final NotesAccess nativeNotes = new NotesAccess();
     public final CommandsAccess commands = new CommandsAccess();
     public final SlicesAccess slices = new SlicesAccess();
+    public final TempoAccess tempo = new TempoAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -478,7 +479,8 @@ public final class LauncherFake {
                 arranger,
                 sceneCopies,
                 launcherCopies,
-                slices);
+                slices,
+                tempo);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -964,6 +966,56 @@ public final class LauncherFake {
             List<Note> out = new ArrayList<>();
             for (int i = 0; i < notes; i++) out.add(Note.canonical(0, 36 + i, i * .5, .5, 127));
             return new NativeNotes.Observed(out, 0, 4);
+        }
+    }
+
+    /**
+     * Set Event Tempo and Set Project Tempo on an audio clip of one 4-second event (X12b probe, 6.1.7): Set Event Tempo
+     * gives the event the tempo, read back from its float length in beats; Set Project Tempo sets the transport tempo
+     * to the clip's tempo, which Set Event Tempo leaves alone. The clip is audio when {@link #audio}; the write takes
+     * effect when {@link #apply}.
+     */
+    public final class TempoAccess implements ClipTempo.Access {
+        public boolean audio = true, apply = true;
+        public double eventTempo = 120, clipTempo = 120;
+        public int dispatched;
+        public boolean keepEnd;
+        /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
+        public Runnable afterWrite = () -> {};
+
+        private static final double SECONDS = 4;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        private void locate(ClipTempo.Clip clip, Runnable check) {
+            if (clip.arrangerRef == null) nativeNotes.target(clip.proxy, clip.trackId, clip.name, check);
+            else check.run();
+        }
+
+        @Override
+        public ClipTempo.Stretched stretch(
+                ClipTempo.Clip clip, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit) {
+            locate(clip, check);
+            double before = eventTempo;
+            admit.admit(audio);
+            dispatched++;
+            this.keepEnd = keepEnd;
+            if (apply) eventTempo = 60.0 * (float) (SECONDS * tempo / 60) / SECONDS;
+            afterWrite.run();
+            return new ClipTempo.Stretched(new double[] {before}, new double[] {eventTempo});
+        }
+
+        @Override
+        public double project(ClipTempo.Clip clip, Runnable check, ClipTempo.Elevate admit) {
+            locate(clip, check);
+            if (admit.admit(audio, clipTempo)) {
+                dispatched++;
+                if (apply) base.transport.child("tempo").child("value").data = clipTempo;
+            }
+            return clipTempo;
         }
     }
 
