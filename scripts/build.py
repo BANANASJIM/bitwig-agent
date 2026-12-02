@@ -55,6 +55,12 @@ def verification_sources():
     return sorted(SOURCES.rglob("*.java"))
 
 
+def adapter_class(version):
+    """The entry of a version's compiled adapter in the extension archive (its source stem, in the default package)."""
+    (source,) = (HOST_SOURCES / version).glob("*.java")
+    return f"{source.stem}.class"
+
+
 def host_jars(release=False):
     """The host jar of each host.json version to compile its adapter against, each verified by SHA-256.
 

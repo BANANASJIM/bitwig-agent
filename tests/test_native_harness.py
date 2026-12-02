@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -561,14 +562,18 @@ def test_doctor_checks_tools_pixi_jars_and_homes(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor.sandbox, "INSTALL", tmp_path)
     monkeypatch.setenv("PIXI_EXE", "/usr/bin/pixi")
     monkeypatch.setattr(subprocess, "run", lambda c, **k: completed(c, 0, "pixi 0.84.2\n"))
+    monkeypatch.setattr(doctor.build, "host_jars", lambda release: (_ for _ in ()).throw(SystemExit("Missing")))
     failed = [text for ok, text in doctor.checks(cfg) if not ok]
     assert failed == [
         "tool magick: None",
         f"6.1.7 isolated home {tmp_path}/iso/6.1.7 (native-init)",
         "6.1.4 jar None expected None",
         f"6.1.4 isolated home {tmp_path}/iso/6.1.4 (native-init)",
+        "complete extension build (BITWIG_HOST_JARS=<dir of <version>.jar>): Missing",
         f"fixture {tmp_path}/fixtures/P (native-init)",
     ]
+    monkeypatch.setattr(doctor.build, "host_jars", lambda release: {})
+    assert doctor.release_jars() == (True, "complete extension build: every host jar present in BITWIG_HOST_JARS")
     monkeypatch.delenv("PIXI_EXE")
     monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)
     assert doctor.pixi_version() is None
@@ -720,7 +725,8 @@ def test_init_copies_licence_prefs_and_fixture_once(tmp_path, desktop, monkeypat
 def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys):
     cfg = prepared(tmp_path, desktop, monkeypatch)
     extension = tmp_path / "BitwigAgent.bwextension"
-    extension.write_bytes(b"ext")
+    with zipfile.ZipFile(extension, "w") as archive:
+        archive.writestr("BitwigAgentGridInsertion_6_1_7.class", b"adapter")
     monkeypatch.setenv("INIT_CWD", str(tmp_path))
     run = harness.up(cfg, "6.1.7", extension.name)
     assert capsys.readouterr().out.endswith(f"export BWA_NATIVE_RUN={run.name}\n")
@@ -747,6 +753,26 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert "FAIL  audio monitor" in proof  # the fake monitor wrote no summary line
     assert proof.count("FAIL") == 2
     assert harness.proof(cfg, "") is False
+
+
+def test_up_refuses_an_extension_without_the_adapter_of_the_host(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    extension = tmp_path / "BitwigAgent.bwextension"
+    with zipfile.ZipFile(extension, "w") as archive:
+        archive.writestr("BitwigAgentGridInsertion_6_1_4.class", b"other host")
+    monkeypatch.setenv("INIT_CWD", str(tmp_path))
+    with pytest.raises(SystemExit, match=r"no BitwigAgentGridInsertion_6_1_7\.class.*scripts/build\.py --release"):
+        harness.up(cfg, "6.1.7", extension.name)
+    assert desktop.spawned == []
+
+
+def test_up_refuses_an_installed_extension_without_the_adapter(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    installed = cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION
+    with zipfile.ZipFile(installed, "w") as archive:
+        archive.writestr("META-INF/MANIFEST.MF", b"")
+    with pytest.raises(SystemExit, match=re.escape("has no BitwigAgentGridInsertion_6_1_7.class")):
+        harness.up(cfg, "6.1.7", "")
 
 
 def owned(desktop, monkeypatch, cfg):
