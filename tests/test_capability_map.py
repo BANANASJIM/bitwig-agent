@@ -58,7 +58,9 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
     common = sum(c.tier == "high" for c in TAXONOMY)
     assert f"**Verified on Bitwig 6.1.7 (Linux): 0 of {common} common tasks (0%).**" in text
     rows = dict(re.findall(r"^\| ([^|]+) \| (\d+) \|$", text, re.MULTILINE))
-    assert sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
+    assert (
+        sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
+    )
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
     assert "| Split a timeline clip | ○ Not supported | — |" in text
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
