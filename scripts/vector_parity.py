@@ -751,6 +751,7 @@ def cross_field_rejects():
         ("clips.copy", {**launcher_to_arranger, "alias": True}),
         ("clips.copy", {**arranger_alias, "to": copy[0]["to"]}),
         ("clips.copy", {"from": arranger_alias["from"], "to": {**copy[0]["to"], "track": OTHER_TRACK}}),
+        ("clips.copy", {**arranger_alias, "to": {**arranger_alias["to"], "track": OTHER_TRACK}}),
         ("clips.copy", {**range_copy, "from": {"range": {**span, "tracks": span["tracks"] * 2}}}),
         ("clips.copy", {**range_copy, "from": {"range": {**span, "end": span["start"]}}}),
         ("clips.copy", {"from": scene_copy["from"], "to": range_copy["to"]}),
