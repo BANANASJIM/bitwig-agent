@@ -849,6 +849,7 @@
   "track.player.hasAudioClips": {"owner": "track.player", "name": "MgQ", "desc": "()Z"},
   "track.player.hasNoteClips": {"owner": "track.player", "name": "aip", "desc": "()Z"},
   "track.player.slot": {"owner": "track.player", "name": "sCA", "desc": "(I)LbYY;"},
+  "track.root.tracks": {"owner": "track.root", "name": "vlg", "desc": "()Ljava/util/List;"},
   "track.selections.device": {"owner": "track.selections", "name": "scr", "desc": "()LxKO;"},
   "transport.timeSignatureCodec.format": {"owner": "transport.timeSignatureCodec", "name": "gNZ", "desc": "(I)Ljava/lang/String;"},
   "transport.timeSignatureCodec.parse": {"owner": "transport.timeSignatureCodec", "name": "beI", "desc": "(Ljava/lang/String;)I"},

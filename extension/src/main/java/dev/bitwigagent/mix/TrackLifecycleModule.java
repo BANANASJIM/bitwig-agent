@@ -16,6 +16,7 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.SelectionLease;
+import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
@@ -34,7 +35,9 @@ public final class TrackLifecycleModule implements HostModule {
     /** How long the new group is awaited once the native call has returned. */
     static final long GROUP_OBSERVE_NANOS = TimeUnit.MILLISECONDS.toNanos(3000);
     /** A completed/cancelled RPC does not cancel a void native factory. Never reuse its attribution window. */
-    private static final String INSERTION = "tracks.insert", GROUP = "tracks.group", DUPLICATE = "tracks.duplicate";
+    private static final String INSERTION = TrackFactories.INSERTION,
+            GROUP = TrackFactories.GROUP,
+            DUPLICATE = TrackFactories.DUPLICATE;
 
     public interface GroupAccess {
         void execute(Runnable work);
@@ -120,12 +123,7 @@ public final class TrackLifecycleModule implements HostModule {
     }
 
     private void requireNoPending(String refused) {
-        for (String hold : List.of(INSERTION, GROUP, DUPLICATE))
-            if (holds.held(hold))
-                throw holds.blocked(
-                        hold,
-                        "A prior " + hold + " operation remains unattributed; " + refused + " is refused.",
-                        "Inspect tracks.list");
+        TrackFactories.requireAttributed(holds, refused);
         if (inserting != null && !inserting.result.isDone())
             throw Errors.notApplied(Reason.BUSY, "Another track insertion or grouping awaits observations.");
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");

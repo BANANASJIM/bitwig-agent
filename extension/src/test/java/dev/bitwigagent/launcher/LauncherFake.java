@@ -66,6 +66,8 @@ public final class LauncherFake {
     public int scenes = 16;
     /** Tracks that exist; the ones past the first only report content from {@link #extraContent}. */
     public int trackCount = 1;
+    /** The track bank's reported size. */
+    public int trackItems = 1;
 
     final boolean[] extraContent = new boolean[SCENES];
     boolean transportPlaying;
@@ -154,7 +156,7 @@ public final class LauncherFake {
             FakeHost track = base.tracks[t];
             track.live("exists", () -> trackIndex < trackCount);
             FakeHost identity = track.attach("channelId", FakeHost.of(StringValue.class, "channelId"))
-                    .reading(() -> trackIndex == 0 ? trackId : "");
+                    .reading(() -> trackIndex == 0 ? trackId : "track-" + trackIndex);
             if (trackIndex == 0) trackIdentity = identity;
             track.live("name", () -> trackName);
             track.live("position", () -> trackIndex);
@@ -402,7 +404,7 @@ public final class LauncherFake {
         });
         FakeHost trackBank = base.bank;
         trackBank.live("scrollPosition", () -> 0);
-        trackBank.live("itemCount", () -> 1);
+        trackBank.live("itemCount", () -> trackItems);
         FakeHost application = base.application;
         application.on("getAction", a -> {
             String id = (String) a[0];
@@ -714,6 +716,12 @@ public final class LauncherFake {
         }
 
         @Override
+        public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
+            nativeNotes.target(slot, trackId, expectedName, check);
+            return trackIds();
+        }
+
+        @Override
         public boolean focusLauncher(Runnable check) {
             check.run();
             focusRequests++;
@@ -781,6 +789,7 @@ public final class LauncherFake {
         @Override
         public NativeNotes.Observed read(Object slot, String trackId, String expectedName, Runnable check) {
             reads++;
+            if (!trackId.equals(LauncherFake.this.trackId)) return slices.notes(trackId, check);
             return observed(target(slot, trackId, expectedName, check));
         }
 
@@ -811,6 +820,8 @@ public final class LauncherFake {
         @Override
         public NativeNotes.Observed readArranger(Object trackProxy, JsonObject ref, Runnable check) {
             reads++;
+            String track = ref.getAsJsonObject("track").get("id").getAsString();
+            if (!track.equals(LauncherFake.this.trackId)) return slices.notes(track, check);
             return arranger.read(ref, check);
         }
 
@@ -852,17 +863,32 @@ public final class LauncherFake {
         }
     }
 
+    /** The ids of the tracks that exist, in order. */
+    List<String> trackIds() {
+        List<String> out = new ArrayList<>();
+        for (int t = 0; t < trackCount; t++) out.add(t == 0 ? trackId : "track-" + t);
+        return out;
+    }
+
     /**
      * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
-     * with a note clip in the source's scene (launcher) or at the source's start (arranger), as Bitwig does (X12a
-     * probe, 6.1.7).
+     * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
+     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7).
      */
     public final class SlicesAccess implements ClipSlicer.Access {
-        /** Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}). */
-        public boolean audio = true, apply = true, noteClip = true;
+        /**
+         * Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}), and whether
+         * that clip reads back ({@link #readable}).
+         */
+        public boolean audio = true, apply = true, noteClip = true, readable = true;
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
+        /** Runs inside the slice before the track is made, like another track creation it races with. */
+        public Runnable during = () -> {};
+
+        private String made;
+        private int notes;
 
         @Override
         public void execute(Runnable work) {
@@ -870,7 +896,7 @@ public final class LauncherFake {
         }
 
         @Override
-        public int launcher(
+        public String launcher(
                 Object slot,
                 String trackId,
                 String name,
@@ -882,22 +908,40 @@ public final class LauncherFake {
         }
 
         @Override
-        public int arranger(
+        public String arranger(
                 Object trackProxy, JsonObject ref, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
             check.run();
-            return slice(slice, admit, () -> {
-                lane.clips.add(new double[] {ref.get("start").getAsDouble(), 4});
-                lane.names.add("");
-            });
+            return slice(slice, admit, () -> {});
         }
 
-        private int slice(ClipSlicer.Slice slice, ClipSlicer.Admit admit, Runnable noteClip) {
+        private String slice(ClipSlicer.Slice slice, ClipSlicer.Admit admit, Runnable noteClip) {
             admit.admit(audio);
             this.slice = slice;
             dispatched++;
-            if (apply) trackCount = 2;
-            if (apply && this.noteClip) noteClip.run();
-            return Math.min(cut, slice.max);
+            List<String> before = trackIds();
+            during.run();
+            if (apply) trackCount++;
+            if (apply && this.noteClip) {
+                noteClip.run();
+                notes = Math.min(cut, slice.max);
+                made = "track-" + (trackCount - 1);
+            }
+            return dev.bitwigagent.host.TrackFactories.added(before, trackIds());
+        }
+
+        /** The id of the track the last slice made. */
+        public String lastMade() {
+            return made;
+        }
+
+        /** The note clip of the track the slice made: one note per slice from pitch 36. */
+        NativeNotes.Observed notes(String trackId, Runnable check) {
+            check.run();
+            if (!readable || !trackId.equals(made))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture native target changed");
+            List<Note> out = new ArrayList<>();
+            for (int i = 0; i < notes; i++) out.add(Note.canonical(0, 36 + i, i * .5, .5, 127));
+            return new NativeNotes.Observed(out, 0, 4);
         }
     }
 

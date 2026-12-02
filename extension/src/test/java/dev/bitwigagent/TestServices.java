@@ -294,6 +294,10 @@ public final class TestServices {
         return clips(settings, arranger, notes, commands, null);
     }
 
+    /**
+     * {@code commands}, {@code notes} and {@code edits} null: their bindings are tried on the test host, which fails
+     * closed; the host must then still make the arranger cursor clip.
+     */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -355,7 +359,7 @@ public final class TestServices {
                         trackRefs,
                         lanes,
                         port(slices, natives.clipSlices()),
-                        port(arranger, natives.arranger())));
+                        port(notes, natives.noteWrites())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */

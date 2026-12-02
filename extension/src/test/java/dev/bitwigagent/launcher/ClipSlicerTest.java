@@ -4,14 +4,20 @@ import static dev.bitwigagent.RpcAssert.*;
 import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.core.HostLimits;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.MethodSpecsTest;
 import dev.bitwigagent.core.Refs;
+import java.util.HashSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /** Slice to Drum Machine / Multisample on the launcher fixture; consumer tests, never native-host evidence. */
 final class ClipSlicerTest {
     private static LauncherFake loop() {
-        LauncherFake f = new LauncherFake();
+        LauncherFake f = LauncherFake.withNativeNotes();
         f.slots[2].content = true;
         f.slots[2].name = "Loop";
         f.selected = -1;
@@ -33,10 +39,10 @@ final class ClipSlicerTest {
         LauncherFake f = loop();
         JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
         assertEquals("applied", out.get("outcome").getAsString());
-        assertEquals("api_readback", out.get("verification").getAsString());
-        assertEquals(8, out.get("slices").getAsInt());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(8, out.get("slices").getAsInt(), "the note clip's notes, read back");
         JsonObject track = out.getAsJsonObject("track");
-        assertNotEquals(f.track(), track);
+        assertEquals("track-1", track.get("id").getAsString());
         assertEquals(track, out.getAsJsonObject("clip").getAsJsonObject("track"));
         assertEquals(
                 f.clip(2).getAsJsonObject("slot"), out.getAsJsonObject("clip").getAsJsonObject("slot"));
@@ -47,6 +53,53 @@ final class ClipSlicerTest {
         assertEquals(128, used.max);
         assertEquals(-1, f.selected, "nothing is selected");
         assertTrue(f.actions.isEmpty(), "no command, no focus");
+        assertTrue(f.services.holds.list().isEmpty(), "the slot and factory holds are released");
+    }
+
+    @Test
+    void theNewTrackIsTheOneTheSliceAddedWhereverItLands() {
+        LauncherFake f = loop();
+        f.trackCount = 3;
+        JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
+        assertEquals("track-3", out.getAsJsonObject("track").get("id").getAsString(), "source 0 of 3; new at 3");
+    }
+
+    @Test
+    void anotherTrackMadeDuringTheSliceLeavesItUnattributed() {
+        LauncherFake f = loop();
+        f.slices.during = () -> f.trackCount++;
+        JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+    }
+
+    @Test
+    void aSecondSliceWaitsForTheFirstTrackToBeAttributed() {
+        LauncherFake f = loop();
+        HostOperation first = f.start("clips.slice", slice(f, f.clip(2)));
+        assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
+        f.drain(first);
+        assertEquals("applied", first.result.join().get("outcome").getAsString());
+        assertEquals(1, f.slices.dispatched);
+        JsonObject second = f.call("clips.slice", slice(f, f.clip(2)));
+        assertEquals("track-2", second.getAsJsonObject("track").get("id").getAsString(), "each names its own track");
+    }
+
+    @Test
+    void anUnattributedTrackCreationRefusesTheSlice() {
+        LauncherFake f = loop();
+        f.services.holds.place("tracks.insert", "A prior tracks.insert factory remains unattributed.");
+        assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
+        assertEquals(0, f.slices.dispatched);
+    }
+
+    @Test
+    void aFullTrackWindowIsRefusedBeforeAnythingIsSent() {
+        LauncherFake f = loop();
+        f.trackItems = HostLimits.TRACKS;
+        assertRpcError("outside_window", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
+        assertEquals(0, f.slices.dispatched);
+        assertTrue(f.services.holds.list().isEmpty(), "a refusal leaves no factory hold");
     }
 
     @Test
@@ -64,7 +117,16 @@ final class ClipSlicerTest {
     }
 
     @Test
-    void everyGridModeHasItsBitwigConstant() {
+    void everyProtocolModeHasItsBitwigConstant() {
+        Set<String> wire = new HashSet<>();
+        for (JsonElement by : MethodSpecsTest.bundle()
+                .getAsJsonObject("methods")
+                .getAsJsonObject("clips.slice")
+                .getAsJsonObject("inputSchema")
+                .getAsJsonObject("properties")
+                .getAsJsonObject("by")
+                .getAsJsonArray("enum")) wire.add(by.getAsString());
+        assertEquals(wire, ClipSlicer.MODES.keySet());
         for (String by : ClipSlicer.MODES.keySet()) {
             LauncherFake f = loop();
             f.call("clips.slice", slice(f, f.clip(2), "by", by));
@@ -78,6 +140,7 @@ final class ClipSlicerTest {
         f.slices.audio = false;
         assertRpcError("unsupported_scope", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
         assertEquals(1, f.trackCount);
+        assertTrue(f.services.holds.list().isEmpty());
         f.slices.audio = true;
         assertEquals(
                 "applied",
@@ -85,45 +148,61 @@ final class ClipSlicerTest {
     }
 
     @Test
-    void anUnobservedSliceIsUnknownAndHoldsTheSlot() {
+    void anUnobservedSliceIsUnknownAndHoldsTheSlotAndTheTrackFactories() {
         LauncherFake f = loop();
         f.slices.apply = false;
         JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertEquals("not_observed", out.get("reason").getAsString());
-        assertTrue(out.has("next"));
+        assertTrue(out.get("next").getAsString().contains("then ack"));
         assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
+        f.slots[3].content = true;
+        f.slots[3].name = "Other";
+        // The factory hold refuses the other track factories too, on any clip.
+        assertRpcError(
+                "unresolved", f.startAndDrain("clips.slice", params("target", f.clip(3), "to", "slicedSampler")));
         assertEquals(1, f.slices.dispatched, "never sent again");
     }
 
     @Test
+    void aFailedReadbackAfterTheDispatchIsUnknownWithTheSlotHoldsNext() {
+        LauncherFake f = loop();
+        f.slices.readable = false;
+        JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+    }
+
+    @Test
     void anArrangerClipBecomesANewTrackAndANoteClipAtItsStart() {
-        LauncherFake f = new LauncherFake();
+        LauncherFake f = LauncherFake.withNativeNotes();
         JsonObject out = f.call("clips.slice", slice(f, arranger(f), "by", "1/4"));
         assertEquals("applied", out.get("outcome").getAsString());
         JsonObject track = out.getAsJsonObject("track");
-        assertNotEquals(f.track(), track);
+        assertEquals("track-1", track.get("id").getAsString());
         assertEquals(Refs.arrangerClip(track, 8, ""), out.get("clip"));
+        assertEquals(8, out.get("slices").getAsInt());
         assertEquals("QUARTER_NOTE", f.slices.slice.mode);
+        assertTrue(f.services.holds.list().isEmpty());
     }
 
     @Test
     void anArrangerSliceWithoutItsNoteClipIsUnknownAndHoldsArrangerWrites() {
-        LauncherFake f = new LauncherFake();
+        LauncherFake f = LauncherFake.withNativeNotes();
         f.slices.noteClip = false;
         JsonObject out = f.call("clips.slice", slice(f, arranger(f)));
         assertEquals("unknown", out.get("outcome").getAsString());
-        assertEquals("not_observed", out.get("reason").getAsString());
+        assertTrue(out.get("next").getAsString().contains("then ack"));
         assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, arranger(f))));
     }
 
     @Test
     void anArrangerSliceWithoutItsTrackIsUnknown() {
-        LauncherFake f = new LauncherFake();
+        LauncherFake f = LauncherFake.withNativeNotes();
         f.slices.apply = false;
-        assertEquals(
-                "unknown",
-                f.call("clips.slice", slice(f, arranger(f))).get("outcome").getAsString());
+        JsonObject out = f.call("clips.slice", slice(f, arranger(f)));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("not_observed", out.get("reason").getAsString());
     }
 
     @Test

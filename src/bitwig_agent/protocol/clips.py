@@ -912,13 +912,16 @@ CLIPS_SLICE_DESCRIPTION = (
     "order, that replays the clip: in the clip's scene for a launcher clip, at the clip's start for an arranger "
     "clip. The track is added after the last main track. No selection, focus or dialog settings are used; "
     "the slices cut the clip's audio as recorded (Bitwig's slice-unwarped mode) on its beats. Verified by the new "
-    "track and its note clip being observed: track and clip are their refs (the note clip has an empty name), "
-    "slices the number of pads or notes. One Bitwig Undo step. Arranger clips need a stopped transport. "
-    "Bitwig 6.1.4/6.1.7 only. to:slicedSampler (launcher clips only) is Bitwig's Slice to sliced Sampler command: "
-    "a new track right after the clip's track with a sliced Sampler and no clip; Bitwig renames that track after "
-    "the sample asynchronously, so the ref can carry the pre-rename name. "
+    "track, named by its id, and its note clip read back natively: track and clip are their refs (the note clip has "
+    "an empty name), slices the note clip's note count. One Bitwig Undo step. Arranger clips need a stopped "
+    "transport. A full track window is refused (outside_window). Bitwig 6.1.4/6.1.7 only. to:slicedSampler "
+    "(launcher clips only) is Bitwig's Slice to sliced Sampler command: a new track (found by its id, after the last "
+    "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
+    "the ref can carry the pre-rename name. "
     + NATIVE_COMMAND
-    + " An unobserved slice is unknown and holds the slot (arranger: arranger writes); never retry."
+    + " clips.slice is a track factory: while it or another track creation is unattributed, tracks.insert, "
+    "tracks.group, tracks.duplicate and clips.slice are refused (unresolved). An unobserved slice is unknown and "
+    "holds the slot (arranger: arranger writes) and the track factories; never retry."
 )
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one launcher audio clip's tempo: detected (Bitwig's Detect Event Tempo) or project (Set Event to current "

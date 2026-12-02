@@ -353,10 +353,13 @@ public final class LauncherState implements RenderModule.LauncherContent {
         Results.unknown(out);
         out.addProperty("reason", reason.wire());
         out.addProperty("message", message);
-        out.addProperty(
-                "next",
-                holds.blocked(LauncherStructureLock.MUTATION, message, "Inspect launcher.list and notes.get").next);
+        out.addProperty("next", heldNext(message));
         return out;
+    }
+
+    /** What an unknown that holds a slot asks next: inspect, then ack the slot's hold. */
+    String heldNext(String message) {
+        return holds.blocked(LauncherStructureLock.MUTATION, message, "Inspect launcher.list and notes.get").next;
     }
 
     RpcException unobserved(Reason code, String what) {

@@ -6,8 +6,6 @@ import com.bitwig.extension.callback.IntegerValueChangedCallback;
 import com.bitwig.extension.controller.api.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
-import java.util.HashSet;
-import java.util.Set;
 
 /** The fixed track window with its device banks and parent-track proxies, and slot lookup by track id. */
 public final class TrackWindow {
@@ -156,30 +154,21 @@ public final class TrackWindow {
 
     public int trackSlot(String trackId) {
         if (!observed) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
-        for (int i = 0; i < TRACKS; i++) {
-            if (trackMatches(trackId, at(i))) return i;
-        }
+        int slot = find(trackId);
+        if (slot >= 0) return slot;
         throw Errors.notApplied(
                 Reason.OUTSIDE_WINDOW, "Track UUID is absent from the current " + TRACKS + "-track window.");
     }
 
-    /** The channel ids of the window's tracks. */
-    public Set<String> channelIds() {
-        Set<String> out = new HashSet<>();
-        for (int i = 0; i < TRACKS; i++) {
-            Track track = at(i);
-            if (track.exists().get()) out.add(track.channelId().get());
-        }
-        return out;
+    /** The window slot of the track with channel id {@code trackId}; -1 while the window does not show it. */
+    public int find(String trackId) {
+        for (int i = 0; i < TRACKS; i++) if (trackMatches(trackId, at(i))) return i;
+        return -1;
     }
 
-    /** The window slot of a track whose id is not in {@code before} (from {@link #channelIds}); -1 while none is. */
-    public int added(Set<String> before) {
-        for (int i = 0; i < TRACKS; i++) {
-            Track track = at(i);
-            if (track.exists().get() && !before.contains(track.channelId().get())) return i;
-        }
-        return -1;
+    /** Whether every slot of the window holds a track, so a new one could not be observed. */
+    public boolean full() {
+        return total() >= TRACKS;
     }
 
     public boolean trackMatches(String trackId, Track track) {
