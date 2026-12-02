@@ -373,7 +373,7 @@ public final class AutomationModuleTest {
                         && read.get("ref").equals(transport("tempo").get("target")),
                 "a transport lane goes to the controller Project, with no track id: " + read);
         JsonObject write = transport("tempo");
-        write.add("points", points(point(0, 0.25, "hold")));
+        write.add("points", points(point(0, 0.25, "linear")));
         JsonObject applied = f.call("automation.points.set", write);
         assertTrue(
                 applied.get("outcome").getAsString().equals("applied")
@@ -388,6 +388,37 @@ public final class AutomationModuleTest {
         Fixture playing = new Fixture(true);
         assertRpcError("unsafe_state", playing.start("automation.points.set", write));
         assertEquals(0, playing.lane.edits, "a transport lane write needs stopped transport too");
+    }
+
+    /** Measured on 6.1.4 and 6.1.7: the tempo lane reads hold, a curve and a spread back as linear, 0, 0. */
+    @Test
+    void theTempoLaneTakesOnlyLinearPointsWithoutACurveOrSpread() {
+        JsonObject hold = transport("tempo");
+        hold.add("points", points(point(0, 0.25, "hold")));
+        hold.addProperty("range", "all");
+        JsonObject curved = point(0, 0.25, "linear");
+        curved.addProperty("curve", 0.5);
+        JsonObject spread = point(0, 0.25, "linear");
+        spread.addProperty("spread", 0.1);
+        for (JsonObject shaped : new JsonObject[] {curved, spread}) {
+            JsonObject write = transport("tempo");
+            write.add("points", points(shaped));
+            assertRpcError("unsupported_scope", () -> accepted("automation.points.set", write));
+        }
+        Fixture f = new Fixture(false);
+        assertRpcError("unsupported_scope", f.start("automation.points.set", hold));
+        assertEquals(0, f.lane.edits, "refused before any write");
+        JsonObject flat = point(4, 0.5, "linear");
+        flat.addProperty("curve", 0);
+        flat.addProperty("spread", 0);
+        JsonObject omitted = point(8, 0.5, "linear");
+        omitted.remove("interpolation");
+        JsonObject linear = transport("tempo");
+        linear.add("points", points(flat, omitted));
+        accepted("automation.points.set", linear);
+        JsonObject key = transport("rootKey");
+        key.add("points", points(point(0, 0.25, "hold")));
+        accepted("automation.points.set", key);
     }
 
     @Test

@@ -212,7 +212,24 @@ public final class AutomationModule implements HostModule {
 
     static void validateParams(String method, JsonObject p) {
         range(p);
-        if (method.equals(SET)) points(p);
+        if (method.equals(SET)) linearOnTempo(p.getAsJsonObject("target"), points(p));
+    }
+
+    /**
+     * Bitwig's tempo lane stores only linear points with curve 0 and no spread: it turns hold, a curve or a spread into
+     * them (6.1.4 and 6.1.7), so such a point is refused before anything is written.
+     */
+    private static void linearOnTempo(JsonObject ref, List<AutomationPlan.Request> requests) {
+        if (!Refs.kind(ref.getAsJsonObject("owner")).equals("transport")
+                || !ref.get("id").getAsString().equals("tempo")) return;
+        for (AutomationPlan.Request r : requests)
+            if (Boolean.FALSE.equals(r.linear)
+                    || (r.curve != null && r.curve != 0)
+                    || (r.spread != null && r.spread != 0))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Bitwig's tempo lane stores only linear points with curve 0 and no spread (it turns hold, a"
+                                + " curve or a spread into them); write a step as two points at one beat.");
     }
 
     /** What the schema cannot say: the range is ordered. Bounds snap to the beat grid; {@code "all"} is ALL. */
