@@ -16,6 +16,7 @@ import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.Test;
 
 /** Behavioral fake-host tests; no claim about audio, routing, or native factory completion. */
@@ -94,7 +95,12 @@ public final class MixModuleTest {
 
             @Override
             public AutomationModule.Inserted insert(
-                    Object proxy, String id, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+                    Object proxy,
+                    String id,
+                    AutomationModule.Target target,
+                    Predicate<AutomationLane.Observed> create,
+                    Runnable check,
+                    Runnable beforeWrite) {
                 throw new AssertionError();
             }
 

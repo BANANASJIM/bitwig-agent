@@ -128,6 +128,84 @@ public final class AutomationLane {
         }
     }
 
+    /**
+     * An arranger automation clip's place on its lane, on the point beat grid: {@code start} and {@code length} in
+     * beats. A point lies behind it strictly inside, as Bitwig's own check finds points behind an automation clip.
+     */
+    public static final class Span {
+        public final double start, length;
+
+        public Span(double start, double length) {
+            this.start = Point.beat(start);
+            this.length = Point.beat(length);
+        }
+
+        double end() {
+            return start + length;
+        }
+
+        /** Whether {@code [from, to]} reaches inside the clip; a point ({@code from == to}) strictly inside it. */
+        boolean covers(double from, double to) {
+            return from < end() && to > start;
+        }
+
+        boolean overlaps(Span other) {
+            return start < other.end() && other.start < end();
+        }
+
+        JsonObject json() {
+            JsonObject out = new JsonObject();
+            out.addProperty("start", start);
+            out.addProperty("length", length);
+            return out;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Span && ((Span) other).start == start && ((Span) other).length == length;
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(start, length);
+        }
+
+        @Override
+        public String toString() {
+            return "the automation clip at " + start + " (length " + length + ")";
+        }
+    }
+
+    /**
+     * One arranger automation clip as read: its place, and its timing as {@code arranger.list} reports a clip's: the
+     * content beat at its start ({@code playStart}) and its loop. Its points are in content beats, so a point at beat
+     * {@code b} plays at {@code start + b - playStart} while the loop is off.
+     */
+    public static final class ArrangerClip {
+        public final Span span;
+        final double playStart, loopStart, loopLength;
+        final boolean loopEnabled;
+
+        public ArrangerClip(Span span, double playStart, boolean loopEnabled, double loopStart, double loopLength) {
+            this.span = span;
+            this.playStart = playStart;
+            this.loopEnabled = loopEnabled;
+            this.loopStart = loopStart;
+            this.loopLength = loopLength;
+        }
+
+        JsonObject json() {
+            JsonObject out = span.json();
+            out.addProperty("playStart", playStart);
+            out.addProperty("loopEnabled", loopEnabled);
+            JsonObject loop = new JsonObject();
+            loop.addProperty("start", loopStart);
+            loop.addProperty("length", loopLength);
+            out.add("loop", loop);
+            return out;
+        }
+    }
+
     /** Points are identified by beat and their place at that beat, and compared canonically. */
     static final RangeEdit.Kind<Point> KIND = new RangeEdit.Kind<>() {
         public Object key(Point point) {
@@ -183,7 +261,8 @@ public final class AutomationLane {
     /**
      * One read of a lane. {@code display} is the host's display text of a normalized value of this parameter;
      * {@code parsed} holds the display texts the request asked for; {@code provenance} is the native evidence fields;
-     * {@code snap} is the normalized value the lane stores for a requested one.
+     * {@code snap} is the normalized value the lane stores for a requested one; {@code clips} the arranger automation
+     * clips on the lane, in lane order (null for a launcher automation clip, which has none).
      */
     public static final class Observed {
         public final boolean exists;
@@ -193,15 +272,7 @@ public final class AutomationLane {
         public final JsonObject provenance;
         public final Values values;
         public final DoubleUnaryOperator snap;
-
-        public Observed(
-                boolean exists,
-                List<Point> points,
-                Map<String, Parsed> parsed,
-                DoubleFunction<String> display,
-                JsonObject provenance) {
-            this(exists, points, parsed, display, provenance, Values.CONTINUOUS, DoubleUnaryOperator.identity());
-        }
+        public final List<ArrangerClip> clips;
 
         public Observed(
                 boolean exists,
@@ -210,7 +281,8 @@ public final class AutomationLane {
                 DoubleFunction<String> display,
                 JsonObject provenance,
                 Values values,
-                DoubleUnaryOperator snap) {
+                DoubleUnaryOperator snap,
+                List<ArrangerClip> clips) {
             this.exists = exists;
             this.points = Collections.unmodifiableList(ordered(points));
             this.parsed = Collections.unmodifiableMap(parsed);
@@ -218,6 +290,7 @@ public final class AutomationLane {
             this.provenance = provenance;
             this.values = values;
             this.snap = snap;
+            this.clips = clips;
         }
     }
 
@@ -258,6 +331,11 @@ public final class AutomationLane {
         summary.addProperty("count", lane.points.size());
         summary.addProperty("pointsHash", hash(lane.points));
         out.add("lane", summary);
+        if (lane.clips != null) {
+            JsonArray clips = new JsonArray();
+            for (ArrangerClip clip : lane.clips) clips.add(clip.json());
+            out.add("automationClips", clips);
+        }
         if (range == ALL) out.addProperty("range", "all");
         else if (range != null) {
             JsonObject r = new JsonObject();
