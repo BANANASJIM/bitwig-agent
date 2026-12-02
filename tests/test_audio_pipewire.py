@@ -321,9 +321,16 @@ def test_capture_reports_other_playing_tracks(tmp_path, monkeypatch, pw):
     bridge, _, params, timeout = capture(tmp_path, monkeypatch, playing=[("a", "Kick"), ("b", "Pad")])
     result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert result["otherTracksPlaying"] == ["Kick", "Pad"]
-    assert "mix" in result["warnings"][0]
+    assert "in the recording" in result["warnings"][0]
+    # one playing launcher clip is in the recording too (observed natively: a clip on another track mixed in)
     bridge, _, params, timeout = capture(tmp_path, monkeypatch, playing=[("a", "Kick")], overwrite=True)
-    assert asyncio.run(composed.run("audio.capture", bridge, params, timeout))["otherTracksPlaying"] == []
+    result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert result["otherTracksPlaying"] == ["Kick"]
+    assert "Kick" in result["warnings"][0]
+    bridge, _, params, timeout = capture(tmp_path, monkeypatch, overwrite=True)
+    result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert result["otherTracksPlaying"] == []
+    assert "warnings" not in result
 
 
 PAD = "00000000-0000-0000-0000-00000000000b"
