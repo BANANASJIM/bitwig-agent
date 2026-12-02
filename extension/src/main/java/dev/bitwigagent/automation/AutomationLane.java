@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleFunction;
+import java.util.function.DoubleUnaryOperator;
 
 /** What an automation lane holds, as the native adapter reads it, and how it is reported. */
 public final class AutomationLane {
@@ -26,7 +27,8 @@ public final class AutomationLane {
      * back and written again is equal by construction. A step is two points at one beat; {@code ordinal} is the
      * point's 0-based place among the points at its beat (lane order on a lane, array order in a request), and with
      * the beat it identifies the point. {@code handle} is the adapter's own object for the point (null for a point not
-     * on the lane). Neither takes part in equality.
+     * on the lane). Neither takes part in equality. A coded point (a time signature) keeps its value exactly: the lane
+     * stores an int code finer than the value grid, so its value names one code only unrounded.
      */
     public static final class Point {
         static final double BEAT_GRID = HostLimits.LIMITS.pointBeatDivisor, VALUE_GRID = 1e9;
@@ -34,6 +36,7 @@ public final class AutomationLane {
         public final boolean linear;
         public final Object handle;
         final int ordinal;
+        private final boolean exact;
 
         public Point(double beat, double value, boolean linear, double curve) {
             this(beat, value, linear, curve, null);
@@ -44,16 +47,32 @@ public final class AutomationLane {
         }
 
         Point(double beat, double value, boolean linear, double curve, Object handle, int ordinal) {
+            this(beat, value, linear, curve, handle, ordinal, false);
+        }
+
+        private Point(
+                double beat, double value, boolean linear, double curve, Object handle, int ordinal, boolean exact) {
+            this.exact = exact;
             this.beat = beat(beat);
-            this.value = Math.rint(value * VALUE_GRID) / VALUE_GRID;
+            this.value = exact ? value : Math.rint(value * VALUE_GRID) / VALUE_GRID;
             this.linear = linear;
             this.curve = Math.rint(curve * VALUE_GRID) / VALUE_GRID;
             this.handle = handle;
             this.ordinal = ordinal;
         }
 
+        /** A coded point: it holds, with curve 0, and keeps {@code value} exactly. */
+        public static Point coded(double beat, double value, Object handle) {
+            return new Point(beat, value, false, 0, handle, 0, true);
+        }
+
+        /** The point a request writes: coded ones keep their value exactly. */
+        static Point written(double beat, double value, boolean linear, double curve, int ordinal, boolean coded) {
+            return new Point(beat, value, linear, curve, null, ordinal, coded);
+        }
+
         Point at(int ordinal) {
-            return new Point(beat, value, linear, curve, handle, ordinal);
+            return new Point(beat, value, linear, curve, handle, ordinal, exact);
         }
 
         static double beat(double beat) {
@@ -131,8 +150,23 @@ public final class AutomationLane {
     }
 
     /**
+     * What a lane's values are: continuous, one of a parameter's options (Root Key, Scale), or a coded value only its
+     * display names (a time signature). Options and coded lanes are stepped: every point holds, with curve 0.
+     */
+    public enum Values {
+        CONTINUOUS,
+        OPTIONS,
+        CODED;
+
+        public boolean stepped() {
+            return this != CONTINUOUS;
+        }
+    }
+
+    /**
      * One read of a lane. {@code display} is the host's display text of a normalized value of this parameter;
-     * {@code parsed} holds the display texts the request asked for; {@code provenance} is the native evidence fields.
+     * {@code parsed} holds the display texts the request asked for; {@code provenance} is the native evidence fields;
+     * {@code snap} is the normalized value the lane stores for a requested one.
      */
     public static final class Observed {
         public final boolean exists;
@@ -140,6 +174,8 @@ public final class AutomationLane {
         public final Map<String, Parsed> parsed;
         public final DoubleFunction<String> display;
         public final JsonObject provenance;
+        public final Values values;
+        public final DoubleUnaryOperator snap;
 
         public Observed(
                 boolean exists,
@@ -147,11 +183,24 @@ public final class AutomationLane {
                 Map<String, Parsed> parsed,
                 DoubleFunction<String> display,
                 JsonObject provenance) {
+            this(exists, points, parsed, display, provenance, Values.CONTINUOUS, DoubleUnaryOperator.identity());
+        }
+
+        public Observed(
+                boolean exists,
+                List<Point> points,
+                Map<String, Parsed> parsed,
+                DoubleFunction<String> display,
+                JsonObject provenance,
+                Values values,
+                DoubleUnaryOperator snap) {
             this.exists = exists;
             this.points = Collections.unmodifiableList(ordered(points));
             this.parsed = Collections.unmodifiableMap(parsed);
             this.display = display;
             this.provenance = provenance;
+            this.values = values;
+            this.snap = snap;
         }
     }
 

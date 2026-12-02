@@ -4,7 +4,9 @@ import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.MarkerModule;
+import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
+import dev.bitwigagent.automation.AutomationPlan;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -56,7 +58,13 @@ import dev.bitwigagent.render.RenderModule;
 import dev.bitwigagent.routing.RoutingModule;
 import dev.bitwigagent.routing.RoutingPort;
 import dev.bitwigagent.transport.TransportModule;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /** The shared services a module test needs, wired as {@link HostBridge} wires them, with a factory per module. */
 public final class TestServices {
@@ -119,6 +127,11 @@ public final class TestServices {
     }
 
     public ArrangerModule arranger(ArrangerModule.Access access) {
+        return arranger(access, signatures(Map.of()));
+    }
+
+    /** {@code lanes} is the transport lane access a listing reads the time signature changes from. */
+    public ArrangerModule arranger(ArrangerModule.Access access, AutomationModule.Access lanes) {
         return new ArrangerModule(
                 scheduler,
                 window,
@@ -128,7 +141,63 @@ public final class TestServices {
                 port(access, natives.arranger()),
                 holds,
                 marker(),
-                transport);
+                transport,
+                project,
+                port(lanes, natives.automation()));
+    }
+
+    /** A time signature lane holding these changes (beat to display), each point valued by its beat. */
+    public static AutomationModule.Access signatures(Map<Double, String> changes) {
+        return lane(() -> {
+            List<AutomationLane.Point> points = new ArrayList<>();
+            for (double beat : new TreeSet<>(changes.keySet()))
+                points.add(new AutomationLane.Point(beat, beat / 1000, false, 0));
+            return new AutomationLane.Observed(true, points, Map.of(), n -> changes.get(n * 1000), new JsonObject());
+        });
+    }
+
+    /** A transport lane whose read fails with {@code error}. */
+    public static AutomationModule.Access failing(RuntimeException error) {
+        return lane(() -> {
+            throw error;
+        });
+    }
+
+    private static AutomationModule.Access lane(Supplier<AutomationLane.Observed> read) {
+        return new AutomationModule.Access() {
+            @Override
+            public void execute(Runnable work) {
+                work.run();
+            }
+
+            @Override
+            public AutomationLane.Observed read(
+                    Object proxy,
+                    String trackId,
+                    AutomationModule.Target target,
+                    List<String> displays,
+                    Runnable check) {
+                check.run();
+                return read.get();
+            }
+
+            @Override
+            public AutomationModule.Edited edit(
+                    Object proxy,
+                    String trackId,
+                    AutomationModule.Target target,
+                    List<String> displays,
+                    Function<AutomationLane.Observed, AutomationPlan.Write> plan,
+                    Runnable check,
+                    Runnable beforeWrite) {
+                throw new UnsupportedOperationException("a listing only reads");
+            }
+
+            @Override
+            public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
+                throw new UnsupportedOperationException("a listing reads only the time signature lane");
+            }
+        };
     }
 
     public AutomationModule automation(AutomationModule.Access access) {
@@ -136,6 +205,8 @@ public final class TestServices {
         return new AutomationModule(
                 scheduler,
                 window,
+                project,
+                launcherState(),
                 parameterResolver(parameters(remotes), remotes),
                 transportSafety,
                 port(access, natives.automation()),

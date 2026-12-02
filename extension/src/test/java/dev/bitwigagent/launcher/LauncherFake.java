@@ -1244,14 +1244,7 @@ public final class LauncherFake {
 
     private static FakeHost emptyDevice(int position) {
         FakeHost device = FakeHost.of(Device.class, "device");
-        device.live("exists", () -> false);
-        device.live("name", () -> "");
-        device.live("position", () -> position);
-        device.live("deviceType", () -> "");
-        device.on("addDirectParameterIdObserver", a -> {
-            ((StringArrayValueChangedCallback) a[0]).valueChanged(new String[0]);
-            return null;
-        });
+        HostFixture.emptyDevice(device, position);
         return device;
     }
 

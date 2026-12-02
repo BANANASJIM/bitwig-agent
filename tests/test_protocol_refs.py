@@ -27,7 +27,15 @@ PAGE = {"kind": "remotePage", "device": DEVICE, "index": 0, "name": "Main"}
 MODULE = {"kind": "gridModule", "device": DEVICE, "id": UUID, "name": "F: lp"}
 MODULATOR = {"kind": "modulator", "device": DEVICE, "id": UUID, "name": "LFO"}
 CONTROLS = {"kind": "device", "track": TRACK, "role": "controls"}
-OWNERS = {"device": DEVICE, "remotePage": PAGE, "modulator": MODULATOR, "gridModule": MODULE, "track": TRACK}
+TRANSPORT = {"kind": "transport"}
+OWNERS = {
+    "device": DEVICE,
+    "remotePage": PAGE,
+    "modulator": MODULATOR,
+    "gridModule": MODULE,
+    "track": TRACK,
+    "transport": TRANSPORT,
+}
 EXAMPLES = [
     TRACK,
     SCENE,
@@ -55,6 +63,8 @@ EXAMPLES = [
     MODULATOR,
     MODULE,
     {"kind": "marker", "index": 2, "name": "Verse", "beat": 16},
+    TRANSPORT,
+    {"kind": "parameter", "owner": TRANSPORT, "id": "tempo"},
 ]
 
 
@@ -69,8 +79,11 @@ def members(alias):
 VARIANTS = members(AnyRef)
 # Section 1.3 of the P2 method table: accepted owners, and the method a refused owner is sent to.
 OWNER_MATRIX: dict[Any, tuple[set[str], dict[str, str]]] = {
-    SetParameterRef: ({"device", "remotePage", "modulator"}, {"gridModule": "grid.apply", "track": "tracks.set"}),
-    AutomationParameterRef: ({"track", "gridModule", "device"}, {"remotePage": "parameters.list"}),
+    SetParameterRef: (
+        {"device", "remotePage", "modulator"},
+        {"gridModule": "grid.apply", "track": "tracks.set", "transport": "transport.set"},
+    ),
+    AutomationParameterRef: ({"track", "gridModule", "device", "transport"}, {"remotePage": "parameters.list"}),
     MappingParameterRef: ({"gridModule", "modulator", "device", "track"}, {}),
     RemoteSlotParameterRef: ({"gridModule", "device", "track"}, {}),
 }
@@ -131,6 +144,8 @@ def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
             ref = {"kind": "parameter", "owner": OWNERS[owner], "id": "0", "name": "x"}
             if owner == "track":
                 ref = {"kind": "parameter", "owner": TRACK, "id": "volume"}
+            if owner == "transport":
+                ref = {"kind": "parameter", "owner": TRANSPORT, "id": "tempo"}
             if owner in accepted:
                 assert adapter.validate_python(ref).owner.kind == owner
                 continue

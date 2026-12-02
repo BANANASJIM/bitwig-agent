@@ -146,7 +146,7 @@ public final class LauncherTargets {
         lease.enter(op, offset, false, wait, () -> ready.accept(slot(ref, offset)));
     }
 
-    void enterClip(HostOperation op, JsonObject ref, boolean wait, Consumer<Loc> ready) {
+    public void enterClip(HostOperation op, JsonObject ref, boolean wait, Consumer<Loc> ready) {
         trackRefs.resolve(ref.getAsJsonObject("track"), false);
         int offset = offsetOf(ref);
         lease.enter(op, offset, false, wait, () -> ready.accept(clip(ref, offset)));

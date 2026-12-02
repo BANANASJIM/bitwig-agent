@@ -23,36 +23,62 @@ import dev.bitwigagent.host.RequestSnapshot;
 import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
+import dev.bitwigagent.launcher.LauncherState;
 import java.util.*;
 import java.util.function.Function;
 
-/** Arranger automation points on a track's automation lane for any automatable parameter ref (version-gated). */
+/**
+ * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
+ * transport lane, or with {@code scope.clip} the launcher automation clip under a launcher clip.
+ */
 public final class AutomationModule implements HostModule {
     static final Set<String> METHODS = Set.of("automation.points.get", "automation.points.set");
 
     /**
-     * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, or a device's direct
-     * parameter.
+     * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
+     * parameter or a transport lane; and where on it: the arranger, or the launcher automation clip of {@link #clip}.
      */
     public static final class Target {
         public final Kind kind;
-        /** The root device the parameter is on or below; null for a track's own parameter. */
+        /** The root device the parameter is on or below; null for a track's own or a transport parameter. */
         public final DeviceSources.Source device;
         /** The parameter ref, as the request gave it. */
         public final JsonObject ref;
+        /** The launcher clip whose automation clip is meant; null for the arranger lane. */
+        public final Clip clip;
 
         public enum Kind {
             VOLUME,
             PAN,
             MIDI,
             GRID,
-            DEVICE
+            DEVICE,
+            TRANSPORT
         }
 
-        Target(Kind kind, DeviceSources.Source device, JsonObject ref) {
+        /** A launcher clip: its slot proxy, the name it must still have and its absolute scene. */
+        public static final class Clip {
+            public final Object slot;
+            public final String name;
+            public final int scene;
+
+            Clip(Object slot, String name, int scene) {
+                this.slot = slot;
+                this.name = name;
+                this.scene = scene;
+            }
+        }
+
+        /** The arranger lane of a transport parameter ref. */
+        public static Target transport(JsonObject ref) {
+            return new Target(Kind.TRANSPORT, null, ref, null);
+        }
+
+        Target(Kind kind, DeviceSources.Source device, JsonObject ref, Clip clip) {
             this.kind = kind;
             this.device = device;
             this.ref = ref;
+            this.clip = clip;
         }
 
         public UUID moduleId() {
@@ -68,19 +94,22 @@ public final class AutomationModule implements HostModule {
         }
     }
 
-    /** The native lane of one target; the adapter only reads and writes points, every rule is the caller's. */
+    /**
+     * The native lane of one target; the adapter only reads and writes points, every rule is the caller's. {@code
+     * proxy} is the track (and {@code trackId} its id), or the controller Project for a transport lane (id null).
+     */
     public interface Access {
         void execute(Runnable work);
 
         /** The lane now, with each of {@code displays} resolved on its parameter. */
-        Observed read(Object trackProxy, String trackId, Target target, List<String> displays, Runnable check);
+        Observed read(Object proxy, String trackId, Target target, List<String> displays, Runnable check);
 
         /**
          * In one transaction: reads the lane, asks {@code plan} what to write and, unless that is empty, runs
-         * {@code beforeWrite}, creates the lane when missing, deletes and inserts, then reads the lane again.
+         * {@code beforeWrite}, creates the arranger lane when missing, deletes and inserts, then reads the lane again.
          */
         Edited edit(
-                Object trackProxy,
+                Object proxy,
                 String trackId,
                 Target target,
                 List<String> displays,
@@ -108,6 +137,8 @@ public final class AutomationModule implements HostModule {
 
     private final Scheduler scheduler;
     private final TrackWindow window;
+    private final Project project;
+    private final LauncherState launcher;
     private final ParameterResolver resolver;
     private final TransportSafety transportSafety;
     private final PortHandle<Access> access;
@@ -118,12 +149,16 @@ public final class AutomationModule implements HostModule {
     public AutomationModule(
             Scheduler scheduler,
             TrackWindow window,
+            Project project,
+            LauncherState launcher,
             ParameterResolver resolver,
             TransportSafety transportSafety,
             PortHandle<Access> access,
             Holds holds) {
         this.scheduler = scheduler;
         this.window = window;
+        this.project = project;
+        this.launcher = launcher;
         this.resolver = resolver;
         this.transportSafety = transportSafety;
         this.access = access;
@@ -208,6 +243,8 @@ public final class AutomationModule implements HostModule {
                 return id.equals("volume") ? Target.Kind.VOLUME : Target.Kind.PAN;
             case "gridModule":
                 return Target.Kind.GRID;
+            case "transport":
+                return Target.Kind.TRANSPORT;
             case "device":
                 return Target.Kind.DEVICE;
             case "remotePage":
@@ -219,6 +256,16 @@ public final class AutomationModule implements HostModule {
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE, "automation.points does not take a modulator parameter.");
         }
+    }
+
+    /** A write into a launcher automation clip needs the clip: none is created here (Bitwig's own creation selects it). */
+    static AutomationPlan.Write inClip(AutomationPlan.Write write, Observed clip) {
+        if (!write.empty && !clip.exists)
+            throw Errors.notApplied(
+                    Reason.TARGET_NOT_FOUND,
+                    "No launcher automation clip for this parameter under that clip; nothing was written. Record one"
+                            + " with launcher automation write, or draw it in Bitwig.");
+        return write;
     }
 
     /** The read result: the lane as observed. */
@@ -260,14 +307,26 @@ public final class AutomationModule implements HostModule {
                     "Inspect automation.points.get");
         JsonObject ref = p.getAsJsonObject("target");
         Target.Kind kind = kind(ref);
+        JsonObject clip = p.has("scope") ? p.getAsJsonObject("scope").getAsJsonObject("clip") : null;
+        if (kind == Target.Kind.TRANSPORT) {
+            if (clip != null)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "A transport lane has no launcher automation clips here; omit scope.");
+            Runnable check = () -> {
+                scheduler.check(op);
+                if (write) transportSafety.recheck(op);
+            };
+            run(op, p, write, Target.transport(ref), project, null, check, () -> {});
+            return;
+        }
         ParameterResolver.Resolved resolved = resolver.resolve(ref);
-        Target target = new Target(kind, resolved.device(), ref);
-        int index =
-                target.device == null ? ((ParameterResolver.TrackParameter) resolved).slot : target.device.track.slot;
+        int index = resolved.device() == null
+                ? ((ParameterResolver.TrackParameter) resolved).slot
+                : resolved.device().track.slot;
         Track track = window.at(index);
         String id = track.channelId().get();
         RequestSnapshot snapshot = resolved.snapshot();
-        Access bridge = access.get(op);
         long epoch = epochs.get(index);
         Runnable check = () -> {
             scheduler.check(op);
@@ -277,15 +336,64 @@ public final class AutomationModule implements HostModule {
             snapshot.require(op);
             if (write) transportSafety.recheck(op);
         };
+        Runnable after = () -> {
+            if (!window.trackMatches(id, track))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
+        };
+        if (clip == null) {
+            run(op, p, write, new Target(kind, resolved.device(), ref, null), track, id, check, after);
+            return;
+        }
+        if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET, "scope.clip must be a launcher clip on the parameter's own track.");
+        launcher.targets.enterClip(op, clip, false, at -> {
+            LauncherState.Target slot = launcher.target(at);
+            LauncherState.ready(slot.slot);
+            Runnable scene = launcher.nativeCheck(op, slot);
+            Target target = new Target(
+                    kind,
+                    resolved.device(),
+                    ref,
+                    new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene));
+            run(
+                    op,
+                    p,
+                    write,
+                    target,
+                    track,
+                    id,
+                    () -> {
+                        check.run();
+                        scene.run();
+                    },
+                    after);
+        });
+    }
+
+    /**
+     * Runs the read or write as one native task; {@code check} runs before every native step, {@code after} once the
+     * result is back on the controller thread.
+     */
+    private void run(
+            HostOperation op,
+            JsonObject p,
+            boolean write,
+            Target target,
+            Object proxy,
+            String id,
+            Runnable check,
+            Runnable after) {
+        Access bridge = access.get(op);
+        String what = id == null ? "the transport" : "track " + id;
         Runnable beforeWrite = () -> {
             check.run();
             op.markDispatched();
             holds.place(
-                    QUARANTINE,
-                    "An automation point write on track " + id + " has an unknown outcome until read back.");
+                    QUARANTINE, "An automation point write on " + what + " has an unknown outcome until read back.");
         };
         double[] range = range(p);
-        holds.inFlight(PENDING, "A native automation operation on track " + id + " is running.");
+        holds.inFlight(PENDING, "A native automation operation on " + what + " is running.");
         try {
             bridge.execute(() -> {
                 try {
@@ -300,9 +408,11 @@ public final class AutomationModule implements HostModule {
                                         : null,
                                 points(p),
                                 range);
+                        Function<Observed, AutomationPlan.Write> planned =
+                                target.clip == null ? plan : clip -> inClip(plan.apply(clip), clip);
                         result = written(
-                                bridge.edit(track, id, target, plan.displays(), plan, check, beforeWrite), range);
-                    } else result = read(bridge.read(track, id, target, List.of(), check), range);
+                                bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
+                    } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
                     String serialized = BoundedJson.serialize(
                             result,
                             240000,
@@ -312,14 +422,13 @@ public final class AutomationModule implements HostModule {
                             op,
                             () -> {
                                 check.run();
-                                if (!window.trackMatches(id, track))
-                                    throw Errors.notApplied(
-                                            Reason.TARGET_CHANGED, "Track target changed after native access.");
+                                after.run();
                                 if (write) holds.release(QUARANTINE);
                                 holds.release(PENDING);
                                 JsonObject out =
                                         JsonParser.parseString(serialized).getAsJsonObject();
-                                out.add("ref", ref);
+                                out.add("ref", target.ref);
+                                if (p.has("scope")) out.add("scope", p.get("scope"));
                                 op.result.complete(out);
                             },
                             0);
