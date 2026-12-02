@@ -59,7 +59,7 @@ public final class ModulatorSnapshotReader {
         this.contexts = contexts;
     }
 
-    public JsonObject list(DeviceSources.Source source, int offset, int limit, Runnable check) {
+    public JsonObject list(DeviceSources.Owner source, int offset, int limit, Runnable check) {
         if (offset < 0 || offset > 100000 || limit < 1 || limit > 128)
             throw Errors.notApplied(Reason.INVALID_PARAMS, "Invalid modulator page bounds.");
         Snapshot snapshot = capture(source, null, offset, limit, check);
@@ -116,7 +116,7 @@ public final class ModulatorSnapshotReader {
         return result;
     }
 
-    public JsonObject parameter(DeviceSources.Source source, UUID modulatorId, String parameterId, Runnable check) {
+    public JsonObject parameter(DeviceSources.Owner source, UUID modulatorId, String parameterId, Runnable check) {
         if (modulatorId == null || parameterId == null || parameterId.length() > MAX_TEXT)
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS, "Exact current modulator UUID and bounded parameter ID are required.");
@@ -168,7 +168,7 @@ public final class ModulatorSnapshotReader {
         return result;
     }
 
-    private Snapshot capture(DeviceSources.Source source, UUID selectedId, int offset, int limit, Runnable check) {
+    private Snapshot capture(DeviceSources.Owner source, UUID selectedId, int offset, int limit, Runnable check) {
         DeviceSources.Native.Capture target = targets.capture(source, check);
         Object collection = a.read(Field.COLLECTION, target.device);
         require(Kind.COLLECTION, collection);

@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 25 of 116 common tasks (22%).**
+**Verified on Bitwig 6.1.7 (Linux): 21 of 116 common tasks (18%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 25 |
-| ◔ Available, not yet verified | 58 |
+| ● Verified | 21 |
+| ◔ Available, not yet verified | 62 |
 | ◑ Partial | 19 |
 | ○ Not supported | 14 |
 
@@ -30,14 +30,14 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 0 | 4 | 3 | 8 | `◔◔◔◔◔◑◑◑◑○○○○○○○○○○○` |
 | [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 5 | 14 | 7 | 1 | `●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 7 | 1 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
 | [Automation](#automation) | 6 | 0 | 4 | 1 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
 | [Audio events](#audio-events) | 3 | 0 | 0 | 1 | 2 | `◑◑◑◑◑◑◑○○○○○○○○○○○○○` |
 | [Notes](#notes) | 8 | 5 | 2 | 1 | 0 | `●●●●●●●●●●●●◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 1 | 1 | `◔◔◔◔◔◔◔◑◑◑◑◑◑○○○○○○○` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
-| [The Grid](#the-grid) | 13 | 1 | 12 | 0 | 0 | `●●◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
+| [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
 ## Concepts and the window
 
@@ -147,13 +147,15 @@ Tasks marked † are less common and not counted above.
 | Switch a Selector's active chain | ● Verified on 6.1.7 Linux | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Put a device or sample on a drum pad | ◔ Available, not yet verified | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Mute, solo and mix a drum pad's chain | ◔ Available, not yet verified | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Read a device's modulators | ● Verified on 6.1.7 Linux | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
+| Read a device's modulators | ◔ Available, not yet verified | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Add and delete modulators, on Grid devices too | ◔ Available, not yet verified | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
-| Set modulator parameters | ● Verified on 6.1.7 Linux | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Set modulator parameters | ◔ Available, not yet verified | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Map a modulator to a Grid control or another modulator | ◔ Available, not yet verified | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Map a modulator to a device parameter | ○ Not supported | — |
-| Read and set Remote Controls pages | ● Verified on 6.1.7 Linux | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Create a Remote Controls page and assign its controls | ◑ Partial, verified on 6.1.7 Linux: Pages on top-level devices only, not devices inside chains. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
+| Read and set Remote Controls pages | ◔ Available, not yet verified | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Create a Remote Controls page and assign its controls | ◑ Partial, not yet verified: Pages on top-level devices only, not devices inside chains. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
+| Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Track and project Remote Controls pages † | ◑ Partial, not yet verified: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ◔ Available, not yet verified | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, not yet verified: No plug-in list; you need the plug-in's id or a preset saved for it. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
@@ -170,6 +172,7 @@ Tasks marked † are less common and not counted above.
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ○ Not supported | — |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 
@@ -234,7 +237,7 @@ Tasks marked † are less common and not counted above.
 | Control voice lifetime | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Use module pre-cords | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Send Grid signals to modulator outputs | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side), [`modulators.map`](../PROTOCOL.md#device-modulators) |
-| Map Grid controls to Remote Controls pages | ● Verified on 6.1.7 Linux | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages) |
+| Map Grid controls to Remote Controls pages | ◔ Available, not yet verified | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages) |
 | Replace a Grid module and keep its cords † | ◔ Available, not yet verified | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable † | ◑ Partial, not yet verified: Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set. | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Set a Grid device's Note Thru and Control Thru † | ◔ Available, not yet verified | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |

@@ -140,7 +140,7 @@ public final class NativeChains {
     }
 
     /** The root device ref every chain and nested device ref descends from. */
-    static JsonObject rootDevice(JsonObject ref) {
+    public static JsonObject rootDevice(JsonObject ref) {
         if ("chain".equals(Refs.kind(ref))) return rootDevice(ref.getAsJsonObject("device"));
         return nested(ref) ? rootDevice(ref.getAsJsonObject("chain")) : ref;
     }
@@ -200,7 +200,7 @@ public final class NativeChains {
         }
 
         /** The native device a device ref names: the verified root, or a device found inside a chain. */
-        Object owner(JsonObject deviceRef) {
+        public Object owner(JsonObject deviceRef) {
             if (nested(deviceRef)) return device(deviceRef, false).device;
             requireRoot(deviceRef);
             return root;

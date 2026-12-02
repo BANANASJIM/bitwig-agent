@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.automation.AutomationPlan;
+import dev.bitwigagent.automation.MidiLane;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
@@ -29,7 +30,12 @@ import java.util.function.Function;
  * the controller's own: {@code parameter.text.format(definition, plain, {ADD_UNIT_LABEL, LIMITED_LENGTH})} (what
  * {@code parameter.controller.display} returns for the parameter's current value), and the host's text-entry parser
  * {@code parameter.text.parse(text, definition)}, which throws on text it cannot read; the float definition maps
- * plain to normalized linearly and clamps. No UI selection is read or changed.
+ * plain to normalized linearly and clamps. A MIDI lane's parameter is {@code midi.parameters.find(channel, type,
+ * number)} in the channel's {@code track.channel.midiParameters()} container (a group's: its channel alias, the group's
+ * own master channel), found again on every call because Undo and Redo replace it; a write that creates the lane gets
+ * it with {@code midi.parameters.obtain}, Bitwig's own get-or-create, inside the same transaction as the lane (as
+ * Bitwig's "Add MIDI Automation Lane" does, without its seed point), so one Undo removes both. No UI selection is read
+ * or changed.
  *
  * <p>Transport lanes: the controller Project proxy's target is the project, whose transport ({@code
  * project.state.transport}) has its own lane set ({@code project.transport.automationLanes}) and parameters: tempo
@@ -53,15 +59,16 @@ import java.util.function.Function;
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
     private NativeGridAdapter gridAdapter;
-    private final LazyBinding<NativeChainAccess> chains = new LazyBinding<>("Native chain binding unavailable: ");
     private final LazyBinding<Text> text = new LazyBinding<>("Automation display bindings unavailable: ");
+    private final LazyBinding<Midi> midi = new LazyBinding<>("MIDI automation lane bindings unavailable: ");
     private final NativeReadContext context;
     private final NativeTrackResolver resolver;
     private final LazyBinding<Transport> transport = new LazyBinding<>("Transport lane bindings unavailable: ");
     private final LazyBinding<Steps> steps = new LazyBinding<>("Option and time signature lane bindings unavailable: ");
     private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
-    private final Method lanes, channel, volume, pan, reference, referenceRange, findLane, addLane;
+    private final NativeTrackParameters parameters;
+    private final Method lanes, reference, referenceRange, findLane, addLane;
     private final Method laneTimeline,
             points,
             range,
@@ -100,9 +107,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 || !value.isAssignableFrom(pointType))
             throw new NoSuchMethodException("Inspected automation lane model ancestry differs.");
         lanes = a.exactMethod("track.channel.automationLanes", a.type("automation.lanes"), false);
-        channel = a.exactMethod("track.channel.mixer", a.type("mixer.channel"), false);
-        volume = a.exactMethod("mixer.channel.volume", a.type("mixer.volume"), false);
-        pan = a.exactMethod("mixer.channel.pan", a.type("mixer.pan"), false);
+        parameters = new NativeTrackParameters(a);
         reference = a.exactMethod("automation.reference.of", referenceType, true, parameterType);
         referenceRange = a.exactMethod("automation.reference.range", valueRange, false);
         findLane = a.exactMethod("automation.laneSet.find", laneType, false, referenceIface);
@@ -273,6 +278,71 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return text.get(Text::new);
     }
 
+    /** MIDI lane parameter bindings, added after both entries shipped: resolved on first use. */
+    final class Midi {
+        final Method container, find, obtain, list, channel, type, number;
+        final Class<?> typeEnum;
+
+        Midi() throws ReflectiveOperationException {
+            Class<?> parameters = a.type("midi.parameters"), parameter = a.type("midi.parameter");
+            typeEnum = a.type("midi.parameterType");
+            if (!parameterType.isAssignableFrom(parameter) || !typeEnum.isEnum())
+                throw new NoSuchMethodException("Inspected MIDI parameter ancestry differs.");
+            container = a.exactMethod("track.channel.midiParameters", parameters, false);
+            find = a.exactMethod("midi.parameters.find", parameter, false, int.class, typeEnum, int.class);
+            obtain = a.exactMethod("midi.parameters.obtain", parameter, false, int.class, typeEnum, int.class);
+            list = a.exactMethod("midi.parameters.list", List.class, false);
+            channel = a.exactMethod("midi.parameter.channel", int.class, false);
+            type = a.exactMethod("midi.parameter.type", typeEnum, false);
+            number = a.exactMethod("midi.parameter.number", int.class, false);
+            for (MidiLane.Type t : MidiLane.Type.values()) constant(t);
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        Object constant(MidiLane.Type t) {
+            return Enum.valueOf((Class) typeEnum, t.name());
+        }
+
+        Object container(Object channelModel) {
+            Object found = a.invoke(container, channelModel);
+            if (found == null)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no MIDI parameter container.");
+            return found;
+        }
+
+        /** The lane's parameter, or null while there is none; never creates it. */
+        Object find(Object channelModel, MidiLane lane) {
+            return a.invoke(find, container(channelModel), lane.channel, constant(lane.type), lane.number);
+        }
+
+        Object obtain(Object channelModel, MidiLane lane) {
+            return a.invoke(obtain, container(channelModel), lane.channel, constant(lane.type), lane.number);
+        }
+
+        List<String> ids(Object channelModel) {
+            List<String> out = new ArrayList<>();
+            for (Object parameter : (List<?>) a.invoke(list, container(channelModel))) {
+                String id = MidiLane.id(
+                        (Integer) a.invoke(channel, parameter), ((Enum<?>) a.invoke(type, parameter)).name(), (Integer)
+                                a.invoke(number, parameter));
+                if (id != null) out.add(id);
+            }
+            return out;
+        }
+    }
+
+    Midi midi() {
+        return midi.get(Midi::new);
+    }
+
+    /** The channel that carries the lane; only a MIDI lane lives on a group (on its own channel). */
+    private Object channel(Object proxy, String trackId, AutomationModule.Target.Kind kind) {
+        NativeTrackResolver.Kind[] allowed = kind == AutomationModule.Target.Kind.MIDI
+                ? new NativeTrackResolver.Kind[] {NativeTrackResolver.Kind.CHANNEL, NativeTrackResolver.Kind.GROUP}
+                : new NativeTrackResolver.Kind[] {NativeTrackResolver.Kind.CHANNEL};
+        return resolver.channel(resolver.resolve(proxy, trackId, allowed));
+    }
+
     @Override
     public void execute(Runnable work) {
         a.execute(work);
@@ -280,10 +350,11 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     /**
      * One resolved parameter lane, on a track or on the transport ({@code owner}), and its arranger timeline or the
-     * launcher automation clip's; every native call re-checks it against the proxy and the parameter source.
+     * launcher automation clip's; every native call re-checks it against the proxy and the parameter source. A MIDI
+     * lane's parameter (and so its reference) is null while the track has none.
      */
     private final class Lane {
-        final Object proxy, owner, laneSet, parameter, ref, project;
+        final Object proxy, owner, laneSet, project;
         final AutomationModule.Target spec;
         final GridSnapshotReader.ParameterBinding grid;
         /** The launcher clip the automation clip sits under; null on the arranger. */
@@ -293,7 +364,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         final String[] labels;
         final NativeReadContext.Capture capture;
         final Runnable check;
-        Object lane, timeline;
+        Object parameter, ref, lane, timeline;
 
         Lane(Object proxy, String trackId, AutomationModule.Target spec, Runnable check) {
             a.documentThread();
@@ -308,50 +379,65 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 laneSet = a.invoke(t.lanes, owner);
                 grid = null;
                 clip = null;
-                parameter = resolve();
+                reference(resolve());
+                models = new Object[] {parameter, laneSet, owner};
                 labels = new String[] {"parameterDeleted", "lanesDeleted", "transportDeleted", "projectDeleted"};
             } else {
-                owner = resolver.resolve(proxy, trackId, NativeTrackResolver.Kind.CHANNEL);
+                owner = channel(proxy, trackId, spec.kind);
                 laneSet = a.invoke(lanes, owner);
                 if (laneSet == null)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no automation lane set.");
                 grid = spec.kind == AutomationModule.Target.Kind.GRID
                         ? gridAdapter().automationParameter(spec.device, spec.moduleId(), spec.parameterId(), check)
                         : null;
-                parameter = resolve();
-                if (!parameterType.isInstance(parameter))
-                    throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Target is not an automatable native parameter.");
-                if (resolver.owner(parameter, resolver.channelType()) != owner)
-                    throw Errors.notApplied(Reason.TARGET_CHANGED, "Parameter does not belong to the target track.");
                 project = resolver.owner(owner, projectType);
                 clip = spec.clip == null ? null : clips().launcher.clip(spec.clip.slot, trackId, spec.clip.name, check);
                 if (clip != null) requireClipAtScene();
-                labels = new String[] {"parameterDeleted", "lanesDeleted", "trackDeleted", "projectDeleted"};
+                Object found = resolve();
+                if (found == null) {
+                    models = new Object[] {laneSet, owner};
+                    labels = new String[] {"lanesDeleted", "trackDeleted", "projectDeleted"};
+                } else {
+                    bind(found);
+                    models = new Object[] {parameter, laneSet, owner};
+                    labels = new String[] {"parameterDeleted", "lanesDeleted", "trackDeleted", "projectDeleted"};
+                }
             }
-            ref = a.invoke(reference, null, parameter);
-            if (ref == null)
+            capture = context.capture(project, models, labels, check, false);
+            attach(ref == null ? null : a.invoke(findLane, laneSet, ref));
+        }
+
+        /** Takes {@code found} as the lane's parameter once it is one of this track's, with its reference. */
+        void bind(Object found) {
+            if (!parameterType.isInstance(found))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Target is not an automatable native parameter.");
+            if (resolver.owner(found, resolver.channelType()) != owner)
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "Parameter does not belong to the target track.");
+            reference(found);
+        }
+
+        /** Takes {@code found} as the lane's parameter, with its automation reference. */
+        private void reference(Object found) {
+            Object target = a.invoke(reference, null, found);
+            if (target == null)
                 throw Errors.notApplied(
                         Reason.NATIVE_UNAVAILABLE, "Native automation reference is unavailable for this parameter.");
-            models = new Object[] {parameter, laneSet, owner};
-            capture = context.capture(project, models, labels, check, false);
-            attach(a.invoke(findLane, laneSet, ref));
+            parameter = found;
+            ref = target;
         }
 
         private Object resolve() {
             switch (spec.kind) {
                 case TRANSPORT:
                     return transportParameter();
+                case MIDI:
+                    return midi().find(owner, spec.midi());
                 case GRID:
                     return grid.parameter;
                 case DEVICE:
-                    NativeChains.Access chains = chains();
-                    return new NativeChains.Finder(chains, chains.root(spec.device, check), spec.device.ref())
-                            .parameter(spec.ref);
+                    return parameters.device(spec.ref, spec.device, check)[1];
                 default:
-                    Object mixer = a.invoke(channel, owner);
-                    if (mixer == null)
-                        throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no native mixer channel.");
-                    return a.invoke(spec.kind == AutomationModule.Target.Kind.VOLUME ? volume : pan, mixer);
+                    return parameters.mixer(owner, spec.parameterId());
             }
         }
 
@@ -409,10 +495,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     ? a.invoke(transport().target, proxy) == project
                             && a.invoke(transport().transport, project) == owner
                             && a.invoke(transport().lanes, owner) == laneSet
-                    : resolver.same(proxy, owner) && a.invoke(lanes, owner) == laneSet;
+                    : resolver.channel(resolver.target(proxy)) == owner && a.invoke(lanes, owner) == laneSet;
             if (!same
                     || resolve() != parameter
-                    || a.invoke(findLane, laneSet, ref) != lane
+                    || (ref == null ? lane != null : a.invoke(findLane, laneSet, ref) != lane)
                     || timelineOf(lane) != timeline)
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Automation lane changed during the native operation.");
         }
@@ -427,20 +513,28 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             return out;
         }
 
-        /** The lane's value range, or the parameter's own while it has no lane. */
+        /**
+         * The lane's value range, or the parameter's own while it has no lane. A MIDI lane without its parameter has
+         * none yet.
+         */
         Object valueRange() {
+            if (ref == null)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_UNIT,
+                        "This MIDI lane does not exist yet, so it has no display scale: create it with normalized values first.");
             return timeline == null ? a.invoke(referenceRange, ref) : a.invoke(range, timeline);
         }
 
         /**
-         * The lane now. Its value range is resolved only when there are points, displays or a write ({@code write}),
-         * so a missing lane of a parameter with an unsupported range still reads as empty.
+         * The lane now. Its value range is resolved only when there are points, displays or a write ({@code write}) to
+         * a lane whose parameter exists, so a missing lane of a parameter with an unsupported range still reads as
+         * empty and a MIDI lane can be created from normalized values.
          */
         AutomationLane.Observed observe(List<String> displays, boolean write) {
             List<Object> natives = natives();
             JsonObject provenance = new JsonObject();
             a.provenance(provenance);
-            if (natives.isEmpty() && displays.isEmpty() && !write)
+            if (natives.isEmpty() && displays.isEmpty() && !(write && ref != null))
                 return new AutomationLane.Observed(
                         timeline != null, List.of(), Map.of(), n -> new Values(valueRange()).display(n), provenance);
             Object r = valueRange();
@@ -610,10 +704,6 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return gridAdapter;
     }
 
-    private NativeChainAccess chains() {
-        return chains.get(() -> new NativeChainAccess(a));
-    }
-
     @Override
     public AutomationLane.Observed read(
             Object proxy, String trackId, AutomationModule.Target target, List<String> displays, Runnable check) {
@@ -640,6 +730,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         boolean created = lane.lane == null;
         beforeWrite.run();
         lane.transaction("Set Automation Points", () -> {
+            if (lane.ref == null) lane.bind(midi().obtain(lane.owner, target.midi()));
             if (created) {
                 lane.attach(a.invoke(addLane, lane.laneSet, lane.ref, false, false, false));
                 if (lane.lane == null)
@@ -657,5 +748,14 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         });
         lane.guard();
         return new AutomationModule.Edited(before, write, lane.observe(List.of(), false), created);
+    }
+
+    @Override
+    public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
+        a.documentThread();
+        check.run();
+        List<String> ids = midi().ids(channel(trackProxy, trackId, AutomationModule.Target.Kind.MIDI));
+        check.run();
+        return ids;
     }
 }

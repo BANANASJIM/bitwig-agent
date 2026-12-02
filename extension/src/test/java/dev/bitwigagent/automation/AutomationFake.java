@@ -117,6 +117,15 @@ final class AutomationFake implements AutomationModule.Access {
         return new AutomationModule.Edited(before, write, observed(true, lane, List.of()), created);
     }
 
+    /** The MIDI lane ids the track holds. */
+    List<String> midiLanes = new ArrayList<>();
+
+    @Override
+    public List<String> midiLanes(Object track, String id, Runnable check) {
+        check.run();
+        return midiLanes;
+    }
+
     static List<Native> execute(List<Native> lane, AutomationPlan.Write write) {
         List<Native> out = new ArrayList<>(lane);
         for (Object gone : write.delete) out.remove(gone);

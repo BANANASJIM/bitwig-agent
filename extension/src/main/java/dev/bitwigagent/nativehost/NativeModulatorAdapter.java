@@ -128,13 +128,13 @@ public final class NativeModulatorAdapter implements ModulatorAdapter, Modulator
     }
 
     @Override
-    public JsonObject list(DeviceSources.Source source, int offset, int limit, Runnable check) {
+    public JsonObject list(DeviceSources.Owner source, int offset, int limit, Runnable check) {
         requireDiscovery();
         return reader.list(source, offset, limit, check);
     }
 
     @Override
-    public JsonObject parameter(DeviceSources.Source source, UUID modulatorId, String parameterId, Runnable check) {
+    public JsonObject parameter(DeviceSources.Owner source, UUID modulatorId, String parameterId, Runnable check) {
         requireDiscovery();
         return reader.parameter(source, modulatorId, parameterId, check);
     }

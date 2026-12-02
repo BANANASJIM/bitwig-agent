@@ -219,7 +219,7 @@ public final class RefResolutionTest {
             assertEquals(Refs.kind(owner), resolved.owner);
             assertEquals(MODULE, resolved.ownerId.toString());
             assertEquals("RATE", resolved.id);
-            assertEquals("EQ+", resolved.device.name);
+            assertEquals("EQ+", resolved.device().name);
             resolved.snapshot().require(op);
         }
     }
@@ -344,7 +344,7 @@ public final class RefResolutionTest {
             ParameterResolver.ModuleParameter cutoff =
                     (ParameterResolver.ModuleParameter) f.resolver.resolve(Refs.parameter(owner, "CUTOFF", "Cutoff"));
             assertEquals(Refs.kind(owner), cutoff.owner);
-            assertEquals("EQ+", cutoff.device.name);
+            assertEquals("EQ+", cutoff.device().name);
             cutoff.snapshot().require(new HostOperation(Long.MAX_VALUE));
             ParameterResolver.NativeParameter bound = cutoff.bind(natives, nativeDevices, () -> {});
             assertSame(natives.device, bound.device.device);

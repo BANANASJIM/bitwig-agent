@@ -16,13 +16,20 @@ from pydantic import (
 )
 
 from bitwig_agent.protocol.base import MAX_BEAT, Nonempty, ReasonError, StrictModel, Uuid, omitted
-from bitwig_agent.protocol.limits import DEVICE_WINDOW, REMOTE_PAGE_SLOTS, SEND_WINDOW
+from bitwig_agent.protocol.limits import DEVICE_WINDOW, MIDI_CC_MAX, MIDI_CHANNELS, REMOTE_PAGE_SLOTS, SEND_WINDOW
 
 JAVA_INT_MAX = 2**31 - 1
 Name = Annotated[str, Field(max_length=4096)]
 Index = Annotated[int, Field(ge=0, le=JAVA_INT_MAX)]
 Beats = Annotated[float, Field(ge=0, le=MAX_BEAT)]
 CONTROL_ID = "^(" + "|".join(str(slot) for slot in range(REMOTE_PAGE_SLOTS)) + ")$"
+MIDI_ID = (
+    "^midi/("
+    + "|".join(str(channel) for channel in range(1, MIDI_CHANNELS + 1))
+    + ")/(pitchBend|pressure|cc/("
+    + "|".join(str(number) for number in range(MIDI_CC_MAX + 1))
+    + "))$"
+)
 
 
 class Roles(NamedTuple):
@@ -42,7 +49,7 @@ ROLES: dict[str, Roles] = {
     "scene": Roles(("index",), ("name",)),
     "slot": Roles(("track", "scene")),
     "clip": Roles(("track", "slot", "lane", "start"), ("name",)),
-    "device": Roles(("track", "chain", "index"), ("name",)),
+    "device": Roles(("track", "chain", "index", "role"), ("name",)),
     "chain": Roles(("device", "id"), targetOnly=("name",)),
     "parameter": Roles(("owner", "id"), targetOnly=("name",)),
     "remotePage": Roles(("device", "index"), ("name",)),
@@ -122,6 +129,16 @@ class ChainDeviceRef(Ref):
     name: Name
 
 
+class TrackControlsRef(Ref):
+    """The hidden Track Controls device of a track: its modulators and Remote Controls pages are the track's (the
+    master track's are the project's)."""
+
+    TAG = "device:controls"
+    kind: Literal["device"]
+    track: TrackRef
+    role: Literal["controls"]
+
+
 class ChainRef(Ref):
     TAG = "chain"
     kind: Literal["chain"]
@@ -133,7 +150,7 @@ class ChainRef(Ref):
 class RemotePageRef(Ref):
     TAG = "remotePage"
     kind: Literal["remotePage"]
-    device: DeviceRef
+    device: OwnerDeviceRef
     index: Index
     name: Name
 
@@ -159,7 +176,7 @@ class SidechainRef(Ref):
 class ModulatorRef(Ref):
     TAG = "modulator"
     kind: Literal["modulator"]
-    device: DeviceRef
+    device: OwnerDeviceRef
     id: Uuid
     name: Name
 
@@ -225,6 +242,14 @@ class TrackParameterRef(Ref):
     TAG = "parameter:track"
     kind: Literal["parameter"]
     owner: TrackRef
+    id: Literal["volume", "pan"] | Annotated[str, Field(pattern=MIDI_ID)] = Field(
+        description="volume, pan, or a MIDI automation lane: midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure."
+    )
+
+
+class MixerParameterRef(TrackParameterRef):
+    """A track's volume or pan: the track parameters a modulator maps and a Remote Controls slot holds."""
+
     id: Literal["volume", "pan"]
 
 
@@ -245,6 +270,8 @@ def tag(value: Any) -> str | None:
     if kind == "clip":
         return "clip:launcher" if _get(value, "slot") is not None else "clip:arranger"
     if kind == "device":
+        if _get(value, "role") is not None:
+            return "device:controls"
         return "device:chain" if _get(value, "chain") is not None else "device:track"
     if kind == "parameter":
         return f"parameter:{_get(_get(value, 'owner'), 'kind')}"
@@ -282,6 +309,7 @@ def _scope(what: str, **next: str) -> WrapValidator:
 
 _TRACK_DEVICE = Annotated[TrackDeviceRef, Tag(TrackDeviceRef.TAG)]
 _CHAIN_DEVICE = Annotated[ChainDeviceRef, Tag(ChainDeviceRef.TAG)]
+_CONTROLS = Annotated[TrackControlsRef, Tag(TrackControlsRef.TAG)]
 _LAUNCHER_CLIP = Annotated[LauncherClipRef, Tag(LauncherClipRef.TAG)]
 _ARRANGER_CLIP = Annotated[ArrangerClipRef, Tag(ArrangerClipRef.TAG)]
 _DEVICE_PARAMETER = Annotated[DeviceParameterRef, Tag(DeviceParameterRef.TAG)]
@@ -290,8 +318,11 @@ _MODULATOR_PARAMETER = Annotated[ModulatorParameterRef, Tag(ModulatorParameterRe
 _GRID_PARAMETER = Annotated[GridParameterRef, Tag(GridParameterRef.TAG)]
 _TRACK_PARAMETER = Annotated[TrackParameterRef, Tag(TrackParameterRef.TAG)]
 _TRANSPORT_PARAMETER = Annotated[TransportParameterRef, Tag(TransportParameterRef.TAG)]
+_MIXER_PARAMETER = Annotated[MixerParameterRef, Tag(MixerParameterRef.TAG)]
 
 DeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE, Discriminator(tag)]
+OwnerDeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE | _CONTROLS, Discriminator(tag)]
+"""A device that owns modulators and Remote Controls pages: any device, or a track's Track Controls."""
 ClipRef = Annotated[_LAUNCHER_CLIP | _ARRANGER_CLIP, Discriminator(tag)]
 ParameterRef = Annotated[
     _DEVICE_PARAMETER
@@ -310,6 +341,7 @@ AnyRef = Annotated[
     | _ARRANGER_CLIP
     | _TRACK_DEVICE
     | _CHAIN_DEVICE
+    | _CONTROLS
     | Annotated[ChainRef, Tag(ChainRef.TAG)]
     | _DEVICE_PARAMETER
     | _REMOTE_PARAMETER
@@ -339,13 +371,22 @@ AutomationParameterRef = Annotated[
     _scope("automation.points", remotePage="parameters.list"),
 ]
 MappingParameterRef = Annotated[
-    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER, Discriminator(tag), _scope("modulators.map/unmap")
+    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER | _MIXER_PARAMETER,
+    Discriminator(tag),
+    _scope("modulators.map/unmap"),
 ]
 RemoteSlotParameterRef = Annotated[
-    _GRID_PARAMETER | _DEVICE_PARAMETER, Discriminator(tag), _scope("devices.remote.define")
+    _GRID_PARAMETER | _DEVICE_PARAMETER | _MIXER_PARAMETER, Discriminator(tag), _scope("devices.remote.define")
 ]
 
-FORWARD: tuple[type[Ref], ...] = (*PARAMETER_VARIANTS.values(), TrackDeviceRef, ChainDeviceRef, ChainRef, RemotePageRef)
+FORWARD: tuple[type[Ref], ...] = (
+    *PARAMETER_VARIANTS.values(),
+    TrackDeviceRef,
+    ChainDeviceRef,
+    ChainRef,
+    RemotePageRef,
+    ModulatorRef,
+)
 for _model in FORWARD:
     _model.model_rebuild()
 
@@ -358,6 +399,7 @@ READS: dict[str, str] = {
     "clip:arranger": "arranger.list",
     "device:track": "devices.list",
     "device:chain": "devices.list",
+    "device:controls": "tracks.get",
     "chain": "chains.list",
     "parameter:device": "parameters.list",
     "parameter:remotePage": "devices.remote.get",

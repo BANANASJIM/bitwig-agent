@@ -192,6 +192,11 @@ public final class TestServices {
                     Runnable beforeWrite) {
                 throw new UnsupportedOperationException("a listing only reads");
             }
+
+            @Override
+            public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
+                throw new UnsupportedOperationException("a listing reads only the time signature lane");
+            }
         };
     }
 
@@ -323,7 +328,11 @@ public final class TestServices {
     }
 
     public MixModule mix() {
-        return new MixModule(host, scheduler, window, trackRefs, selection);
+        return new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+    }
+
+    public MixModule mix(AutomationModule.Access lanes) {
+        return new MixModule(host, scheduler, window, trackRefs, selection, port(lanes, natives.automation()));
     }
 
     public TrackLifecycleModule trackLifecycle(MixModule mix, TrackLifecycleModule.GroupAccess access) {
