@@ -149,3 +149,14 @@ def test_any_number_of_points_at_one_beat_but_never_backwards():
     backwards = {**SET, "points": [{"beat": 2, "value": 0}, {"beat": 1, "value": 0}]}
     with pytest.raises(ValidationError, match="non-decreasing"):
         validate_call("automation.points.set", backwards)
+
+
+CLIP = {"kind": "clip", "track": TRACK, "slot": {"scene": {"kind": "scene", "index": 2, "name": None}}, "name": "Riff"}
+
+
+def test_clips_insert_names_a_parameter_and_the_launcher_clip():
+    args = {"target": VOLUME, "scope": {"clip": CLIP}}
+    assert validate_call("automation.clips.insert", args)[0] == args
+    for wrong in ({"target": VOLUME}, {**args, "points": []}, {**args, "range": "all"}):
+        with pytest.raises(ValidationError):
+            validate_call("automation.clips.insert", wrong)

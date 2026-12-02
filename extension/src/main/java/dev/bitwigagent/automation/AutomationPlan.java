@@ -18,26 +18,30 @@ import java.util.function.Function;
  * hands back the lane it read before and after, which {@link #verify} checks.
  */
 public final class AutomationPlan implements Function<Observed, AutomationPlan.Write> {
-    /** A requested point; {@code value} is null when {@code display} gives it, {@code linear} and {@code curve} when omitted. */
+    /**
+     * A requested point; {@code value} is null when {@code display} gives it, {@code linear}, {@code curve} and
+     * {@code spread} when omitted.
+     */
     static final class Request {
         final double beat;
-        final Double value, curve;
+        final Double value, curve, spread;
         final String display;
         final Boolean linear;
         /** The request's place among the listed points at its beat. */
         final int ordinal;
 
         Request(double beat, Double value, String display, Boolean linear, Double curve) {
-            this(beat, value, display, linear, curve, 0);
+            this(beat, value, display, linear, curve, null, 0);
         }
 
-        Request(double beat, Double value, String display, Boolean linear, Double curve, int ordinal) {
+        Request(double beat, Double value, String display, Boolean linear, Double curve, Double spread, int ordinal) {
             this.ordinal = ordinal;
             this.beat = Point.beat(beat);
             this.value = value;
             this.display = display;
             this.linear = linear;
             this.curve = curve;
+            this.spread = spread;
         }
     }
 
@@ -144,18 +148,20 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
 
     /**
      * The point a request writes. {@code observed} is the point in its place (beat and place at that beat) when there
-     * is no range: the request keeps what it omits (interpolation, curve) from it. With a range the listed record is the
-     * whole point ({@code observed} null) and an omitted field is its default, as for a new point: linear, curve 0 (on a
-     * stepped lane hold, which is all it stores).
+     * is no range: the request keeps what it omits (interpolation, curve, spread) from it. With a range the listed
+     * record is the whole point ({@code observed} null) and an omitted field is its default, as for a new point:
+     * linear, curve 0, spread 0 (on a stepped lane hold, which is all it stores).
      */
     static Point written(Point observed, Request listed, double value, AutomationLane.Values values) {
         boolean stepped = values.stepped();
         boolean linear = listed.linear != null ? listed.linear : !stepped && (observed == null || observed.linear);
         double curve = listed.curve != null ? listed.curve : observed == null ? 0 : observed.curve;
-        if (stepped && (linear || curve != 0))
-            throw Errors.invalid("Points on a stepped lane (time signature or options) hold with curve 0;"
-                    + " omit interpolation and curve.");
-        return Point.written(listed.beat, value, linear, curve, listed.ordinal, values == AutomationLane.Values.CODED);
+        double spread = listed.spread != null ? listed.spread : observed == null ? 0 : observed.spread;
+        if (stepped && (linear || curve != 0 || spread != 0))
+            throw Errors.invalid("Points on a stepped lane (time signature or options) hold with curve 0 and no spread;"
+                    + " omit interpolation, curve and spread.");
+        return Point.written(
+                listed.beat, value, linear, curve, spread, listed.ordinal, values == AutomationLane.Values.CODED);
     }
 
     /**

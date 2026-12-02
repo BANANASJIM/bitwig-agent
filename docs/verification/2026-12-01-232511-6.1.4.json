@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "date": "2026-12-01",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "616cc0d5",
+    "build": "616cc0d5+b749096ac127"
+  },
+  "checks": [
+    {
+      "capability": "automation.clips",
+      "methods": {
+        "automation.clips.insert": "sha256:a191856894205507a9ec3f5718f848bd03adcf4919c24f47de9e4c6bdc4d29ca"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.points.get": "sha256:1b68f7789a193f71c05f7230ec36904f7d4b28346e4245b5bd494d47603a212a"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.write",
+      "methods": {
+        "automation.points.set": "sha256:6d85762ed53f79721c31240cc920d55fb061513541df8afb2ac342350312c3eb"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.any-parameter",
+      "methods": {
+        "automation.points.set": "sha256:6d85762ed53f79721c31240cc920d55fb061513541df8afb2ac342350312c3eb"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "automation.midi-lanes",
+      "methods": {
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c",
+        "automation.points.get": "sha256:1b68f7789a193f71c05f7230ec36904f7d4b28346e4245b5bd494d47603a212a",
+        "automation.points.set": "sha256:6d85762ed53f79721c31240cc920d55fb061513541df8afb2ac342350312c3eb"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "arrange.transport-lanes",
+      "methods": {
+        "automation.points.get": "sha256:1b68f7789a193f71c05f7230ec36904f7d4b28346e4245b5bd494d47603a212a",
+        "automation.points.set": "sha256:6d85762ed53f79721c31240cc920d55fb061513541df8afb2ac342350312c3eb"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:993186dc78fc7784"
+}
