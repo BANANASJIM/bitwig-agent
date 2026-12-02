@@ -94,6 +94,7 @@ INSPECT: dict[str, str] = {
     "grid.parameters.set": "grid.get",
     "grid.voicing.set": "grid.voicing.get",
     "grid.modules.insert": "grid.get",
+    "grid.modules.replace": "grid.get",
     "grid.modules.set": "grid.get",
     "grid.modules.move": "grid.get",
     "grid.modules.delete": "grid.get",

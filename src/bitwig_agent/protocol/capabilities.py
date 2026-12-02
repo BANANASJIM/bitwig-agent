@@ -176,6 +176,11 @@ TAXONOMY = (
     Capability("grid.pre-cords", "Use module pre-cords"),
     Capability("grid.modulator-out", "Send Grid signals to modulator outputs"),
     Capability("grid.remote-pages", "Map Grid controls to Remote Controls pages"),
+    Capability("grid.replace-module", "Replace a Grid module and keep its cords", tier="medium"),
+    Capability(
+        "grid.module-files", "Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable", tier="medium"
+    ),
+    Capability("grid.device-thru", "Set a Grid device's Note Thru and Control Thru", tier="medium"),
 )
 """The capabilities a coverage map counts, in User Guide order: tags name these ids."""
 
@@ -254,6 +259,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "devices.remote-pages",
         "devices.plugin-params",
         "devices.sampler-sliced",
+        "grid.device-thru",
     ),
     "presets.search": ("browser.preset-search",),
     "devices.remote.define": ("devices.remote-define", "grid.remote-pages"),
@@ -271,6 +277,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "grid.voice-lifetime",
         "grid.pre-cords",
         "grid.modulator-out",
+        "grid.replace-module",
+        "grid.module-files",
     ),
     "grid.probe": NO_CAPABILITY,
     "grid.export": ("grid.export-render",),
@@ -348,6 +356,7 @@ PARTIAL = {
     "devices.sampler-sliced": Partial("fields", "Parameters only; slice points cannot be edited."),
     "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
+    "grid.module-files": Partial("fields", "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),
 }  # fmt: skip
 """The capabilities the tagged methods do only in part, and what is missing."""
 

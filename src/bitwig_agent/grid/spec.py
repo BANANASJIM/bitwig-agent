@@ -11,6 +11,8 @@ from bitwig_agent.grid.display import DisplayBasis, check_display, display_want,
 from bitwig_agent.grid.names import resolve
 from bitwig_agent.grid.problems import SpecError, hint, near
 from bitwig_agent.grid.values import STEP_TYPES, check_steps, check_value, is_steps
+from bitwig_agent.protocol.grid import MODULE_FILES
+from bitwig_agent.protocol.grid_workflow import CONTENT_KEYS
 
 
 @dataclass
@@ -68,6 +70,8 @@ class Resolved:
     type_name: str
     info: dict[str, Any] | None
     params: dict[str, ParamSpec]
+    file: str | None = None
+    """The file the module is loaded from (sample or wavetable), or None for the type's own module."""
 
 
 class Edge(NamedTuple):
@@ -90,6 +94,7 @@ class Spec:
     prune_all: bool  # manage the whole device: no namespace, unnamed modules included
     prune: bool
     replace: bool
+    reload: bool  # replace given by the spec itself (not implied by pruneAll): reload same-type content from its file
     outside_ok: bool
     voicing: dict[str, Any]
     has_steps: bool
@@ -138,12 +143,27 @@ def _resolve_param(m: dict[str, Any], type_name: str, info: dict[str, Any] | Non
     return ParamSpec(raw, want)
 
 
+def _content_file(m: dict[str, Any], type_name: str, problems: list[str]) -> str | None:
+    """The file of a sample or wavetable entry, refused on a module type that does not hold it or load it."""
+    for key, holder in CONTENT_KEYS.items():
+        if key in m:
+            file = str(m[key]["file"])
+            loads = next(t for suffix, t in MODULE_FILES.items() if file.lower().endswith(suffix))
+            if type_name != holder:
+                problems.append(f"{m['name']!r} ({type_name}): {key} needs type {holder}")
+            elif loads != holder:
+                problems.append(f"{m['name']!r}: {key} {file!r} loads as a {loads}, not a {holder}")
+            return file
+    return None
+
+
 def _resolve_module(m: dict[str, Any], catalog: TypeCatalog, problems: list[str]) -> Resolved | None:
     try:
         type_id, type_name = catalog.resolve(m)
     except SpecError as exc:
         problems += exc.problems
         return None
+    file = _content_file(m, type_name, problems)
     info = catalog.info[type_name] if catalog.info else None
     writes: dict[str, ParamSpec] = {}
     for pid in m.get("params") or {}:
@@ -151,7 +171,7 @@ def _resolve_module(m: dict[str, Any], catalog: TypeCatalog, problems: list[str]
             writes[pid] = _resolve_param(m, type_name, info, pid)
         except SpecError as exc:
             problems += exc.problems
-    return Resolved(type_id, type_name, info, writes)
+    return Resolved(type_id, type_name, info, writes, file)
 
 
 def _endpoint(
@@ -223,6 +243,7 @@ def parse_spec(args: dict[str, Any], catalog: TypeCatalog, host: str | None = No
         prune_all=prune_all,
         prune=bool(args.get("prune")) or prune_all,
         replace=bool(args.get("replace")) or prune_all,
+        reload=bool(args.get("replace")),
         outside_ok=bool(args.get("allowOutsideDisconnect")),
         voicing=args.get("voicing") or {},
         has_steps=any(is_steps(v) for m in modules for v in (m.get("params") or {}).values()),

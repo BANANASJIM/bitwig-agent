@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal, Self, cast
 from pydantic import ConfigDict, Field, field_validator, model_validator
 from pydantic.config import JsonDict
 
-from bitwig_agent.protocol.annotations import SET
+from bitwig_agent.protocol.annotations import EDIT, SET
 from bitwig_agent.protocol.base import (
     MAX_STRING_UNITS,
     NOT_RECORDING,
@@ -20,6 +20,7 @@ from bitwig_agent.protocol.base import (
     Uuid,
     long_timeout,
     omitted,
+    validate_local_path,
 )
 from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, REMOTE_PAGE_SLOTS
 from bitwig_agent.protocol.refs import DeviceRef, GridParameterRef, RemotePageRef, RemoteSlotParameterRef
@@ -68,10 +69,33 @@ class GridWriteArgs(GridDeviceArgs):
 GRID_INSERT_FIELDS = {"x", "y"}
 TYPE_ID_DESCRIPTION = "Canonical MODULE type UUID discovered with grid.describe, not a module instanceId or file path; the host verifies catalog membership."
 TYPE_NAME_DESCRIPTION = "Alternative to typeId: a catalog module name. Matching order: exact string, then exact ignoring case, then loose (ignoring case, spaces, hyphens and punctuation: 'low pass' = 'Low-pass'); the first step with a match decides. Symbol-only names ('<', '=', '≠', '≤') match exactly, and 'Slope ↗' vs 'Slope ↘' are told apart by exact match. Rejected (invalid_params) with candidates unless exactly one entry matches at that step; if ambiguous, use typeId."
+MODULE_FILES = {".multisample": "Sampler", ".sfz": "Sampler", ".wt": "Wavetable"}
+"""The files Bitwig's Grid module loader takes, by suffix, and the module type each loads as. Its load policy refuses
+plain audio files (.wav, .aif, .flac, ...): they are refused here before anything loads."""
+FILE_DESCRIPTION = "Absolute path of a file to load instead of the type's own module, as Bitwig's Grid loader does: a .multisample or .sfz file makes a Sampler holding it, a Surge .wt wavetable a Wavetable module using it. Plain audio files are refused (invalid_params): the Grid loader does not take them. The loaded module must be of the requested type. Its content is not read back (fileContentReadBack false)."
+
+
+def module_file(value: str) -> str:
+    """An absolute path of a file the Grid module loader takes."""
+    validate_local_path(value)
+    if not any(value.lower().endswith(suffix) for suffix in MODULE_FILES):
+        raise ValueError(f"file must be one of {', '.join(MODULE_FILES)}: the Grid module loader takes no other file")
+    return value
+
+
 INT32_DESCRIPTION = "Requested absolute native anchor, not a relative delta or pixels. Signed int32 JSON integer token; native layout bounds checked by host."
 
 
-class GridModuleSpec(StrictModel):
+class ModuleFile(StrictModel):
+    file: str = omitted(min_length=4, max_length=4096, description=FILE_DESCRIPTION)
+
+    @field_validator("file")
+    @classmethod
+    def validate_file(cls, value: str) -> str:
+        return module_file(value)
+
+
+class GridModuleSpec(ModuleFile):
     typeId: Uuid = omitted(description=TYPE_ID_DESCRIPTION)
     typeName: str = omitted(min_length=1, max_length=128, description=TYPE_NAME_DESCRIPTION)
     x: int = Field(ge=-(2**31), le=2**31 - 1, description=INT32_DESCRIPTION)
@@ -84,8 +108,8 @@ class GridModuleSpec(StrictModel):
         return self
 
 
-class GridModuleInsertArgs(GridWriteArgs):
-    """One insertion (typeId|typeName, x, y) or a same-device batch (modules), never both."""
+class GridModuleInsertArgs(GridWriteArgs, ModuleFile):
+    """One insertion (typeId|typeName, x, y, file?) or a same-device batch (modules), never both."""
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -98,17 +122,29 @@ class GridModuleInsertArgs(GridWriteArgs):
     x: int = omitted(ge=-(2**31), le=2**31 - 1, description="Single form: " + INT32_DESCRIPTION)
     y: int = omitted(ge=-(2**31), le=2**31 - 1, description="Single form: " + INT32_DESCRIPTION)
     modules: Annotated[list[GridModuleSpec], Field(min_length=1)] = omitted(
-        description="Batch form: one or more insertions on this device, each {typeId|typeName, x, y}. All types and limits are checked first (any failure inserts nothing); then entries insert in order, each settling before the next, and stop at the first failure."
+        description="Batch form: one or more insertions on this device, each {typeId|typeName, x, y, file?}. All types and limits are checked first (any failure inserts nothing); then entries insert in order, each settling before the next, and stop at the first failure."
     )
 
     @model_validator(mode="after")
     def validate_one_form(self) -> Self:
-        single = {"typeId", "typeName", "x", "y"} & self.model_fields_set
+        single = {"typeId", "typeName", "x", "y", "file"} & self.model_fields_set
         if "modules" in self.model_fields_set:
             if single:
                 raise ValueError("supply either modules or the single-insertion fields, not both")
         elif not (single >= GRID_INSERT_FIELDS and len(single & {"typeId", "typeName"}) == 1):
             raise ValueError("supply modules, or x, y and exactly one of typeId or typeName")
+        return self
+
+
+class GridModuleReplaceArgs(GridWriteArgs, ModuleFile):
+    moduleId: Uuid = Field(description="The module to replace: its current instanceId from grid.get.")
+    typeId: Uuid = omitted(description=TYPE_ID_DESCRIPTION)
+    typeName: str = omitted(min_length=1, max_length=128, description=TYPE_NAME_DESCRIPTION)
+
+    @model_validator(mode="after")
+    def validate_one_type(self) -> Self:
+        if len({"typeId", "typeName"} & self.model_fields_set) != 1:
+            raise ValueError("supply exactly one of typeId or typeName")
         return self
 
 
@@ -566,9 +602,17 @@ GRID_VOICING_SET_DESCRIPTION = (
     + UNK
 )
 GRID_MODULES_INSERT_DESCRIPTION = (
-    "Insert one MODULE type at absolute native anchor x/y (signed int32 tokens; layout may reflow other modules), or a batch on one device. Identify the type by typeId (from grid.catalog) or typeName, a catalog name matched exact string first, then exact ignoring case, then loosely ignoring case, spaces and hyphens ('low pass' = 'Low-pass'); symbol-only names ('<', '≠') and arrows ('Slope ↗') match exactly; a name matching zero or several entries is rejected (invalid_params) with candidates (use typeId when ambiguous). Single: typeId|typeName, x, y; returns moduleId, requestedPosition/actualPosition (native reflow may land it further right on the same row) and a diff. Batch: modules=[{typeId|typeName, x, y}]: every type and limit is resolved first (any failure inserts nothing); entries then insert in order, each settling before the next (a later insert can push earlier modules right; per-entry actualPosition is taken from the final graph), stopping at the first entry that is not applied (a footprint-dependent rejection after loading is unknown); later entries are not_applied with reason not_reached. When too little of the timeout remains for another load, the next entry is not_applied with reason deadline and the rest not_reached: send those again in a new call. Batch result: modules[] (outcome, reason when not applied, typeId, moduleId, requested/actualPosition), written, outcome = the worst entry, and one diff for the whole batch (none after unknown: inspect with grid.get). "
+    "Insert one MODULE type at absolute native anchor x/y (signed int32 tokens; layout may reflow other modules), or a batch on one device. Identify the type by typeId (from grid.catalog) or typeName, a catalog name matched exact string first, then exact ignoring case, then loosely ignoring case, spaces and hyphens ('low pass' = 'Low-pass'); symbol-only names ('<', '≠') and arrows ('Slope ↗') match exactly; a name matching zero or several entries is rejected (invalid_params) with candidates (use typeId when ambiguous). Single: typeId|typeName, x, y, optional file (a .multisample or .sfz file loads as a Sampler holding it, a .wt wavetable as a Wavetable using it; plain audio is refused; the content is not read back); returns moduleId, requestedPosition/actualPosition (native reflow may land it further right on the same row) and a diff. Batch: modules=[{typeId|typeName, x, y}]: every type and limit is resolved first (any failure inserts nothing); entries then insert in order, each settling before the next (a later insert can push earlier modules right; per-entry actualPosition is taken from the final graph), stopping at the first entry that is not applied (a footprint-dependent rejection after loading is unknown); later entries are not_applied with reason not_reached. When too little of the timeout remains for another load, the next entry is not_applied with reason deadline and the rest not_reached: send those again in a new call. Batch result: modules[] (outcome, reason when not applied, typeId, moduleId, requested/actualPosition), written, outcome = the worst entry, and one diff for the whole batch (none after unknown: inspect with grid.get). "
     + DIFF
     + " Asynchronous: loaderDispatched and placementDispatched are separate and loading is not placement; a timeout is not cancellation and native loading may outlive it. "
+    + SAFE
+    + LONG
+    + UNK
+)
+GRID_MODULES_REPLACE_DESCRIPTION = (
+    "Replace one module (moduleId from grid.get) in place with Bitwig's own Replace Module: the new module, typeId|typeName, optionally loaded from file (a .multisample or .sfz into a Sampler, a .wt into a Wavetable), takes the replaced one's position and keeps the cords of every port key both types have (connectionsKept; cords on ports the new type lacks are connectionsDropped). Another type is a new module (moduleId changes, its name and parameters are the new type's defaults). The same type keeps the module and copies the freshly loaded module's state into it (sameModule true): its parameters and name return to the loaded defaults, and which cords survive is read back like any other; this is how an existing Sampler or Wavetable takes another file. Returns moduleId, replacedModuleId, customName, actualPosition and the cords read back. "
+    + DIFF
+    + " Asynchronous like grid.modules.insert. "
     + SAFE
     + LONG
     + UNK
@@ -776,6 +820,24 @@ SPECS: dict[str, ToolSpec] = {
                 ],
             },
         ),
+        requires=PROJECT_READY + STOPPED,
+        expose=False,
+    ),
+    "grid.modules.replace": ToolSpec(
+        GridModuleReplaceArgs,
+        GRID_MODULES_REPLACE_DESCRIPTION,
+        False,
+        examples=(
+            {**TARGET, "moduleId": "abcdef01-2345-6789-abcd-0123456789ab", "typeName": "Triangle"},
+            {
+                **TARGET,
+                "moduleId": "abcdef01-2345-6789-abcd-0123456789ab",
+                "typeName": "Sampler",
+                "file": "/samples/Kit.multisample",
+            },
+        ),
+        annotations=EDIT,
+        summary="Replace one Grid module in place with another type, or reload it from a file, keeping its position and the cords of shared port keys.",
         requires=PROJECT_READY + STOPPED,
         expose=False,
     ),

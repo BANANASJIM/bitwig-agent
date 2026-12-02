@@ -104,7 +104,7 @@ public final class NativeGridModuleAccess implements GridModuleWriter.Access {
             if (failed || successes != 1)
                 throw Errors.notApplied(
                         Reason.NATIVE_UNAVAILABLE,
-                        "Native move callback failed, was missing or had an unexpected shape; native return is not commit proof.");
+                        "Native completion callback failed, was missing or had an unexpected shape; native return is not commit proof.");
         }
     }
 }
