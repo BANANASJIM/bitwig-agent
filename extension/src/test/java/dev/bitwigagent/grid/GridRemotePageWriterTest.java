@@ -81,6 +81,7 @@ public final class GridRemotePageWriterTest {
 
         final Node volume = new Node(FLOAT), resonance = new Node(FLOAT);
         Object createdOwner = host;
+        String mixerTrack;
 
         RemoteFixture() {
             context.values.put(GridParameterContext.Field.LOCK_OWNER, context.dt);
@@ -214,6 +215,7 @@ public final class GridRemotePageWriterTest {
 
                 @Override
                 public Object mixer(Object trackProxy, String trackId, String id, Runnable check) {
+                    mixerTrack = trackId;
                     return volume;
                 }
 
@@ -493,10 +495,14 @@ public final class GridRemotePageWriterTest {
         p.add("slots", slots);
         GridRemotePageWriter.Request request = GridRemotePageWriter.Request.parse(p);
         request.place(h.services.sources);
+        h.tracks[1].child("createDeviceBank").child("itemCount").emit(0);
+        request.slots.get(0).track = h.services.sources.track(HostFixture.track(HostFixture.B));
         JsonObject defined = f.writer.define(controls, request, () -> {}, () -> f.op.markDispatched());
         assertEquals(List.of("create", "rename", "map0", "map1"), f.calls);
         assertEquals(Refs.remotePage(ref, 0, "Perform"), defined.get("ref"), "a modulator's page is not counted");
         assertSame(f.resonance, f.pages.get(0).slots.get(1).target);
+        assertEquals(
+                HostFixture.A, f.mixerTrack, "the slot's track is the one its ref names, not the slot's live track");
         JsonObject read = f.writer.read(controls, null, new ReachedRefs(h.services.sources), () -> {});
         assertEquals(1, read.get("pageCount").getAsInt());
         JsonObject volume = read.getAsJsonArray("controls").get(0).getAsJsonObject();

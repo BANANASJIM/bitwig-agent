@@ -176,6 +176,10 @@ def test_the_bundle_carries_every_kinds_roles_and_the_ref_schema():
     assert "discriminator" not in str(refs["schema"]), "the Java schema validator has no discriminator keyword"
 
 
+def test_track_controls_refs_come_from_tracks_get():
+    assert READS["device:controls"] == "tracks.get"
+
+
 def test_every_variant_names_the_read_that_returns_it():
     pending: set[str] = set()
     assert set(READS) == {variant.TAG for variant in VARIANTS}

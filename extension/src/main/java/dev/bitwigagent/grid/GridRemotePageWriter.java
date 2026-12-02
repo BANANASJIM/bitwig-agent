@@ -158,7 +158,8 @@ public final class GridRemotePageWriter {
             @Override
             Slot slot(int index, SlotSpec spec, Runnable check) {
                 Supplier<Object> find = () -> spec.track != null
-                        ? reach.parameters().mixer(spec.track.proxy, spec.track.id, spec.parameterId, check)
+                        ? reach.parameters()
+                                .mixer(spec.track.proxy, spec.device.get("id").getAsString(), spec.parameterId, check)
                         : reach.parameters().device(spec.ref, spec.root, check)[1];
                 Object parameter = find.get();
                 return new Slot(index, spec, parameter, () -> {

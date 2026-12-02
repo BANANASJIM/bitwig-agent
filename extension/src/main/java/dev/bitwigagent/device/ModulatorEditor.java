@@ -480,7 +480,12 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     private Resolved resolve(Scope s, TargetRef ref) {
         Resolved found;
         if (ref.track != null) {
-            Object parameter = a.reach().mixer(ref.track.proxy, ref.track.id, ref.parameterId, s.check);
+            Object parameter = a.reach()
+                    .mixer(
+                            ref.track.proxy,
+                            ref.ref.getAsJsonObject("owner").get("id").getAsString(),
+                            ref.parameterId,
+                            s.check);
             if (!a.isTarget(parameter))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This mixer control is not a modulation target.");
             found = new Resolved(parameter, s.device, s.device);

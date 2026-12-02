@@ -156,6 +156,9 @@ public final class ModulatorEditorTest {
         final DeviceSources.Native natives;
         int dispatched;
         boolean ignoreWrites, rejectInsert, wrongType, canModulate = true, insertAlso, deleteAlso;
+        /** The track id the last mixer lookup asked for. */
+        String mixerTrack;
+
         Consumer<String> pendingSettle;
 
         Fake(DeviceSources.Source source) {
@@ -421,6 +424,7 @@ public final class ModulatorEditorTest {
                 @Override
                 public Object mixer(Object trackProxy, String trackId, String id, Runnable check) {
                     check.run();
+                    mixerTrack = trackId;
                     return volume;
                 }
 
@@ -949,6 +953,17 @@ public final class ModulatorEditorTest {
                         .get("outcome")
                         .getAsString());
         assertEquals(1, d[0], "an unchanged mapping is not dispatched");
+    }
+
+    @Test
+    void aTrackVolumeTargetIsLookedUpByTheRequestsTrackNotWhatMovedIntoItsSlot() {
+        Env e = new Env();
+        JsonObject volume = Refs.parameter(HostFixture.track(HostFixture.A), "volume", null);
+        ModulatorEditor.MapRequest r =
+                e.map(e.lfo, volume, "\"amount\":0.4", false).reached(null, e.source.track);
+        e.host.tracks[0].child("channelId").emit(HostFixture.C);
+        assertNull(e.runMap(r, new int[] {0}).error);
+        assertEquals(HostFixture.A, e.f.mixerTrack);
     }
 
     @Test
