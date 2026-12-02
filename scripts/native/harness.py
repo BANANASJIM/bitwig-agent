@@ -185,6 +185,12 @@ def guard_audio(run: Path) -> None:
         raise RuntimeError(f"Bitwig linked outside {pipewire.SINK}: {stray}")
 
 
+def answered(answers: list[subprocess.CompletedProcess[str]], port: int, run: Path) -> bool:
+    """Whether the extension answers status; the answer is appended to answers."""
+    answers.append(bitwig.cli(["status"], port, run))
+    return answers[-1].returncode == 0
+
+
 def settle(config: Config, run: Path, session: int) -> int:
     """Everything between launch and a usable instance; returns the Bitwig pid. Any failure raises."""
     guard_audio(run)
@@ -194,8 +200,10 @@ def settle(config: Config, run: Path, session: int) -> int:
     mountinfo = (bitwig.PROC / str(process.pid) / "mountinfo").read_text(encoding="utf-8")
     (run / "mountinfo.txt").write_text(mountinfo, encoding="utf-8")
     evidence.update_run(run, pid=process.pid)
-    if not bitwig.wait_until(lambda: bitwig.cli(["status"], config.port, run).returncode == 0, STATUS_SECONDS, 3):
+    answers: list[subprocess.CompletedProcess[str]] = []
+    if not bitwig.wait_until(lambda: answered(answers, config.port, run), STATUS_SECONDS, 3):
         raise RuntimeError(f"the extension did not answer status on port {config.port}")
+    evidence.update_run(run, extensionBuild=json.loads(answers[-1].stdout)["extension"]["build"])
     time.sleep(2)
     bitwig.dismiss_modal(config.display)  # a stale crash-recovery dialog would block Save and focus-dependent Actions
     silent = bitwig.cli(["audio", "route", "--mode=silent"], config.port, run)

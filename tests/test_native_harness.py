@@ -21,6 +21,8 @@ import pytest
 
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import BridgeError, bridge_error
+from bitwig_agent.protocol.shared import shared
+from bitwig_agent.protocol.verification import Record, Verdicts, contract_hashes
 
 if sys.platform != "linux":
     pytest.skip("the native harness needs Linux (bwrap, /proc, flock)", allow_module_level=True)
@@ -29,10 +31,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from fakes import FakePW
 from native import __main__ as entry
-from native import audio, bitwig, config, doctor, evidence, harness, lock, monitor, sandbox
+from native import audio, bitwig, config, doctor, evidence, harness, lock, monitor, record, sandbox
 
 INSTALL = str(sandbox.INSTALL)
 SILENT = json.dumps({"outcome": "applied", "silent": True})
+BUILD = "2e1bd8c9+0123456789ab"
+STATUS = json.dumps({"hostVersion": "6.1.7", "extension": {"version": "0.5.0", "build": BUILD}})
 
 
 def write_config(path: Path, state: Path, root: Path) -> Path:
@@ -661,7 +665,7 @@ class Desktop:
         self.calls.append(args)
         if args[:1] == ["actions"] and "quit" not in self.ignores:
             self.end_bitwig()
-        return completed(args, 0, SILENT if args[:2] == ["audio", "route"] else "{}")
+        return completed(args, 0, {"audio": SILENT, "status": STATUS}.get(args[0], "{}"))
 
     def kill(self, pid, sig):
         self.killed.append((pid, sig))
@@ -734,6 +738,7 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert data["extensionSha256"] == evidence.sha256(extension)
     assert data["pid"] == 1102
     assert data["strayLinks"] == []
+    assert data["extensionBuild"] == BUILD
     assert desktop.spawned[0][-1] == run.name
     assert desktop.spawned[1][0] == "bwrap"
     assert desktop.calls == [["status"], ["audio", "route", "--mode=silent"]]
@@ -1061,3 +1066,105 @@ def test_capture_reports_a_failed_import(tmp_path, monkeypatch):
 def test_snapshots_are_gzip_text(tmp_path):
     evidence.write_snapshot(tmp_path / "s.gz", ["a\t1\t2"])
     assert gzip.decompress((tmp_path / "s.gz").read_bytes()) == b"a\t1\t2\n"
+
+
+# verdicts and records
+
+JAR = next(entry["jarSha256"] for entry in shared("host") if entry["version"] == "6.1.7")
+RUN_ID = "2026-12-01-120000-6.1.7"
+
+
+def recordable_run(tmp_path: Path, monkeypatch, **overrides) -> Path:
+    """A finished run of a clean build, with this checkout at the build's commit and records going to tmp_path."""
+    fields = {
+        "jarSha256": JAR,
+        "expectedJarSha256": JAR,
+        "extensionBuild": BUILD,
+        "started": "2026-12-01T12:00:00+0100",
+    }
+    run = finished_run(tmp_path / "state/runs" / RUN_ID, **{**fields, **overrides})
+    (run / "cli.log").write_text(f"$ bitwig-agent status\n{STATUS}\n", encoding="utf-8")
+    git = {"rev-parse": "2e1bd8c9" + "0" * 32, "status": ""}
+    monkeypatch.setattr(record.build, "git_output", lambda *args: git[args[0]])
+    monkeypatch.setattr(record, "RECORDS", tmp_path / "verification")
+    (tmp_path / "verification").mkdir()
+    return run
+
+
+def runs_config(tmp_path: Path) -> config.Config:
+    return config.parse(
+        {"state_root": str(tmp_path / "state"), "display": ":9", "port": 1, "fixture_seed": "/s/P", "hosts": {}}, ""
+    )
+
+
+def test_a_record_from_a_fixture_run_validates_and_holds_no_path(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch)
+    record.verdict(run, "project.save", "fail", "agent")
+    record.verdict(run, "project.save", "pass", "agent")
+    record.verdict(run, "project.key-signature", "pass", "tester")
+    path = record.write_record(runs_config(tmp_path), RUN_ID)
+    assert path == tmp_path / "verification" / f"{RUN_ID}.json"
+    text = path.read_text(encoding="utf-8")
+    written = Record.model_validate_json(text)
+    assert "/" not in text
+    assert str(tmp_path) not in text
+    assert written.date.isoformat() == "2026-12-01"
+    assert (written.host.version, written.host.jarSha256, written.host.platform) == ("6.1.7", JAR, "linux")
+    assert (written.extension.commit, written.extension.build) == ("2e1bd8c9", BUILD)
+    assert written.evidence == "sha256:" + evidence.sha256(run / "cli.log")[:16]
+    hashes = contract_hashes()
+    assert [(c.capability, c.result, c.judgement, c.methods) for c in written.checks] == [
+        ("project.save", "pass", "agent", {"project.save": hashes["project.save"]}),
+        (
+            "project.key-signature",
+            "pass",
+            "tester",
+            {name: hashes[name] for name in ("project.key.get", "project.key.set")},
+        ),
+    ]
+    assert Verdicts([written]).passes("project.save", "6.1.7 linux")
+
+
+def test_a_failing_proof_is_refused(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch, quit="alive")
+    record.verdict(run, "project.save", "pass", "agent")
+    with pytest.raises(SystemExit, match=f"refusing: the proof of {RUN_ID} does not pass"):
+        record.write_record(runs_config(tmp_path), RUN_ID)
+    assert not list((tmp_path / "verification").iterdir())
+
+
+def test_an_unknown_capability_is_refused(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch)
+    with pytest.raises(SystemExit, match=re.escape("unknown capability project.nothing")):
+        record.verdict(run, "project.nothing", "pass", "agent")
+    assert not (run / record.VERDICTS).exists()
+
+
+@pytest.mark.parametrize("build", ["2e1bd8c9-dirty+0123456789ab", "unknown+0123456789ab"])
+def test_a_build_of_no_clean_commit_is_refused(tmp_path, monkeypatch, build):
+    run = recordable_run(tmp_path, monkeypatch, extensionBuild=build)
+    with pytest.raises(SystemExit, match=f"extension build {re.escape(build)} is not of a clean commit"):
+        record.verdict(run, "project.save", "pass", "agent")
+
+
+@pytest.mark.parametrize("git", [{"rev-parse": "ffffffff", "status": ""}, {"rev-parse": "2e1bd8c9", "status": " M x"}])
+def test_hashes_are_refused_from_a_checkout_other_than_the_build(tmp_path, monkeypatch, git):
+    run = recordable_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(record.build, "git_output", lambda *args: git[args[0]])
+    with pytest.raises(SystemExit, match="check out the extension's commit 2e1bd8c9"):
+        record.verdict(run, "project.save", "pass", "agent")
+
+
+def test_entry_point_records_verdicts_of_the_current_run(tmp_path, desktop, monkeypatch, capsys):
+    run = recordable_run(tmp_path, monkeypatch)
+    monkeypatch.setenv(
+        "BWA_NATIVE_CONFIG", str(write_config(tmp_path / "c.toml", tmp_path / "state", tmp_path / "root"))
+    )
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    lock.write_owner({"run": str(run), "port": 61174})
+    monkeypatch.setenv("BWA_NATIVE_RUN", RUN_ID)
+    assert entry.main(["verdict", "project.save", "pass", "--judgement=tester"]) == 0
+    assert json.loads(capsys.readouterr().out)["judgement"] == "tester"
+    lock.clear_owner()
+    assert entry.main(["record", RUN_ID]) == 0
+    assert capsys.readouterr().out == f"{tmp_path / 'verification' / RUN_ID}.json\n"
