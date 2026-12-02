@@ -236,7 +236,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "chains.insert": ("devices.drum-machine", "devices.layers-new", "devices.drum-pad-content"),
     "devices.set": ("devices.enable",),
     "devices.select": ("devices.list-select",),
-    "devices.catalog": ("browser.device-catalog",),
+    "devices.catalog": ("browser.device-catalog", "devices.plugin-insert"),
     "devices.insert": (
         "browser.insert-device",
         "browser.sample-to-sampler",

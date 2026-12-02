@@ -70,7 +70,10 @@ public final class PluginCatalogTest {
         assertEquals("Delay", rows.get("Surge XT Effects").get("category").getAsString());
     }
 
-    /** A record as Bitwig's cache reader reads it (bitwig.jar 6.1.4 and 6.1.7): failed is true, then the error. */
+    /**
+     * A failed record laid out as Bitwig's cache reader in bitwig.jar 6.1.4 and 6.1.7 reads it (failed is true, then
+     * the error). This layout comes from the jar's reader only: no real cache file with a failed record has been seen.
+     */
     private static byte[] failedRecord(String path, String error) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(bytes);
@@ -124,6 +127,29 @@ public final class PluginCatalogTest {
     }
 
     @Test
+    void anUnexpectedVersionMetaEntryOrFieldTypeMakesTheFileUnreadable() throws IOException {
+        Path settings = Files.createTempDirectory("plugsearch");
+        Path cache = Files.createDirectories(settings.resolve("cache"));
+        byte[] vst3 = Files.readAllBytes(SETTINGS.resolve("cache/vst3-metadata-11"));
+        byte[] newer = vst3.clone();
+        newer[3] = 12;
+        Files.write(cache.resolve("vst3-metadata-11"), newer);
+        byte[] stringId = vst3.clone();
+        stringId[3] = 27;
+        Files.write(cache.resolve("vst-metadata-27"), stringId);
+        byte[] clap = Files.readAllBytes(SETTINGS.resolve("cache/clap-metadata-13"));
+        int meta = new String(clap, StandardCharsets.ISO_8859_1).indexOf("meta");
+        clap[meta + 7] = 1;
+        Files.write(cache.resolve("clap-metadata-13"), clap);
+        JsonObject result = read(settings);
+        assertEquals(
+                3,
+                result.getAsJsonArray("pluginCacheUnreadable").size(),
+                "a VST3 record under the VST2 name (string id), version 12 in a version-11 file, a meta entry");
+        assertEquals(0, result.getAsJsonArray("devices").size());
+    }
+
+    @Test
     void noCacheMeansNoRowsAndNothingUnreadable() throws IOException {
         JsonObject result = read(Files.createTempDirectory("plugsearch"));
         assertEquals(0, result.getAsJsonArray("devices").size());
@@ -146,9 +172,6 @@ public final class PluginCatalogTest {
         assertEquals(
                 Path.of("/local", "Bitwig Studio"),
                 PluginCatalog.settings(Map.of("LOCALAPPDATA", "/local"), "Windows 11", "/h"));
-        assertEquals(
-                Path.of(System.getProperty("user.home")),
-                PluginCatalog.settings().getParent());
     }
 
     @Test

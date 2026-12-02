@@ -19,23 +19,28 @@ import java.util.Map;
  * The VST2, VST3 and CLAP plug-ins Bitwig found in its last scan, read from the plug-in metadata caches it keeps in
  * its user settings directory ({@code cache/vst-metadata-27}, {@code vst3-metadata-11}, {@code clap-metadata-13}).
  *
- * <p>The format is Bitwig's own and unpublished. Everything here was read from bitwig.jar 6.1.4 and 6.1.7 (file
- * names, record layout, serialization field ids and their names) and checked against every cache file on a Linux
- * x64 machine:
+ * <p>The format is Bitwig's own and unpublished. The record layout, the serialization field ids and their names were
+ * read from bitwig.jar 6.1.4 and 6.1.7, and the scanned-record branch parses every cache file found on a Linux x64
+ * machine. The failed-record branch (scan error string) comes from the jar's reader only; no real file with a failed
+ * record has been seen. The file names are the Linux x64 ones: on Apple Silicon Bitwig names the VST caches
+ * {@code vst-metadata-arm64-27} and {@code vst3-metadata-arm64-11}, which are not read (only CLAP rows appear there),
+ * and the Windows {@code *-dpi-aware-cache} files are not read either. A file whose header version differs from the
+ * number in its name is not read.
  *
  * <ul>
  *   <li>file: u32 cache format version, then records to the end of the file;
  *   <li>record: string path, i64 last modified, i64 size, bool failed, then the scan error string when failed, else
  *       a u32-length {@code BtWg} object blob;
  *   <li>string: u32 count; with the high bit set, count UTF-16 big-endian units, else count bytes of one char each;
- *   <li>blob: 44-byte header ({@code BtWg}, 36 hex digits, u32 4), string {@code meta}, meta entries (u32 1, string key, value) up to u32 0,
- *       one separator byte, then the root object: u32 class id, fields (u32 id, type byte, value) up to u32 0.
+ *   <li>blob: 44-byte header ({@code BtWg}, 36 hex digits, u32 4), string {@code meta}, u32 0 (no meta entries in
+ *       any observed cache), one separator byte, then the root object: u32 class id, fields (u32 id, type byte,
+ *       value) up to u32 0.
  * </ul>
  */
 final class PluginCatalog {
-    /** Insert kind and Bitwig's cache file for it; the number is the cache format version both jars write. */
-    private static final String[][] CACHES = {
-        {"vst2", "vst-metadata-27"}, {"vst3", "vst3-metadata-11"}, {"clap", "clap-metadata-13"}
+    /** Insert kind, Bitwig's cache file for it and the cache format version in its name and header. */
+    private static final Object[][] CACHES = {
+        {"vst2", "vst-metadata-27", 27}, {"vst3", "vst3-metadata-11", 11}, {"clap", "clap-metadata-13", 13}
     };
 
     private static final int PLUGINS = 4727,
@@ -44,20 +49,21 @@ final class PluginCatalog {
             DEVICE_MANUFACTURER = 998,
             VST_DEVICE_ID = 994,
             CLAP_DEVICE_ID = 11972;
-    private static final int BLOB_HEADER = 44, LIST_END = 3, META_ENTRY = 1;
+    private static final int BLOB_HEADER = 44, LIST_END = 3;
 
     private PluginCatalog() {}
 
     /**
      * Bitwig's user settings directory, as bitwig.jar resolves it: the name is {@code BITWIG_USER_SETTINGS_DIR} or
-     * "Bitwig Studio", under ~/Library/Application Support/Bitwig on macOS, under Local AppData on Windows, and
+     * "Bitwig Studio", under ~/Library/Application Support/Bitwig on macOS, under Local AppData on Windows (Bitwig
+     * reads the "Local AppData" shell folder from the registry; {@code LOCALAPPDATA} names the same folder), and
      * ~/.name without spaces on Linux.
      */
     static Path settings(Map<String, String> env, String os, String home) {
         String name = env.getOrDefault("BITWIG_USER_SETTINGS_DIR", "");
         if (name.isEmpty()) name = "Bitwig Studio";
         if (os.startsWith("Mac")) return Path.of(home, "Library", "Application Support", "Bitwig", name);
-        if (os.startsWith("Windows")) return Path.of(env.getOrDefault("LOCALAPPDATA", home), name);
+        if (os.startsWith("Windows")) return Path.of(env.get("LOCALAPPDATA"), name);
         return Path.of(home, "." + name.replace(" ", ""));
     }
 
@@ -73,23 +79,25 @@ final class PluginCatalog {
         Path cache = settings.resolve("cache");
         result.addProperty("pluginCache", cache.toString());
         JsonArray unreadable = new JsonArray();
-        for (String[] format : CACHES) {
+        for (Object[] format : CACHES) {
+            String file = (String) format[1];
             try {
-                result.getAsJsonArray("devices").addAll(read(cache.resolve(format[1]), format[0]));
+                result.getAsJsonArray("devices").addAll(read(cache.resolve(file), (String) format[0], (int) format[2]));
             } catch (NoSuchFileException error) {
                 // Bitwig has not scanned any plug-in of this format
-            } catch (IOException | RuntimeException error) {
-                unreadable.add(format[1]);
+            } catch (IOException error) {
+                unreadable.add(file);
             }
         }
         if (unreadable.size() > 0) result.add("pluginCacheUnreadable", unreadable);
     }
 
     /** Every row of one cache file; nothing from a file that does not read to its end. */
-    private static JsonArray read(Path file, String kind) throws IOException {
+    private static JsonArray read(Path file, String kind, int version) throws IOException {
         JsonArray rows = new JsonArray();
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(Files.readAllBytes(file)));
-        in.readInt();
+        int header = in.readInt();
+        if (header != version) throw new IOException("Cache format version " + header + ", expected " + version);
         while (in.available() > 0) {
             String path = string(in);
             in.readLong();
@@ -98,24 +106,34 @@ final class PluginCatalog {
                 rows.add(failed(kind, path, string(in)));
                 continue;
             }
-            for (Object plugin : (List<?>) root(bytes(in, in.readInt())).get(PLUGINS))
-                rows.add(row(kind, (Map<?, ?>) plugin));
+            for (Object plugin : typed(root(bytes(in, in.readInt())).get(PLUGINS), List.class, "plugins"))
+                rows.add(row(kind, typed(plugin, Map.class, "plugin")));
         }
         return rows;
     }
 
-    private static JsonObject row(String kind, Map<?, ?> plugin) {
+    private static JsonObject row(String kind, Map<?, ?> plugin) throws IOException {
         JsonObject row = new JsonObject();
-        row.addProperty("name", (String) plugin.get(DEVICE_NAME));
-        row.addProperty("vendor", (String) plugin.get(DEVICE_MANUFACTURER));
-        row.addProperty("category", (String) plugin.get(DEVICE_CATEGORY));
+        row.addProperty("name", typed(plugin.get(DEVICE_NAME), String.class, "device_name"));
+        row.addProperty("vendor", typed(plugin.get(DEVICE_MANUFACTURER), String.class, "device_manufacturer"));
+        row.addProperty("category", typed(plugin.get(DEVICE_CATEGORY), String.class, "device_category"));
         row.addProperty("format", kind);
         JsonObject insert = new JsonObject();
         insert.addProperty("kind", kind);
-        insert.addProperty("id", String.valueOf(plugin.get(kind.equals("clap") ? CLAP_DEVICE_ID : VST_DEVICE_ID)));
+        Object id;
+        if (kind.equals("clap")) id = typed(plugin.get(CLAP_DEVICE_ID), String.class, "clap_device_id");
+        else if (kind.equals("vst2")) id = typed(plugin.get(VST_DEVICE_ID), Integer.class, "vst_device_id");
+        else id = typed(plugin.get(VST_DEVICE_ID), String.class, "vst_device_id");
+        insert.addProperty("id", String.valueOf(id));
         row.add("insert", insert);
         row.addProperty("sourceKind", "installed_plugin");
         return row;
+    }
+
+    /** The field's value as the type Bitwig writes for it; anything else makes the file unreadable. */
+    private static <T> T typed(Object value, Class<T> type, String field) throws IOException {
+        if (!type.isInstance(value)) throw new IOException("Field " + field + " is not a " + type.getSimpleName());
+        return type.cast(value);
     }
 
     /** A file Bitwig could not scan: listed with its error, never with an insert. */
@@ -136,10 +154,7 @@ final class PluginCatalog {
         DataInputStream in = new DataInputStream(new ByteArrayInputStream(blob));
         in.skipBytes(BLOB_HEADER);
         string(in);
-        while (in.readInt() == META_ENTRY) {
-            string(in);
-            value(in, in.readUnsignedByte());
-        }
+        if (in.readInt() != 0) throw new IOException("Meta entries are not expected in a plug-in cache");
         in.readUnsignedByte();
         in.readInt();
         return object(in);

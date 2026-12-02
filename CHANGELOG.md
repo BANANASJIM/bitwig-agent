@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Breaking changes
 
+- `devices.catalog`: `scope` is now `installed_bitwig_devices_and_plugins` (was `installed_bitwig_factory_devices`), and `completePluginCatalog` is removed; the result now also lists installed plug-ins.
 - `notes.set {target, notes, range?}` replaces the window fields, `edits`, `op` and `detail`; notes are one record `{beat, pitch, velocity, duration, channel?}`. Without `range` the listed notes are inserted or updated and nothing is removed; with `range` (`"all"` or `{start, end, pitches?}`) that region becomes exactly the listed notes. `clips.insert` notes use the same record, and its top-level `channel` and `detail` are gone. The old fields are refused (#140).
 - `automation.points.set` follows the same range rule; its `removed` and `inserted` result fields are replaced by `summary {inserted, updated, removed, unchanged}`. Under `range`, an omitted `interpolation` is `linear` and an omitted `curve` is 0 (#138, #154).
 - `audio.analyze`, and the level report of `audio.capture`, need the optional `audio` extra (`pipx install 'bitwig-agent[audio]'`); without it they answer `unsupported_platform` (#141).
