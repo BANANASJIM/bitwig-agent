@@ -243,10 +243,26 @@ final class ClipCommandsTest {
     }
 
     @Test
+    void aSlicedSamplerThatFailsAfterItsDispatchLeavesAnAckableFactoryHold() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
+        f.onAction = id -> {
+            throw new IllegalStateException("fixture action failure");
+        };
+        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(
+                f.services.holds.list().stream().anyMatch(h -> h.id.equals("clips.slice") && h.ackable),
+                "the slice's hold can be acked, not stuck in flight");
+        f.services.holds.ack("clips.slice");
+        assertTrue(f.services.holds.list().stream().noneMatch(h -> h.id.equals("clips.slice")));
+    }
+
+    @Test
     void anUnobservedSlicedSamplerHoldsTheSlotAndTheTrackFactories() {
         LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
         JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
         assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("also ack clips.slice"));
         assertRpcError("unresolved", f.startAndDrain("clips.slice", params("target", f.clip(0), "to", "drumMachine")));
     }
 

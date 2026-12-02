@@ -121,21 +121,12 @@ public final class ClipSlicer {
      * could not be observed); otherwise holds the factory as in flight until {@code op} dispatches or ends.
      */
     private void claim(HostOperation op) {
-        TrackFactories.requireAttributed(state.holds, METHOD);
         if (state.window.full())
             throw Errors.notApplied(
                     Reason.OUTSIDE_WINDOW,
                     "The " + HostLimits.TRACKS + "-track window is full: the new track could not be observed; nothing "
                             + "was sent.");
-        state.holds.inFlight(TrackFactories.SLICE, "A clips.slice is making its track.");
-        op.result.whenComplete((r, e) -> {
-            if (!op.dispatched()) state.holds.release(TrackFactories.SLICE);
-        });
-    }
-
-    /** From the dispatch on, the factory stays held until the new track is attributed or the agent acks it. */
-    private void dispatched() {
-        state.holds.place(TrackFactories.SLICE, "A prior clips.slice track remains unattributed.");
+        TrackFactories.claim(state.holds, op, METHOD);
     }
 
     private void launcher(HostOperation op, JsonObject ref, Slice slice, Consumer<JsonObject> done) {
@@ -156,10 +147,10 @@ public final class ClipSlicer {
                     else op.fail(error);
                     return;
                 }
-                JsonObject out = error == null ? result : Errors.entryResult(error);
-                if (Results.outcomeOf(out) == Outcome.UNKNOWN)
-                    out.addProperty("next", state.heldNext(out.get("message").getAsString()));
-                done.accept(out);
+                if (Results.outcomeOf(result) == Outcome.UNKNOWN)
+                    result.addProperty(
+                            "next", state.heldNext(result.get("message").getAsString()));
+                done.accept(result);
             });
             scheduler.afterNative(
                     step,
@@ -167,7 +158,6 @@ public final class ClipSlicer {
                     () -> access.launcher(target.slot.api, id, name, slice, check, audio -> {
                         admit(audio);
                         step.markDispatched();
-                        dispatched();
                         hold[0] = state.hold(target, METHOD);
                     }),
                     made -> awaitLauncher(step, at, made, reader, check, hold[0]));
@@ -225,7 +215,7 @@ public final class ClipSlicer {
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {
             if (error != null && !s.dispatched()) op.fail(error);
-            else done.accept(s.finish(result, error));
+            else done.accept(withSliceNext(s.finish(result, error)));
         });
         scheduler.afterNative(
                 step,
@@ -233,7 +223,6 @@ public final class ClipSlicer {
                 () -> access.arranger(s.track, ref, slice, s.check, audio -> {
                     admit(audio);
                     s.beforeWrite.run();
-                    dispatched();
                 }),
                 made -> awaitArranger(step, s, reader, made, start));
     }
@@ -264,6 +253,14 @@ public final class ClipSlicer {
                 unobserved);
     }
 
+    /** An arranger unknown's next names the slice's hold too while it is held. */
+    private JsonObject withSliceNext(JsonObject out) {
+        if (Results.outcomeOf(out) == Outcome.UNKNOWN)
+            out.addProperty(
+                    "next", TrackFactories.next(state.holds, out.get("next").getAsString()));
+        return out;
+    }
+
     static void admit(boolean audio) {
         if (!audio) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "clips.slice takes an audio clip.");
     }
@@ -278,7 +275,6 @@ public final class ClipSlicer {
 
     private static String unobserved() {
         return "The slice was sent but its new track and note clip were not observed; inspect tracks.list before "
-                + "anything else. Track creation (tracks.insert, tracks.group, tracks.duplicate, clips.slice) stays "
-                + "refused until you ack clips.slice as well.";
+                + "anything else.";
     }
 }

@@ -919,9 +919,9 @@ CLIPS_SLICE_DESCRIPTION = (
     "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
     "the ref can carry the pre-rename name. "
     + NATIVE_COMMAND
-    + " clips.slice is a track factory: while it or another track creation is unattributed, tracks.insert, "
-    "tracks.group, tracks.duplicate and clips.slice are refused (unresolved). An unobserved slice is unknown and "
-    "holds the slot (arranger: arranger writes) and the track factories; never retry."
+    + " clips.slice is a track factory: while it or another track creation runs, tracks.insert, tracks.group, "
+    "tracks.duplicate and clips.slice are refused (busy); while one is unattributed, refused (unresolved). An "
+    "unobserved slice is unknown and holds the slot (arranger: arranger writes) and the track factories; never retry."
 )
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one launcher audio clip's tempo: detected (Bitwig's Detect Event Tempo) or project (Set Event to current "

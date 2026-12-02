@@ -15,6 +15,7 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.SelectionLease;
+import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.render.RenderModule;
@@ -357,9 +358,11 @@ public final class LauncherState implements RenderModule.LauncherContent {
         return out;
     }
 
-    /** What an unknown that holds a slot asks next: inspect, then ack the slot's hold. */
+    /** What an unknown that holds a slot asks next: inspect, then ack the slot's hold (and a slice's, while held). */
     String heldNext(String message) {
-        return holds.blocked(LauncherStructureLock.MUTATION, message, "Inspect launcher.list and notes.get").next;
+        return TrackFactories.next(
+                holds,
+                holds.blocked(LauncherStructureLock.MUTATION, message, "Inspect launcher.list and notes.get").next);
     }
 
     RpcException unobserved(Reason code, String what) {

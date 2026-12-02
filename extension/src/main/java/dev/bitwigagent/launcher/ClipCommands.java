@@ -268,7 +268,7 @@ public final class ClipCommands {
         String id = target.id(), name = target.slot.api.name().get();
         Runnable check = state.nativeCheck(op, target);
         boolean tracksFull = state.window.full();
-        if (command.verify.containsValue(Verify.TRACKS)) claimFactory(op, method);
+        if (command.verify.containsValue(Verify.TRACKS)) TrackFactories.claim(state.holds, op, method);
         state.scheduler.afterNative(
                 op,
                 access::execute,
@@ -290,18 +290,6 @@ public final class ClipCommands {
                     return new Read(verify, before, tracks);
                 },
                 read -> select(op, method, target, command, read, restore, access, reader, done));
-    }
-
-    /**
-     * A command that makes a track is a track factory: refused while another creation is unattributed, and holding
-     * {@link TrackFactories#SLICE} as in flight until {@code op} dispatches or ends.
-     */
-    private void claimFactory(HostOperation op, String method) {
-        TrackFactories.requireAttributed(state.holds, method);
-        state.holds.inFlight(TrackFactories.SLICE, "A clips.slice is making its track.");
-        op.result.whenComplete((r, e) -> {
-            if (!op.dispatched()) state.holds.release(TrackFactories.SLICE);
-        });
     }
 
     /**
@@ -451,10 +439,8 @@ public final class ClipCommands {
             // The put-back has its own deadline but must end inside op's, or a batch could not go on.
             long until = state.scheduler.deadlineUntil(op) - RESTORE_NANOS;
             if (read.verify == Verify.NOTES) awaitNotes(until);
-            else if (read.verify == Verify.TRACKS) {
-                state.holds.place(TrackFactories.SLICE, "A prior clips.slice track remains unattributed.");
-                awaitTrack(until);
-            } else state.scheduler.poll(op, until, () -> created().size() > 0, this::observed, this::unobserved);
+            else if (read.verify == Verify.TRACKS) awaitTrack(until);
+            else state.scheduler.poll(op, until, () -> created().size() > 0, this::observed, this::unobserved);
         }
 
         /**

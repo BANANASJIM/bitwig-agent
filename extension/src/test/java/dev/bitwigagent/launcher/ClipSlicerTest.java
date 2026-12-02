@@ -67,17 +67,20 @@ final class ClipSlicerTest {
     @Test
     void anotherTrackMadeDuringTheSliceLeavesItUnattributed() {
         LauncherFake f = loop();
-        f.slices.during = () -> f.trackCount++;
+        f.slices.anotherTrackAppears = true;
         JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertTrue(out.get("next").getAsString().contains("also ack clips.slice"), "the factory hold is named too");
     }
 
     @Test
     void aSecondSliceWaitsForTheFirstTrackToBeAttributed() {
         LauncherFake f = loop();
+        f.slots[3].content = true;
+        f.slots[3].name = "Other";
         HostOperation first = f.start("clips.slice", slice(f, f.clip(2)));
-        assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, f.clip(2))));
+        assertRpcError("busy", f.startAndDrain("clips.slice", slice(f, f.clip(3))));
         f.drain(first);
         assertEquals("applied", first.result.join().get("outcome").getAsString());
         assertEquals(1, f.slices.dispatched);
@@ -193,6 +196,7 @@ final class ClipSlicerTest {
         JsonObject out = f.call("clips.slice", slice(f, arranger(f)));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertTrue(out.get("next").getAsString().contains("also ack clips.slice"), "the factory hold is named too");
         assertRpcError("unresolved", f.startAndDrain("clips.slice", slice(f, arranger(f))));
     }
 

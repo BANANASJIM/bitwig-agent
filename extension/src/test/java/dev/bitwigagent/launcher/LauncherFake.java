@@ -884,8 +884,11 @@ public final class LauncherFake {
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
-        /** Runs inside the slice before the track is made, like another track creation it races with. */
-        public Runnable during = () -> {};
+        /**
+         * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
+         * returns null, which only exercises that branch (the harness cannot stage it).
+         */
+        public boolean anotherTrackAppears;
 
         private String made;
         private int notes;
@@ -919,7 +922,7 @@ public final class LauncherFake {
             this.slice = slice;
             dispatched++;
             List<String> before = trackIds();
-            during.run();
+            if (anotherTrackAppears) trackCount++;
             if (apply) trackCount++;
             if (apply && this.noteClip) {
                 noteClip.run();
