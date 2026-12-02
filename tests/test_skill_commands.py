@@ -49,6 +49,7 @@ RESULT_NAMES = {
     "hardwareInputs",
     "unreadFields",
     "midiLanes",
+    "modulationRange",
 }
 
 

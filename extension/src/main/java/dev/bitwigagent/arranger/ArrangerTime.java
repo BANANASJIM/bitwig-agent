@@ -26,7 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ArrangerTime implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.time");
-    private static final String POSITION = "positionSideEffect";
 
     /** The native time commands; every method but {@link #execute} runs on the native document thread. */
     public interface Access {
@@ -177,32 +176,6 @@ public final class ArrangerTime implements HostModule {
                 List.of(new ArrangerRestore.Item(
                         "selectionSideEffect", "restored", "replaced", check -> access.restore(prior, check))),
                 out,
-                put -> putPosition(op, position, put));
-    }
-
-    private void putPosition(HostOperation op, double position, JsonObject out) {
-        HostOperation back = new HostOperation(scheduler.now() + 2 * ArrangerRestore.NANOS);
-        back.result.whenComplete((r, e) -> {
-            if (!out.has(POSITION)) out.addProperty(POSITION, "moved");
-            op.result.complete(out);
-        });
-        // The observed position can trail the document by a push, so the poll may read a stale value; natively,
-        // transport get read the position back after each of the three commands on 6.1.4 and 6.1.7 (PR 182 E2E,
-        // round 2), so no further wait is added.
-        long until = scheduler.now() + ArrangerRestore.NANOS;
-        scheduler.schedule(
-                back,
-                () -> {
-                    transport.setPosition(position);
-                    scheduler.poll(
-                            back,
-                            until,
-                            () -> Math.abs(transport.playPosition().get() - position) <= TimeEdit.EPS,
-                            restored -> {
-                                out.addProperty(POSITION, restored ? "restored" : "moved");
-                                back.result.complete(out);
-                            });
-                },
-                0);
+                put -> ArrangerRestore.position(scheduler, transport, position, put, op.result::complete));
     }
 }

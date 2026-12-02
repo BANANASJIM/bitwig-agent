@@ -104,11 +104,11 @@ def as_path(value):
     return ROOT + "a" * (replaced - len(ROOT)) + value[skipped:] if value else value
 
 
-def module_file(field):
-    """Set field to an absolute .wt path of the vector's UTF-16 length: the Grid module loader takes no other file."""
+def suffixed_file(field, suffix):
+    """Set field to an absolute path ending in suffix, of the vector's UTF-16 length: the only files the method takes."""
 
     def fix(params, value):
-        path, suffix = as_path(value), ".wt"
+        path = as_path(value)
         cut, units = len(path), 0
         while units < len(suffix) and cut > len(ROOT):
             cut -= 1
@@ -256,9 +256,9 @@ FIXUPS = {
     ("grid.modules.replace", "typeId"): drop("typeName"),
     ("grid.parameters.set", "display"): drop("value"),
     ("transport.set", "timeSignature"): lambda p, v: p.__setitem__("timeSignature", "3/4"),
-    ("grid.modules.insert", "file"): module_file("file"),
-    ("grid.modules.insert", "modules.0.file"): module_file("modules.0.file"),
-    ("grid.modules.replace", "file"): module_file("file"),
+    ("grid.modules.insert", "file"): suffixed_file("file", ".wt"),
+    ("grid.modules.insert", "modules.0.file"): suffixed_file("modules.0.file", ".wt"),
+    ("grid.modules.replace", "file"): suffixed_file("file", ".wt"),
     ("devices.insert", "insert.path"): file_insert,
     ("devices.replace", "insert.path"): file_insert,
     ("clips.import", "path"): lambda p, v: p.__setitem__("path", as_path(v)),
@@ -266,6 +266,7 @@ FIXUPS = {
     ("clips.set", "expect"): lambda p, v: p.__setitem__("expect", {"name": "Hook"}),
     ("clips.split", "at"): lambda p, v: p.__setitem__("at", [64.0 + i for i in range(v)]),
     ("project.saveAs", "path"): project_path,
+    ("export.midi", "path"): suffixed_file("path", ".mid"),
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),
     **{
         (m, f"range.{f}"): note_range_fix(f)

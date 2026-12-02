@@ -20,6 +20,11 @@ public final class Errors {
         return new RpcException(reason, message, null, true);
     }
 
+    /** As above, with the inspection its result's {@code next} names. */
+    public static RpcException unknown(Reason reason, String message, String next) {
+        return new RpcException(reason, message, next, true);
+    }
+
     /** As above, for an outcome that left a new object behind: its {@code ref} goes with the unknown result. */
     public static RpcException unknown(Reason reason, String message, JsonObject ref) {
         return new RpcException(reason, message, null, true, ref, null, null);

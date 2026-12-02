@@ -421,6 +421,10 @@ public final class LauncherFake {
         FakeHost transport = base.transport;
         transport.live("isPlaying", () -> transportPlaying);
         transport.on("returnToArrangement", a -> returnToArrangement());
+        transport.on("setPosition", a -> {
+            transport.child("playPosition").emit(a[0]);
+            return null;
+        });
         recordNode = transport.put("isArrangerRecordEnabled", record);
         transport.live("isArrangerAutomationWriteEnabled", () -> arrangerAutomation);
         transport.live("isClipLauncherAutomationWriteEnabled", () -> false);

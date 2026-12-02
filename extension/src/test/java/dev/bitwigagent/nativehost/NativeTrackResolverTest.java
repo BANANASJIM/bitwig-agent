@@ -90,6 +90,8 @@ public final class NativeTrackResolverTest {
         assertNotNull(((NativeAutomationAccess) ports.automation().get(op)).midi(), "MIDI lanes bind on first use");
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
+        assertNotNull(
+                ((NativeRenderAccess) ports.render().get(op)).newTrack(), "bounce to a new track binds on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);
