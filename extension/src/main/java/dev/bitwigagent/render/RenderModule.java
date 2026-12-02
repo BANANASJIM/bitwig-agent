@@ -5,6 +5,7 @@ import com.bitwig.extension.controller.api.Track;
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -130,6 +131,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 Runnable check,
                 Runnable beforeDispatch);
 
+        /** inPlace false bounces each track onto a new track inserted right after it, leaving the track unchanged. */
         Handle bounce(
                 Object projectProxy,
                 List<Object> tracks,
@@ -137,6 +139,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 double start,
                 double end,
                 String tap,
+                boolean inPlace,
                 Runnable check,
                 Runnable beforeDispatch);
         /** Document thread: the track's main clip lane. */
@@ -157,6 +160,9 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         final List<String> warnings = new ArrayList<>();
         final Set<String> fixes = new LinkedHashSet<>();
         final Map<String, String> typesBefore = new LinkedHashMap<>();
+        /** Bounce to new tracks: the track list (flat window) before dispatch; null for in place. */
+        List<String> layout;
+
         volatile boolean dispatched, settled, reported, returned, abandoned;
         volatile Handle handle;
         volatile long doneAt;
@@ -362,8 +368,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
         result.addProperty(
                 "binding",
-                "exact_" + SharedData.hostVersions()
-                        + "_hash_gated_export_audio_and_bounce_in_place_jobs_with_native_latch");
+                "exact_" + SharedData.hostVersions() + "_hash_gated_export_audio_and_bounce_jobs_with_native_latch");
         return result;
     }
 
@@ -427,6 +432,14 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             for (int i = 0; i < ids.size(); i++)
                 next.typesBefore.put(
                         ids.get(i), ((Track) proxies.get(i)).trackType().get());
+            if (p.has("inPlace") && !p.get("inPlace").getAsBoolean()) {
+                if (window.total() + ids.size() > HostLimits.TRACKS)
+                    throw Errors.notApplied(
+                            Reason.OUTSIDE_WINDOW,
+                            "Bouncing to new tracks needs the new tracks inside the " + HostLimits.TRACKS
+                                    + "-track window; nothing changed.");
+                next.layout = layout().ids;
+            }
         }
         Access bridge = access.get(op);
         Runnable check = () -> {
@@ -459,7 +472,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     } else {
                         for (int i = 0; i < ids.size(); i++)
                             next.before.put(ids.get(i), bridge.clips(proxies.get(i), ids.get(i), check));
-                        next.handle = bridge.bounce(project, proxies, ids, start, end, tap, check, before);
+                        next.handle = bridge.bounce(
+                                project, proxies, ids, start, end, tap, next.layout == null, check, before);
                     }
                     scheduler.schedule(op, () -> await(op, next, bridge, scheduler.deadlineUntil(op)), 0);
                 } catch (RuntimeException | Error error) {
@@ -548,10 +562,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     }
 
     private void evaluateFinished(HostOperation op, Job current, Access bridge, long until) {
+        Layout now = listed(current);
         bridge.execute(() -> {
             try {
                 scheduler.check(op);
-                JsonObject evaluation = evaluate(current, bridge, () -> scheduler.check(op));
+                JsonObject evaluation = evaluate(current, bridge, now, () -> scheduler.check(op));
                 scheduler.schedule(
                         op,
                         () -> {
@@ -567,7 +582,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                 op.result.complete(deadline(current, bridge));
                                 return;
                             }
-                            complete(op, current, bridge, evaluation);
+                            complete(op, current, bridge, evaluation, now);
                         },
                         0);
             } catch (RuntimeException | Error error) {
@@ -577,7 +592,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     }
 
     /** Document thread for bounce (arranger readback); export reads only files. */
-    private JsonObject evaluate(Job current, Access bridge, Runnable check) {
+    private JsonObject evaluate(Job current, Access bridge, Layout listed, Runnable check) {
         JsonObject out = new JsonObject();
         boolean verified = true, changed = false;
         JsonArray rows = new JsonArray();
@@ -602,58 +617,158 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 String id = current.ids.get(i);
                 JsonObject row = new JsonObject();
                 row.add("track", current.sources.get(i));
-                Clips before = current.before.get(id), after;
+                Clips before = current.before.get(id);
+                Diff diff;
                 try {
-                    after = bridge.clips(current.proxies.get(i), id, check);
+                    Clips after = bridge.clips(listed == null ? current.proxies.get(i) : listed.proxy(id), id, check);
+                    row.addProperty("clipsBefore", before.rows.size());
+                    row.addProperty("clipsAfter", after.rows.size());
+                    diff = current.layout == null
+                            ? inPlace(current, before, after)
+                            : newTrack(current, listed, id, before, after, bridge, check);
                 } catch (RpcException error) {
-                    row.addProperty("problem", "readback_failed: " + error.getMessage());
-                    rows.add(row);
-                    verified = false;
-                    changed = true;
-                    continue;
+                    diff = new Diff(true, "readback_failed: " + error.getMessage());
                 }
-                row.addProperty("clipsBefore", before.rows.size());
-                row.addProperty("clipsAfter", after.rows.size());
-                // Identity diff: the range is cleared natively, so clips cut at its edges may come back as new objects.
-                boolean trackChanged = after.natives.size() != before.natives.size();
-                JsonObject added = null;
-                int inRange = 0;
-                String problem = null;
-                for (int k = 0; k < after.natives.size(); k++) {
-                    JsonObject c = after.rows.get(k).getAsJsonObject();
-                    int old = indexOf(before.natives, after.natives.get(k));
-                    if (old < 0 || !sameSpan(before.rows.get(old).getAsJsonObject(), c)) trackChanged = true;
-                    boolean overlaps = c.get("start").getAsDouble() < current.end - EPS
-                            && current.start < c.get("end").getAsDouble() - EPS;
-                    if (!overlaps) continue;
-                    inRange++;
-                    if (old < 0
-                            && "audio".equals(str(c, "kind"))
-                            && near(c.get("start").getAsDouble(), current.start)
-                            && near(c.get("end").getAsDouble(), current.end)) added = c;
-                }
-                changed |= trackChanged;
-                if (added == null) problem = trackChanged ? "no_new_audio_clip_at_requested_range" : "lane_unchanged";
-                else if (inRange != 1) problem = "range_still_overlapped_by_another_clip";
-                if (added != null) {
-                    row.add("clip", added);
+                changed |= diff.changed;
+                if (diff.clip != null) {
+                    JsonObject owner = diff.track != null
+                            ? diff.track
+                            : current.sources.get(i).getAsJsonObject();
+                    if (diff.track != null) row.add("newTrack", diff.track);
+                    row.add("clip", diff.clip);
                     row.add(
                             "clipRef",
                             Refs.arrangerClip(
-                                    current.sources.get(i).getAsJsonObject(),
-                                    added.get("start").getAsDouble(),
-                                    str(added, "name") == null ? "" : str(added, "name")));
+                                    owner,
+                                    diff.clip.get("start").getAsDouble(),
+                                    str(diff.clip, "name") == null ? "" : str(diff.clip, "name")));
                 }
-                if (problem != null) {
-                    row.addProperty("problem", problem);
+                if (diff.problem != null) {
+                    row.addProperty("problem", diff.problem);
                     verified = false;
                 }
                 rows.add(row);
+            }
+            if (current.layout != null && !listed.ids.equals(current.layout) && !onlyInserted(current, listed)) {
+                verified = false;
+                changed = true;
+                out.addProperty("problem", "other_tracks_changed");
             }
             out.add("tracks", rows);
         }
         out.addProperty("verified", verified);
         out.addProperty("changed", changed);
+        return out;
+    }
+
+    /** One track's readback: whether anything changed, the bounced clip (and the new track holding it), or why not. */
+    private static final class Diff {
+        final boolean changed;
+        final String problem;
+        JsonObject clip, track;
+
+        Diff(boolean changed, String problem) {
+            this.changed = changed;
+            this.problem = problem;
+        }
+    }
+
+    /** In place: exactly one new audio clip at [start, end] and nothing else overlapping the range. */
+    private static Diff inPlace(Job current, Clips before, Clips after) {
+        // Identity diff: the range is cleared natively, so clips cut at its edges may come back as new objects.
+        boolean changed = !same(before, after);
+        JsonObject added = null;
+        int inRange = 0;
+        for (int k = 0; k < after.natives.size(); k++) {
+            JsonObject c = after.rows.get(k).getAsJsonObject();
+            boolean overlaps = c.get("start").getAsDouble() < current.end - EPS
+                    && current.start < c.get("end").getAsDouble() - EPS;
+            if (!overlaps) continue;
+            inRange++;
+            if (indexOf(before.natives, after.natives.get(k)) < 0 && bounced(current, c)) added = c;
+        }
+        String problem = null;
+        if (added == null) problem = changed ? "no_new_audio_clip_at_requested_range" : "lane_unchanged";
+        else if (inRange != 1) problem = "range_still_overlapped_by_another_clip";
+        Diff diff = new Diff(changed, problem);
+        diff.clip = added;
+        return diff;
+    }
+
+    /**
+     * To a new track: the source lane unchanged, and the track right after the source new and holding exactly one audio
+     * clip at [start, end].
+     */
+    private static Diff newTrack(
+            Job current, Layout now, String id, Clips before, Clips after, Access bridge, Runnable check) {
+        if (!same(before, after)) return new Diff(true, "source_lane_changed");
+        boolean changed = !now.ids.equals(current.layout);
+        int at = now.ids.indexOf(id) + 1;
+        if (at == 0 || at >= now.ids.size() || current.layout.contains(now.ids.get(at)))
+            return new Diff(changed, changed ? "no_new_track_after_source" : "track_list_unchanged");
+        Clips lane = bridge.clips(now.proxies.get(at), now.ids.get(at), check);
+        JsonObject clip = lane.rows.size() == 1 ? lane.rows.get(0).getAsJsonObject() : null;
+        Diff diff = new Diff(
+                true, clip != null && bounced(current, clip) ? null : "new_track_lacks_one_audio_clip_at_range");
+        diff.track = now.refs.get(at);
+        if (diff.problem == null) diff.clip = clip;
+        return diff;
+    }
+
+    /** The track list is the one before with one new track per source and nothing else. */
+    private static boolean onlyInserted(Job current, Layout now) {
+        List<String> kept = new ArrayList<>(now.ids);
+        kept.retainAll(current.layout);
+        return kept.equals(current.layout) && now.ids.size() == current.layout.size() + current.ids.size();
+    }
+
+    private static boolean bounced(Job current, JsonObject clip) {
+        return "audio".equals(str(clip, "kind"))
+                && near(clip.get("start").getAsDouble(), current.start)
+                && near(clip.get("end").getAsDouble(), current.end);
+    }
+
+    /** The same native clips with the same spans. */
+    private static boolean same(Clips before, Clips after) {
+        if (after.natives.size() != before.natives.size()) return false;
+        for (int k = 0; k < after.natives.size(); k++) {
+            int old = indexOf(before.natives, after.natives.get(k));
+            if (old < 0
+                    || !sameSpan(
+                            before.rows.get(old).getAsJsonObject(),
+                            after.rows.get(k).getAsJsonObject())) return false;
+        }
+        return true;
+    }
+
+    /** The flat track window in order: ids, bank proxies, refs and track types, read on the controller thread. */
+    private static final class Layout {
+        final List<String> ids = new ArrayList<>();
+        final List<Object> proxies = new ArrayList<>();
+        final List<JsonObject> refs = new ArrayList<>();
+        final List<String> types = new ArrayList<>();
+
+        /** A source's proxy where it is now: the new tracks before it have moved it down the list. */
+        Object proxy(String id) {
+            int at = ids.indexOf(id);
+            if (at < 0) throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "Track " + id + " left the track list.");
+            return proxies.get(at);
+        }
+    }
+
+    /** The track list a bounce to new tracks is read back against, read on the controller thread; null in place. */
+    private Layout listed(Job current) {
+        return current.layout == null ? null : layout();
+    }
+
+    private Layout layout() {
+        Layout out = new Layout();
+        for (int slot = 0; slot < Math.min(window.total(), HostLimits.TRACKS); slot++) {
+            out.ids.add(window.at(slot).channelId().get());
+            out.proxies.add(window.bank().getItemAt(slot));
+            out.refs.add(trackRefs.ref(slot));
+            out.types.add(window.at(slot).trackType().get());
+        }
         return out;
     }
 
@@ -691,7 +806,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         current.reported = true;
     }
 
-    private void complete(HostOperation op, Job current, Access bridge, JsonObject evaluation) {
+    private void complete(HostOperation op, Job current, Access bridge, JsonObject evaluation, Layout listed) {
         Outcome outcome = outcome(evaluation);
         report(current, outcome);
         boolean bounce = current.bounce();
@@ -706,7 +821,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                     ? "; nothing was written (Bitwig reports the reason as a notification)"
                                     : "; inspect them, never retry")
                             + ": ";
-            String detail = message + evaluation.get(bounce ? "tracks" : "files");
+            String detail = message
+                    + evaluation.get(bounce ? "tracks" : "files")
+                    + (evaluation.has("problem")
+                            ? " " + evaluation.get("problem").getAsString()
+                            : "");
             Reason reason = failure(current, outcome);
             if (outcome == Outcome.NOT_APPLIED) op.result.completeExceptionally(Errors.notApplied(reason, detail));
             else op.fail(Errors.unknown(reason, detail));
@@ -717,7 +836,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         common(result, current, bridge);
         if (bounce) {
             result.add("tracks", evaluation.get("tracks"));
-            trackTypes(current, evaluation.getAsJsonArray("tracks"));
+            trackTypes(current, evaluation.getAsJsonArray("tracks"), listed);
             result.addProperty("nativeUndo", true);
         } else {
             result.add("files", evaluation.get("files"));
@@ -736,11 +855,17 @@ public final class RenderModule implements HostModule, JobsModule.Source {
      * Bouncing notes to audio in place turns an instrument track into a Hybrid track (audio clips on a note track);
      * deleting the bounced clip does not turn it back, Undo does. The public type can lag the job by a flush.
      */
-    private static void trackTypes(Job current, JsonArray rows) {
+    private static void trackTypes(Job current, JsonArray rows, Layout listed) {
         for (int i = 0; i < rows.size(); i++) {
             JsonObject row = rows.get(i).getAsJsonObject();
-            String before = current.typesBefore.get(current.ids.get(i)),
-                    after = ((Track) current.proxies.get(i)).trackType().get();
+            String id = current.ids.get(i),
+                    before = current.typesBefore.get(id),
+                    after =
+                            listed == null
+                                    ? ((Track) current.proxies.get(i))
+                                            .trackType()
+                                            .get()
+                                    : listed.types.get(listed.ids.indexOf(id));
             row.addProperty("trackTypeBefore", before);
             row.addProperty("trackTypeAfter", after);
             if (before != null && !before.equals(after))
@@ -809,10 +934,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         "hint", "Dispatched but no native job was observed; inspect the files or arranger.list.");
         } else if (!current.done()) row.addProperty("state", "running");
         else {
+            Layout now = listed(current);
             bridge.execute(() -> {
                 try {
                     scheduler.check(op);
-                    JsonObject evaluation = evaluate(current, bridge, () -> scheduler.check(op));
+                    JsonObject evaluation = evaluate(current, bridge, now, () -> scheduler.check(op));
                     scheduler.schedule(
                             op,
                             () -> {
