@@ -22,6 +22,7 @@ import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.project.KeySignatureModule;
+import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
 import dev.bitwigagent.render.RenderModule;
 import dev.bitwigagent.routing.RoutingPort;
@@ -64,6 +65,8 @@ public final class NativePorts {
             port("Exact render bindings unavailable: ", NativeRenderAccess::new);
     private final PortHandle<ProjectModule.SaveAsAccess> saveAs =
             port("Exact project save bindings unavailable: ", NativeProjectSaveAsAccess::new);
+    private final PortHandle<MidiExportModule.Access> midiExport =
+            port("Exact MIDI export bindings unavailable: ", NativeMidiExportAccess::new);
     private final PortHandle<KeySignatureModule.Access> keySignature = port(
             "Exact key signature bindings unavailable: ",
             a -> new NativeKeySignatureAccess(gated(a, "The project key signature needs the native gate: ")));
@@ -146,6 +149,10 @@ public final class NativePorts {
         return saveAs;
     }
 
+    public PortHandle<MidiExportModule.Access> midiExport() {
+        return midiExport;
+    }
+
     public PortHandle<KeySignatureModule.Access> keySignature() {
         return keySignature;
     }
@@ -189,6 +196,7 @@ public final class NativePorts {
                 modulatorEdits,
                 render,
                 saveAs,
+                midiExport,
                 keySignature,
                 arranger,
                 automation,

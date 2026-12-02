@@ -9,6 +9,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.TestPaths;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -25,7 +26,10 @@ import org.junit.jupiter.api.Test;
 
 /** Host-free export.audio/tracks.bounce: planning, header checks and a simulated native job; not native acceptance. */
 public final class RenderModuleTest {
-    static final String A = HostFixture.A, B = HostFixture.B;
+    static final String A = HostFixture.A,
+            B = HostFixture.B,
+            C = "00000000-0000-0000-0000-000000000003",
+            D = "00000000-0000-0000-0000-000000000004";
     private static final List<Path> temporary = new ArrayList<>();
 
     @AfterAll
@@ -112,6 +116,8 @@ public final class RenderModuleTest {
         invalid("export.audio", p);
         p = bounce(A);
         p.addProperty("inPlace", false);
+        valid("tracks.bounce", p);
+        p.addProperty("inPlace", "no");
         invalid("tracks.bounce", p);
         p = bounce(A);
         p.remove("inPlace");
@@ -730,6 +736,124 @@ public final class RenderModuleTest {
     }
 
     @Test
+    void aBounceToANewTrackIsVerifiedByTheTrackAfterTheSourceAndTheUnchangedSource() throws IOException {
+        Sim sim = new Sim();
+        JsonObject verse = clip(0, 8, "Verse", "instrument");
+        sim.clips.put(A, lanes(verse));
+        sim.fixture.tracks[0].child("trackType").emit("Instrument");
+        sim.newTracks = List.of(C);
+        HostOperation op = sim.start("tracks.bounce", newTrack(A), 5000);
+        sim.drainUntil(op);
+        JsonObject result = assertOutcome("applied", op);
+        JsonObject track = result.getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertTrue(!sim.inPlace && sim.dispatches == 1, "one dispatch, not in place");
+        assertEquals(Refs.track(C, "^Track 0"), track.get("newTrack"), "the new track is named by its ref");
+        assertEquals(
+                Refs.arrangerClip(Refs.track(C, "^Track 0"), 0, "Bounce"),
+                track.get("clipRef"),
+                "the clip is on the new track");
+        assertTrue(
+                track.get("clipsBefore").getAsInt() == 1
+                        && track.get("clipsAfter").getAsInt() == 1
+                        && track.get("trackTypeAfter").getAsString().equals("Instrument")
+                        && !track.has("warning"),
+                "the source keeps its clip and its type");
+
+        Sim two = new Sim();
+        two.newTracks = List.of(C, D);
+        op = two.start("tracks.bounce", newTrack(A, B), 5000);
+        two.drainUntil(op);
+        JsonArray rows = assertOutcome("applied", op).getAsJsonArray("tracks");
+        assertTrue(
+                rows.get(0).getAsJsonObject().get("newTrack").equals(Refs.track(C, "^Track 0"))
+                        && rows.get(1).getAsJsonObject().get("newTrack").equals(Refs.track(D, "^Track 1"))
+                        && rows.get(1)
+                                .getAsJsonObject()
+                                .get("trackTypeAfter")
+                                .getAsString()
+                                .equals("Audio"),
+                "each source is read where the new tracks before it moved it");
+
+        Sim slow = new Sim();
+        slow.newTracks = List.of(C);
+        slow.finish = false;
+        op = slow.start("tracks.bounce", newTrack(A), 200);
+        slow.drainUntil(op);
+        assertUnknown("deadline", op);
+        slow.completeBounce();
+        assertEquals(
+                "applied",
+                slow.job("render:1").get("outcome").getAsString(),
+                "jobs.get verifies a late bounce against the track list read now");
+
+        Sim none = new Sim();
+        none.module.applyGraceNanos = 0;
+        op = none.start("tracks.bounce", newTrack(A), 5000);
+        none.drainUntil(op);
+        assertTrue(
+                !assertRpcError("job_failed", op).unknown && none.holds().isEmpty(),
+                "no new track and an unchanged source is an error");
+
+        Sim touched = new Sim();
+        touched.newTracks = List.of(C);
+        touched.afterBounce = before -> lanes(clip(0, 16, "Bounce", "audio"));
+        op = touched.start("tracks.bounce", newTrack(A), 5000);
+        touched.drainUntil(op);
+        assertTrue(
+                assertUnknown("readback_mismatch", op)
+                                .get("message")
+                                .getAsString()
+                                .contains("source_lane_changed")
+                        && touched.holds().size() == 1,
+                "a changed source lane is unknown and holds bounces");
+
+        Sim empty = new Sim();
+        empty.newTracks = List.of(C);
+        empty.newLane = lanes();
+        op = empty.start("tracks.bounce", newTrack(A), 5000);
+        empty.drainUntil(op);
+        assertTrue(
+                assertUnknown("readback_mismatch", op)
+                        .get("message")
+                        .getAsString()
+                        .contains("new_track_lacks_one_audio_clip_at_range"),
+                "a new track without the bounced clip is unknown");
+
+        Sim elsewhere = new Sim();
+        elsewhere.newTracks = List.of(C);
+        elsewhere.shift = 1;
+        op = elsewhere.start("tracks.bounce", newTrack(A), 5000);
+        elsewhere.drainUntil(op);
+        assertTrue(
+                assertUnknown("readback_mismatch", op)
+                        .get("message")
+                        .getAsString()
+                        .contains("no_new_track_after_source"),
+                "a track added anywhere but right after the source is unknown");
+
+        Sim other = new Sim();
+        other.newTracks = List.of(C, D);
+        other.extraTrack = "00000000-0000-0000-0000-000000000005";
+        op = other.start("tracks.bounce", newTrack(A, B), 5000);
+        other.drainUntil(op);
+        assertTrue(
+                assertUnknown("readback_mismatch", op)
+                                .get("message")
+                                .getAsString()
+                                .contains("other_tracks_changed")
+                        && other.holds().size() == 1,
+                "new tracks right after every target plus a change elsewhere is unknown and holds bounces");
+
+        Sim full = new Sim();
+        for (int slot = 2; slot < HostLimits.TRACKS; slot++) full.fixture.addTrack(slot, "t" + slot, "Audio");
+        op = full.start("tracks.bounce", newTrack(A), 5000);
+        full.drainUntil(op);
+        assertTrue(
+                !assertRpcError("outside_window", op).unknown && full.dispatches == 0,
+                "a new track the window could not show is refused before dispatch");
+    }
+
+    @Test
     void unverifiedBounceHoldsBouncesUntilAck() throws IOException {
         Sim sim = new Sim();
         sim.afterBounce = before -> lanes(clip(0, 8, "Half", "audio"));
@@ -879,7 +1003,9 @@ public final class RenderModuleTest {
         /** Lane per track; the JsonObject instances stand in for native clip objects (identity). */
         final Map<String, List<JsonObject>> clips = new HashMap<>();
 
-        java.util.function.Function<List<JsonObject>, List<JsonObject>> afterBounce = before -> new ArrayList<>();
+        /** What a bounce leaves in each bounced lane; null: in place empties it, to a new track leaves it. */
+        java.util.function.Function<List<JsonObject>, List<JsonObject>> afterBounce;
+
         boolean finish = true, write = true, garbage, deleteOld, done, lost, codecs = true;
         /** What the launcher reports for every track: null = unobserved. */
         Boolean launcherContent;
@@ -888,14 +1014,57 @@ public final class RenderModuleTest {
 
         Reason refusal;
         String tap;
+        boolean inPlace;
         int dispatches;
         List<Object> sources;
         String[] paths;
         RenderModule.Export options;
         List<String> bounced;
 
+        /**
+         * Bounce to new tracks, as observed natively: one audio track per source, inserted right after it (shift moves it
+         * further down), named "^" + the source's name, holding one audio clip over the range; null ids add none.
+         * extraTrack, when set, is one more track appended to the list by something else.
+         */
+        List<String> newTracks = new ArrayList<>();
+
+        String extraTrack;
+
+        int shift;
+        List<JsonObject> newLane = lanes(clip(0, 16, "Bounce", "audio"));
+
         void completeBounce() {
-            for (String id : bounced) clips.put(id, afterBounce.apply(clips.getOrDefault(id, new ArrayList<>())));
+            if (inPlace || afterBounce != null)
+                for (String id : bounced)
+                    clips.put(
+                            id,
+                            afterBounce == null
+                                    ? new ArrayList<>()
+                                    : afterBounce.apply(clips.getOrDefault(id, new ArrayList<>())));
+            if (!inPlace) {
+                List<String[]> list = new ArrayList<>();
+                int count = (Integer) fixture.bank.child("itemCount").data;
+                for (int slot = 0; slot < count; slot++)
+                    list.add(new String[] {
+                        (String) fixture.tracks[slot].child("channelId").data,
+                        (String) fixture.tracks[slot].child("name").data
+                    });
+                for (int k = 0; k < Math.min(bounced.size(), newTracks.size()); k++) {
+                    int at = 0;
+                    while (!list.get(at)[0].equals(bounced.get(k))) at++;
+                    list.add(
+                            Math.min(at + 1 + shift, list.size()),
+                            new String[] {newTracks.get(k), "^" + list.get(at)[1]});
+                    clips.put(newTracks.get(k), newLane);
+                }
+                if (extraTrack != null) list.add(new String[] {extraTrack, "Other"});
+                for (int slot = 0; slot < list.size(); slot++) {
+                    fixture.tracks[slot].child("exists").emit(true);
+                    fixture.tracks[slot].child("channelId").emit(list.get(slot)[0]);
+                    fixture.tracks[slot].child("name").emit(list.get(slot)[1]);
+                }
+                fixture.bank.child("itemCount").emit(list.size());
+            }
             done = true;
         }
 
@@ -939,6 +1108,7 @@ public final class RenderModuleTest {
                                 double start,
                                 double end,
                                 String t,
+                                boolean place,
                                 Runnable check,
                                 Runnable before) {
                             check.run();
@@ -946,6 +1116,7 @@ public final class RenderModuleTest {
                             dispatches++;
                             if (lost) throw Errors.unknown(Reason.JOB_FAILED, "simulated: no job registered");
                             tap = t;
+                            inPlace = place;
                             done = false;
                             bounced = ids;
                             if (finish) completeBounce();
@@ -1054,6 +1225,12 @@ public final class RenderModuleTest {
         p.addProperty("start", 0);
         p.addProperty("end", 16);
         p.addProperty("tap", "pre_fader");
+        return p;
+    }
+
+    private static JsonObject newTrack(String... ids) {
+        JsonObject p = bounce(ids);
+        p.addProperty("inPlace", false);
         return p;
     }
 

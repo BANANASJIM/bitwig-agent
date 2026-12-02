@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 16 of 116 common tasks (14%).**
+**Verified on Bitwig 6.1.7 (Linux): 20 of 116 common tasks (17%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 16 |
-| ◔ Available, not yet verified | 72 |
+| ● Verified | 20 |
+| ◔ Available, not yet verified | 68 |
 | ◑ Partial | 24 |
 | ○ Not supported | 4 |
 
@@ -25,17 +25,17 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 3 | 8 | 0 | 1 | `●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔○○` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 4 | 7 | 0 | 1 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 5 | 1 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑○` |
 | [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
-| [Automation](#automation) | 6 | 0 | 4 | 2 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 6 | 2 | 2 | 2 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
-| [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 1 | 1 | `◔◔◔◔◔◔◔◑◑◑◑◑◑○○○○○○○` |
+| [Notes and audio](#notes-and-audio) | 3 | 1 | 0 | 1 | 1 | `●●●●●●●◑◑◑◑◑◑○○○○○○○` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
 | [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
@@ -62,7 +62,7 @@ Tasks marked † are less common and not counted above.
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ◔ Available, not yet verified | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.7 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ◔ Available, not yet verified | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ◔ Available, not yet verified | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
@@ -167,13 +167,13 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ◔ Available, not yet verified | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ Partial, not yet verified: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.7 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ Partial, not yet verified: Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.7 Linux: Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten. (also verified on 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.7 Linux: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 
@@ -207,7 +207,8 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Bounce in place | ◔ Available, not yet verified | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce in place | ● Verified on 6.1.7 Linux | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce to a new track, keeping the source † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ○ Not supported | — |
 | Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
@@ -220,6 +221,7 @@ Tasks marked † are less common and not counted above.
 | Save the project as a new file | ◔ Available, not yet verified | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ◔ Available, not yet verified | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ Partial, not yet verified: No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Export the arrangement as a MIDI file † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`export.midi`](../PROTOCOL.md#domain-controls) |
 | Activate the audio engine † | ◔ Available, not yet verified | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
 
 ## The Grid

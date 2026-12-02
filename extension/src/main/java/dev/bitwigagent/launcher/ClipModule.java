@@ -795,7 +795,8 @@ public final class ClipModule implements HostModule {
                             key,
                             out.has("fields") ? out.getAsJsonObject("fields").get(key) : out.deepCopy());
             JsonObject effect = new JsonObject();
-            if (out.has("selectionSideEffect")) effect.add("selectionSideEffect", out.get("selectionSideEffect"));
+            for (String side : List.of("selectionSideEffect", "positionSideEffect"))
+                if (out.has(side)) effect.add(side, out.get(side));
             finishSet(op, fields, order, ref, null, effect);
         });
         try {

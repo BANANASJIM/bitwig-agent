@@ -16,6 +16,7 @@ import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.mix.TrackReshapeModuleTest;
 import dev.bitwigagent.project.FakeKeySignature;
+import dev.bitwigagent.project.MidiExportModuleTest;
 import dev.bitwigagent.routing.FakeRoutingPort;
 import java.util.Map;
 import java.util.Set;
@@ -116,6 +117,7 @@ final class ResultContractTest {
             "chains.insert", ChainExamples::insert,
             "devices.duplicate", DeviceChainModuleTest::duplicateExample,
             "devices.replace", DeviceChainModuleTest::replaceExample,
+            "export.midi", MidiExportModuleTest::example,
             "tracks.convert", TrackReshapeModuleTest::convertExample,
             "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
             "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example);

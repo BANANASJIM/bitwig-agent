@@ -74,6 +74,7 @@ INSPECT: dict[str, str] = {
     "tracks.routing.set": "tracks.routing.get",
     "tracks.bounce": "jobs.get",
     "export.audio": "jobs.get",
+    "export.midi": "status",
     "markers.insert": "markers.list",
     "markers.set": "markers.list",
     "markers.delete": "markers.list",
