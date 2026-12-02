@@ -52,7 +52,7 @@ public final class AudioClipWrite {
         /** The arranger session; null for a launcher clip. */
         final ArrangerModule.Session session;
 
-        private Object hold;
+        private volatile Object hold;
 
         private Write(Clip clip, Runnable check, LauncherTargets.Loc at, ArrangerModule.Session session) {
             this.clip = clip;

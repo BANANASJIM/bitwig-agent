@@ -78,7 +78,7 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         /**
          * Each audio event's length in beats and its tempo, from its warp map: 60 times its length over the audio
          * seconds between its start and end; that is the event's tempo when its map is one linear segment, two warp
-         * anchors and no beat markers (an imported loop, each event of a clip copied from an arranger range, and every
+         * anchors (an imported loop, each event of a clip copied from an arranger range, and every
          * event after Set Event Tempo, X12b probe).
          */
         ClipTempo.Events events(Object clip) {

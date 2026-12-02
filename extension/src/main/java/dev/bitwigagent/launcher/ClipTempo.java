@@ -47,7 +47,7 @@ public final class ClipTempo {
 
     /**
      * The clip's audio events in order: each one's tempo (beats per minute) and length (beats), and whether every one
-     * plays its audio linearly (one warp segment, no beat markers), so that its tempo is the one read.
+     * plays its audio linearly (a warp map of exactly two anchors), so that its tempo is the one read.
      */
     public static final class Events {
         public final double[] tempo, length;
@@ -199,7 +199,7 @@ public final class ClipTempo {
 
     /**
      * Refuses a clip Set Event Tempo would not be read back on: not audio, no audio events, or an event played through a
-     * warped map (more than one segment or beat markers), whose tempo is not the one read.
+     * warp map with more than two anchors, whose tempo is not the one read.
      */
     static void admit(Events events) {
         AudioClipWrite.requireAudio(events != null, "clips.stretch with a tempo");
@@ -208,7 +208,7 @@ public final class ClipTempo {
         if (!events.linear)
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
-                    "The clip has warped audio events (beat markers or more than one warp segment); their tempo is "
+                    "The clip has warped audio events (a warp map with more than two anchors); their tempo is "
                             + "not read back, so nothing was sent.");
     }
 

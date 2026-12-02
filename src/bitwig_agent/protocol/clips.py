@@ -1058,7 +1058,7 @@ CLIPS_STRETCH_DESCRIPTION = (
     "as its audio reaches. One "
     "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01); "
     "eventLength gives each event's length in beats before and after. "
-    "A clip that is not audio, has no audio events or has warped events (beat markers or more than one warp segment, "
+    "A clip that is not audio, has no audio events or has events whose warp map holds more than two anchors ("
     "whose tempo is not read back) is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "
     "refused while an unobserved result is unknown; never retry. On arranger clips it needs a stopped transport. "
     "detected (Bitwig's Detect Event Tempo) and project (Set Event to current Project Tempo) are launcher clip "
