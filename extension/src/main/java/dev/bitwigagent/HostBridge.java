@@ -38,6 +38,7 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.LauncherState;
@@ -175,7 +176,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                         natives.arrangerEdits(),
                         natives.clipCommands(),
                         natives.noteWrites()),
-                new ArrangerCopies(scheduler, arranger, natives.arrangerCopies())));
+                new ArrangerCopies(scheduler, arranger, natives.arrangerCopies()),
+                new LauncherCopies(launcher, natives.launcherCopies())));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));

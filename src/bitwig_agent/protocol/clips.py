@@ -519,19 +519,24 @@ class ClipCopyArgs(StatusArgs):
     from_: ClipRef = Field(alias="from", description="A launcher clip (slot ref) or an arranger clip (lane ref).")
     to: Destination
     alias: bool = omitted(
-        description="Arranger clip only: true makes the copy an alias (same pattern; editing one edits both)."
+        description="Arranger clip onto a timeline only: true makes the copy an alias (same pattern; editing one edits "
+        "both)."
     )
 
     @model_validator(mode="after")
     def validate_route(self) -> Self:
-        if isinstance(self.from_, ArrangerClipRef):
-            if isinstance(self.to, SlotRef):
-                raise ReasonError(
-                    "unsupported_scope",
-                    "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot",
-                )
-        elif self.alias is not None:
-            raise ReasonError("unsupported_scope", "alias takes an arranger clip (from: lane ref)")
+        slot = isinstance(self.to, SlotRef)
+        if isinstance(self.from_, ArrangerClipRef) and slot and self.from_.track.id != self.to.track.id:
+            raise ReasonError(
+                "unsupported_scope",
+                "An arranger clip copies into a slot of its own track in this version; copy it onto the other "
+                "track's timeline first (to {track, start}), then into a slot there.",
+            )
+        if self.alias is not None and (slot or not isinstance(self.from_, ArrangerClipRef)):
+            raise ReasonError(
+                "unsupported_scope",
+                "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})",
+            )
         return self
 
 
@@ -790,7 +795,11 @@ CLIPS_COPY_DESCRIPTION = (
     "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
     "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
     "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
-    "source's pattern (aliasOf in the result). " + ARRANGER_STRUCTURE
+    "source's pattern (aliasOf in the result). An arranger clip copies into an empty slot of its own track (to: a "
+    "slot ref; another track, a taken slot or a scene the project does not have is refused before anything changes), "
+    "in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, "
+    "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
+    "unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. " + ARRANGER_STRUCTURE
 )
 CLIPS_MOVE_DESCRIPTION = (
     "Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with "
@@ -1020,8 +1029,9 @@ SPECS: dict[str, ToolSpec] = {
             {"from": CLIP_REF, "to": SLOT_REF},
             {"from": CLIP_REF, "to": {"track": TRACK_REF, "start": 0}},
             {"from": ARRANGER_CLIP_REF, "to": {"track": TRACK_REF, "start": 80}, "alias": True},
+            {"from": ARRANGER_CLIP_REF, "to": SLOT_REF},
         ),
-        summary="Copy a launcher clip (from) to an empty slot or onto its track's timeline, or an arranger clip onto any track's timeline at a beat (to {track, start}; alias:true shares its pattern). Returns the new clip's ref; arranger copies are read back natively.",
+        summary="Copy a launcher clip (from) to an empty slot or onto its track's timeline, or an arranger clip onto any track's timeline at a beat (to {track, start}; alias:true shares its pattern) or into an empty slot of its own track. Returns the new clip's ref; arranger copies are read back natively.",
         requires=NOT_RECORDING,
     ),
     "clips.move": ToolSpec(

@@ -256,10 +256,16 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
     for destination in (SLOT, START):
         args = {"from": CLIP_REF, "to": destination}
         assert validate_call("clips.copy", args)[0] == args
-    for arranger in ({"from": ARRANGER_CLIP_REF, "to": START}, {"from": ARRANGER_CLIP_REF, "to": START, "alias": True}):
+    for arranger in (
+        {"from": ARRANGER_CLIP_REF, "to": START},
+        {"from": ARRANGER_CLIP_REF, "to": START, "alias": True},
+        {"from": ARRANGER_CLIP_REF, "to": SLOT},
+    ):
         assert validate_call("clips.copy", arranger)[0] == arranger
-    # Arranger to launcher has no native path found on both jars; aliases are arranger copies only.
-    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT}) == "unsupported_scope"
+    # An arranger clip goes into a slot of its own track only; aliases are arranger copies onto a timeline only.
+    other = {**SLOT, "track": {**TRACK_REF, "id": "33333333-3333-3333-3333-333333333333"}}
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": other}) == "unsupported_scope"
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT, "alias": True}) == "unsupported_scope"
     assert reason("clips.copy", {"from": CLIP_REF, "to": START, "alias": True}) == "unsupported_scope"
     for bad in (
         {"from": CLIP_REF, "to": TRACK_REF},

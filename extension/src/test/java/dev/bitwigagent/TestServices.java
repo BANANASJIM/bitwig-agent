@@ -40,6 +40,7 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.LauncherState;
@@ -313,6 +314,18 @@ public final class TestServices {
             ClipCommands.Access commands,
             ArrangerEdits.Access edits,
             ArrangerCopies.Access copies) {
+        return clips(settings, arranger, notes, commands, edits, copies, null);
+    }
+
+    /** {@code launcherCopies} null: the arranger to launcher copy bindings are tried on the test host, which fails closed. */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits,
+            ArrangerCopies.Access copies,
+            LauncherCopies.Access launcherCopies) {
         ArrangerModule lanes = arranger(arranger);
         return new ClipModule(
                 launcherState(),
@@ -335,7 +348,8 @@ public final class TestServices {
                         port(edits, natives.arrangerEdits()),
                         port(commands, natives.clipCommands()),
                         port(notes, natives.noteWrites())),
-                new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())));
+                new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())),
+                new LauncherCopies(launcherState(), port(launcherCopies, natives.launcherCopies())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */

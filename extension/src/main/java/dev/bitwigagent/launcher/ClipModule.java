@@ -74,6 +74,7 @@ public final class ClipModule implements HostModule {
     private final ClipCommands commands;
     private final ArrangerEdits edits;
     private final ArrangerCopies copies;
+    private final LauncherCopies launcherCopies;
 
     public ClipModule(
             LauncherState state,
@@ -83,7 +84,8 @@ public final class ClipModule implements HostModule {
             ArrangerModule arranger,
             ClipCommands commands,
             ArrangerEdits edits,
-            ArrangerCopies copies) {
+            ArrangerCopies copies,
+            LauncherCopies launcherCopies) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -95,6 +97,7 @@ public final class ClipModule implements HostModule {
         this.commands = commands;
         this.edits = edits;
         this.copies = copies;
+        this.launcherCopies = launcherCopies;
     }
 
     @Override
@@ -153,15 +156,15 @@ public final class ClipModule implements HostModule {
                     Reason.UNSUPPORTED_SCOPE, p.get("op").getAsString() + " takes launcher clips only.");
     }
 
-    /** An arranger clip copies onto a timeline, not into a slot; alias takes an arranger clip. */
+    /** An arranger clip copies into a slot of its own track; alias takes an arranger clip copied onto a timeline. */
     private static void validateCopy(JsonObject p) {
-        if (isArranger(p.getAsJsonObject("from"))) {
-            if (isSlot(p.getAsJsonObject("to")))
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot");
-        } else if (p.has("alias"))
-            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "alias takes an arranger clip (from: lane ref)");
+        boolean slot = isSlot(p.getAsJsonObject("to"));
+        if (isArranger(p.getAsJsonObject("from")) && slot)
+            LauncherCopies.requireSameTrack(p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+        if (p.has("alias") && (slot || !isArranger(p.getAsJsonObject("from"))))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})");
     }
 
     private static boolean isSlot(JsonObject destination) {
@@ -250,8 +253,11 @@ public final class ClipModule implements HostModule {
                 else deleteLauncher(op, p.getAsJsonObject("target"));
                 break;
             case "clips.copy":
-                if (isArranger(p.getAsJsonObject("from"))) copies.copy(op, p, op.result::complete);
-                else copy(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+                if (!isArranger(p.getAsJsonObject("from")))
+                    copy(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+                else if (isSlot(p.getAsJsonObject("to")))
+                    launcherCopies.fromArranger(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+                else copies.copy(op, p, op.result::complete);
                 break;
             case "clips.move":
                 if (ArrangerCopies.crossTrack(p)) copies.move(op, p, op.result::complete);

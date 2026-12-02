@@ -58,6 +58,7 @@ public final class LauncherFake {
 
     public Consumer<String> onAction = id -> {};
     final LaneAccess lane = new LaneAccess();
+    public final LauncherCopyAccess launcherCopies = new LauncherCopyAccess();
     /** The track's arranger timeline, its selection and the arranger cursor clip. */
     public final ArrangerTimeline arranger = new ArrangerTimeline(() -> this.trackId, tasks);
 
@@ -456,7 +457,8 @@ public final class LauncherFake {
         services = new TestServices(host.proxy(ControllerHost.class), tasks::now);
         launcher = services.launcher();
         noteModule = services.notes(nativeWrites ? nativeNotes : null);
-        clipModule = services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands, arranger);
+        clipModule = services.clips(
+                settings, lane, nativeWrites ? nativeNotes : null, commands, arranger, null, launcherCopies);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -949,6 +951,52 @@ public final class LauncherFake {
                 return result(Outcome.APPLIED, i);
             }
             throw Errors.targetNotFound(ref, "fixture");
+        }
+    }
+
+    /**
+     * Bitwig's copy of an arranger clip into a slot, as the C1 native probe saw it (6.1.4 and 6.1.7): the slot holds a
+     * clip of the source's name and length at once, with its loop on.
+     */
+    public final class LauncherCopyAccess implements LauncherCopies.Access {
+        /** Whether the copy lands, and a failure once it was dispatched. */
+        public boolean apply = true, failAfterWrite;
+
+        public int copies;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public JsonObject fromArranger(
+                Object trackProxy, JsonObject ref, Object slotProxy, int scene, Runnable check, Runnable beforeWrite) {
+            check.run();
+            double at = ref.get("start").getAsDouble();
+            int index = -1;
+            for (int i = 0; i < lane.clips.size(); i++) if (lane.clips.get(i)[0] == at) index = i;
+            if (index < 0) throw Errors.targetNotFound(ref, "fixture: no arranger clip starts there");
+            String name = lane.names.get(index);
+            if (!name.equals(ref.get("name").getAsString()))
+                throw Errors.targetChanged("fixture", Refs.arrangerClip(ref.getAsJsonObject("track"), at, name));
+            if (slots[scene].content)
+                throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an empty target slot");
+            beforeWrite.run();
+            copies++;
+            if (failAfterWrite) throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: changed after the write");
+            if (!apply) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new clip in the slot");
+            slots[scene].name = name;
+            slots[scene].length = lane.clips.get(index)[1];
+            observeContent(scene, true);
+            JsonObject clip = new JsonObject();
+            clip.addProperty("name", name);
+            clip.addProperty("kind", "instrument");
+            clip.addProperty("length", slots[scene].length);
+            clip.addProperty("loopEnabled", true);
+            JsonObject out = new JsonObject();
+            out.add("clip", clip);
+            return out;
         }
     }
 

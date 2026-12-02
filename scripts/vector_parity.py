@@ -738,6 +738,9 @@ class Ledger:
         ]
 
 
+OTHER_TRACK = {"kind": "track", "id": "33333333-3333-3333-3333-333333333333", "name": "Other"}
+
+
 def cross_field_rejects():
     """Requests each side must refuse by a rule across fields that the schema cannot say."""
     copy = TOOLS["clips.copy"].examples
@@ -745,7 +748,7 @@ def cross_field_rejects():
     return (
         ("clips.copy", {**launcher_to_arranger, "alias": True}),
         ("clips.copy", {**arranger_alias, "to": copy[0]["to"]}),
-        ("clips.copy", {"from": arranger_alias["from"], "to": copy[0]["to"]}),
+        ("clips.copy", {"from": arranger_alias["from"], "to": {**copy[0]["to"], "track": OTHER_TRACK}}),
     )
 
 

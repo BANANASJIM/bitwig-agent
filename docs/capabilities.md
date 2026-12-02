@@ -113,7 +113,7 @@ Tasks marked † are less common and not counted above.
 | Create an empty clip or import a file into a launcher slot | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ◔ Available, not yet verified | [`clips.record`](../PROTOCOL.md#domain-controls) |
 | Copy a launcher clip to the arranger | ● Verified on 6.1.7 Linux | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: Launcher to arranger on the same track only; not arranger to launcher, not whole scenes. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: One clip at a time, on its own track: launcher to arranger, and arranger to an empty slot; not whole scenes. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |

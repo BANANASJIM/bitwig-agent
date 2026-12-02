@@ -1045,6 +1045,67 @@ public final class ClipModuleTest {
         assertRpcError("target_not_found", f.startAndDrain("clips.copy", params("from", f.clip(3), "to", to)));
     }
 
+    // ---- clips.copy from the arranger into a slot ----
+
+    private static JsonObject verse(LauncherFake f) {
+        f.lane.clips.add(new double[] {8, 4});
+        f.lane.names.add("Verse");
+        return Refs.arrangerClip(f.track(), 8, "Verse");
+    }
+
+    @Test
+    void anArrangerClipCopiesIntoAnEmptySlotOfItsTrack() {
+        LauncherFake f = new LauncherFake();
+        JsonObject from = verse(f);
+        JsonObject out = f.call("clips.copy", params("from", from, "to", f.slot(2)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(Refs.launcherClip(f.track(), f.scene(2), "Verse"), out.get("ref"));
+        assertEquals(from, out.get("source"));
+        assertEquals(4, out.getAsJsonObject("clip").get("length").getAsDouble());
+        assertEquals("none", out.get("selectionSideEffect").getAsString());
+        assertTrue(f.slots[2].content);
+        assertEquals(1, f.launcherCopies.copies);
+        assertEquals(1, f.lane.clips.size(), "the arranger clip stays");
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void anArrangerCopyIsCheckedBeforeAnythingIsWritten() {
+        LauncherFake f = new LauncherFake();
+        JsonObject from = verse(f);
+        occupy(f, 1, "Taken");
+        assertRpcError("target_exists", f.startAndDrain("clips.copy", params("from", from, "to", f.slot(1))));
+        JsonObject other = Refs.slot(Refs.track(OTHER_TRACK, "Other"), f.scene(2));
+        assertRpcError("unsupported_scope", f.startAndDrain("clips.copy", params("from", from, "to", other)));
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.copy", params("from", from, "to", f.slot(2), "alias", true)));
+        assertRpcError("target_not_found", f.startAndDrain("clips.copy", params("from", from, "to", f.slot(16))));
+        JsonObject stale = Refs.arrangerClip(f.track(), 8, "Chorus");
+        assertRpcError("target_changed", f.startAndDrain("clips.copy", params("from", stale, "to", f.slot(2))));
+        assertEquals(0, f.launcherCopies.copies);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void anArrangerCopyThatDoesNotReadBackIsUnknownAndHoldsTheSlot() {
+        LauncherFake f = new LauncherFake();
+        JsonObject from = verse(f);
+        f.launcherCopies.apply = false;
+        JsonObject out = assertUnknown(
+                "readback_mismatch", f.startAndDrain("clips.copy", params("from", from, "to", f.slot(2))));
+        assertTrue(out.get("next").getAsString().contains("launcher.list"), out.toString());
+        assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
+        expectHeld(f.start("clips.insert", insertParams(f, 2)), "clips.copy", 2);
+        f.launcherCopies.apply = true;
+        f.launcherCopies.failAfterWrite = true;
+        JsonObject failed =
+                assertUnknown("target_changed", f.startAndDrain("clips.copy", params("from", from, "to", f.slot(3))));
+        assertTrue(failed.get("next").getAsString().contains("ack"), "a failure after the write keeps the slot held");
+        expectHeld(f.start("clips.insert", insertParams(f, 3)), "clips.copy", 3);
+    }
+
     @Test
     void anArrangerCopyRefersToTheTrackByTheNameItHasWhenTheCopyCompletes() {
         LauncherFake f = new LauncherFake();
