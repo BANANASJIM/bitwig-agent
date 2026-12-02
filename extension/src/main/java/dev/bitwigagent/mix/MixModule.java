@@ -7,6 +7,7 @@ import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.DisplayScale;
 import dev.bitwigagent.core.DisplaySolver;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HexColor;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -36,6 +37,9 @@ public final class MixModule implements HostModule {
     private static final int NAME = 0, VOLUME = 1, PAN = 2, SELECTED = 6, COLOR = 7, MONITOR = 9, CROSS_FADE = 10;
     /** The first FIELDS entries every track reports; the later ones never decide observationsComplete. */
     private static final int BASE_FIELDS = 7;
+
+    /** The track types with an input chooser. */
+    private static final Set<String> INPUT_TYPES = Set.of("Audio", "Instrument", "Hybrid");
 
     private static final Set<String> WRITABLE = Set.of(
             "name", "volume", "pan", "mute", "solo", "arm", "color", "activated", "monitorMode", "crossFadeMode");
@@ -70,6 +74,8 @@ public final class MixModule implements HostModule {
             track.exists().addValueObserver((BooleanValueChangedCallback) state::existence);
             observe(state, "type", track.trackType());
             observe(state, "index", track.position());
+            observe(state, "audioInput", track.sourceSelector().hasAudioInputSelected());
+            observe(state, "noteInput", track.sourceSelector().hasNoteInputSelected());
             track.name().addValueObserver((StringValueChangedCallback) v -> state.seen(NAME));
             track.volume().value().addValueObserver((DoubleValueChangedCallback) v -> state.seen(VOLUME));
             track.pan().value().addValueObserver((DoubleValueChangedCallback) v -> state.seen(PAN));
@@ -162,6 +168,7 @@ public final class MixModule implements HostModule {
         if (changes.has("color"))
             changes.addProperty("color", changes.get("color").getAsString().toLowerCase(Locale.ROOT));
         if (p.has("expect")) requireExpected(target, p.getAsJsonObject("expect"));
+        if (changes.has("arm") && changes.get("arm").getAsBoolean()) requireInput(target);
         // The host's own option list validates the enums before any write or display probe.
         if (changes.has("monitorMode"))
             EnumOptions.require(
@@ -335,6 +342,26 @@ public final class MixModule implements HostModule {
         ValueMatch.requireExpected(lowered, observed, TRACK_RULES);
     }
 
+    /**
+     * Bitwig will not arm an audio, instrument or hybrid track whose input is none (natively the arm stays off), so arm
+     * true is refused before anything is written.
+     */
+    private void requireInput(Target target) {
+        guard(null, target);
+        State state = target.state;
+        if (state.track.arm().get()) return;
+        JsonElement type = state.meta("type"), audio = state.meta("audioInput"), notes = state.meta("noteInput");
+        if (type.isJsonNull() || audio.isJsonNull() || notes.isJsonNull())
+            throw Errors.notApplied(
+                    Reason.NOT_READY, "The track's type or input is not observed yet, so arm was not sent.");
+        if (INPUT_TYPES.contains(type.getAsString()) && !audio.getAsBoolean() && !notes.getAsBoolean())
+            throw Errors.notApplied(
+                    Reason.NO_INPUT,
+                    "The track's input is none, so Bitwig will not arm it; choose an input with tracks.routing.set"
+                            + " first. Nothing was sent.",
+                    "tracks.routing.get");
+    }
+
     /** Names a track this module did not create a ref for: the same write flow, with {@code info} added to the result. */
     void rename(HostOperation op, String id, String name, JsonObject info, String infoKey) {
         Target target = new Target(id, states[window.trackSlot(id)]);
@@ -385,11 +412,7 @@ public final class MixModule implements HostModule {
                         track.arm().set(next.getAsBoolean());
                         break;
                     case COLOR:
-                        track.color()
-                                .set(
-                                        Integer.parseInt(next.getAsString().substring(1, 3), 16) / 255f,
-                                        Integer.parseInt(next.getAsString().substring(3, 5), 16) / 255f,
-                                        Integer.parseInt(next.getAsString().substring(5, 7), 16) / 255f);
+                        HexColor.set(track.color(), next.getAsString());
                         break;
                     case 8:
                         track.isActivated().set(next.getAsBoolean());
@@ -986,15 +1009,10 @@ public final class MixModule implements HostModule {
                 && (before == -1 || state.sequence[i] > before)
                 && matchesField(i, before == -1 ? raw(state, i) : value(state, i), expected);
     }
-    /** Colors are stored as floats, so the host's 8-bit readback can land one step off the requested hex. */
+
     private static boolean matchesField(int i, JsonElement a, JsonElement b) {
-        if (i != COLOR || a.isJsonNull() || !a.getAsJsonPrimitive().isString()) return matches(a, b);
-        String x = a.getAsString(), y = b.getAsString();
-        if (x.length() != 7 || y.length() != 7) return false;
-        for (int c = 1; c < 7; c += 2)
-            if (Math.abs(Integer.parseInt(x.substring(c, c + 2), 16) - Integer.parseInt(y.substring(c, c + 2), 16)) > 1)
-                return false;
-        return true;
+        if (i != COLOR || a.isJsonNull()) return matches(a, b);
+        return HexColor.withinOneStep(a.getAsString(), b.getAsString());
     }
 
     private static boolean matches(JsonElement a, JsonElement b) {
@@ -1033,11 +1051,7 @@ public final class MixModule implements HostModule {
             case SELECTED:
                 return state.fresh(i) ? new JsonPrimitive(state.selected) : JsonNull.INSTANCE;
             case COLOR:
-                return new JsonPrimitive(String.format(
-                        "#%02x%02x%02x",
-                        Math.round(track.color().red() * 255),
-                        Math.round(track.color().green() * 255),
-                        Math.round(track.color().blue() * 255)));
+                return new JsonPrimitive(HexColor.of(track.color()));
             case 8:
                 return new JsonPrimitive(track.isActivated().get());
             case MONITOR:

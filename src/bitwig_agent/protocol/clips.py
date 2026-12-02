@@ -479,7 +479,9 @@ SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
 class ClipSetArgs(StatusArgs):
     target: ClipRef
     name: Annotated[str, Field(min_length=1, max_length=128)] = omitted()
-    color: Annotated[str, Field(pattern=COLOR)] = omitted(description='"#rrggbb"; Bitwig may snap it to its palette.')
+    color: Annotated[str, Field(pattern=COLOR)] = omitted(
+        description='"#rrggbb"; Bitwig may store it one step off per channel (applied, the stored color is reported) or snap it further (unknown/readback_mismatch).'
+    )
     length: Annotated[float, Field(ge=BEAT_GRID, le=MAX_ARRANGER_CLIP_BEATS)] = omitted(
         description="Arranger clip only: the timeline length; the start stays."
     )
@@ -910,8 +912,9 @@ ARRANGER_CURSOR = (
 )
 CLIPS_SET_DESCRIPTION = (
     "Set the supplied fields of ONE existing clip; each fields entry has its own outcome and expect compares bare "
-    "current values first (stale/target_changed with observed). Launcher clip: name, color (#rrggbb; Bitwig may snap "
-    "it, then unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields "
+    "current values first (stale/target_changed with observed). Launcher clip: name, color (#rrggbb; Bitwig may store it "
+    "one 8-bit step off per channel, which is applied and reports the stored color; a larger snap is "
+    "unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields "
     "(nextAction play_next|stop, nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay; "
     "native, no selection) and launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
     "options lists the host's own values; clips.get does not report them, the per-field outcomes are the evidence). Arranger clip: name, length (the start stays; overlap is refused), "
@@ -969,11 +972,12 @@ CLIPS_MOVE_DESCRIPTION = (
 CLIPS_RECORD_DESCRIPTION = (
     "Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The "
     "track must be observed armed (tracks.set arm=true), else unsafe_state with nothing sent; the slot may be empty "
-    "or hold a clip (Bitwig records over it or overdubs as its own settings say). It only starts recording and can "
-    "start playback: what arrives is whatever the track's input (tracks.routing.get) carries; nothing checks that "
-    "sound or notes arrive. End it with launcher.stop {target: the track} or transport.set playing=false. Outcome "
-    "applied: the slot was observed recording; sent: recording is queued (launch quantization); unknown: neither was "
-    "observed, never retry blindly. Allowed while recording or automation write is on."
+    "or hold a clip (Bitwig records over it or overdubs as its own settings say). It never starts the transport: "
+    "with the transport stopped the recording stays queued (sent) until transport.set playing=true starts it; "
+    "launcher.stop {target: the track} cancels a queued recording. What arrives is whatever the track's input "
+    "(tracks.routing.get) carries; nothing checks that sound or notes arrive. End it with launcher.stop {target: the "
+    "track} or transport.set playing=false. Outcome applied: the slot was observed recording; sent: recording is "
+    "queued (launch quantization, or a stopped transport); unknown: neither was observed, never retry blindly. Allowed while recording or automation write is on."
 )
 
 CLIPS_LAUNCH_DESCRIPTION = (
@@ -984,16 +988,16 @@ CLIPS_LAUNCH_DESCRIPTION = (
     "never blindly retry."
 )
 CLIPS_TRANSPOSE_DESCRIPTION = (
-    "Transpose the channel-0 notes of one launcher clip by semitones (-48..48, nonzero; no observed loop note may "
-    "leave MIDI 0..127). Selects the clip in the host UI. Reads the whole loop in one 1/32-1/16 window, so needs a "
-    "loop <=32 beats with channel-0 notes (else unverifiable_clip/no_notes, nothing changed). Verified by every "
-    "onset cell having moved with velocity and duration kept. Never retried: an unobserved outcome is unknown and "
+    "Transpose every note of every channel of one launcher clip by semitones (-48..48, nonzero; no observed loop "
+    "note may leave MIDI 0..127). Selects the clip in the host UI. Reads the whole loop in one 1/32-1/16 window, so "
+    "needs a loop <=32 beats with notes (else unverifiable_clip/no_notes, nothing changed). Verified by every onset "
+    "cell of every channel having moved with velocity and duration kept. Never retried: an unobserved outcome is unknown and "
     "holds that slot until you inspect it and ack the hold. Arranger clip: every note of every channel moves, verified "
     "by native readback (each note moved by semitones, nothing else changed); needs notes in the clip; "
     + ARRANGER_CURSOR
 )
 CLIPS_QUANTIZE_DESCRIPTION = (
-    "Quantize the channel-0 notes of one launcher clip: amount >0..1 morphs note starts between original (0) and the "
+    "Quantize the notes of every channel of one launcher clip: amount >0..1 morphs note starts between original (0) and the "
     "host's own quantize grid (1), a Bitwig setting not settable here. Selects the clip. Same loop limits as "
     "clips.transpose. Verified by unchanged onset count, pitches and loop length with at least one cell moved "
     "(sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, "
@@ -1271,7 +1275,7 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": SLOT_REF},),
         requires=ENGINE,
         annotations=EDIT,
-        summary="Start recording into a launcher slot of an armed track (else unsafe_state). applied: observed recording; sent: queued. Only starts recording; end it with launcher.stop or transport.set playing=false.",
+        summary="Start recording into a launcher slot of an armed track (else unsafe_state). applied: observed recording; sent: queued (a stopped transport stays queued until transport.set playing=true; it never starts the transport). End it with launcher.stop or transport.set playing=false.",
     ),
     "clips.transpose": ToolSpec(
         ClipTransposeArgs,
@@ -1279,7 +1283,7 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": CLIP_REF, "semitones": -2}, {"target": ARRANGER_CLIP_REF, "semitones": 12}),
         annotations=EDIT,
-        summary="Transpose a clip by semitones (-48..48, nonzero) and read the notes back. Selects the clip. Launcher: the channel-0 notes of a loop of at most 32 beats (else unverifiable_clip or no_notes, nothing changed); arranger: every note, read back natively. An unobserved result is unknown and holds; never retry.",
+        summary="Transpose a clip by semitones (-48..48, nonzero) and read the notes back. Selects the clip. Launcher: every note of every channel in a loop of at most 32 beats (else unverifiable_clip or no_notes, nothing changed); arranger: every note, read back natively. An unobserved result is unknown and holds; never retry.",
     ),
     "clips.quantize": ToolSpec(
         ClipQuantizeArgs,

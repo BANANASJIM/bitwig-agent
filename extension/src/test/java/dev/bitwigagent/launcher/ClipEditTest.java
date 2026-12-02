@@ -248,6 +248,36 @@ public final class ClipEditTest {
     }
 
     @Test
+    void aColorStoredOneStepOffIsAppliedAndAFurtherSnapIsUnknown() {
+        // Native 6.1.7: #ff8800 is stored as #fe8800, #000000 as #515151.
+        LauncherFake f = riff();
+        f.storedColor = new float[] {254 / 255f, 136 / 255f, 0f};
+        JsonObject r = f.call("clips.set", set(f, "color", "#ff8800"));
+        assertEquals("applied", outcomeOf(r, "color"));
+        assertEquals(
+                "#fe8800",
+                r.getAsJsonObject("fields")
+                        .getAsJsonObject("color")
+                        .get("observed")
+                        .getAsString(),
+                "the stored color is reported");
+        r = f.call("clips.set", set(f, "color", "#ff8800"));
+        assertEquals("already_matched", outcomeOf(r, "color"));
+        assertEquals(1, f.colorSets);
+
+        f = riff();
+        f.storedColor = new float[] {81 / 255f, 81 / 255f, 81 / 255f};
+        f.color = new float[] {1f, 1f, 1f};
+        r = assertUnknown("readback_mismatch", f.startAndDrain("clips.set", set(f, "color", "#000000")));
+        assertEquals(
+                "#515151",
+                r.getAsJsonObject("fields")
+                        .getAsJsonObject("color")
+                        .get("observed")
+                        .getAsString());
+    }
+
+    @Test
     void aClipThatLeftTheSlotMidWriteIsUnknown() {
         LauncherFake f = riff();
         f.slots[1].content = true;
@@ -629,10 +659,34 @@ public final class ClipEditTest {
         assertEquals(60, c.get("pitchMinBefore").getAsInt());
         assertEquals(62, c.get("pitchMinAfter").getAsInt());
         assertEquals(69, c.get("pitchMaxAfter").getAsInt());
-        assertEquals(0, c.get("verifiedChannel").getAsInt());
         assertEquals(f.clip(0), r.getAsJsonObject("ref"));
         assertTrue(f.services.holds.list().isEmpty(), "an observed transpose releases its mutation");
         assertEquals(0, f.selected, "the clip was selected on the cursor");
+    }
+
+    @Test
+    void transposeMovesAndVerifiesEveryChannel() {
+        // Native 6.1.7: a launcher transpose moved the notes of channels 0, 1 and 3 alike.
+        LauncherFake f = riff();
+        f.put(0, 1, 2, 70, 90, 1);
+        JsonObject r = f.call("clips.transpose", params("target", f.clip(0), "semitones", -3));
+        assertEquals("applied", r.get("outcome").getAsString());
+        assertNotNull(f.at(0, 1, 2, 67));
+        assertEquals(4, r.getAsJsonObject("compared").get("notesBefore").getAsInt());
+        assertEquals(70 - 3, r.getAsJsonObject("compared").get("pitchMaxAfter").getAsInt());
+
+        LauncherFake only = new LauncherFake();
+        only.slots[0].content = true;
+        only.slots[0].name = "Bass";
+        only.put(0, 2, 0, 40, 100, 1);
+        r = only.call("clips.transpose", params("target", only.clip(0), "semitones", 5));
+        assertEquals("applied", r.get("outcome").getAsString(), "a clip without channel-0 notes is verified too");
+        assertNotNull(only.at(0, 2, 0, 45));
+
+        f = riff();
+        f.put(0, 5, 2, 126, 90, 1);
+        assertRpcError("invalid_params", run(f, "clips.transpose", params("target", f.clip(0), "semitones", 2)));
+        assertEquals(0, f.transposes, "a note of any channel leaving 0..127 is refused");
     }
 
     @Test
