@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 22 of 116 common tasks (19%).**
+**Verified on Bitwig 6.1.7 (Linux): 27 of 116 common tasks (23%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 22 |
-| ◔ Available, not yet verified | 68 |
+| ● Verified | 27 |
+| ◔ Available, not yet verified | 63 |
 | ◑ Partial | 25 |
 | ○ Not supported | 1 |
 
@@ -25,15 +25,15 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 4 | 7 | 0 | 1 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔○○` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 5 | 6 | 0 | 1 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 6 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
-| [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
+| [Arranger clips](#arranger-clips) | 15 | 2 | 7 | 6 | 0 | `●●●◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
+| [Clip launcher](#clip-launcher) | 12 | 7 | 4 | 1 | 0 | `●●●●●●●●●●●●◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 2 | 2 | 2 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
-| [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
+| [Notes](#notes) | 8 | 1 | 6 | 1 | 0 | `●●◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 | [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
@@ -57,7 +57,7 @@ Tasks marked † are less common and not counted above.
 | Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#domain-controls) |
 | Delete a track, including groups | ◔ Available, not yet verified | [`tracks.delete`](../PROTOCOL.md#domain-controls) |
 | Rename a track | ● Verified on 6.1.7 Linux | [`tracks.set`](../PROTOCOL.md#domain-controls) |
-| Track mute, solo, arm, volume and pan | ◔ Available, not yet verified | [`tracks.set`](../PROTOCOL.md#domain-controls) |
+| Track mute, solo, arm, volume and pan | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Route a track's input or output to another track | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
@@ -94,7 +94,7 @@ Tasks marked † are less common and not counted above.
 | Edit the notes of an existing timeline clip | ◑ Partial, not yet verified: Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Quantize audio to beat markers | ◑ Partial, verified on 6.1.7 Linux: Arranger audio clips only; the other Quantize Audio settings stay at their defaults. (also verified on 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Transpose a timeline clip | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
@@ -109,9 +109,9 @@ Tasks marked † are less common and not counted above.
 | Stop all clips | ● Verified on 6.1.7 Linux | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
 | Switch playback back to the arranger | ● Verified on 6.1.7 Linux | [`launcher.returnToArrangement`](../PROTOCOL.md#domain-controls) |
 | Add, rename, duplicate and delete scenes | ◔ Available, not yet verified | [`scenes.list`](../PROTOCOL.md#scenes), [`scenes.insert`](../PROTOCOL.md#scenes), [`scenes.set`](../PROTOCOL.md#scenes), [`scenes.duplicate`](../PROTOCOL.md#scenes), [`scenes.delete`](../PROTOCOL.md#scenes) |
-| Set a launcher clip's name and color | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Set a launcher clip's name and color | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Create an empty clip or import a file into a launcher slot | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
-| Record into a launcher slot | ◔ Available, not yet verified | [`clips.record`](../PROTOCOL.md#domain-controls) |
+| Record into a launcher slot | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.record`](../PROTOCOL.md#domain-controls) |
 | Copy a launcher clip to the arranger | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
@@ -193,7 +193,7 @@ Tasks marked † are less common and not counted above.
 | Set note velocity in a launcher clip | ◔ Available, not yet verified | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Set note chance in a launcher clip | ◔ Available, not yet verified | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Edit note expressions in a launcher clip, by MIDI channel too | ◔ Available, not yet verified | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Transpose a launcher clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
+| Transpose a launcher clip | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
 | Quantize notes to the key | ◑ Partial, not yet verified: The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
