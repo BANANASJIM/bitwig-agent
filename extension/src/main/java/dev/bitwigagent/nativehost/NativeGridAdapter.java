@@ -6,6 +6,8 @@ import static dev.bitwigagent.grid.GridSnapshotReader.Field.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.device.ReachedRefs;
+import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridBooleanPanelWriter;
 import dev.bitwigagent.grid.GridConnectionWriter;
@@ -167,7 +169,20 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
         else
             try {
                 remotePageAccess = new NativeRemotePageAccess(bindings);
-                remotePageWriter = new GridRemotePageWriter(snapshots, parameterContexts, remotePageAccess);
+                DeviceSources.Native natives = new DeviceSources.Native(new NativeDeviceTargetAccess(bindings));
+                NativeTrackParameters parameters = new NativeTrackParameters(bindings);
+                remotePageWriter = new GridRemotePageWriter(
+                        snapshots, parameterContexts, remotePageAccess, new GridRemotePageWriter.Reach() {
+                            @Override
+                            public DeviceSources.Native natives() {
+                                return natives;
+                            }
+
+                            @Override
+                            public TrackParameters parameters() {
+                                return parameters;
+                            }
+                        });
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 remotePageError = diagnostic(error);
             }
@@ -654,18 +669,24 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
 
     @Override
     public JsonObject defineRemotePage(
-            DeviceSources.Source source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch) {
+            DeviceSources.Owner source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch) {
         require(gateError, "gate");
         require(remotePageError, "Remote Controls pages");
         return remotePageWriter.define(source, request, check, dispatch);
     }
 
     @Override
-    public JsonObject deleteRemotePage(
-            DeviceSources.Source source, JsonObject page, Runnable check, Runnable dispatch) {
+    public JsonObject deleteRemotePage(DeviceSources.Owner source, JsonObject page, Runnable check, Runnable dispatch) {
         require(gateError, "gate");
         require(remotePageError, "Remote Controls pages");
         return remotePageWriter.deletePage(source, page, check, dispatch);
+    }
+
+    @Override
+    public JsonObject readRemotePages(DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
+        require(gateError, "gate");
+        require(remotePageError, "Remote Controls pages");
+        return remotePageWriter.read(source, page, reached, check);
     }
 
     @Override

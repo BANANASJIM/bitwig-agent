@@ -16,8 +16,9 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Resolves root device refs on fixed observed device addresses and corroborates a root device's native owner. Devices
- * inside chains are not observed here: {@link NativeChains} walks to them natively on every request.
+ * Resolves root device refs on fixed observed device addresses and corroborates a root device's native owner, and the
+ * Track Controls device of an observed track. Devices inside chains are not observed here: {@link NativeChains} walks
+ * to them natively on every request.
  */
 public final class DeviceSources {
     public final Source[][] roots = new Source[TRACKS][DEVICES];
@@ -56,12 +57,29 @@ public final class DeviceSources {
         void changed(boolean structural, boolean name);
     }
 
+    /** A device that owns modulators and Remote Controls pages: a root device, or a track's Track Controls. */
+    public interface Owner {
+        JsonObject ref();
+
+        /** What a request saw of the owner before dispatch. */
+        RequestSnapshot snapshot();
+    }
+
+    /** A read of an owner queued for its native thread: check() on any thread, {@link #guard} at delivery. */
+    public interface ReadTicket {
+        Owner owner();
+
+        void check();
+    }
+
     public final class TrackState {
         public final int slot;
         public final Track proxy;
         Boolean exists;
         /** Volatile: native callbacks read it as a device's expected owner. */
         public volatile String id;
+        /** Moves when the track is removed, replaced or moved, so a queued Track Controls read is refused. */
+        final AtomicLong epoch = new AtomicLong();
 
         Integer position, offset, count;
 
@@ -117,15 +135,36 @@ public final class DeviceSources {
         }
 
         void retire() {
+            epoch.incrementAndGet();
             for (Source source : roots[slot]) if (source != null) source.retire();
         }
 
         void changed(boolean structural) {
+            if (structural) epoch.incrementAndGet();
             for (Source source : roots[slot]) if (source != null) source.changed(structural, false);
         }
     }
 
-    public final class Source {
+    /** The hidden Track Controls device of an observed track: the master track's are the project's. */
+    public final class Controls implements Owner {
+        public final TrackState track;
+
+        Controls(TrackState track) {
+            this.track = track;
+        }
+
+        @Override
+        public JsonObject ref() {
+            return Refs.controls(trackRefs.ref(track.slot));
+        }
+
+        @Override
+        public RequestSnapshot snapshot() {
+            return new RequestSnapshot().with(track.epoch::get);
+        }
+    }
+
+    public final class Source implements Owner {
         public final TrackState track;
         public final int slot;
         public final Device device;
@@ -252,9 +291,44 @@ public final class DeviceSources {
             changed(true, false);
         }
 
+        @Override
         public JsonObject ref() {
             return Refs.device(trackRefs.ref(track.slot), position, name);
         }
+
+        @Override
+        public RequestSnapshot snapshot() {
+            return RequestSnapshot.of(this);
+        }
+    }
+
+    /** Whether a device ref names a track's Track Controls rather than a device in a chain. */
+    public static boolean controls(JsonObject ref) {
+        return ref.has("role");
+    }
+
+    /** The owner a device ref names: a root device as {@link #device} resolves it, or a track's Track Controls. */
+    public Owner owner(JsonObject ref) {
+        return controls(ref) ? new Controls(track(ref.getAsJsonObject("track"))) : device(ref, false);
+    }
+
+    /** The tracks of the window whose identity is observed. */
+    public List<TrackState> observedTracks() {
+        List<TrackState> out = new ArrayList<>();
+        for (TrackState track : tracks) if (track.ready()) out.add(track);
+        return out;
+    }
+
+    public JsonObject trackRef(TrackState track) {
+        return trackRefs.ref(track.slot);
+    }
+
+    /** The observed track a track ref names, refused while its identity is unobserved. */
+    public TrackState track(JsonObject trackRef) {
+        TrackState track = tracks[trackRefs.locate(trackRef)];
+        if (!track.ready() || !trackRef.get("id").getAsString().equals(track.id))
+            throw Errors.notApplied(Reason.NOT_READY, "The track's identity has not been observed yet.");
+        return track;
     }
 
     /** The device a ref names: stale when it is gone or another device is there now, not_ready while unobserved. */
@@ -296,6 +370,27 @@ public final class DeviceSources {
         if (!source.metadataReady() || !track.ready())
             throw Errors.notApplied(Reason.NOT_READY, "Device metadata/window has not been observed.");
         return source;
+    }
+
+    /** The read ticket of a resolved owner. */
+    public ReadTicket read(Owner owner) {
+        return owner instanceof Source ? rootRead((Source) owner) : new ControlsTicket((Controls) owner);
+    }
+
+    /** At delivery: the owner is still the one the read was queued for. */
+    public void guard(ReadTicket ticket) {
+        if (ticket instanceof RootReadTicket) {
+            guardRootRead((RootReadTicket) ticket);
+            return;
+        }
+        ticket.check();
+        ControlsTicket controls = (ControlsTicket) ticket;
+        TrackState track = controls.owner.track;
+        if (!track.ready()
+                || !controls.trackId.equals(track.id)
+                || !track.proxy.exists().get()
+                || !controls.trackId.equals(track.proxy.channelId().get()))
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "Observed track changed before read delivery.");
     }
 
     /** The read ticket of a resolved root device. */
@@ -342,7 +437,31 @@ public final class DeviceSources {
         ticket.check();
     }
 
-    public static final class RootReadTicket {
+    private static final class ControlsTicket implements ReadTicket {
+        final Controls owner;
+        final String trackId;
+        private final long generation;
+
+        ControlsTicket(Controls owner) {
+            this.owner = owner;
+            trackId = owner.track.id;
+            generation = owner.track.epoch.get();
+        }
+
+        @Override
+        public Owner owner() {
+            return owner;
+        }
+
+        @Override
+        public void check() {
+            if (owner.track.epoch.get() != generation)
+                throw Errors.notApplied(
+                        Reason.TARGET_CHANGED, "Observed track changed while its read was queued or running.");
+        }
+    }
+
+    public static final class RootReadTicket implements ReadTicket {
         public final Source source;
         private final AtomicLong epoch;
         private final long generation;
@@ -366,6 +485,12 @@ public final class DeviceSources {
             trackPosition = source.track.position;
         }
 
+        @Override
+        public Owner owner() {
+            return source;
+        }
+
+        @Override
         public void check() {
             if (epoch.get() != generation)
                 throw Errors.notApplied(
@@ -408,7 +533,9 @@ public final class DeviceSources {
             OWNER_TRACK,
             TRACK_ALIAS,
             TRACK_UUID,
-            ALIAS_UUID
+            ALIAS_UUID,
+            /** A native track's Track Controls device. */
+            CONTROLS
         }
 
         public interface Access {
@@ -427,11 +554,35 @@ public final class DeviceSources {
             a = access;
         }
 
-        /** The owner is the Source's observed track. */
-        public Capture capture(Source source, Runnable check) {
+        /** A root device's native device, or a track's Track Controls; either way its owning track is corroborated. */
+        public Capture capture(Owner owner, Runnable check) {
+            return owner instanceof Source ? capture((Source) owner, check) : capture((Controls) owner, check);
+        }
+
+        /** The Track Controls device of the native track behind the observed track proxy. */
+        private Capture capture(Controls controls, Runnable check) {
             a.documentThread();
             check.run();
-            UUID expected = trackUuid(source);
+            UUID expected = trackUuid(controls.track);
+            Object track = a.read(Field.TARGET, controls.track.proxy);
+            if (!a.is(Kind.TRACK, track))
+                throw Errors.targetNotFound(controls.ref(), "The track has no native target.");
+            a.requireModelThread(track);
+            Object identity = trackIdentity(track);
+            requireTrackUuid(track, identity, expected);
+            Object device = a.read(Field.CONTROLS, track);
+            if (!a.is(Kind.DEVICE, device))
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The track has no Track Controls device.");
+            a.requireModelThread(device);
+            check.run();
+            return new Capture(controls, device, track, identity, expected);
+        }
+
+        /** The owner is the Source's observed track. */
+        private Capture capture(Source source, Runnable check) {
+            a.documentThread();
+            check.run();
+            UUID expected = trackUuid(source.track);
             Object device = a.read(Field.TARGET, source.device);
             if (device == null) throw Errors.targetNotFound(source.ref(), "The device has no native target.");
             if (!a.is(Kind.DEVICE, device))
@@ -444,11 +595,18 @@ public final class DeviceSources {
         }
 
         public void guard(Capture before, Runnable check) {
+            if (before.source instanceof Controls) {
+                Capture now = capture(before.source, check);
+                if (now.device != before.device || now.owner != before.owner || now.identity != before.identity)
+                    throw changed("Another Track Controls device is behind this ref than the one read.");
+                return;
+            }
+            Source source = (Source) before.source;
             a.documentThread();
             check.run();
-            if (!before.trackId.equals(trackUuid(before.source)))
+            if (!before.trackId.equals(trackUuid(source.track)))
                 throw changed("Another track is observed for this device than the one read.");
-            if (a.read(Field.TARGET, before.source.device) != before.device)
+            if (a.read(Field.TARGET, source.device) != before.device)
                 throw changed("Another device is behind this ref than the one read.");
             a.requireModelThread(before.device);
             Object owner = owningTrack(before.device), identity = trackIdentity(owner);
@@ -463,8 +621,8 @@ public final class DeviceSources {
             return Errors.targetChanged(message, null);
         }
 
-        private static UUID trackUuid(Source source) {
-            String id = source.track.id;
+        private static UUID trackUuid(TrackState track) {
+            String id = track.id;
             if (!canonicalUuid(id))
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The device's track UUID is not observed.");
             return UUID.fromString(id);
@@ -497,11 +655,11 @@ public final class DeviceSources {
         }
 
         public static final class Capture {
-            final Source source;
+            final Owner source;
             public final Object device, owner, identity;
             public final UUID trackId;
 
-            public Capture(Source source, Object device, Object owner, Object identity, UUID trackId) {
+            public Capture(Owner source, Object device, Object owner, Object identity, UUID trackId) {
                 this.source = source;
                 this.device = device;
                 this.owner = owner;

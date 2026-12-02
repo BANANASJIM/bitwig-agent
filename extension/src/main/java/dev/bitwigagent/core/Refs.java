@@ -21,7 +21,8 @@ public final class Refs {
     public static String tag(JsonObject ref) {
         String kind = kind(ref);
         if ("clip".equals(kind)) return ref.has("slot") ? "clip:launcher" : "clip:arranger";
-        if ("device".equals(kind)) return ref.has("chain") ? "device:chain" : "device:track";
+        if ("device".equals(kind))
+            return ref.has("role") ? "device:controls" : ref.has("chain") ? "device:chain" : "device:track";
         if ("parameter".equals(kind)) return "parameter:" + kind(ref.getAsJsonObject("owner"));
         return kind;
     }
@@ -145,6 +146,14 @@ public final class Refs {
         ref.add(kind(parent), parent);
         ref.addProperty("index", index);
         ref.addProperty("name", name);
+        return ref;
+    }
+
+    /** A track's Track Controls device. */
+    public static JsonObject controls(JsonObject track) {
+        JsonObject ref = of("device");
+        ref.add("track", track);
+        ref.addProperty("role", "controls");
         return ref;
     }
 

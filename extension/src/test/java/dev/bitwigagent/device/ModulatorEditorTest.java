@@ -114,13 +114,16 @@ public final class ModulatorEditorTest {
                     : kind == DeviceSources.Native.Kind.TRACK && object == track;
         }
 
+        /** A device proxy's target is the device; a track proxy's is the track, whose Track Controls is the device. */
         @Override
         public Object read(DeviceSources.Native.Field field, Object object) {
             switch (field) {
                 case TARGET:
-                    return retarget ? new Object() : device;
+                    return object != source.device ? track : retarget ? new Object() : device;
                 case OWNER_TRACK:
                     return track;
+                case CONTROLS:
+                    return device;
                 default:
                     return TRACK;
             }
@@ -142,6 +145,10 @@ public final class ModulatorEditorTest {
         final Param farAway = new Param("FAR", "Far", "float", 0.4, 0, 1, new Object());
         /** A direct parameter of the device; TEXT is one that is no modulation target. */
         final Param cutoff = new Param("CONTENTS/CUTOFF", "Cutoff", "float", 0.3, 0, 1, device);
+        /** What a Track Controls modulator reaches: another device's parameter and a track's volume. */
+        final Param elsewhere = new Param("CONTENTS/RES", "Resonance", "float", 0.1, 0, 1, other);
+
+        final Param volume = new Param("volume", "Volume", "float", 0.7, 0, 1, new Object());
 
         final Object text = new Object();
         final Deque<Runnable> queue = new ArrayDeque<>();
@@ -149,12 +156,17 @@ public final class ModulatorEditorTest {
         final DeviceSources.Native natives;
         int dispatched;
         boolean ignoreWrites, rejectInsert, wrongType, canModulate = true, insertAlso, deleteAlso;
+        /** The track id the last mixer lookup asked for. */
+        String mixerTrack;
+
         Consumer<String> pendingSettle;
 
         Fake(DeviceSources.Source source) {
             nativeAccess = new NativeAccess(source, device);
             natives = new DeviceSources.Native(nativeAccess);
             farAway.outside = true;
+            elsewhere.outside = true;
+            volume.outside = true;
             Modulator random = new Modulator(RANDOM, RANDOM_TYPE, "Random");
             random.children.add(new Source("OUT", random));
             random.children.add(new Param("RATE", "Rate", "float", 0.5, 0, 1, random));
@@ -207,12 +219,12 @@ public final class ModulatorEditorTest {
         }
 
         @Override
-        public Object device(DeviceSources.Source source, Runnable check) {
+        public Object device(DeviceSources.Owner source, Runnable check) {
             return device;
         }
 
         @Override
-        public void guardDevice(DeviceSources.Source source, Object device, Runnable check) {}
+        public void guardDevice(DeviceSources.Owner source, Object device, Runnable check) {}
 
         @Override
         public Object collection(Object device) {
@@ -401,6 +413,29 @@ public final class ModulatorEditorTest {
         }
 
         @Override
+        public TrackParameters reach() {
+            return new TrackParameters() {
+                @Override
+                public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
+                    check.run();
+                    return new Object[] {other, elsewhere};
+                }
+
+                @Override
+                public Object mixer(Object trackProxy, String trackId, String id, Runnable check) {
+                    check.run();
+                    mixerTrack = trackId;
+                    return volume;
+                }
+
+                @Override
+                public double value(Object parameter) {
+                    return ((Param) parameter).value;
+                }
+            };
+        }
+
+        @Override
         public Object[] gridParameter(DeviceSources.Source source, UUID moduleId, String parameterId, Runnable check) {
             if (!MODULE.equals(moduleId) || !parameterId.equals("DECAY")) return null;
             return new Object[] {graph, module, decay};
@@ -528,7 +563,7 @@ public final class ModulatorEditorTest {
         }
 
         JsonObject read() {
-            return editor.read(source, device, 0, 64, null, OK);
+            return editor.read(source, device, null, 0, 64, null, OK);
         }
 
         ParameterResolver.ModuleParameter parameter(JsonObject owner, String id, String name) {
@@ -545,7 +580,7 @@ public final class ModulatorEditorTest {
         Outcome runMap(ModulatorEditor.MapRequest r, int[] dispatches) {
             Outcome o = new Outcome();
             try {
-                editor.map(source, device, r, OK, () -> dispatches[0]++, v -> o.value = v, e -> o.error = e);
+                editor.map(source, device, null, r, OK, () -> dispatches[0]++, v -> o.value = v, e -> o.error = e);
             } catch (RpcException error) {
                 o.error = error;
             }
@@ -668,7 +703,7 @@ public final class ModulatorEditorTest {
     @Test
     void readPagesAndFiltersToOneModulator() {
         Env e = new Env();
-        JsonObject second = e.editor.read(e.source, e.device, 1, 1, null, OK);
+        JsonObject second = e.editor.read(e.source, e.device, null, 1, 1, null, OK);
         assertEquals(1, second.getAsJsonArray("modulators").size());
         assertEquals(
                 e.lfo,
@@ -676,16 +711,18 @@ public final class ModulatorEditorTest {
         assertEquals(2, second.get("count").getAsInt());
         assertEquals(HostFixture.json("{\"offset\":1,\"limit\":1,\"total\":2,\"returned\":1}"), second.get("window"));
         assertFalse(second.get("complete").getAsBoolean(), "a later page is not the whole list");
-        JsonObject first = e.editor.read(e.source, e.device, 0, 1, null, OK);
+        JsonObject first = e.editor.read(e.source, e.device, null, 0, 1, null, OK);
         assertFalse(first.get("complete").getAsBoolean(), "a page that leaves modulators out is not complete");
-        JsonObject beyond = e.editor.read(e.source, e.device, 5, 64, null, OK);
+        JsonObject beyond = e.editor.read(e.source, e.device, null, 5, 64, null, OK);
         assertEquals(0, beyond.getAsJsonArray("modulators").size());
-        JsonObject one = e.editor.read(e.source, e.device, 0, 64, LFO, OK);
+        JsonObject one = e.editor.read(e.source, e.device, null, 0, 64, LFO, OK);
         assertEquals(1, one.getAsJsonObject("window").get("returned").getAsInt());
         assertTrue(one.get("complete").getAsBoolean(), "the one modulator asked for is everything asked for");
         assertEquals(
                 "modulators.list",
-                assertRpcError("target_not_found", () -> e.editor.read(e.source, e.device, 0, 64, new UUID(1, 1), OK))
+                assertRpcError(
+                                "target_not_found",
+                                () -> e.editor.read(e.source, e.device, null, 0, 64, new UUID(1, 1), OK))
                         .next);
     }
 
@@ -916,6 +953,17 @@ public final class ModulatorEditorTest {
                         .get("outcome")
                         .getAsString());
         assertEquals(1, d[0], "an unchanged mapping is not dispatched");
+    }
+
+    @Test
+    void aTrackVolumeTargetIsLookedUpByTheRequestsTrackNotWhatMovedIntoItsSlot() {
+        Env e = new Env();
+        JsonObject volume = Refs.parameter(HostFixture.track(HostFixture.A), "volume", null);
+        ModulatorEditor.MapRequest r =
+                e.map(e.lfo, volume, "\"amount\":0.4", false).reached(null, e.source.track);
+        e.host.tracks[0].child("channelId").emit(HostFixture.C);
+        assertNull(e.runMap(r, new int[] {0}).error);
+        assertEquals(HostFixture.A, e.f.mixerTrack);
     }
 
     @Test

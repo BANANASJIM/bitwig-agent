@@ -36,7 +36,7 @@ public final class SchemaValidator {
     private static final Set<String> TYPES =
             Set.of("object", "array", "string", "integer", "number", "boolean", "null");
     private static final Pattern INTEGER_LITERAL = Pattern.compile("-?[0-9]+");
-    private static final String PATTERN_TOKENS = "[A-Za-z0-9^$()|\\[\\]{}?*+:#_,-]";
+    private static final String PATTERN_TOKENS = "[A-Za-z0-9^$()|\\[\\]{}?*+:#_,/-]";
     private static final Pattern PATTERN_SUBSET =
             Pattern.compile("(?:" + PATTERN_TOKENS + "|\\\\[$(){}\\[\\]*+?|^\\\\.-])*");
 

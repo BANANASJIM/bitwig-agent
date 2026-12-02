@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.Set;
@@ -252,7 +253,8 @@ public final class GridModule implements HostModule {
         final boolean topology = moduleEditing || connection || inserting || replacing || renaming;
         final boolean voicingGet = method.equals("grid.voicing.get"), voicingSet = method.equals("grid.voicing.set");
         final boolean remoteDefine = method.equals("devices.remote.define"),
-                remoteDelete = method.equals("devices.remote.delete");
+                remoteDelete = method.equals("devices.remote.delete"),
+                remoteGet = method.equals("devices.remote.get");
         final boolean remotePages = remoteDefine || remoteDelete;
         final boolean scalarWriting = method.equals("grid.parameters.set");
         final boolean batching = scalarWriting && p.has("writes");
@@ -280,10 +282,21 @@ public final class GridModule implements HostModule {
         final boolean fullSteps =
                 p.has("full") && !scalarWriting && p.get("full").getAsBoolean();
         final Runnable safety = writing ? () -> transportSafety.recheck(op) : null;
-        final DeviceSources.RootReadTicket target =
-                method.equals("grid.get") || scalarWriting || topology || voicingGet || voicingSet || remotePages
-                        ? target(p)
-                        : null;
+        final DeviceSources.ReadTicket target = method.equals("grid.get")
+                        || scalarWriting
+                        || topology
+                        || voicingGet
+                        || voicingSet
+                        || remotePages
+                        || remoteGet
+                ? target(p)
+                : null;
+        if (remoteDefine && target.owner() instanceof DeviceSources.Controls) remotePage.place(sources);
+        final DeviceSources.Source source = target != null && target.owner() instanceof DeviceSources.Source
+                ? (DeviceSources.Source) target.owner()
+                : null;
+        final Integer page = remoteGet && p.has("page") ? p.get("page").getAsInt() : null;
+        final ReachedRefs reached = remoteGet ? new ReachedRefs(sources) : null;
         final UUID moduleId = (scalarWriting && !batching) || moduleEditing || renaming
                 ? UUID.fromString(p.get("moduleId").getAsString())
                 : null;
@@ -314,7 +327,7 @@ public final class GridModule implements HostModule {
                     };
                     if (insertBatch)
                         adapter.insertModules(
-                                target.source,
+                                source,
                                 insertions,
                                 () -> op.deadline - scheduler.now(),
                                 check,
@@ -322,66 +335,66 @@ public final class GridModule implements HostModule {
                                 complete,
                                 op::fail);
                     else if (inserting || replacing)
-                        adapter.insertModule(target.source, insertion, check, dispatch, complete, op::fail);
+                        adapter.insertModule(source, insertion, check, dispatch, complete, op::fail);
                     else if (renaming)
-                        adapter.renameModule(target.source, moduleId, name, check, dispatch, complete, op::fail);
-                    else if (cableBatch)
-                        adapter.setConnections(target.source, cables, check, dispatch, complete, op::fail);
-                    else if (connection)
-                        adapter.setConnection(target.source, cable, check, dispatch, complete, op::fail);
-                    else if (moving)
-                        adapter.moveModule(target.source, moduleId, move, check, dispatch, complete, op::fail);
-                    else adapter.deleteModule(target.source, moduleId, check, dispatch, complete, op::fail);
+                        adapter.renameModule(source, moduleId, name, check, dispatch, complete, op::fail);
+                    else if (cableBatch) adapter.setConnections(source, cables, check, dispatch, complete, op::fail);
+                    else if (connection) adapter.setConnection(source, cable, check, dispatch, complete, op::fail);
+                    else if (moving) adapter.moveModule(source, moduleId, move, check, dispatch, complete, op::fail);
+                    else adapter.deleteModule(source, moduleId, check, dispatch, complete, op::fail);
                     return;
                 }
                 JsonObject value = target == null
                         ? adapter.catalog(query, offset, limit, check)
                         : voicingGet
-                                ? adapter.voicing(target.source, check)
+                                ? adapter.voicing(source, check)
                                 : voicingSet
-                                        ? adapter.setVoicing(target.source, voicing, check, () -> {
+                                        ? adapter.setVoicing(source, voicing, check, () -> {
                                             check.run();
                                             op.markDispatched();
                                         })
-                                        : remoteDefine
-                                                ? adapter.defineRemotePage(target.source, remotePage, check, () -> {
-                                                    check.run();
-                                                    op.markDispatched();
-                                                })
-                                                : remoteDelete
-                                                        ? adapter.deleteRemotePage(
-                                                                target.source, deletedPage, check, () -> {
+                                        : remoteGet
+                                                ? adapter.readRemotePages(target.owner(), page, reached, check)
+                                                : remoteDefine
+                                                        ? adapter.defineRemotePage(
+                                                                target.owner(), remotePage, check, () -> {
                                                                     check.run();
                                                                     op.markDispatched();
                                                                 })
-                                                        : batching
-                                                                ? adapter.setParameters(
-                                                                        target.source, entries, check, () -> {
+                                                        : remoteDelete
+                                                                ? adapter.deleteRemotePage(
+                                                                        target.owner(), deletedPage, check, () -> {
                                                                             check.run();
                                                                             op.markDispatched();
                                                                         })
-                                                                : writing
-                                                                        ? GridDiff.shape(
-                                                                                adapter.setParameter(
-                                                                                        target.source,
-                                                                                        moduleId,
-                                                                                        parameterId,
-                                                                                        request,
-                                                                                        check,
-                                                                                        () -> {
-                                                                                            check.run();
-                                                                                            op.markDispatched();
-                                                                                        }),
-                                                                                true)
-                                                                        : adapter.snapshot(
-                                                                                target.source,
-                                                                                offset,
-                                                                                limit,
-                                                                                parameters,
-                                                                                diagnostics,
-                                                                                moduleFilter,
-                                                                                fullSteps,
-                                                                                check);
+                                                                : batching
+                                                                        ? adapter.setParameters(
+                                                                                source, entries, check, () -> {
+                                                                                    check.run();
+                                                                                    op.markDispatched();
+                                                                                })
+                                                                        : writing
+                                                                                ? GridDiff.shape(
+                                                                                        adapter.setParameter(
+                                                                                                source,
+                                                                                                moduleId,
+                                                                                                parameterId,
+                                                                                                request,
+                                                                                                check,
+                                                                                                () -> {
+                                                                                                    check.run();
+                                                                                                    op.markDispatched();
+                                                                                                }),
+                                                                                        true)
+                                                                                : adapter.snapshot(
+                                                                                        source,
+                                                                                        offset,
+                                                                                        limit,
+                                                                                        parameters,
+                                                                                        diagnostics,
+                                                                                        moduleFilter,
+                                                                                        fullSteps,
+                                                                                        check);
                 if (voicingGet
                         && !(p.has("detail") && p.get("detail").getAsString().equals("full")))
                     value.remove("editContext");
@@ -435,7 +448,7 @@ public final class GridModule implements HostModule {
 
     private void deliver(
             HostOperation op,
-            DeviceSources.RootReadTicket target,
+            DeviceSources.ReadTicket target,
             Runnable safety,
             boolean writing,
             Runnable check,
@@ -454,15 +467,16 @@ public final class GridModule implements HostModule {
                     guard(op, target);
                     if (writing) safety.run();
                     JsonObject result = JsonParser.parseString(serialized).getAsJsonObject();
-                    if (target != null) result.add("target", target.source.ref());
+                    if (target != null) result.add("target", target.owner().ref());
                     op.result.complete(result);
                 },
                 0);
     }
 
     /** The root device a ref names (target_not_found or target_changed otherwise); a Grid device inside a chain is not read. */
-    private DeviceSources.RootReadTicket target(JsonObject p) {
+    private DeviceSources.ReadTicket target(JsonObject p) {
         JsonObject ref = deviceOf(p);
+        if (DeviceSources.controls(ref)) return sources.read(sources.owner(ref));
         if (ref.has("chain"))
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Grid devices inside a chain are not addressed.");
         return sources.rootRead(sources.device(ref, true));
@@ -474,9 +488,9 @@ public final class GridModule implements HostModule {
         return Refs.kind(target).equals("remotePage") ? target.getAsJsonObject("device") : target;
     }
 
-    private void guard(HostOperation op, DeviceSources.RootReadTicket target) {
+    private void guard(HostOperation op, DeviceSources.ReadTicket target) {
         scheduler.check(op);
-        if (target != null) sources.guardRootRead(target);
+        if (target != null) sources.guard(target);
     }
 
     static void canonicalUuid(JsonObject p, String key) {

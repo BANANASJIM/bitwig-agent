@@ -48,6 +48,7 @@ RESULT_NAMES = {
     "onsetResolution",
     "hardwareInputs",
     "unreadFields",
+    "midiLanes",
 }
 
 

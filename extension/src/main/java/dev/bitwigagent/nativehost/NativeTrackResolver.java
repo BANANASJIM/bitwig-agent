@@ -111,6 +111,19 @@ final class NativeTrackResolver {
         return group.isInstance(model) ? aliasUuid(alias(model)) : uuid(model);
     }
 
+    /**
+     * The mixer channel that carries a track's mixer and automation lanes: the track itself, or a group's channel alias
+     * (the group's own master channel).
+     */
+    Object channel(Object model) {
+        if (kind(model) != Kind.GROUP) return model;
+        Object found = alias(model);
+        if (!channel.isInstance(found))
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The group's channel alias is not a mixer channel.");
+        a.requireModelThread(found);
+        return found;
+    }
+
     UUID uuid(Object model) {
         return (UUID) a.invoke(uuid, model);
     }
