@@ -1,0 +1,138 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "08ed97bc",
+    "build": "08ed97bc+049139376676"
+  },
+  "checks": [
+    {
+      "capability": "grid.palette",
+      "methods": {
+        "grid.describe": "sha256:97d4352568485289720f6cacb854682cf1017f3038883be001c125e20d11cf98"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.modules-insert",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.modules-delete",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.connections",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.declarative",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.export-render",
+      "methods": {
+        "grid.export": "sha256:58f6a00699d8ac8fe8228c08893efc09e05d90ca0c1adf5b9669984b649cd9a6",
+        "grid.render": "sha256:b37a63ae09255364dc876deb3d86e7ed4ad2b9103fd29762df9e045ae22d2021"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.parameters",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.steps",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.voicing",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.voice-lifetime",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.pre-cords",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.replace-module",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.module-files",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.device-thru",
+      "methods": {
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:914bb5f27a87fb9d"
+}
