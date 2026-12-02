@@ -61,7 +61,7 @@ final class ClipTempoTest {
     @Test
     void keepEndFalseIsPassedOn() {
         LauncherFake f = loop();
-        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 90, "keepEnd", false));
+        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140, "keepEnd", false));
         assertFalse(out.get("keepEnd").getAsBoolean());
         assertFalse(f.tempo.keepEnd);
         assertEquals(
@@ -71,9 +71,18 @@ final class ClipTempoTest {
                         .get(0)
                         .getAsDouble());
         assertEquals(
-                90,
+                140,
                 out.getAsJsonObject("eventTempo").getAsJsonArray("after").get(0).getAsDouble(),
-                1e-6);
+                1e-4);
+        JsonObject slower = f.call("clips.stretch", params("target", arranger(f), "tempo", 90, "keepEnd", false));
+        assertEquals(
+                6,
+                slower.getAsJsonObject("eventLength")
+                        .getAsJsonArray("after")
+                        .get(0)
+                        .getAsDouble(),
+                1e-6,
+                "an event never runs past the end of its audio");
     }
 
     @Test

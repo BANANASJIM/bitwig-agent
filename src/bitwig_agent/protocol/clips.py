@@ -766,7 +766,7 @@ class ClipStretchArgs(StatusArgs):
     )
     keepEnd: bool = omitted(
         description="With a BPM: true (Bitwig's default) keeps each event's audio end, so its length in beats "
-        "changes; false keeps its length in beats, so it plays more or less of the audio."
+        "changes; false keeps its length in beats as far as its audio reaches."
     )
 
     @model_validator(mode="after")
@@ -1052,7 +1052,8 @@ CLIPS_SLICE_DESCRIPTION = (
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one audio clip's tempo. A tempo in BPM is Bitwig's Set Event Tempo on a launcher or arranger clip, without "
     "the dialog, a selection or focus: every audio event of the clip plays at that fixed tempo; keepEnd true (the "
-    "default, as in Bitwig) keeps each event's audio end, so its length in beats changes, false keeps its length. One "
+    "default, as in Bitwig) keeps each event's audio end, so its length in beats changes, false keeps its length as far "
+    "as its audio reaches. One "
     "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01); "
     "eventLength gives each event's length in beats before and after. "
     "A clip that is not audio is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "

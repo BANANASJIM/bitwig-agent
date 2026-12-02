@@ -1004,8 +1004,9 @@ public final class LauncherFake {
             dispatched++;
             this.keepEnd = keepEnd;
             if (apply) {
-                // keepEnd keeps the audio end, so the length in beats follows the tempo; else the length stays.
-                double seconds = keepEnd ? SECONDS : 60 * eventLength / tempo;
+                // keepEnd keeps the audio end, so the length in beats follows the tempo; else the length stays, as
+                // far as the audio reaches (90 BPM with keepEnd false still ends at the audio's end, 6 beats).
+                double seconds = keepEnd ? SECONDS : Math.min(SECONDS, 60 * eventLength / tempo);
                 eventLength = (float) (seconds * tempo / 60);
                 eventTempo = 60 * eventLength / seconds;
             }

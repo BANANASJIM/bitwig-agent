@@ -16,7 +16,7 @@ import java.util.List;
  * neither selection is read or changed; its item-handler argument is stored and never read, so it is null. The
  * operation takes the tempo ({@code stretch.operation.setTempo}, clamped to 20..9999) and whether each event keeps its
  * audio end ({@code stretch.operation.setKeepEnd}, true by default: the event's length in beats changes; false: its
- * length is kept and it plays more or less of the audio), and {@code stretch.operation.perform} applies it in one Undo
+ * length is kept as far as its audio reaches), and {@code stretch.operation.perform} applies it in one Undo
  * step ("Set Clip Tempo"), synchronously. An event's tempo is read from its warp map: its length in beats over the
  * audio seconds between its start and end ({@code audio.event.sampleStart}, {@code audio.event.sampleEnd}), times 60;
  * after the operation the warp map is linear, so this is the tempo set.
