@@ -15,6 +15,7 @@ import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TrackRefs;
@@ -174,34 +175,49 @@ public final class ArrangerModule implements HostModule {
     /**
      * The time signature lane's points as {beat, bar length in beats}, in lane order, read natively; null when the lane
      * cannot be read (no binding, the transport changed, a display it cannot measure): bars then fall back to the
-     * current time signature, as the listing says.
+     * current time signature, as the listing says. Any other failure (deadline, cancel, a bug) fails the listing.
      */
     private void signatures(HostOperation op, Consumer<List<double[]>> then) {
         AutomationModule.Access lane;
         try {
             lane = lanes.get(op);
-        } catch (RuntimeException unavailable) {
+        } catch (RpcException unavailable) {
+            if (!unread(unavailable)) throw unavailable;
             then.accept(null);
             return;
         }
         lane.execute(() -> {
             List<double[]> changes;
             try {
+                changes = new ArrayList<>();
                 AutomationLane.Observed read = lane.read(
                         project,
                         null,
                         AutomationModule.Target.transport(Refs.parameter(Refs.transport(), "timeSignature", null)),
                         List.of(),
                         () -> scheduler.check(op));
-                changes = new ArrayList<>();
                 for (AutomationLane.Point point : read.points)
                     changes.add(new double[] {point.beat, barBeats(read.display.apply(point.value))});
-            } catch (RuntimeException unread) {
+            } catch (RpcException error) {
+                if (!unread(error)) {
+                    op.fail(error);
+                    return;
+                }
                 changes = null;
+            } catch (NumberFormatException | ArrayIndexOutOfBoundsException unmeasured) {
+                changes = null;
+            } catch (RuntimeException | Error error) {
+                op.fail(error);
+                return;
             }
             List<double[]> result = changes;
             scheduler.schedule(op, () -> then.accept(result), 0);
         });
+    }
+
+    /** Why a lane read leaves bars at the current time signature: no binding, or the transport changed under it. */
+    private static boolean unread(RpcException error) {
+        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH) || error.is(Reason.TARGET_CHANGED);
     }
 
     /** A bar's length in quarter notes for Bitwig's time signature text: "7/8", "3+3+2/8", "4/4,16". */

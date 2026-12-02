@@ -64,6 +64,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /** The shared services a module test needs, wired as {@link HostBridge} wires them, with a factory per module. */
 public final class TestServices {
@@ -147,6 +148,22 @@ public final class TestServices {
 
     /** A time signature lane holding these changes (beat to display), each point valued by its beat. */
     public static AutomationModule.Access signatures(Map<Double, String> changes) {
+        return lane(() -> {
+            List<AutomationLane.Point> points = new ArrayList<>();
+            for (double beat : new TreeSet<>(changes.keySet()))
+                points.add(new AutomationLane.Point(beat, beat / 1000, false, 0));
+            return new AutomationLane.Observed(true, points, Map.of(), n -> changes.get(n * 1000), new JsonObject());
+        });
+    }
+
+    /** A transport lane whose read fails with {@code error}. */
+    public static AutomationModule.Access failing(RuntimeException error) {
+        return lane(() -> {
+            throw error;
+        });
+    }
+
+    private static AutomationModule.Access lane(Supplier<AutomationLane.Observed> read) {
         return new AutomationModule.Access() {
             @Override
             public void execute(Runnable work) {
@@ -161,11 +178,7 @@ public final class TestServices {
                     List<String> displays,
                     Runnable check) {
                 check.run();
-                List<AutomationLane.Point> points = new ArrayList<>();
-                for (double beat : new TreeSet<>(changes.keySet()))
-                    points.add(new AutomationLane.Point(beat, beat / 1000, false, 0));
-                return new AutomationLane.Observed(
-                        true, points, Map.of(), n -> changes.get(n * 1000), new JsonObject());
+                return read.get();
             }
 
             @Override

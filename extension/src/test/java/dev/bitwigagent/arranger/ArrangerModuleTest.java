@@ -280,6 +280,27 @@ public final class ArrangerModuleTest {
                 "currentTimeSignatureLaneUnread",
                 x.call("arranger.list", new JsonObject()).get("barSource").getAsString(),
                 "a display it cannot measure falls back too");
+        x.f.modules.put(
+                "arranger.list",
+                x.f.services.arranger(
+                        x.lane, TestServices.failing(Errors.notApplied(Reason.TARGET_CHANGED, "transport replaced"))));
+        assertEquals(
+                "currentTimeSignatureLaneUnread",
+                x.call("arranger.list", new JsonObject()).get("barSource").getAsString(),
+                "a transport changed under the read falls back");
+    }
+
+    @Test
+    void aDeadlineCancelOrBugInTheLaneReadStillFailsTheListing() {
+        Fixture x = new Fixture("Instrument");
+        Map<String, RuntimeException> failures = Map.of(
+                "deadline", Errors.of(Reason.DEADLINE, "late", false),
+                "cancelled", Errors.of(Reason.CANCELLED, "gone", false),
+                "internal", new IllegalStateException("a bug"));
+        for (Map.Entry<String, RuntimeException> failure : failures.entrySet()) {
+            x.f.modules.put("arranger.list", x.f.services.arranger(x.lane, TestServices.failing(failure.getValue())));
+            assertRpcError(failure.getKey(), x.f.startAndDrain("arranger.list", new JsonObject()));
+        }
         assertEquals(3.0, ArrangerModule.barBeats("3/4,16"));
     }
 
