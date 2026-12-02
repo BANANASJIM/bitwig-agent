@@ -70,7 +70,13 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     /** The sample times a Quantize Audio leaves markers at (null changes nothing), and whether settings come back. */
     public double[] quantizedAt;
 
-    public boolean settingsRestored = true;
+    /**
+     * For reporting tests only, not native behaviour: the settingsSideEffect the native restore reports (restored on
+     * every native run), and whether Bitwig computes the markers' tempos and whether the call fails after the write.
+     */
+    public String settingsResult = "restored";
+
+    public boolean computeTempos = true, failQuantize;
     public int quantizes;
     /** The values of the last Quantize Audio. */
     public double quantizeAmount;
@@ -322,19 +328,20 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         List<double[]> out = new ArrayList<>();
         for (double[] marker : find(ref).markers) {
             out.add(marker.clone());
-            if (marker[1] == 0) marker[1] = 60;
+            if (marker[1] == 0 && computeTempos) marker[1] = 60;
         }
         return out;
     }
 
     /** Leaves markers at {@link #quantizedAt} with their tempos not yet computed. */
     @Override
-    public boolean quantizeAudio(
+    public void quantizeAudio(
             Object trackProxy,
             JsonObject ref,
             double amount,
             String grid,
             Double sensitivity,
+            JsonObject settings,
             Runnable check,
             Runnable beforeWrite) {
         check.run();
@@ -344,11 +351,13 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         quantizeAmount = amount;
         quantizeGrid = grid;
         quantizeSensitivity = sensitivity;
+        settings.addProperty(ArrangerEdits.SETTINGS, settingsResult);
+        if (settingsResult.equals("changed")) settings.add("settingsChanged", array("swing"));
+        if (failQuantize) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: the quantize call failed");
         if (quantizedAt != null) {
             clip.markers.clear();
             for (double at : quantizedAt) clip.markers.add(new double[] {at, 0});
         }
-        return settingsRestored;
     }
 
     // ---- the native note binding's arranger half ----
@@ -383,5 +392,11 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     /** The track's id, as the clips' refs carry it. */
     public String trackId() {
         return trackId.get();
+    }
+
+    private static JsonArray array(String... items) {
+        JsonArray out = new JsonArray();
+        for (String item : items) out.add(item);
+        return out;
     }
 }

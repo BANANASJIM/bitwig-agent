@@ -557,25 +557,42 @@ final class ArrangerEditsTest {
     }
 
     @Test
-    void quantizeAudioLeavesUnsetValuesToBitwigAndSaysWhenSettingsDidNotComeBack() {
+    void quantizeAudioLeavesUnsetValuesToBitwigAndReportsSettingsThatDidNotComeBack() {
         drums();
         timeline.quantizedAt = new double[] {0, 1, 4};
-        timeline.settingsRestored = false;
+        timeline.settingsResult = "changed";
         JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 0.5));
         assertEquals("applied", out.get("outcome").getAsString(), out.toString());
         assertEquals("changed", out.get("settingsSideEffect").getAsString());
+        assertEquals("swing", out.getAsJsonArray("settingsChanged").get(0).getAsString());
         assertNull(timeline.quantizeGrid);
         assertNull(timeline.quantizeSensitivity);
     }
 
     @Test
-    void nothingChangedAtAmountOneIsNotObservedAndBelowItHolds() {
+    void aQuantizeThatFailsAfterTheWriteStillReportsTheSettings() {
         drums();
+        timeline.failQuantize = true;
+        timeline.settingsResult = "unknown";
         JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 1));
         assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
-        assertEquals("not_observed", out.get("reason").getAsString());
-        assertTrue(f.services.holds.list().isEmpty());
-        out = f.call("clips.quantize", quantizeDrums("amount", 0.5));
+        assertEquals("unknown", out.get("settingsSideEffect").getAsString());
+        heldThenRefused();
+    }
+
+    @Test
+    void nothingChangedIsNotObservedAtAnyAmountAndUnfinishedMarkersHold() {
+        drums();
+        for (double amount : new double[] {1, 0.5}) {
+            JsonObject out = f.call("clips.quantize", quantizeDrums("amount", amount));
+            assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+            assertEquals("not_observed", out.get("reason").getAsString());
+            assertTrue(out.get("note").getAsString().contains("probably already quantized"), out.toString());
+            assertTrue(f.services.holds.list().isEmpty());
+        }
+        timeline.quantizedAt = new double[] {0, 1, 4};
+        timeline.computeTempos = false;
+        JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 1));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
         heldThenRefused();
@@ -584,7 +601,7 @@ final class ArrangerEditsTest {
     @Test
     void gridAndSensitivityTakeAnArrangerAudioClip() {
         assertRpcError(
-                "invalid_params",
+                "unsupported_scope",
                 f.startAndDrain("clips.quantize", params("target", verse(), "amount", 1, "grid", "1/8")));
         assertRpcError(
                 "unsupported_scope",

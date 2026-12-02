@@ -6,6 +6,7 @@ import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.RpcException;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -62,16 +63,12 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.execute(work);
     }
 
-    /**
-     * The project's selection document, its arranger editor and the editor's clip selection and time selection, of the
-     * project the clip belongs to.
-     */
+    /** The arranger editor, its clip selection and its time selection, of the project the clip belongs to. */
     private final class Selections {
-        final Object document, editor, objects, time;
+        final Object editor, objects, time;
 
         Selections(Object project) {
-            document = a.invoke(selections, project);
-            editor = a.invoke(arranger, document);
+            editor = a.invoke(arranger, a.invoke(selections, project));
             objects = a.invoke(NativeArrangerEditAccess.this.objects, editor);
             time = a.invoke(NativeArrangerEditAccess.this.time, editor);
         }
@@ -323,19 +320,26 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     /**
      * Quantize Audio without its dialog (X12g probe, 6.1.7). The item handler's Quantize Audio ({@code
      * selection.itemHandler.quantizeAudio}, the dialog's OK) reads the project's Quantize Audio settings ({@code
-     * selection.documentBase.quantizeAudio}) and runs in its own "Quantize Audio" Undo step. The public path that takes
-     * settings as values needs a non-public adapter, so the project's settings take the values of fresh settings
-     * ({@code audio.quantizeSettings.create}, Bitwig's defaults) with the request's overrides, property by property,
-     * for the call and are put back right after it in the same task; they are outside the Undo history and leave the
-     * project unmodified (probe). The clip's beat markers are its audio events' warp markers.
+     * selection.documentBase.quantizeAudio}) and runs in its own "Quantize Audio" Undo step, synchronously, leaving the
+     * arranger selection as it was (X12g native run). The public path that takes settings as values needs a
+     * non-public adapter, so the project's settings take the values of fresh settings ({@code
+     * audio.quantizeSettings.create}, Bitwig's defaults) with the request's overrides, property by property, for that
+     * one call, and are put back right after it in the same task, also when it fails; they are outside the Undo history
+     * and leave the project unmodified (probe). The clip's beat markers are the committed points of its audio events'
+     * warp maps ({@code event.list.events}); {@code audio.warpMap.points}, which Set Event Tempo counts, also merges in
+     * points an unfinished GUI drag previews, which are not the clip's state.
      */
     final class Quantizing {
-        final Method handler, settings, create, get, set, quantize, content, lanes, events, warp, list, time, tempo;
+        final NativeAudioClip clips;
+        final Method handler, settings, create, get, set, quantize, list, time, tempo;
         final Method amount, grid, sensitivity;
         final List<Method> properties = new ArrayList<>();
+        final List<String> names = new ArrayList<>();
         final Map<String, Object> grids;
 
         Quantizing() throws ReflectiveOperationException {
+            clips = new NativeAudioClip(a);
+            clips.model();
             handler = itemHandler();
             Class<?> settingsType = a.type("audio.quantizeSettings"),
                     real = a.type("model.floatProperty"),
@@ -363,10 +367,6 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
                     false,
                     Collection.class,
                     a.type("selection.editor"));
-            content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
-            lanes = a.exactMethod("audio.content.lanes", List.class, false);
-            events = a.exactMethod("audio.lane.events", List.class, false);
-            warp = a.exactMethod("audio.event.warpMap", a.type("audio.warpMap"), false);
             list = a.exactMethod("event.list.events", List.class, false);
             time = a.exactMethod("audio.warpPoint.sampleTime", double.class, false);
             tempo = a.exactMethod("audio.warpPoint.tempo", double.class, false);
@@ -376,6 +376,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         private Method property(String key, Class<?> type) throws ReflectiveOperationException {
             Method method = a.exactMethod(key, type, false);
             properties.add(method);
+            names.add(key.substring(key.lastIndexOf('.') + 1));
             return method;
         }
 
@@ -386,11 +387,36 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         }
 
         void put(Object into, Object[] values) {
-            for (int i = 0; i < values.length; i++) a.invoke(set, a.invoke(properties.get(i), into), values[i]);
+            for (int i = 0; i < values.length; i++) put(into, properties.get(i), values[i]);
         }
 
         void put(Object into, Method property, Object value) {
             a.invoke(set, a.invoke(property, into), value);
+        }
+
+        /**
+         * Puts {@code saved} back property by property and reads them back, never throwing: {@code settingsSideEffect}
+         * restored, changed (with {@code settingsChanged}, the properties that differ) or unknown (unreadable).
+         */
+        void restore(Object live, Object[] saved, JsonObject out) {
+            for (int i = 0; i < saved.length; i++) {
+                try {
+                    put(live, properties.get(i), saved[i]);
+                } catch (RpcException failure) {
+                    // Read back below: a property that did not go back is reported as changed.
+                }
+            }
+            Object[] now;
+            try {
+                now = values(live);
+            } catch (RpcException failure) {
+                out.addProperty(ArrangerEdits.SETTINGS, "unknown");
+                return;
+            }
+            JsonArray changed = new JsonArray();
+            for (int i = 0; i < saved.length; i++) if (!Objects.equals(now[i], saved[i])) changed.add(names.get(i));
+            out.addProperty(ArrangerEdits.SETTINGS, changed.size() == 0 ? "restored" : "changed");
+            if (changed.size() > 0) out.add("settingsChanged", changed);
         }
     }
 
@@ -403,42 +429,40 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         Quantizing bound = quantizing();
         Object clip = lanes.locate(trackProxy, ref, check).clip;
         List<double[]> out = new ArrayList<>();
-        for (Object lane : (List<?>) a.invoke(bound.lanes, a.invoke(bound.content, clip)))
-            for (Object event : (List<?>) a.invoke(bound.events, lane))
-                for (Object marker : (List<?>) a.invoke(bound.list, a.invoke(bound.warp, event)))
-                    out.add(new double[] {(Double) a.invoke(bound.time, marker), (Double) a.invoke(bound.tempo, marker)
-                    });
+        for (Object event : bound.clips.events(clip))
+            for (Object point : (List<?>) a.invoke(bound.list, bound.clips.warpMap(event)))
+                out.add(new double[] {(Double) a.invoke(bound.time, point), (Double) a.invoke(bound.tempo, point)});
         return out;
     }
 
     @Override
-    public boolean quantizeAudio(
+    public void quantizeAudio(
             Object trackProxy,
             JsonObject ref,
             double amount,
             String grid,
             Double sensitivity,
+            JsonObject settings,
             Runnable check,
             Runnable beforeWrite) {
         Quantizing bound = quantizing();
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
-        Selections selections = new Selections(clip.lane.project);
+        Object project = clip.lane.project;
         List<Object> target = new ArrayList<>(List.of(clip.clip));
-        Object handler = a.invoke(bound.handler, selections.objects, target, true);
-        Object live = a.invoke(bound.settings, selections.document), fresh = a.invoke(bound.create, null);
+        Object handler = a.invoke(bound.handler, bound.clips.arrangerObjects(project), target, STRICT);
+        Object live = a.invoke(bound.settings, bound.clips.selections(project)), fresh = a.invoke(bound.create, null);
         bound.put(fresh, bound.amount, amount);
         if (grid != null) bound.put(fresh, bound.grid, bound.grids.get(grid));
         if (sensitivity != null) bound.put(fresh, bound.sensitivity, sensitivity);
         Object[] saved = bound.values(live);
         clip.guard();
         beforeWrite.run();
-        bound.put(live, bound.values(fresh));
         try {
-            a.invoke(bound.quantize, handler, target, selections.editor);
+            bound.put(live, bound.values(fresh));
+            a.invoke(bound.quantize, handler, target, bound.clips.arrangerEditor(project));
         } finally {
-            bound.put(live, saved);
+            bound.restore(live, saved, settings);
         }
-        return Arrays.equals(bound.values(live), saved);
     }
 
     /** Whether the two lists hold the same objects, by identity. */

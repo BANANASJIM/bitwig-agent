@@ -1004,10 +1004,12 @@ CLIPS_QUANTIZE_DESCRIPTION = (
     + " Arranger audio clip: Bitwig's Quantize Audio without its dialog, in one Undo step: beat markers on the "
     "clip's transients move toward grid (default 1/16) by amount, detected with sensitivity (default 1); the other "
     "Quantize Audio settings are Bitwig's defaults. The project's Quantize Audio settings are used for the call and "
-    "put back right after it (settingsSideEffect restored or changed). Selects nothing. Verified by the clip's beat "
-    "markers read back natively once Bitwig has computed them (compared: markersBefore, markersAfter); amount 1 with "
-    "nothing changed is unknown/not_observed without a hold, otherwise an unobserved result holds arranger writes. "
-    "grid and sensitivity take an audio clip (a note clip is invalid_params); launcher audio clips are not supported."
+    "put back right after it, also when the call fails (settingsSideEffect restored, changed with settingsChanged "
+    "naming the properties, or unknown). Selects nothing and leaves the arranger selection as it is. Verified by the "
+    "clip's beat markers read back natively once Bitwig has computed them (compared: markersBefore, markersAfter); "
+    "nothing changed is unknown/not_observed without a hold at any amount (probably already quantized to this grid); "
+    "markers Bitwig has not finished by the deadline hold arranger writes. grid and sensitivity take an audio clip "
+    "(a note clip is unsupported_scope); launcher audio clips are not supported."
 )
 NATIVE_COMMAND = (
     "Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back "

@@ -80,20 +80,28 @@ public final class ArrangerEdits {
         /**
          * Bitwig's Quantize Audio on the audio clip {@code ref} names, in its own Undo step, with fresh Quantize Audio
          * settings apart from the position {@code amount}, {@code grid} (the name of its quantize grid constant, null for
-         * the fresh value) and the onset {@code sensitivity} (null for the fresh value); true when the project's Quantize
-         * Audio settings read back as they were before.
+         * the fresh value) and the onset {@code sensitivity} (null for the fresh value). Into {@code settings}, also when
+         * the call fails after the write: {@link #SETTINGS} restored, changed (with settingsChanged, the properties that
+         * differ) or unknown, for the project's Quantize Audio settings.
          */
-        boolean quantizeAudio(
+        void quantizeAudio(
                 Object trackProxy,
                 JsonObject ref,
                 double amount,
                 String grid,
                 Double sensitivity,
+                JsonObject settings,
                 Runnable check,
                 Runnable beforeWrite);
     }
 
-    /** Bitwig's quantize grids by clips.quantize's grid. */
+    /** The result key saying whether the project's Quantize Audio settings came back as they were. */
+    public static final String SETTINGS = "settingsSideEffect";
+
+    /**
+     * Bitwig's quantize grids by clips.quantize's grid: a quantize grid enum of its own, with no bar and other constant
+     * names than the slice-in-place modes.
+     */
     public static final Map<String, String> GRIDS = Map.of(
             "1/2", "HALFS",
             "1/4", "QUARTERS",
@@ -230,7 +238,8 @@ public final class ArrangerEdits {
      */
     private void quantizeNotes(
             HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
-        if (p.has("grid") || p.has("sensitivity")) throw Errors.invalid("grid and sensitivity take an audio clip");
+        if (p.has("grid") || p.has("sensitivity"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an audio clip");
         double amount = p.get("amount").getAsDouble();
         noteEdit(
                 op,
@@ -328,9 +337,9 @@ public final class ArrangerEdits {
     /**
      * Quantize Audio on an arranger audio clip with fresh settings: Bitwig moves beat markers on the clip's transients
      * toward the grid and computes their tempos after its Undo step (X12g probe, 6.1.7), so the markers are read until
-     * every tempo is set and then compared with before. Amount 1 is idempotent: nothing changed there is not_observed
-     * without a hold. The project's Quantize Audio settings are set for the call and put back in the same native task;
-     * settingsSideEffect says whether they read back as before.
+     * every tempo is set and then compared with before. Nothing is selected and the arranger selection is left as it was
+     * (X12g native run with a clip selected). The project's Quantize Audio settings are set for the call and put back in
+     * the same native task; settingsSideEffect says whether they read back as before, on success and failure alike.
      */
     private void quantizeAudio(
             HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
@@ -338,11 +347,14 @@ public final class ArrangerEdits {
         String grid = p.has("grid") ? GRIDS.get(p.get("grid").getAsString()) : null;
         Double sensitivity = p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : null;
         Access access = port.get(op);
+        JsonObject settings = new JsonObject();
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {
             if (error != null && !s.dispatched()) op.fail(error);
             else {
                 JsonObject out = s.finish(result, error);
+                for (Map.Entry<String, JsonElement> entry : settings.entrySet())
+                    out.add(entry.getKey(), entry.getValue());
                 out.addProperty("op", "quantize");
                 out.add("ref", ref);
                 done.accept(out);
@@ -354,35 +366,29 @@ public final class ArrangerEdits {
                 access::execute,
                 () -> {
                     before.addAll(access.markers(s.track, ref, s.check));
-                    return access.quantizeAudio(s.track, ref, amount, grid, sensitivity, s.check, s.beforeWrite);
+                    access.quantizeAudio(s.track, ref, amount, grid, sensitivity, settings, s.check, s.beforeWrite);
+                    return true;
                 },
-                restored -> awaitMarkers(step, s, ref, access, amount, before, restored));
+                sent -> awaitMarkers(step, s, ref, access, before));
     }
 
     /** Reads the clip's beat markers until every tempo is set or the deadline passes, then compares them. */
     private void awaitMarkers(
-            HostOperation step,
-            ArrangerModule.Session s,
-            JsonObject ref,
-            Access access,
-            double amount,
-            List<double[]> before,
-            boolean restored) {
+            HostOperation step, ArrangerModule.Session s, JsonObject ref, Access access, List<double[]> before) {
         long until = scheduler.deadlineUntil(step);
         scheduler.afterNative(step, access::execute, () -> access.markers(s.track, ref, s.check), now -> {
             boolean set = now.stream().allMatch(marker -> marker[1] > 0);
-            if (set || scheduler.now() >= until) {
-                JsonObject out = quantized(s, amount, before, now, set);
-                out.addProperty("settingsSideEffect", restored ? "restored" : "changed");
-                step.result.complete(out);
-            } else
-                scheduler.schedule(
-                        step, () -> awaitMarkers(step, s, ref, access, amount, before, restored), Scheduler.POLL_MS);
+            if (set || scheduler.now() >= until) step.result.complete(quantized(s, before, now, set));
+            else scheduler.schedule(step, () -> awaitMarkers(step, s, ref, access, before), Scheduler.POLL_MS);
         });
     }
 
+    /**
+     * Markers that changed are applied. Markers set and unchanged are not_observed without a hold at any amount: Bitwig
+     * computed them and nothing moved. Markers whose tempos are still unset at the deadline hold arranger writes.
+     */
     private static JsonObject quantized(
-            ArrangerModule.Session s, double amount, List<double[]> before, List<double[]> now, boolean set) {
+            ArrangerModule.Session s, List<double[]> before, List<double[]> now, boolean set) {
         boolean same = before.size() == now.size()
                 && java.util.stream.IntStream.range(0, now.size())
                         .allMatch(i -> Arrays.equals(before.get(i), now.get(i)));
@@ -395,17 +401,16 @@ public final class ArrangerEdits {
             out.add("compared", compared);
             return out;
         }
-        if (set && amount == 1) {
+        if (set) {
             s.settled();
             JsonObject out = Results.unknown();
             out.addProperty("reason", Reason.NOT_OBSERVED.wire());
-            out.addProperty("note", "no beat marker changed: already on the grid; nothing is held");
+            out.addProperty("note", "no beat marker changed; probably already quantized to this grid; nothing is held");
             return out;
         }
         return s.unresolved(
                 Reason.NOT_OBSERVED,
-                "Quantize Audio was sent but the clip's beat markers did not read back changed; arranger writes are"
-                        + " held.");
+                "Quantize Audio was sent but Bitwig did not finish its beat markers in time; arranger writes are held.");
     }
 
     // ---- loop and play fields ----

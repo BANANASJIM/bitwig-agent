@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 23 of 116 common tasks (20%).**
+**Verified on Bitwig 6.1.7 (Linux): 22 of 116 common tasks (19%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 23 |
+| ● Verified | 22 |
 | ◔ Available, not yet verified | 68 |
-| ◑ Partial | 24 |
+| ◑ Partial | 25 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
@@ -27,7 +27,7 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 4 | 7 | 0 | 1 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔○○` |
 | [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 2 | 8 | 5 | 0 | `●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
+| [Arranger clips](#arranger-clips) | 15 | 1 | 8 | 6 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 5 | 6 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
@@ -93,7 +93,7 @@ Tasks marked † are less common and not counted above.
 | Set a timeline clip's loop on/off, start and length | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ Partial, not yet verified: Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ◔ Available, not yet verified | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Quantize audio to beat markers | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Quantize audio to beat markers | ◑ Partial, verified on 6.1.7 Linux: Arranger audio clips only; the other Quantize Audio settings stay at their defaults. (also verified on 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
