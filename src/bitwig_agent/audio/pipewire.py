@@ -329,7 +329,7 @@ async def isolate(bridge: Any, args: dict[str, Any], timeout_ms: int, stopped: l
         out["stoppedTracks"] = stopped
     if others:
         out["warnings"] = [
-            f"launcher clips are playing on {out['otherTracksPlaying']}: they are in the recording; "
+            f"launcher clips are playing on {out['otherTracksPlaying']}: they may be in the recording; "
             "pass soloTrack (and stopOthers) to record one track"
         ]
     return out
