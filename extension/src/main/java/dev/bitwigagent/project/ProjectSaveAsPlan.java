@@ -131,7 +131,7 @@ public final class ProjectSaveAsPlan {
                     file + " is not inside a project folder (no " + MARKER
                             + "): Bitwig would move it into a new folder.",
                     saveAs);
-        if (folder.resolve(BACKUPS).equals(file.getParent().getParent()))
+        if (file.startsWith(folder.resolve(BACKUPS)))
             throw Errors.notApplied(
                     Reason.INVALID_TARGET,
                     "The project was opened from an auto-backups copy: Bitwig would open its Save dialog.",
@@ -145,7 +145,11 @@ public final class ProjectSaveAsPlan {
         }
     }
 
-    /** Files the save added to the project folder, relative to it and sorted; after dispatch, so unknown if unread. */
+    /**
+     * Files new in the project folder since dispatch, relative to it and sorted: what the collect copied, plus anything
+     * else written there during the save. Null when the folder cannot be listed now (a file or folder vanishing during
+     * the walk), so a late read never turns into an error.
+     */
     List<String> copied() {
         try {
             return contents(folder).stream()
@@ -154,11 +158,14 @@ public final class ProjectSaveAsPlan {
                     .sorted()
                     .collect(Collectors.toList());
         } catch (IOException | UncheckedIOException error) {
-            throw Errors.unknown(
-                    Reason.READBACK_MISMATCH, "Saved, but cannot list " + folder + ": " + error.getMessage());
+            return null;
         }
     }
 
+    /**
+     * Regular files under the project folder, auto-backups left out. The pre-dispatch listing runs on Bitwig's document
+     * thread (with the plan); a project folder is small, but a huge one delays that thread for the walk.
+     */
     private static Set<Path> contents(Path folder) throws IOException {
         Path backups = folder.resolve(BACKUPS);
         try (Stream<Path> walk = Files.walk(folder)) {

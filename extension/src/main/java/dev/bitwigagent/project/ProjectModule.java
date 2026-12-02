@@ -7,6 +7,7 @@ import com.bitwig.extension.controller.api.Action;
 import com.bitwig.extension.controller.api.Application;
 import com.bitwig.extension.controller.api.Project;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
@@ -24,6 +25,7 @@ import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.recovery.JobsModule;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
 
@@ -318,7 +320,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(
                 op,
-                new SaveJob(SAVE_AS, path.toString(), Collect.NONE),
+                SAVE_AS,
+                path.toString(),
+                Collect.NONE,
                 bridge -> ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath));
     }
 
@@ -326,13 +330,20 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(
                 op,
-                new SaveJob(SAVE, "the open project's file", collect),
+                SAVE,
+                "the open project's file",
+                collect,
                 bridge -> ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home));
     }
 
-    private void startSave(HostOperation op, SaveJob next, Function<SaveAsAccess, ProjectSaveAsPlan> planner) {
+    private void startSave(
+            HostOperation op,
+            String method,
+            String target,
+            Collect collect,
+            Function<SaveAsAccess, ProjectSaveAsPlan> planner) {
         SaveAsAccess bridge = access.get(op);
-        SaveJob previous = job;
+        SaveJob previous = job, next = new SaveJob(method, target, collect);
         job = next;
         String held = "A " + next.method + " to " + next.target
                 + " has no native completion callback yet; follow it with jobs.get " + next.id + ".";
@@ -406,7 +417,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                         Errors.unknown(
                                 Reason.JOB_FAILED,
                                 prefix
-                                        + ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder."));
+                                        + (current.plan.contents != null
+                                                ? ". Bitwig restores the previous project file from its backup; samples it already copied may be in the project folder and the project may refer to some of them; inspect the folder and status."
+                                                : ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder.")));
             return;
         }
         JsonObject result;
@@ -438,9 +451,16 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         result.add("projectModified", Results.modified(projectState.modified()));
         if (plan.contents != null) {
             result.add(COLLECT, current.collect.json());
-            JsonArray copied = new JsonArray();
-            plan.copied().forEach(copied::add);
-            result.add("copied", copied);
+            // Only a finished, successful save has a meaningful folder diff; an unreadable folder reads as null.
+            if (current.done && current.failure == null) {
+                List<String> files = plan.copied();
+                if (files == null) result.add("copied", JsonNull.INSTANCE);
+                else {
+                    JsonArray copied = new JsonArray();
+                    files.forEach(copied::add);
+                    result.add("copied", copied);
+                }
+            }
         }
         bridge.provenance(result);
         result.addProperty("verificationScope", "native_callback_file_and_model_flags_not_reopen");

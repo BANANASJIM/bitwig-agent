@@ -13,8 +13,9 @@ import java.util.Set;
  * Exact bindings for the Save Project pipeline without its file dialog: app.saveProject(window, File, boolean, boolean,
  * task) is what the dialog's fileDialogClosed callback calls with the chosen file, and what Collect and Save calls with
  * the project's own file. The flags collect external and packaged samples into the project folder; both false is the
- * Save dialog's default. The project's file (document.filePath, empty while untitled) is bound on first use. The task callback reports refusal (async.task.refused(String)), failure
- * (async.task.failed(Exception)) or completion (async.task.completed() or async.task.succeeded(Object)).
+ * Save dialog's default. The project's file (document.filePath, empty while untitled) is bound on first use. The task
+ * callback reports refusal (async.task.refused(String)), failure (async.task.failed(Exception)) or completion
+ * (async.task.completed() or async.task.succeeded(Object)).
  */
 public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAccess {
     private final NativeHost.Access a;

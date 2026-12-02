@@ -16,6 +16,7 @@ def test_context_get_takes_no_parameters():
 def test_project_save_is_a_write_tool_with_optional_collect():
     assert TOOLS["project.save"].read_only is False
     assert validate_call("project.save", {}) == ({}, 5000)
+    assert validate_call("project.save", {"collect": {"external": True}}) == ({"collect": {"external": True}}, 30000)
     assert validate_call("project.save", {"collect": {"external": True}, "timeoutMs": 60000}) == (
         {"collect": {"external": True}},
         60000,

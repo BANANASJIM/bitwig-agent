@@ -371,6 +371,11 @@ public final class ProjectModuleTest {
                         && !result.get("createdProjectFolder").getAsBoolean(),
                 "written in place");
         assertTrue(Files.exists(sim.externals.get(0)), "the original stays");
+        Path moved = Files.move(folder, folder.resolveSibling("Moved"));
+        assertTrue(
+                sim.job("saveAs:1").get("copied").isJsonNull(),
+                "a folder that cannot be listed reads null, not an error");
+        Files.move(moved, folder);
         JsonObject job = sim.job("saveAs:1");
         assertTrue(
                 job.get("method").getAsString().equals("project.save")
@@ -404,6 +409,15 @@ public final class ProjectModuleTest {
                         .getMessage()
                         .contains("auto-backups"),
                 "an auto-backups copy would open the Save dialog");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song/versions"))
+                        .resolve("Song [2].bwproject"),
+                new byte[] {1});
+        assertTrue(
+                assertRpcError("invalid_target", backup.collect("{\"external\":true}"))
+                        .getMessage()
+                        .contains("auto-backups"),
+                "a versions copy inside auto-backups is refused too");
         Sim loose = new Sim();
         loose.file = Files.write(loose.home.resolve("Loose.bwproject"), new byte[] {1});
         assertTrue(
@@ -420,12 +434,25 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void aFailedCollectSaysWhatMayAlreadyBeCopied() throws IOException {
+        Sim failed = new Sim();
+        failed.openProject("Song");
+        failed.failure = "IOException: disk full";
+        JsonObject result = assertUnknown("job_failed", failed.collect("{\"external\":true}"));
+        assertTrue(
+                result.get("message").getAsString().contains("samples it already copied"),
+                "the failure names the partial copy");
+        assertFalse(failed.job("saveAs:1").has("copied"), "a failed collect has no folder diff");
+    }
+
+    @Test
     void aRunningCollectKeepsProjectSavesBusy() throws IOException {
         Sim silent = new Sim();
         silent.openProject("Song");
         silent.silent = true;
         JsonObject result = assertUnknown("deadline", silent.collect("{\"external\":true}"));
         assertEquals("saveAs:1", result.get("job").getAsString());
+        assertTrue(result.has("collect") && !result.has("copied"), "no folder diff before Bitwig reports completion");
         HostOperation busy = silent.fixture.submit(silent.module, "project.save", new JsonObject());
         silent.drain();
         assertTrue(
