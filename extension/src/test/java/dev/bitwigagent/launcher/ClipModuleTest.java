@@ -1152,6 +1152,49 @@ public final class ClipModuleTest {
         assertTrue(f.services.holds.list().isEmpty());
     }
 
+    private static JsonObject range(double start, double end, JsonObject... tracks) {
+        JsonObject range = params("start", start, "end", end);
+        JsonArray list = new JsonArray();
+        for (JsonObject track : tracks) list.add(track);
+        range.add("tracks", list);
+        return params("range", range);
+    }
+
+    @Test
+    void aTrackWithNothingInRangeGetsNoClipAndItsSlotIsHeldOnlyDuringTheWrite() {
+        LauncherFake f = new LauncherFake();
+        f.trackCount = 2;
+        f.secondTrackId = OTHER_TRACK;
+        verse(f);
+        JsonObject other = Refs.track(OTHER_TRACK, "Track");
+        JsonObject out = f.call("clips.copy", params("from", range(8, 16, f.track(), other), "to", f.scene(3)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        JsonObject empty = out.getAsJsonArray("clips").get(1).getAsJsonObject();
+        assertEquals(other, empty.get("track"));
+        assertTrue(empty.get("ref").isJsonNull() && empty.get("clip").isJsonNull(), out.toString());
+        assertEquals(
+                Refs.launcherClip(f.track(), f.scene(3), "Verse"),
+                out.getAsJsonArray("clips").get(0).getAsJsonObject().get("ref"));
+        assertEquals(2, f.launcherCopies.heldDuringWrite, "both listed slots are held while the copy runs");
+        assertTrue(f.services.holds.list().isEmpty(), "and released after the readback");
+    }
+
+    @Test
+    void aRangeIsCheckedLikeArrangerTime() {
+        LauncherFake f = new LauncherFake();
+        verse(f);
+        assertRpcError(
+                "invalid_params", f.startAndDrain("clips.copy", params("from", range(f, 16, 8), "to", f.scene(3))));
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain("clips.copy", params("from", range(8, 16, f.track(), f.track()), "to", f.scene(3))));
+        RpcException crossing = assertRpcError(
+                "invalid_params", f.startAndDrain("clips.copy", params("from", range(f, 10, 16), "to", f.scene(3))));
+        assertTrue(crossing.getMessage().contains("crosses 10"), crossing.getMessage());
+        assertEquals(0, f.launcherCopies.copies);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
     @Test
     void aRangeCopyThatDoesNotReadBackIsUnknownAndHoldsTheSlot() {
         LauncherFake f = new LauncherFake();

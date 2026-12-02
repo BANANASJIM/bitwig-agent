@@ -5,6 +5,7 @@ import com.google.gson.*;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
@@ -168,6 +169,7 @@ public final class ClipModule implements HostModule {
         if (clip != toClipPlace || !clip && isScene(from) == isScene(to))
             throw Errors.invalid(
                     "a clip copies to a slot or {track, start}, a scene to {start}, a range to a scene ref");
+        if (from.has("range")) ArrangerTime.validateRange(from.getAsJsonObject("range"));
         if (isArranger(from) && isSlot(to)) LauncherCopies.requireSameTrack(from, to);
         if (p.has("alias") && (isSlot(to) || !isArranger(from)))
             throw Errors.notApplied(

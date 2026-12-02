@@ -272,7 +272,8 @@ public final class ArrangerCopies {
         return out;
     }
 
-    private static void undoStep(JsonObject out, boolean written) {
+    /** What a native copy says of its side effects: nothing selected, one native Undo step when it wrote. */
+    public static void undoStep(JsonObject out, boolean written) {
         out.addProperty("selectionSideEffect", NONE);
         out.addProperty("nativeUndo", written);
         out.addProperty("undoGroupingVerified", false);

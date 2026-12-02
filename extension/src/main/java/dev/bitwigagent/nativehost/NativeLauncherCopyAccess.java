@@ -5,6 +5,7 @@ import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.TimeEdit;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.launcher.LauncherCopies;
@@ -25,7 +26,8 @@ import java.util.List;
  * to clip launcher" ({@code launcher.arrangerCopy.range}), given the lanes and the range, no selection: each lane's
  * clips in the range become one clip as long as the range (two clips on a lane make one, named ""), a lane with
  * nothing in the range gets no clip, and with the target lane as its own anchor each lane maps onto itself (C1 native
- * probe, 6.1.4 and 6.1.7).
+ * probe, 6.1.4 and 6.1.7). How a clip crossing a range edge is copied was not probed, so such a clip is refused
+ * before anything changes, as arranger.time refuses it.
  */
 public final class NativeLauncherCopyAccess implements LauncherCopies.Access {
     static final String RANGE_LABEL = "Copy Arranger Time Selection to Clip Launcher";
@@ -125,9 +127,12 @@ public final class NativeLauncherCopyAccess implements LauncherCopies.Access {
             lanes.add(lane);
             models.add(lane.lane);
             slots.add(emptySlot(slotProxies.get(i), lane));
-            for (Object clip : lane.clips())
-                content[i] |= this.lanes.start(clip) < end - EPS
-                        && this.lanes.start(clip) + this.lanes.length(clip) > start + EPS;
+            for (Object clip : lane.clips()) {
+                double from = this.lanes.start(clip), to = from + this.lanes.length(clip);
+                TimeEdit.crossing(this.lanes.name(clip), from, to, start);
+                TimeEdit.crossing(this.lanes.name(clip), from, to, end);
+                content[i] |= from < end - EPS && to > start + EPS;
+            }
         }
         if (!contains(content))
             throw Errors.notApplied(

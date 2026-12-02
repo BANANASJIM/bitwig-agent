@@ -128,7 +128,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
             Runnable beforeWrite) {
         List<NativeArrangerAccess.Lane> on = new ArrayList<>();
         for (int i = 0; i < trackProxies.size(); i++) on.add(lanes.lane(trackProxies.get(i), trackIds.get(i), check));
-        List<Object> made = lanes.copyLaunchers(on, slotProxies, start, check, beforeWrite);
+        List<Object> made = lanes.copyLaunchers(on, slotProxies, null, start, check, beforeWrite);
         JsonArray rows = new JsonArray();
         for (int i = 0; i < made.size(); i++)
             rows.add(lanes.describe(made.get(i), on.get(i).clips().indexOf(made.get(i))));

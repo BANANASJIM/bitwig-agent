@@ -203,9 +203,7 @@ public final class LauncherCopies {
 
     private static JsonObject written() {
         JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
-        out.addProperty("selectionSideEffect", "none");
-        out.addProperty("nativeUndo", true);
-        out.addProperty("undoGroupingVerified", false);
+        ArrangerCopies.undoStep(out, true);
         return out;
     }
 

@@ -11,6 +11,7 @@ import dev.bitwigagent.TestServices;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.ArrangerTimeline;
+import dev.bitwigagent.arranger.TimeEdit;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
@@ -81,6 +82,9 @@ public final class LauncherFake {
     public int selected, start, writes, creates, failWriteAt, nameWrites, playbackDispatches, stopWrites;
     double size = .25, loopStart;
     public String trackId = ID;
+    /** The second track's id when {@link #trackCount} shows it; it has no arranger clips. */
+    public String secondTrackId = "";
+
     String trackName = "Track";
     boolean emitNotes = true, launchPlaying, stopped = true;
     boolean emitPlaybackState = true, queueStop, stopQueued;
@@ -156,7 +160,7 @@ public final class LauncherFake {
             FakeHost track = base.tracks[t];
             track.live("exists", () -> trackIndex < trackCount);
             FakeHost identity = track.attach("channelId", FakeHost.of(StringValue.class, "channelId"))
-                    .reading(() -> trackIndex == 0 ? trackId : "");
+                    .reading(() -> trackIndex == 0 ? trackId : trackIndex == 1 ? secondTrackId : "");
             if (trackIndex == 0) trackIdentity = identity;
             track.live("name", () -> trackName);
             track.live("position", () -> trackIndex);
@@ -968,7 +972,8 @@ public final class LauncherFake {
         /** Whether the copy lands, and a failure once it was dispatched. */
         public boolean apply = true, failAfterWrite;
 
-        public int copies;
+        /** How many holds were placed when a range copy was dispatched. */
+        public int copies, heldDuringWrite;
 
         @Override
         public void execute(Runnable work) {
@@ -1006,8 +1011,10 @@ public final class LauncherFake {
         }
 
         /**
-         * A range of the track's arranger timeline into a scene's slot, as the C1 native probe saw it: one clip as
-         * long as the range, named after the one clip in it ("" for several), and no clip when nothing is in range.
+         * A range of the tracks' arranger timelines into a scene's slots, as the C1 native probe saw it: each track
+         * with clips in the range gets one clip as long as the range, named after its one clip (R0 gave "R0") or ""
+         * for several (R1a and R1b gave ""), and a track with nothing in range gets none. Only the first track has
+         * arranger clips here; a clip crossing an edge is refused, as the adapter refuses it.
          */
         @Override
         public JsonObject fromRange(
@@ -1020,25 +1027,36 @@ public final class LauncherFake {
                 Runnable check,
                 Runnable beforeWrite) {
             check.run();
-            if (slots[scene].content)
-                throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an empty target slot");
             List<String> inRange = new ArrayList<>();
-            for (int i = 0; i < lane.clips.size(); i++)
-                if (lane.clips.get(i)[0] < end
-                        && lane.clips.get(i)[0] + lane.clips.get(i)[1] > start) inRange.add(lane.names.get(i));
-            if (inRange.isEmpty())
+            for (int i = 0; i < lane.clips.size(); i++) {
+                double from = lane.clips.get(i)[0], to = from + lane.clips.get(i)[1];
+                TimeEdit.crossing(lane.names.get(i), from, to, start);
+                TimeEdit.crossing(lane.names.get(i), from, to, end);
+                if (from >= start && to <= end) inRange.add(lane.names.get(i));
+            }
+            for (String id : trackIds)
+                if (id.equals(trackId) ? slots[scene].content : extraContent[scene])
+                    throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an empty target slot");
+            if (!trackIds.contains(trackId) || inRange.isEmpty())
                 throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "fixture: no arranger clip in range");
             beforeWrite.run();
+            heldDuringWrite = services.holds.list().size();
             copies++;
             if (!apply) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new clip in the slot");
             slots[scene].name = inRange.size() == 1 ? inRange.get(0) : "";
             slots[scene].length = end - start;
             observeContent(scene, true);
-            JsonObject clip = new JsonObject();
-            clip.addProperty("name", slots[scene].name);
-            clip.addProperty("length", end - start);
             JsonArray rows = new JsonArray();
-            rows.add(clip);
+            for (String id : trackIds) {
+                if (!id.equals(trackId)) {
+                    rows.add(JsonNull.INSTANCE);
+                    continue;
+                }
+                JsonObject clip = new JsonObject();
+                clip.addProperty("name", slots[scene].name);
+                clip.addProperty("length", end - start);
+                rows.add(clip);
+            }
             JsonObject out = new JsonObject();
             out.add("clips", rows);
             return out;

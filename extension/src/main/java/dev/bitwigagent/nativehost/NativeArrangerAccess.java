@@ -460,12 +460,11 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             Runnable beforeWrite) {
         Lane lane = new Lane(trackProxy, trackId, check);
         Object source = a.invoke(slotClip, slotProxy);
-        if (!clipType.isInstance(source) || !expectedClipName.equals(a.invoke(name, source)))
-            throw Errors.notApplied(Reason.TARGET_CHANGED, "Native clip name differs from expectedClipName.");
-        Object clip = copyLaunchers(List.of(lane), List.of(slotProxy), clipStart, check, beforeWrite)
+        Object clip = copyLaunchers(
+                        List.of(lane), List.of(slotProxy), List.of(expectedClipName), clipStart, check, beforeWrite)
                 .get(0);
         JsonObject out = written(lane, "copyFromLauncher", clip, null);
-        out.addProperty("expectedLength", (Double) a.invoke(length, clip));
+        out.addProperty("expectedLength", (Double) a.invoke(arrangeLength, source));
         out.addProperty("nativeOperation", "copy_launcher_clips_to_arranger");
         out.addProperty("copyMode", "copy_not_alias");
         return out;
@@ -475,19 +474,20 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
      * Bitwig's copy of the launcher clips behind {@code slotProxies} (one on each lane's track and main lane) onto
      * their own lanes at {@code clipStart}, in one call with the first slot as the anchor and its lane as the target, so
      * each lane maps onto itself (one Undo step; C1 native probe). Every target is checked before the call (an overlap
-     * on any lane refuses it); each lane reads back exactly one new clip at {@code clipStart} with the clip's
-     * arrangement length, returned in lane order.
+     * on any lane over the longest clip's length refuses it; {@code names}, unless null, are the clips' expected
+     * names); each lane reads back exactly one new clip at {@code clipStart} as long as the longest clip's arrangement
+     * length, returned in lane order.
      */
     List<Object> copyLaunchers(
             List<Lane> lanes,
             List<? extends Object> slotProxies,
+            List<String> names,
             double clipStart,
             Runnable check,
             Runnable beforeWrite) {
         List<Object> slots = new ArrayList<>(), sources = new ArrayList<>();
-        List<List<Object>> before = new ArrayList<>();
-        double[] lengths = new double[lanes.size()];
-        for (int i = 0; i < lengths.length; i++) {
+        double longest = 0;
+        for (int i = 0; i < lanes.size(); i++) {
             Lane lane = lanes.get(i);
             Object proxy = slotProxies.get(i);
             Object slot = a.invoke(slotTarget, proxy), source = a.invoke(slotClip, proxy);
@@ -499,14 +499,21 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             if (a.invoke(slotLane, slot) != lane.lane)
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE, "Launcher slot is not on the track's main clip lane.");
-            lengths[i] = (Double) a.invoke(arrangeLength, source);
-            List<Object> clips = lane.clips();
-            requireFree(lane, clips, null, clipStart, clipStart + lengths[i]);
+            if (names != null && !names.get(i).equals(a.invoke(name, source)))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "Native clip name differs from expectedClipName.");
+            longest = Math.max(longest, (Double) a.invoke(arrangeLength, source));
             slots.add(slot);
             sources.add(source);
+        }
+        // Bitwig lays every clip of one copy at the longest clip's arrangement length (scene copy native E2E, 6.1.4
+        // and 6.1.7: clips of 4 and 2 beats beside one of 8 became 8 beats).
+        List<List<Object>> before = new ArrayList<>();
+        for (Lane lane : lanes) {
+            List<Object> clips = lane.clips();
+            requireFree(lane, clips, null, clipStart, clipStart + longest);
             before.add(clips);
         }
-        for (int i = 0; i < lengths.length; i++) {
+        for (int i = 0; i < lanes.size(); i++) {
             lanes.get(i).guard(check);
             if (a.invoke(slotClip, slotProxies.get(i)) != sources.get(i))
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Launcher clip changed before the copy.");
@@ -514,13 +521,13 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         beforeWrite.run();
         a.invoke(copy, lanes.get(0).lane, new ArrayList<>(slots), slots.get(0), clipStart, copyMode, false, null, null);
         List<Object> made = new ArrayList<>();
-        for (int i = 0; i < lengths.length; i++) {
+        for (int i = 0; i < lanes.size(); i++) {
             Lane lane = lanes.get(i);
             lane.guard(check);
             Object clip = added(before.get(i), lane.clips());
             if (!near((Double) a.invoke(start, clip), clipStart)) throw mismatch("start");
-            if (!near((Double) a.invoke(length, clip), lengths[i]))
-                throw mismatch("length differs from the clip's arrangement length");
+            if (!near((Double) a.invoke(length, clip), longest))
+                throw mismatch("length differs from the longest clip's arrangement length");
             made.add(clip);
         }
         return made;

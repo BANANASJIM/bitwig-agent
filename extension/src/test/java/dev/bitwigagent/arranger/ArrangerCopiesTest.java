@@ -82,13 +82,15 @@ final class ArrangerCopiesTest {
         JsonArray clips = out.getAsJsonArray("clips");
         assertEquals(ref(A, 32, "Kick"), clips.get(0).getAsJsonObject().get("ref"));
         assertEquals(ref(B, 32, "Bass"), clips.get(1).getAsJsonObject().get("ref"));
-        assertEquals(
-                8,
-                clips.get(1)
-                        .getAsJsonObject()
-                        .getAsJsonObject("clip")
-                        .get("length")
-                        .getAsDouble());
+        for (int i = 0; i < 2; i++)
+            assertEquals(
+                    8,
+                    clips.get(i)
+                            .getAsJsonObject()
+                            .getAsJsonObject("clip")
+                            .get("length")
+                            .getAsDouble(),
+                    "every clip is laid at the scene's longest length");
         assertEquals("none", out.get("selectionSideEffect").getAsString());
         assertTrue(f.services.holds.list().isEmpty());
     }
@@ -100,6 +102,14 @@ final class ArrangerCopiesTest {
                 "overlap", scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 4, "Bass")));
         assertEquals(0, lanes.writes);
         assertEquals(1, lanes.lane(A).size(), "only Verse is on track A");
+    }
+
+    @Test
+    void theOverlapCheckUsesTheScenesLongestLengthOnEveryTrack() {
+        lanes.add(B, 34, 4, "Next");
+        assertRpcError(
+                "overlap", scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 2, "Bass")));
+        assertEquals(0, lanes.writes, "Bass would reach Next only at Kick's length");
     }
 
     @Test

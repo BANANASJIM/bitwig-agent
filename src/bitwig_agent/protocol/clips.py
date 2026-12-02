@@ -863,11 +863,13 @@ CLIPS_COPY_DESCRIPTION = (
     "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
     "unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. A scene (from: scene "
     "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
-    "on its own track's timeline (any overlap on any track is refused; an empty scene is target_not_found), one Undo "
+    "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
+    "on any track is refused; an empty scene is target_not_found), one Undo "
     "step, read back natively per track (clips[]: ref and values). A part of the arranger (from {range: {tracks, "
     "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
     'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
-    "ref null); every listed track's slot in that scene must be empty and at least one track must have a clip in "
+    "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
+    "scene must be empty and at least one track must have a clip in "
     "range, else nothing is written; one Undo step, read back natively; an unknown outcome holds those slots. No "
     "scene is ever added. " + ARRANGER_STRUCTURE
 )
