@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.7 (Linux): 20 of 116 common tasks (17%).**
+**Verified on Bitwig 6.1.7 (Linux): 19 of 116 common tasks (16%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 20 |
-| ◔ Available, not yet verified | 68 |
+| ● Verified | 19 |
+| ◔ Available, not yet verified | 69 |
 | ◑ Partial | 24 |
 | ○ Not supported | 4 |
 
@@ -36,7 +36,7 @@ Tasks marked † are less common and not counted above.
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 0 | 2 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 | [Notes and audio](#notes-and-audio) | 3 | 1 | 0 | 1 | 1 | `●●●●●●●◑◑◑◑◑◑○○○○○○○` |
-| [Projects and export](#projects-and-export) | 5 | 2 | 2 | 1 | 0 | `●●●●●●●●◔◔◔◔◔◔◔◔◑◑◑◑` |
+| [Projects and export](#projects-and-export) | 5 | 1 | 3 | 1 | 0 | `●●●●◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑` |
 | [The Grid](#the-grid) | 13 | 0 | 13 | 0 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔` |
 
 ## Concepts and the window
@@ -217,8 +217,9 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Read the project state and whether it has unsaved changes | ● Verified on 6.1.7 Linux | [`status`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`context.get`](../PROTOCOL.md#domain-controls) |
-| Save the project | ● Verified on 6.1.7 Linux | [`project.save`](../PROTOCOL.md#domain-controls) |
+| Save the project | ◔ Available, not yet verified | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Save the project as a new file | ◔ Available, not yet verified | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
+| Collect and Save: copy the samples a project uses into its folder † | ◔ Available, not yet verified | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ◔ Available, not yet verified | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ Partial, not yet verified: No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Export the arrangement as a MIDI file † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`export.midi`](../PROTOCOL.md#domain-controls) |

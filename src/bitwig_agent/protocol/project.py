@@ -25,6 +25,24 @@ MIN_PROJECT_PATH_PARTS = 3
 PROJECT_EXTENSION = ".bwproject"
 
 
+class CollectArgs(StrictModel):
+    external: bool = omitted(description="Copy samples from outside any project folder or installed package.")
+    packaged: bool = omitted(description="Copy samples that belong to an installed package (Bitwig's sound content).")
+
+    @model_validator(mode="after")
+    def require_one(self) -> Self:
+        if not (self.external or self.packaged):
+            raise ValueError("collect needs external or packaged true")
+        return self
+
+
+class ProjectSaveArgs(StrictModel):
+    timeoutMs: int = long_timeout()
+    collect: CollectArgs = omitted(
+        description="Collect and Save: copy these samples into the project folder while saving in place, then the project uses the copies. The project must have a file."
+    )
+
+
 class ProjectSaveAsArgs(StrictModel):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     path: str = Field(
@@ -95,7 +113,7 @@ class StatusDetailArgs(StatusArgs):
 
 STATUS_DESCRIPTION = "Observe project/transport state, not proof of audio or persistence. projectModified: true = unsaved changes, null = unobserved (treat as unsaved). detail=full adds the implemented methods by domain, windows, units and binding availability."
 CONTEXT_GET_DESCRIPTION = f"One read-only orientation call (does not select or move the cursor): projectName, playing, tempo, the two recording/automation safety flags, sceneCount, tracks [{{ref (a track ref), index, name, type, selected, launcherSlots [{{ref (clip), playing}}] occupied slots of scenes 0-{SCENE_WINDOW - 1} only}}], launcherSlotsComplete (false when more scenes exist: read them with launcher.list), selectedTrack (track ref) and cursorClip (clip ref): the clip the user has selected in the launcher/editor, at any scene. Unobserved values are null, never guessed; cursorClip is null when no clip is selected or it lies outside the observed {TRACK_WINDOW} tracks. Your own notes.get/notes.set/clips.insert calls move cursorClip. Waits for a running scene-window operation."
-PROJECT_SAVE_DESCRIPTION = "Save the project via the native Save action; outcome applied only when Project.isModified is observed false (already_matched if nothing to save). Otherwise outcome unknown, reason not_observed, never re-invoked: an untitled project opens a Save As dialog needing GUI/user completion, and an already open modal dialog (e.g. Recover Projects after a crash) blocks the save unseen. Check projectModified before retrying."
+PROJECT_SAVE_DESCRIPTION = "Save the project via the native Save action; outcome applied only when Project.isModified is observed false (already_matched if nothing to save). Otherwise outcome unknown, reason not_observed, never re-invoked: an untitled project opens a Save As dialog needing GUI/user completion, and an already open modal dialog (e.g. Recover Projects after a crash) blocks the save unseen. Check projectModified before retrying. With collect (Collect and Save, version-gated): Bitwig's own Save Project pipeline saves the project's file in place without a dialog and copies the chosen samples into the project's samples folder, so the project uses the copies; the original files stay where they are, and no setting changes. external = samples outside any project folder or package, packaged = samples from installed packages. Refused before dispatch (invalid_target, nothing changed): an untitled project or one opened from auto-backups (Bitwig would open its Save dialog; next: project.saveAs), a file outside a project folder. outcome applied with Bitwig's completion callback, the file rewritten and projectModified=false; copied lists the new files in the project folder. Results, busy, ack and jobs.get as for project.saveAs; pass timeoutMs for large copies."
 PROJECT_SAVE_AS_DESCRIPTION = (
     "Save the current project to an explicit path without a dialog (also an untitled one), through Bitwig's own Save Project pipeline; the open project then lives there (name = file name). path is the final file: <projects>/<Name>/<Name>.bwproject creates the project folder <Name>, or name a .bwproject inside an existing project folder. Refused before dispatch (an error, nothing changed): a path outside Bitwig's projects folder unless allowAnyPath, an existing file unless overwrite, an existing non-project folder, auto-backups. outcome applied only with Bitwig's completion callback, the file written (nonempty, new or changed), projectModified=false and projectName = Name. host_refused (an error, nothing written) when Bitwig refused (recording, already saving); job_failed is outcome unknown; no confirmation before the deadline is outcome unknown, reason deadline and job: follow it with jobs.get (project saves are busy until Bitwig's callback, or until you ack the job hold after inspecting). Inspect the file and status, never retry. Files in the old or another project folder are copied in (the dialog default); other external samples stay referenced. status detail=full projectSaveAs says whether the binding is available. The call waits up to "
     + str(LONG_DEFAULT_TIMEOUT_MS)
@@ -111,7 +129,13 @@ EXPORT_MIDI_DESCRIPTION = "Write the notes of the Arranger timeline to a standar
 SPECS: dict[str, ToolSpec] = {
     "status": ToolSpec(StatusDetailArgs, STATUS_DESCRIPTION, True, examples=({}, {"detail": "full"})),
     "context.get": ToolSpec(StatusArgs, CONTEXT_GET_DESCRIPTION, True),
-    "project.save": ToolSpec(StatusArgs, PROJECT_SAVE_DESCRIPTION, False, annotations=SET),
+    "project.save": ToolSpec(
+        ProjectSaveArgs,
+        PROJECT_SAVE_DESCRIPTION,
+        False,
+        examples=({}, {"collect": {"external": True}}),
+        annotations=SET,
+    ),
     "project.saveAs": ToolSpec(
         ProjectSaveAsArgs,
         PROJECT_SAVE_AS_DESCRIPTION,

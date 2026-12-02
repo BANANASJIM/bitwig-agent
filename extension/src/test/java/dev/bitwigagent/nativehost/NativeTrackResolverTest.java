@@ -92,6 +92,9 @@ public final class NativeTrackResolverTest {
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(
                 ((NativeRenderAccess) ports.render().get(op)).newTrack(), "bounce to a new track binds on first use");
+        assertNotNull(
+                ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).filePath(),
+                "the project's file binds on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

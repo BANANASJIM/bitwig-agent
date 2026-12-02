@@ -165,6 +165,9 @@ TAXONOMY = (
     Capability("project.status", "Read the project state and whether it has unsaved changes"),
     Capability("project.save", "Save the project"),
     Capability("project.save-as", "Save the project as a new file"),
+    Capability(
+        "project.collect-and-save", "Collect and Save: copy the samples a project uses into its folder", tier="medium"
+    ),
     Capability("project.key-signature", "Read and set the project key signature"),
     Capability("project.export-audio", "Export audio: formats, sources, range, sample rate, real time", weight=2),
     Capability("project.export-midi", "Export the arrangement as a MIDI file", tier="medium"),
@@ -196,7 +199,7 @@ NO_CAPABILITY: tuple[str, ...] = ()
 CAPABILITIES: dict[str, tuple[str, ...]] = {
     "status": ("project.status",),
     "context.get": ("project.status",),
-    "project.save": ("project.save",),
+    "project.save": ("project.save", "project.collect-and-save"),
     "project.saveAs": ("project.save-as",),
     "project.activateEngine": ("project.engine",),
     "project.key.get": ("project.key-signature",),

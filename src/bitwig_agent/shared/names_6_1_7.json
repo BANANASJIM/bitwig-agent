@@ -487,6 +487,7 @@
   "document.channel.uuid": {"owner": "document.channel", "name": "iFu", "desc": "()Ljava/util/UUID;"},
   "document.delete": {"owner": "document", "name": "Gef", "desc": "(Ljava/util/Collection;)V"},
   "document.end": {"owner": "document", "name": "beI", "desc": "(Z)V"},
+  "document.filePath": {"owner": "document", "name": "iEE", "desc": "()Ljava/lang/String;"},
   "document.identified.id": {"owner": "document.identified", "name": "aB_", "desc": "()Ljava/lang/String;"},
   "document.keyboardInput": {"owner": "document", "name": "YfP", "desc": "()LMIo;"},
   "document.named.rename": {"owner": "document.named", "name": "d_", "desc": "(Ljava/lang/String;)V"},

@@ -11,8 +11,9 @@ import java.util.Set;
 
 /**
  * Exact bindings for the Save Project pipeline without its file dialog: app.saveProject(window, File, boolean, boolean,
- * task) is what the dialog's fileDialogClosed callback calls with the chosen file. Both flags false = do not collect
- * external samples (the dialog's default). The task callback reports refusal (async.task.refused(String)), failure
+ * task) is what the dialog's fileDialogClosed callback calls with the chosen file, and what Collect and Save calls with
+ * the project's own file. The flags collect external and packaged samples into the project folder; both false is the
+ * Save dialog's default. The project's file (document.filePath, empty while untitled) is bound on first use. The task callback reports refusal (async.task.refused(String)), failure
  * (async.task.failed(Exception)) or completion (async.task.completed() or async.task.succeeded(Object)).
  */
 public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAccess {
@@ -21,6 +22,7 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
     private final String completed, failed, refused, succeeded;
     private final Class<?> callbackType;
     private final Method save, projectsRoot, saving;
+    private final LazyBinding<Method> filePath = new LazyBinding<>("Exact project file binding unavailable: ");
 
     /** The exact bindings, or native_unavailable when a descriptor does not match the loaded host. */
     NativeProjectSaveAsAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -79,7 +81,26 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
     }
 
     @Override
-    public void saveAs(Object projectProxy, Path file, Runnable beforeDispatch, ProjectModule.Completion done) {
+    public Path projectFile(Object projectProxy) {
+        a.documentThread();
+        Object project = windows.resolve(projectProxy).project;
+        String path = (String) a.invoke(filePath(), project);
+        return path.isEmpty() ? null : Path.of(path);
+    }
+
+    /** The project's file path getter, bound on first use. */
+    Method filePath() {
+        return filePath.get(() -> a.exactMethod("document.filePath", String.class, false));
+    }
+
+    @Override
+    public void save(
+            Object projectProxy,
+            Path file,
+            boolean collectExternal,
+            boolean collectPackaged,
+            Runnable beforeDispatch,
+            ProjectModule.Completion done) {
         a.documentThread();
         NativeProjectWindow.Target project = windows.resolve(projectProxy);
         if (Boolean.TRUE.equals(a.invoke(saving, project.project)))
@@ -106,12 +127,12 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
                         case "equals(java.lang.Object)":
                             return proxy == args[0];
                         case "toString()":
-                            return "bitwig-agent project.saveAs callback";
+                            return "bitwig-agent project save callback";
                         default:
                             throw new UnsupportedOperationException(method.toString());
                     }
                 });
         beforeDispatch.run();
-        a.invoke(save, project.app, project.window, file.toFile(), false, false, callback);
+        a.invoke(save, project.app, project.window, file.toFile(), collectExternal, collectPackaged, callback);
     }
 }
