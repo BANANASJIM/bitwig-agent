@@ -190,11 +190,7 @@ public final class ClipModule implements HostModule {
         if (to.equals("slicedSampler")) command(op, method, p, ClipCommands.slice());
         else if (to.equals("inPlace"))
             edits.sliceInPlace(
-                    op,
-                    p.getAsJsonObject("target"),
-                    ArrangerEdits.IN_PLACE_MODES.get(ClipSlicer.by(p)),
-                    ClipSlicer.sensitivity(p),
-                    op.result::complete);
+                    op, p.getAsJsonObject("target"), ClipSlicer.by(p), ClipSlicer.sensitivity(p), op.result::complete);
         else slicer.run(op, p, op.result::complete);
     }
 
