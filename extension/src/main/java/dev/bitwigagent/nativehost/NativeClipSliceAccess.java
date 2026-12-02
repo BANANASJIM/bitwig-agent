@@ -1,7 +1,7 @@
 package dev.bitwigagent.nativehost;
 
-import com.google.gson.JsonObject;
 import dev.bitwigagent.host.TrackFactories;
+import dev.bitwigagent.launcher.AudioClipWrite;
 import dev.bitwigagent.launcher.ClipSlicer;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -23,20 +23,16 @@ import java.util.Map;
  */
 public final class NativeClipSliceAccess implements ClipSlicer.Access {
     private final NativeHost.Access a;
-    private final NativeLauncherClip launcher;
-    private final NativeArrangerAccess arranger;
+    private final NativeAudioClip clips;
     private final NativeTrackList tracks;
-    private final Class<?> audioClip;
     private final Map<String, Object> modes = new HashMap<>();
     private final Constructor<?> launcherSource, arrangerSource, drumMachine, multisample;
     private final Method slicer, slices, create;
 
     NativeClipSliceAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
-        launcher = new NativeLauncherClip(a);
-        arranger = new NativeArrangerAccess(a);
-        tracks = new NativeTrackList(a, launcher.resolver);
-        audioClip = a.type("clip.audio");
+        clips = new NativeAudioClip(a);
+        tracks = new NativeTrackList(a, clips.launcher().resolver);
         Class<?> mode = a.type("slice.mode"), content = a.type("note.clipContent"), root = a.type("track.root");
         for (Object constant : mode.getEnumConstants()) modes.put(((Enum<?>) constant).name(), constant);
         for (String name : ClipSlicer.MODES.values())
@@ -55,43 +51,26 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         a.execute(work);
     }
 
-    @Override
-    public String launcher(
-            Object slot, String trackId, String name, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
-        NativeLauncherClip.Bound bound = launcher.clip(slot, trackId, name, check);
-        return slice(bound.clip, launcherSource, bound.project, slice, bound::guard, admit);
-    }
-
-    @Override
-    public String arranger(
-            Object trackProxy, JsonObject ref, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
-        NativeArrangerAccess.Located clip = arranger.locate(trackProxy, ref, check);
-        return slice(clip.clip, arrangerSource, clip.lane.project, slice, clip::guard, admit);
-    }
-
     /** Slices the clip; the id of the one top-level track the destination added, or null when there is not one. */
-    private String slice(
-            Object clip,
-            Constructor<?> source,
-            Object project,
-            ClipSlicer.Slice slice,
-            Runnable guard,
-            ClipSlicer.Admit admit) {
-        boolean audio = audioClip.isInstance(clip);
-        List<?> cut = audio
+    @Override
+    public String slice(
+            AudioClipWrite.Clip target, ClipSlicer.Slice slice, Runnable check, AudioClipWrite.Admit admit) {
+        NativeAudioClip.Located at = clips.locate(target, check);
+        Constructor<?> source = target.arrangerRef != null ? arrangerSource : launcherSource;
+        List<?> cut = at.audio
                 ? (List<?>) a.invoke(
                         slices,
                         a.invoke(slicer, null, modes.get(slice.mode), slice.sensitivity),
-                        a.construct(source, clip))
+                        a.construct(source, at.clip))
                 : List.of();
-        List<String> before = tracks.ids(project);
-        guard.run();
-        admit.admit(audio);
+        List<String> before = tracks.ids(at.project);
+        at.guard.run();
+        admit.admit(at.audio);
         a.invoke(
                 create,
-                a.construct(slice.drumMachine ? drumMachine : multisample, tracks.root(project)),
+                a.construct(slice.drumMachine ? drumMachine : multisample, tracks.root(at.project)),
                 cut,
                 slice.max);
-        return TrackFactories.added(before, tracks.ids(project));
+        return TrackFactories.added(before, tracks.ids(at.project));
     }
 }

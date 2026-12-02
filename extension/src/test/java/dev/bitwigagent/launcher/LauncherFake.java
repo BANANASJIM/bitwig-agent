@@ -920,25 +920,17 @@ public final class LauncherFake {
         }
 
         @Override
-        public String launcher(
-                Object slot,
-                String trackId,
-                String name,
-                ClipSlicer.Slice slice,
-                Runnable check,
-                ClipSlicer.Admit admit) {
-            int scene = nativeNotes.target(slot, trackId, name, check);
+        public String slice(
+                AudioClipWrite.Clip clip, ClipSlicer.Slice slice, Runnable check, AudioClipWrite.Admit admit) {
+            if (clip.arrangerRef != null) {
+                check.run();
+                return slice(slice, admit, () -> {});
+            }
+            int scene = nativeNotes.target(clip.proxy, clip.trackId, clip.name, check);
             return slice(slice, admit, () -> extraContent[scene] = true);
         }
 
-        @Override
-        public String arranger(
-                Object trackProxy, JsonObject ref, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
-            check.run();
-            return slice(slice, admit, () -> {});
-        }
-
-        private String slice(ClipSlicer.Slice slice, ClipSlicer.Admit admit, Runnable noteClip) {
+        private String slice(ClipSlicer.Slice slice, AudioClipWrite.Admit admit, Runnable noteClip) {
             admit.admit(audio);
             this.slice = slice;
             dispatched++;
@@ -976,7 +968,9 @@ public final class LauncherFake {
      * effect when {@link #apply}.
      */
     public final class TempoAccess implements ClipTempo.Access {
-        public boolean audio = true, apply = true;
+        /** Whether the clip has its one event ({@link #events}) and it plays linearly ({@link #linear}). */
+        public boolean audio = true, apply = true, events = true, linear = true;
+
         public double eventTempo = 120, eventLength = 8, clipTempo = 120;
         public int dispatched;
         public boolean keepEnd;
@@ -990,17 +984,17 @@ public final class LauncherFake {
             work.run();
         }
 
-        private void locate(ClipTempo.Clip clip, Runnable check) {
+        private void locate(AudioClipWrite.Clip clip, Runnable check) {
             if (clip.arrangerRef == null) nativeNotes.target(clip.proxy, clip.trackId, clip.name, check);
             else check.run();
         }
 
         @Override
         public ClipTempo.Stretched stretch(
-                ClipTempo.Clip clip, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit) {
+                AudioClipWrite.Clip clip, double tempo, boolean keepEnd, Runnable check, ClipTempo.Shape admit) {
             locate(clip, check);
             ClipTempo.Events before = events();
-            admit.admit(audio);
+            admit.admit(before);
             dispatched++;
             this.keepEnd = keepEnd;
             if (apply) {
@@ -1015,11 +1009,16 @@ public final class LauncherFake {
         }
 
         private ClipTempo.Events events() {
-            return new ClipTempo.Events(new double[] {eventTempo}, new double[] {eventLength});
+            return audio
+                    ? new ClipTempo.Events(
+                            events ? new double[] {eventTempo} : new double[0],
+                            events ? new double[] {eventLength} : new double[0],
+                            linear)
+                    : null;
         }
 
         @Override
-        public double project(ClipTempo.Clip clip, Runnable check, ClipTempo.Elevate admit) {
+        public double project(AudioClipWrite.Clip clip, Runnable check, ClipTempo.Elevate admit) {
             locate(clip, check);
             if (admit.admit(audio, clipTempo)) {
                 dispatched++;

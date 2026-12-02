@@ -3,7 +3,6 @@ package dev.bitwigagent.launcher;
 import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
@@ -23,17 +22,21 @@ import java.util.function.Consumer;
  */
 public final class ClipTempo {
     /** The native tempo writes; every method but {@link #execute} runs on the native document thread. */
-    public interface Access {
-        void execute(Runnable work);
-
+    public interface Access extends AudioClipWrite.Executor {
         /**
          * Gives every audio event of {@code clip} the fixed tempo {@code tempo} (keeping its audio end, or its length
          * in beats) in one Undo step; the events' tempos and lengths before and after.
          */
-        Stretched stretch(Clip clip, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit);
+        Stretched stretch(AudioClipWrite.Clip clip, double tempo, boolean keepEnd, Runnable check, Shape admit);
 
         /** Sets the project tempo to the clip's tempo when {@code admit} takes it; the clip's tempo. */
-        double project(Clip clip, Runnable check, Elevate admit);
+        double project(AudioClipWrite.Clip clip, Runnable check, Elevate admit);
+    }
+
+    /** Runs right before Set Event Tempo with the clip's audio events, null when it is not an audio clip. */
+    @FunctionalInterface
+    public interface Shape {
+        void admit(Events events);
     }
 
     /** Runs right before the project tempo write with whether the clip is audio and its tempo; false writes nothing. */
@@ -42,27 +45,18 @@ public final class ClipTempo {
         boolean admit(boolean audio, double tempo);
     }
 
-    /** The clip a write names: a launcher slot (track UUID and name checked) or an arranger clip ref. */
-    public static final class Clip {
-        public final Object proxy;
-        public final String trackId, name;
-        public final JsonObject arrangerRef;
-
-        private Clip(Object proxy, String trackId, String name, JsonObject arrangerRef) {
-            this.proxy = proxy;
-            this.trackId = trackId;
-            this.name = name;
-            this.arrangerRef = arrangerRef;
-        }
-    }
-
-    /** The clip's audio events in order: each one's tempo (beats per minute) and length (beats). */
+    /**
+     * The clip's audio events in order: each one's tempo (beats per minute) and length (beats), and whether every one
+     * plays its audio linearly (one warp segment, no beat markers), so that its tempo is the one read.
+     */
     public static final class Events {
         public final double[] tempo, length;
+        public final boolean linear;
 
-        public Events(double[] tempo, double[] length) {
+        public Events(double[] tempo, double[] length, boolean linear) {
             this.tempo = tempo;
             this.length = length;
+            this.linear = linear;
         }
     }
 
@@ -79,46 +73,48 @@ public final class ClipTempo {
     static final String STRETCH = "clips.stretch", PROJECT = "clips.transform";
     /** Event tempos are float in Bitwig's model (140 read back as 139.999995, X12b probe). */
     static final double EPS = 0.01;
+    /** The project tempo is a double: only an equal tempo is already matched. */
+    static final double SAME_TEMPO = 1e-6;
 
     static final String AUTOMATION_NOTE = "Set Project Tempo temporarily overrides tempo automation, as in Bitwig.";
 
-    private final LauncherState state;
     private final Scheduler scheduler;
-    private final ArrangerModule arranger;
+    private final AudioClipWrite writes;
     private final PortHandle<Access> port;
     private final Transport transport;
 
     public ClipTempo(LauncherState state, ArrangerModule arranger, PortHandle<Access> port, Transport transport) {
-        this.state = state;
         this.scheduler = state.scheduler;
-        this.arranger = arranger;
+        writes = new AudioClipWrite(state, arranger);
         this.port = port;
         this.transport = transport;
         transport.tempo().value().markInterested();
+        transport.tempo().hasAutomation().markInterested();
+        transport.isPlaying().markInterested();
     }
 
     /** clips.stretch with a tempo in BPM: Set Event Tempo on the target clip. */
     public void stretch(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         double tempo = p.get("tempo").getAsDouble();
         boolean keepEnd = !p.has("keepEnd") || p.get("keepEnd").getAsBoolean();
-        Write write = (access, clip, check, dispatch) -> access.stretch(clip, tempo, keepEnd, check, audio -> {
-            admit(audio, "clips.stretch with a tempo");
-            dispatch.run();
-        });
-        run(
+        writes.run(
                 op,
                 p.getAsJsonObject("target"),
                 STRETCH,
                 true,
-                write,
-                (step, result) -> {
-                    Stretched stretched = (Stretched) result.value;
+                () -> {},
+                port,
+                (access, write, dispatch) -> access.stretch(write.clip, tempo, keepEnd, write.check, events -> {
+                    admit(events);
+                    dispatch.run();
+                }),
+                (step, write, stretched) -> {
                     JsonObject out;
                     if (matches(stretched.after.tempo, tempo)) {
-                        result.settle.run();
+                        write.settle();
                         out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
                     } else
-                        out = result.unresolved(
+                        out = write.unresolved(
                                 Reason.READBACK_MISMATCH,
                                 "Set Event Tempo was sent but the audio events did not read back at " + tempo
                                         + " BPM.");
@@ -138,21 +134,30 @@ public final class ClipTempo {
      */
     public void project(HostOperation op, JsonObject ref, Consumer<JsonObject> done) {
         double from = transport.tempo().value().getRaw();
+        // Bitwig's write also overrides tempo automation, so an equal tempo is matched only without any, stopped.
+        boolean settled = !transport.isPlaying().get()
+                && !transport.tempo().hasAutomation().get();
         boolean[] written = new boolean[1];
-        Write write = (access, clip, check, dispatch) -> access.project(clip, check, (audio, tempo) -> {
-            admit(audio, "setProjectTempo");
-            written[0] = Math.abs(tempo - from) > EPS;
-            if (written[0]) dispatch.run();
-            return written[0];
-        });
-        run(
+        writes.run(
                 op,
                 ref,
                 PROJECT,
                 false,
-                write,
-                (step, result) -> {
-                    double to = (Double) result.value;
+                () -> {},
+                port,
+                (access, write, dispatch) -> access.project(write.clip, write.check, (audio, tempo) -> {
+                    AudioClipWrite.requireAudio(audio, "setProjectTempo");
+                    // A clip made from an arranger range has no tempo (-1); Bitwig then leaves the project tempo.
+                    if (tempo <= 0)
+                        throw Errors.notApplied(
+                                Reason.UNSUPPORTED_SCOPE,
+                                "setProjectTempo takes a clip with a tempo of its own; this clip has none (a clip "
+                                        + "copied from an arranger range has none).");
+                    written[0] = !settled || Math.abs(tempo - from) > SAME_TEMPO;
+                    if (written[0]) dispatch.run();
+                    return written[0];
+                }),
+                (step, write, to) -> {
                     if (!written[0]) {
                         step.result.complete(tempoResult(
                                 Results.outcome(Outcome.ALREADY_MATCHED, Verification.API_READBACK), from, to));
@@ -161,7 +166,7 @@ public final class ClipTempo {
                     scheduler.poll(
                             step,
                             scheduler.observeUntil(step),
-                            () -> Math.abs(transport.tempo().value().getRaw() - to) <= EPS,
+                            () -> Math.abs(transport.tempo().value().getRaw() - to) <= SAME_TEMPO,
                             () -> step.result.complete(
                                     tempoResult(Results.outcome(Outcome.APPLIED, Verification.API_READBACK), from, to)),
                             () -> {
@@ -192,110 +197,19 @@ public final class ClipTempo {
         return out;
     }
 
-    // ---- the shared native step ----
-
-    /** The native part of a write: runs {@code dispatch} right before writing; its value goes to the {@link Then}. */
-    private interface Write {
-        Object run(Access access, Clip clip, Runnable check, Runnable dispatch);
-    }
-
-    /** What a write's native value becomes, on the controller thread. */
-    private interface Then {
-        void run(HostOperation step, Written result);
-    }
-
-    /** A write's native value with the hold it placed: how to lift it and the unknown that keeps it. */
-    private static final class Written {
-        final Object value;
-        final Runnable settle;
-        final Unresolved unresolved;
-
-        Written(Object value, Runnable settle, Unresolved unresolved) {
-            this.value = value;
-            this.settle = settle;
-            this.unresolved = unresolved;
-        }
-
-        JsonObject unresolved(Reason reason, String message) {
-            return unresolved.result(reason, message);
-        }
-    }
-
-    private interface Unresolved {
-        JsonObject result(Reason reason, String message);
-    }
-
     /**
-     * Runs {@code write} on the clip {@code ref} names under a child step of {@code op}, then {@code then} gets the
-     * native value and {@code done} the step's result. With {@code holds}, the dispatch holds what was written until it
-     * reads back: an arranger clip's arranger writes, a launcher clip's slot ({@code method} names the hold). Without,
-     * it only marks the request dispatched.
+     * Refuses a clip Set Event Tempo would not be read back on: not audio, no audio events, or an event played through a
+     * warped map (more than one segment or beat markers), whose tempo is not the one read.
      */
-    private void run(
-            HostOperation op,
-            JsonObject ref,
-            String method,
-            boolean holds,
-            Write write,
-            Then then,
-            Consumer<JsonObject> done) {
-        HostOperation step = op.child();
-        if (ArrangerEdits.isArranger(ref)) {
-            ArrangerModule.Session s = arranger.open(op, ref, holds);
-            Access access = port.get(op);
-            step.result.whenComplete((result, error) -> {
-                if (error != null) op.fail(error);
-                else done.accept(s.finish(result, null));
-            });
-            Clip clip = new Clip(s.track, s.id, null, ref);
-            Runnable dispatch = holds
-                    ? s.beforeWrite
-                    : () -> {
-                        s.check.run();
-                        step.markDispatched();
-                    };
-            scheduler.afterNative(
-                    step,
-                    access::execute,
-                    () -> write.run(access, clip, s.check, dispatch),
-                    value -> then.run(step, new Written(value, s::settled, s::unresolved)));
-            return;
-        }
-        state.targets.enterClip(op, ref, false, at -> {
-            LauncherState.Target target = state.target(at);
-            LauncherState.ready(target.slot);
-            state.requireResolved(target.id(), target.scene());
-            Access access = port.get(op);
-            Clip clip = new Clip(
-                    target.slot.api, target.id(), target.slot.api.name().get(), null);
-            Object[] hold = new Object[1];
-            step.result.whenComplete((result, error) -> {
-                if (error != null) op.fail(error);
-                else {
-                    if (hold[0] != null && Results.outcomeOf(result) == Outcome.UNKNOWN)
-                        result.addProperty(
-                                "next", state.heldNext(result.get("message").getAsString()));
-                    done.accept(result);
-                }
-            });
-            scheduler.afterNative(
-                    step,
-                    access::execute,
-                    () -> write.run(access, clip, state.nativeCheck(op, target), () -> {
-                        step.markDispatched();
-                        if (holds) hold[0] = state.hold(target, method);
-                    }),
-                    value -> then.run(
-                            step,
-                            new Written(
-                                    value,
-                                    () -> state.release(hold[0]),
-                                    (reason, message) -> state.unresolved(new JsonObject(), reason, message))));
-        });
-    }
-
-    static void admit(boolean audio, String what) {
-        if (!audio) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, what + " takes an audio clip.");
+    static void admit(Events events) {
+        AudioClipWrite.requireAudio(events != null, "clips.stretch with a tempo");
+        if (events.tempo.length == 0)
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The clip has no audio events; nothing was sent.");
+        if (!events.linear)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The clip has warped audio events (beat markers or more than one warp segment); their tempo is "
+                            + "not read back, so nothing was sent.");
     }
 
     static boolean matches(double[] tempos, double tempo) {

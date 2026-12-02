@@ -106,6 +106,29 @@ final class ClipTempoTest {
     }
 
     @Test
+    void aClipWithoutEventsOrWithWarpedEventsIsRefusedBeforeAnythingIsSent() {
+        LauncherFake f = loop();
+        f.tempo.events = false;
+        assertRpcError(
+                "unsupported_scope", f.startAndDrain("clips.stretch", params("target", f.clip(2), "tempo", 140)));
+        f.tempo.events = true;
+        f.tempo.linear = false;
+        assertRpcError(
+                "unsupported_scope", f.startAndDrain("clips.stretch", params("target", arranger(f), "tempo", 140)));
+        assertEquals(0, f.tempo.dispatched);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aClipWithoutATempoOfItsOwnDoesNotSetTheProjectTempo() {
+        LauncherFake f = loop();
+        tempo(f, 100);
+        f.tempo.clipTempo = -1;
+        assertRpcError("unsupported_scope", f.startAndDrain("clips.transform", projectTempo(f.clip(2))));
+        assertEquals(0, f.tempo.dispatched);
+    }
+
+    @Test
     void aTempoThatDoesNotReadBackIsUnknownAndHoldsTheSlot() {
         LauncherFake f = loop();
         f.tempo.apply = false;
@@ -136,6 +159,50 @@ final class ClipTempoTest {
         JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertTrue(out.get("next").getAsString().contains("then ack"));
+    }
+
+    @Test
+    void anArrangerFailureAfterTheDispatchIsUnknownWithTheQuarantinesNext() {
+        LauncherFake f = loop();
+        f.tempo.afterWrite = () -> {
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture native target changed");
+        };
+        JsonObject out = f.call("clips.stretch", params("target", arranger(f), "tempo", 140));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("arranger.list"));
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertRpcError("unresolved", f.startAndDrain("clips.stretch", params("target", arranger(f), "tempo", 140)));
+    }
+
+    @Test
+    void anEqualTempoIsWrittenWhilePlayingOrWithTempoAutomation() {
+        LauncherFake f = loop();
+        f.transportPlaying = true;
+        assertEquals(
+                "applied",
+                f.call("clips.transform", projectTempo(f.clip(2)))
+                        .get("outcome")
+                        .getAsString());
+        f.transportPlaying = false;
+        f.base.transport.child("tempo").child("hasAutomation").data = true;
+        assertEquals(
+                "applied",
+                f.call("clips.transform", projectTempo(f.clip(2)))
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(2, f.tempo.dispatched, "Bitwig's write overrides the automation, so it is sent");
+    }
+
+    @Test
+    void aTempoOffByMoreThanItsPrecisionIsWritten() {
+        LauncherFake f = loop();
+        tempo(f, 120.001);
+        assertEquals(
+                "applied",
+                f.call("clips.transform", projectTempo(f.clip(2)))
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(1, f.tempo.dispatched);
     }
 
     @Test

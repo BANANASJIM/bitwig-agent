@@ -1016,7 +1016,9 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     + " setProjectTempo takes one audio clip, launcher or arranger, and sets the project tempo to the clip's tempo "
     "(Bitwig's Set Project Tempo, the clip's own BPM, which Set Event Tempo does not change), without a selection "
     "or focus; one Undo step, verified by the transport tempo reading back (api_readback, tempo {from, to}); "
-    "already_matched when the project already has that tempo; unobserved, it is unknown with nothing held: inspect "
+    "a clip without a tempo of its own (copied from an arranger range) is not_applied/unsupported_scope; "
+    "already_matched only when the project already has exactly that tempo, stopped and without tempo automation; "
+    "unobserved, it is unknown with nothing held: inspect "
     "transport.get, never retry. "
     + SET_PROJECT_TEMPO_NOTE
     + " Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it "
@@ -1056,8 +1058,9 @@ CLIPS_STRETCH_DESCRIPTION = (
     "as its audio reaches. One "
     "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01); "
     "eventLength gives each event's length in beats before and after. "
-    "A clip that is not audio is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "
-    "refused while an unobserved result is unknown; never retry. Arranger clips need a stopped transport. "
+    "A clip that is not audio, has no audio events or has warped events (beat markers or more than one warp segment, "
+    "whose tempo is not read back) is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "
+    "refused while an unobserved result is unknown; never retry. On arranger clips it needs a stopped transport. "
     "detected (Bitwig's Detect Event Tempo) and project (Set Event to current Project Tempo) are launcher clip "
     "commands with outcome sent: nothing to read back; listen or capture to check. " + NATIVE_COMMAND
 )

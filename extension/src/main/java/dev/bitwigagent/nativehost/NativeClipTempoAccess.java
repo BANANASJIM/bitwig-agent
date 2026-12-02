@@ -1,6 +1,6 @@
 package dev.bitwigagent.nativehost;
 
-import dev.bitwigagent.launcher.ClipSlicer;
+import dev.bitwigagent.launcher.AudioClipWrite;
 import dev.bitwigagent.launcher.ClipTempo;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -27,38 +27,18 @@ import java.util.List;
  */
 public final class NativeClipTempoAccess implements ClipTempo.Access {
     private final NativeHost.Access a;
-    private final NativeLauncherClip launcher;
-    private final NativeArrangerAccess arranger;
-    private final Class<?> audioClip;
-    private final Method create, setTempo, setKeepEnd, perform, clipTempo, setProjectTempo;
-    private final Method selections, editor, objects, content, lanes, events, length, sampleStart, sampleEnd;
+    private final NativeAudioClip clips;
+    /** The points of a warp map that plays its audio linearly: its two end anchors. */
+    private static final int LINEAR = 2;
+
+    /** Each feature binds on its first use, so a key one lacks fails only that feature. */
+    private final LazyBinding<Stretch> stretch = new LazyBinding<>("Exact Set Event Tempo bindings unavailable: ");
+
+    private final LazyBinding<Method[]> project = new LazyBinding<>("Exact project tempo bindings unavailable: ");
 
     NativeClipTempoAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
-        launcher = new NativeLauncherClip(a);
-        arranger = new NativeArrangerAccess(a);
-        audioClip = a.type("clip.audio");
-        create = a.exactMethod(
-                "stretch.clipOperation.create",
-                a.type("stretch.clipOperation"),
-                true,
-                List.class,
-                a.type("selection.items"),
-                a.type("selection.itemHandler"));
-        setTempo = a.exactMethod("stretch.operation.setTempo", void.class, false, double.class);
-        setKeepEnd = a.exactMethod("stretch.operation.setKeepEnd", void.class, false, boolean.class);
-        perform = a.exactMethod("stretch.operation.perform", void.class, false);
-        clipTempo = a.exactMethod("note.clip.tempo", double.class, false);
-        setProjectTempo = a.exactMethod("project.state.setTempo", void.class, false, double.class);
-        selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
-        editor = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
-        objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
-        content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
-        lanes = a.exactMethod("audio.content.lanes", List.class, false);
-        events = a.exactMethod("audio.lane.events", List.class, false);
-        length = a.exactMethod("event.enduring.length", double.class, false);
-        sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
-        sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
+        clips = new NativeAudioClip(a);
     }
 
     @Override
@@ -66,66 +46,98 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         a.execute(work);
     }
 
-    /** A located clip, its project and the guard that re-checks it. */
-    private final class Located {
-        final Object clip, project;
-        final Runnable guard;
+    /** The Set Event Tempo bindings. */
+    final class Stretch {
+        final Method create, setTempo, setKeepEnd, perform, selections, editor, objects;
+        final Method content, lanes, events, length, sampleStart, sampleEnd, warpMap, warpPoints;
 
-        Located(ClipTempo.Clip target, Runnable check) {
-            if (target.arrangerRef != null) {
-                NativeArrangerAccess.Located at = arranger.locate(target.proxy, target.arrangerRef, check);
-                clip = at.clip;
-                project = at.lane.project;
-                guard = at::guard;
-            } else {
-                NativeLauncherClip.Bound at = launcher.clip(target.proxy, target.trackId, target.name, check);
-                clip = at.clip;
-                project = at.project;
-                guard = at::guard;
-            }
+        Stretch() throws ReflectiveOperationException {
+            create = a.exactMethod(
+                    "stretch.clipOperation.create",
+                    a.type("stretch.clipOperation"),
+                    true,
+                    List.class,
+                    a.type("selection.items"),
+                    a.type("selection.itemHandler"));
+            setTempo = a.exactMethod("stretch.operation.setTempo", void.class, false, double.class);
+            setKeepEnd = a.exactMethod("stretch.operation.setKeepEnd", void.class, false, boolean.class);
+            perform = a.exactMethod("stretch.operation.perform", void.class, false);
+            selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
+            editor = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
+            objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
+            content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
+            lanes = a.exactMethod("audio.content.lanes", List.class, false);
+            events = a.exactMethod("audio.lane.events", List.class, false);
+            length = a.exactMethod("event.enduring.length", double.class, false);
+            sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
+            sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
+            warpMap = a.exactMethod("audio.event.warpMap", a.type("audio.warpMap"), false);
+            warpPoints = a.exactMethod("audio.warpMap.points", List.class, false);
         }
+
+        /**
+         * Each audio event's length in beats and its tempo, from its warp map: 60 times its length over the audio
+         * seconds between its start and end; that is the event's tempo when its map is one linear segment, two warp
+         * anchors and no beat markers (an imported loop, each event of a clip copied from an arranger range, and every
+         * event after Set Event Tempo, X12b probe).
+         */
+        ClipTempo.Events events(Object clip) {
+            List<Object> all = new ArrayList<>();
+            for (Object lane : (List<?>) a.invoke(lanes, a.invoke(content, clip)))
+                all.addAll((List<?>) a.invoke(events, lane));
+            double[] tempo = new double[all.size()], beats = new double[all.size()];
+            boolean linear = true;
+            for (int i = 0; i < beats.length; i++) {
+                Object event = all.get(i);
+                linear &= ((List<?>) a.invoke(warpPoints, a.invoke(warpMap, event))).size() == LINEAR;
+                beats[i] = (Double) a.invoke(length, event);
+                tempo[i] =
+                        60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
+            }
+            return new ClipTempo.Events(tempo, beats, linear);
+        }
+    }
+
+    /** The Set Event Tempo bindings, bound on first use. */
+    Stretch stretchBindings() {
+        return stretch.get(Stretch::new);
+    }
+
+    /** The clip tempo and project tempo setter, bound on first use. */
+    Method[] projectBindings() {
+        return project.get(() -> new Method[] {
+            a.exactMethod("note.clip.tempo", double.class, false),
+            a.exactMethod("project.state.setTempo", void.class, false, double.class)
+        });
     }
 
     @Override
     public ClipTempo.Stretched stretch(
-            ClipTempo.Clip target, double tempo, boolean keepEnd, Runnable check, ClipSlicer.Admit admit) {
-        Located at = new Located(target, check);
-        boolean audio = audioClip.isInstance(at.clip);
-        ClipTempo.Events before = audio ? events(at.clip) : null;
+            AudioClipWrite.Clip target, double tempo, boolean keepEnd, Runnable check, ClipTempo.Shape admit) {
+        Stretch b = stretchBindings();
+        NativeAudioClip.Located at = clips.locate(target, check);
+        ClipTempo.Events before = at.audio ? b.events(at.clip) : null;
         at.guard.run();
-        admit.admit(audio);
-        Object selection = a.invoke(objects, a.invoke(editor, a.invoke(selections, at.project)));
-        Object operation = a.invoke(create, null, new ArrayList<>(List.of(at.clip)), selection, null);
-        a.invoke(setTempo, operation, tempo);
-        a.invoke(setKeepEnd, operation, keepEnd);
-        a.invoke(perform, operation);
-        return new ClipTempo.Stretched(before, events(at.clip));
+        admit.admit(before);
+        Object selection = a.invoke(b.objects, a.invoke(b.editor, a.invoke(b.selections, at.project)));
+        Object operation = a.invoke(b.create, null, new ArrayList<>(List.of(at.clip)), selection, null);
+        a.invoke(b.setTempo, operation, tempo);
+        a.invoke(b.setKeepEnd, operation, keepEnd);
+        a.invoke(b.perform, operation);
+        at.guard.run();
+        return new ClipTempo.Stretched(before, b.events(at.clip));
     }
 
     @Override
-    public double project(ClipTempo.Clip target, Runnable check, ClipTempo.Elevate admit) {
-        Located at = new Located(target, check);
-        boolean audio = audioClip.isInstance(at.clip);
-        double tempo = audio ? (Double) a.invoke(clipTempo, at.clip) : 0;
+    public double project(AudioClipWrite.Clip target, Runnable check, ClipTempo.Elevate admit) {
+        Method[] b = projectBindings();
+        NativeAudioClip.Located at = clips.locate(target, check);
+        double tempo = at.audio ? (Double) a.invoke(b[0], at.clip) : 0;
         at.guard.run();
-        if (admit.admit(audio, tempo)) a.invoke(setProjectTempo, at.project, tempo);
-        return tempo;
-    }
-
-    /**
-     * Each audio event's length in beats and its tempo, from its warp map: 60 times its length over the audio seconds
-     * between its start and end.
-     */
-    private ClipTempo.Events events(Object clip) {
-        List<Object> all = new ArrayList<>();
-        for (Object lane : (List<?>) a.invoke(lanes, a.invoke(content, clip)))
-            all.addAll((List<?>) a.invoke(events, lane));
-        double[] tempo = new double[all.size()], beats = new double[all.size()];
-        for (int i = 0; i < beats.length; i++) {
-            Object event = all.get(i);
-            beats[i] = (Double) a.invoke(length, event);
-            tempo[i] = 60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
+        if (admit.admit(at.audio, tempo)) {
+            a.invoke(b[1], at.project, tempo);
+            at.guard.run();
         }
-        return new ClipTempo.Events(tempo, beats);
+        return tempo;
     }
 }

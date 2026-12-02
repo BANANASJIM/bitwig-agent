@@ -95,6 +95,10 @@ public final class NativeTrackResolverTest {
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(
                 ((NativeRenderAccess) ports.render().get(op)).newTrack(), "bounce to a new track binds on first use");
+        NativeClipTempoAccess tempo = (NativeClipTempoAccess) ports.clipTempo().get(op);
+        assertTrue(
+                tempo.stretchBindings() != null && tempo.projectBindings() != null,
+                "Set Event Tempo and the project tempo bind on first use");
         assertNotNull(
                 ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).filePath(),
                 "the project's file binds on first use");
