@@ -5,7 +5,6 @@ import shutil
 import subprocess
 
 import build
-
 from bitwig_agent.protocol.shared import shared
 
 from . import evidence, sandbox
