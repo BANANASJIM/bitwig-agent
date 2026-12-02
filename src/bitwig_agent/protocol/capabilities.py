@@ -332,7 +332,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "arranger-clips.alias",
     ),
     "clips.duplicate": ("launcher.duplicate",),
-    "clips.slice": ("notes-audio.slice-to-drum", "notes-audio.slice-to-sampler"),
+    "clips.slice": ("notes-audio.slice-to-drum", "notes-audio.slice-to-sampler", "audio.slice-in-place"),
     "clips.stretch": ("audio.event-tempo",),
     "clips.gain": ("launcher.clip-commands",),
     "clips.split": ("arranger-clips.split",),

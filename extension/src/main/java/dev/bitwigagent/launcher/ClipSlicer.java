@@ -103,9 +103,19 @@ public final class ClipSlicer {
     static Slice slice(JsonObject p) {
         return new Slice(
                 p.get("to").getAsString().equals("drumMachine"),
-                MODES.get(p.has("by") ? p.get("by").getAsString() : DEFAULT_BY),
-                p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : DEFAULT_SENSITIVITY,
+                MODES.get(by(p)),
+                sensitivity(p),
                 p.has("maxSlices") ? p.get("maxSlices").getAsInt() : MAX_SLICES);
+    }
+
+    /** The request's by (its wire name), or the default. */
+    static String by(JsonObject p) {
+        return p.has("by") ? p.get("by").getAsString() : DEFAULT_BY;
+    }
+
+    /** The request's onset sensitivity, or the default. */
+    static double sensitivity(JsonObject p) {
+        return p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : DEFAULT_SENSITIVITY;
     }
 
     /** Slices the target clip of {@code p}; {@code done} gets the result. */

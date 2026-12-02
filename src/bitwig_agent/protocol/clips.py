@@ -724,11 +724,11 @@ SliceBy = Literal["onset", "bar", "1/2", "1/4", "1/8", "1/16", "1/32"]
 
 class ClipSliceArgs(StatusArgs):
     target: ClipRef = Field(
-        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher."
+        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher; inPlace: arranger."
     )
-    to: Literal["drumMachine", "multisample", "slicedSampler"]
+    to: Literal["drumMachine", "multisample", "slicedSampler", "inPlace"]
     by: SliceBy = omitted(
-        description="drumMachine/multisample: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
+        description="drumMachine/multisample/inPlace: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
     )
     sensitivity: Unit = omitted(description="With by onset: 0..1, higher finds more transients; default 1.")
     maxSlices: int = omitted(
@@ -742,6 +742,11 @@ class ClipSliceArgs(StatusArgs):
                 raise ReasonError("unsupported_scope", "slicedSampler takes a launcher clip")
             if self.by is not None or self.sensitivity is not None or self.maxSlices is not None:
                 raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
+        if self.to == "inPlace":
+            if not isinstance(self.target, ArrangerClipRef):
+                raise ReasonError("unsupported_scope", "inPlace takes an arranger clip")
+            if self.maxSlices is not None:
+                raise ValueError("inPlace takes no maxSlices")
         if self.sensitivity is not None and self.by != "onset":
             raise ValueError("sensitivity goes with by onset")
         return self
@@ -1011,6 +1016,13 @@ CLIPS_SLICE_DESCRIPTION = (
     "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
     "the ref can carry the pre-rename name. "
     + NATIVE_COMMAND
+    + " to:inPlace (arranger clips only) is Bitwig's Slice in Place without its dialog: the clip is cut into clips on "
+    "its own lane, by onset or on the grid, with no slice limit; no new track. No dialog settings are used. Verified by "
+    "reading the lane back: the clips that now cover the clip's span end to end, returned as clips (their refs in "
+    "time order) and slices (their count). One Bitwig Undo step. Nothing cut (no onset found) is "
+    "unknown/not_observed without a hold. Bitwig empties the arranger clip selection as it slices; the user's "
+    "selection and play position are put back afterwards (selectionSideEffect, positionSideEffect). An unread slice "
+    "in place is unknown and holds arranger writes."
     + " clips.slice is a track factory: while it or another track creation runs, tracks.insert, tracks.group, "
     "tracks.duplicate and clips.slice are refused (busy); while one is unattributed, refused (unresolved). An "
     "unobserved slice is unknown and holds the slot (arranger: arranger writes) and the track factories; never retry."
@@ -1232,10 +1244,11 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0.5},
             {"target": CLIP_REF, "to": "multisample", "by": "1/4", "maxSlices": 4},
             {"target": CLIP_REF, "to": "slicedSampler"},
+            {"target": ARRANGER_CLIP_REF, "to": "inPlace", "by": "1/4"},
         ),
         annotations=EDIT,
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only.",
+        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only. inPlace: cut an arranger audio clip into clips on its lane.",
     ),
     "clips.stretch": ToolSpec(
         ClipStretchArgs,

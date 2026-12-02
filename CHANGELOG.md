@@ -17,6 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- `clips.slice` `to:"inPlace"`: Bitwig's Slice in Place on an arranger audio clip, without the dialog: the clip is cut into clips on its own lane, by onset or on a grid (`by`, `sensitivity`), in one Undo step; the result lists the new clips' refs in time order and puts the user's arranger selection and play position back (X12f).
 - Arranger clip into the launcher: `clips.copy` from an arranger clip to an empty slot of its own track (`to`: a slot ref), in one Undo step, without the clipboard and selecting nothing, read back natively (C1).
 - Scene copies: `clips.copy {from: <scene ref>, to: {start}}` puts a scene's clips onto their own tracks' timelines, and `clips.copy {from: {range: {tracks, start, end}}, to: <scene ref>}` copies that part of the arranger into one scene (one clip per track); each is one Undo step, refuses taken slots, overlaps and missing scenes before writing, and is read back natively (C2).
 - Automation point `spread` (Bitwig's per-point Spread, normalized 0..1 like `value`): `automation.points.get` reads it and `automation.points.set` writes it on continuous lanes. A point updated without `spread` keeps its spread: before, a value update silently cleared a spread set in Bitwig. `pointsHash` covers spread only when it is not 0, so hashes of lanes without spread are unchanged.

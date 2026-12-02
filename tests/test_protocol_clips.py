@@ -376,6 +376,8 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "by": "onset", "sensitivity": 0.5}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": "project"}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": -MAX_GAIN_DB}),
     ):
@@ -389,6 +391,7 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "maxSlices": 129}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 1.5, "by": "onset"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "maxSlices": 4}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": 120}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": 0}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": MAX_GAIN_DB + 1}),
@@ -400,6 +403,10 @@ def test_clip_commands():
 
 def test_a_sliced_sampler_takes_a_launcher_clip_only():
     assert reason("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}) == "unsupported_scope"
+
+
+def test_a_slice_in_place_takes_an_arranger_clip_only():
+    assert reason("clips.slice", {"target": CLIP_REF, "to": "inPlace"}) == "unsupported_scope"
 
 
 def test_clips_edit_is_gone_and_its_ops_are_methods():

@@ -91,6 +91,9 @@ public final class NativeTrackResolverTest {
                 ((NativeClipCommandAccess) ports.clipCommands().get(op)).trackList(),
                 "the top-level track list binds on first use");
         assertNotNull(((NativeAutomationAccess) ports.automation().get(op)).midi(), "MIDI lanes bind on first use");
+        assertNotNull(
+                ((NativeArrangerEditAccess) ports.arrangerEdits().get(op)).slicing(),
+                "slice in place binds on first use");
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(

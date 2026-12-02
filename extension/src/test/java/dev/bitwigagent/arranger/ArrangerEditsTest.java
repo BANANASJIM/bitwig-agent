@@ -415,6 +415,79 @@ final class ArrangerEditsTest {
         heldThenRefused();
     }
 
+    // ---- slice in place ----
+
+    private ArrangerTimeline.Clip loop() {
+        ArrangerTimeline.Clip loop = timeline.add(16, 4, "Loop");
+        loop.kind = "audio";
+        return loop;
+    }
+
+    private JsonObject inPlace(Object... extra) {
+        JsonObject p = params("target", ref(16, "Loop"), "to", "inPlace");
+        for (int i = 0; i < extra.length; i += 2) p.add((String) extra[i], toJson(extra[i + 1]));
+        return p;
+    }
+
+    @Test
+    void sliceInPlaceCutsTheAudioClipIntoClipsAndPutsTheSelectionBack() {
+        loop();
+        timeline.select(List.of(verse));
+        selectingMovesThePosition();
+        timeline.sliceAt = new double[] {17, 18, 19};
+        JsonObject out = f.call("clips.slice", inPlace("by", "1/4"));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(array(ref(16, "Loop"), ref(17, "Loop"), ref(18, "Loop"), ref(19, "Loop")), out.get("clips"));
+        assertEquals(4, out.get("slices").getAsInt());
+        assertEquals("QUARTERS", timeline.sliceMode);
+        assertEquals(1.0, timeline.sliceSensitivity);
+        assertEquals(0, timeline.selects, "no clip is selected");
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(List.of(verse), timeline.selection());
+        assertEquals("restored", out.get("positionSideEffect").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void sliceInPlaceSendsTheOnsetSensitivityAndANoteClipIsRefused() {
+        loop();
+        timeline.sliceAt = new double[] {17.5};
+        JsonObject out = f.call("clips.slice", inPlace("by", "onset", "sensitivity", 0.25));
+        assertEquals(2, out.get("slices").getAsInt(), out.toString());
+        assertEquals("ONSET", timeline.sliceMode);
+        assertEquals(0.25, timeline.sliceSensitivity);
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.slice", params("target", verse(), "to", "inPlace", "by", "bar")));
+        assertEquals(2, timeline.clips.size() - 1, "the note clip is not sliced");
+    }
+
+    @Test
+    void sliceInPlaceTakesAnArrangerClipAndNoSliceLimit() {
+        loop();
+        assertRpcError("invalid_params", f.startAndDrain("clips.slice", inPlace("maxSlices", 4)));
+        assertRpcError(
+                "unsupported_scope", f.startAndDrain("clips.slice", params("target", f.clip(0), "to", "inPlace")));
+        assertNull(timeline.sliceMode, "nothing reached the native access");
+    }
+
+    @Test
+    void nothingCutIsNotObservedWithoutAHoldAndAnUnreadSliceHolds() {
+        loop();
+        JsonObject out = f.call("clips.slice", inPlace("by", "onset"));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+        timeline.applySlice = false;
+        out = f.call("clips.slice", inPlace());
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("EIGHTH", timeline.sliceMode);
+        assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        heldThenRefused();
+    }
+
     // ---- notes ----
 
     @Test

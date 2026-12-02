@@ -60,7 +60,30 @@ public final class ArrangerEdits {
          * reads the lane back: {clip: the first part's row, created: the other parts' rows}.
          */
         JsonObject split(Object trackProxy, JsonObject ref, double[] at, Runnable check, Runnable beforeWrite);
+
+        /**
+         * Slices the audio clip {@code ref} names in place with Bitwig's Slice in Place, by {@code mode} (the name of
+         * its slice-in-place mode constant) and the onset {@code sensitivity}, in one undo step, and reads the lane
+         * back: the rows of the clips that now cover the clip's span, in time order (one row when nothing was cut).
+         */
+        JsonArray sliceInPlace(
+                Object trackProxy,
+                JsonObject ref,
+                String mode,
+                double sensitivity,
+                Runnable check,
+                Runnable beforeWrite);
     }
+
+    /** Bitwig's slice-in-place modes by clips.slice's by. */
+    public static final Map<String, String> IN_PLACE_MODES = Map.of(
+            "onset", "ONSET",
+            "bar", "BARS",
+            "1/2", "HALFS",
+            "1/4", "QUARTERS",
+            "1/8", "EIGHTH",
+            "1/16", "SIXTEENTH",
+            "1/32", "THIRTY_SECONDS");
 
     /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
@@ -561,6 +584,59 @@ public final class ArrangerEdits {
                     out.addProperty("op", "split");
                     done.accept(out);
                 });
+    }
+
+    // ---- slice in place ----
+
+    /**
+     * clips.slice to inPlace: the audio clip cut into clips on its lane by {@code mode} and {@code sensitivity}, read
+     * back as the clips that cover its span end to end; clips lists their refs in time order. Nothing cut (no onset
+     * found) reads back as the clip alone: unknown/not_observed without a hold.
+     */
+    public void sliceInPlace(
+            HostOperation op, JsonObject ref, String mode, double sensitivity, Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                Pick.NONE,
+                row -> {
+                    if (!"audio".equals(row.get("kind").getAsString()))
+                        throw Errors.notApplied(
+                                Reason.UNSUPPORTED_SCOPE, "clips.slice to inPlace takes an audio clip.");
+                    return row;
+                },
+                (step, located, row) -> scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> access.sliceInPlace(s.track, ref, mode, sensitivity, s.check, s.beforeWrite),
+                        parts -> {
+                            s.settled();
+                            step.result.complete(sliced(s, parts));
+                        }),
+                done);
+    }
+
+    private static JsonObject sliced(ArrangerModule.Session s, JsonArray parts) {
+        if (parts.size() == 1) {
+            JsonObject out = Results.unknown();
+            out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+            out.addProperty("note", "nothing was cut: no slice point inside the clip; nothing is held");
+            return out;
+        }
+        JsonArray clips = new JsonArray();
+        for (JsonElement part : parts) {
+            JsonObject row = part.getAsJsonObject();
+            clips.add(s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
+        }
+        JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+        out.add("clips", clips);
+        out.addProperty("slices", clips.size());
+        return out;
     }
 
     // ---- the shared step ----

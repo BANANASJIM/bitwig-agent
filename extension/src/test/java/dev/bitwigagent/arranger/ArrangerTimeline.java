@@ -57,6 +57,14 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public boolean follow = true, selectable = true, restorable = true, applyCursor = true, applySplit = true;
 
     public int selects, clears, splits, cursorWrites, reads;
+    /** Where a slice in place cuts (beats inside the clip, increasing; empty cuts nothing), and whether it lands. */
+    public double[] sliceAt = {};
+
+    public boolean applySlice = true;
+    /** The mode and sensitivity of the last slice in place. */
+    public String sliceMode;
+
+    public double sliceSensitivity;
     /** Runs as a clip is selected alone, with that clip. */
     public java.util.function.Consumer<Clip> onSelect = clip -> {};
     /** Runs at each cut of a split, with its beat. */
@@ -268,6 +276,30 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         JsonObject out = new JsonObject();
         out.add("clip", row(clip));
         out.add("created", created);
+        return out;
+    }
+
+    /**
+     * Cuts the clip at {@link #sliceAt} into clips on the lane and empties the clip selection, as Slice in Place does
+     * natively (X12f probe, 6.1.7: the clip cursor stays, the time selection is untouched).
+     */
+    @Override
+    public JsonArray sliceInPlace(
+            Object trackProxy, JsonObject ref, String mode, double sensitivity, Runnable check, Runnable beforeWrite) {
+        check.run();
+        Clip clip = find(ref);
+        beforeWrite.run();
+        sliceMode = mode;
+        sliceSensitivity = sensitivity;
+        if (!applySlice) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: the slices do not cover the clip");
+        double end = clip.start + clip.length;
+        JsonArray out = new JsonArray();
+        List<Clip> parts = new ArrayList<>(List.of(clip));
+        for (int i = 0; i < sliceAt.length; i++)
+            parts.add(add(sliceAt[i], (i + 1 < sliceAt.length ? sliceAt[i + 1] : end) - sliceAt[i], clip.name));
+        if (sliceAt.length > 0) clip.length = sliceAt[0] - clip.start;
+        for (Clip part : parts) out.add(row(part));
+        selection = new ArrayList<>();
         return out;
     }
 

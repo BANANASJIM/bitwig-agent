@@ -32,6 +32,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     private final Method selections, arranger, objects, time, items, set, clipCursor, setClipCursor, setRange, split;
     private final Method from, to;
     private final Method start, length;
+    private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -57,12 +58,12 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.execute(work);
     }
 
-    /** The arranger clip selection and time selection of the project the clip belongs to. */
+    /** The arranger editor, its clip selection and its time selection, of the project the clip belongs to. */
     private final class Selections {
-        final Object objects, time;
+        final Object editor, objects, time;
 
         Selections(Object project) {
-            Object editor = a.invoke(arranger, a.invoke(selections, project));
+            editor = a.invoke(arranger, a.invoke(selections, project));
             objects = a.invoke(NativeArrangerEditAccess.this.objects, editor);
             time = a.invoke(NativeArrangerEditAccess.this.time, editor);
         }
@@ -234,6 +235,72 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         out.add("clip", lanes.describe(after.get(parts[0]), parts[0]));
         out.add("created", created);
         a.provenance(out);
+        return out;
+    }
+
+    /**
+     * Slice in Place without its dialog or a selection (X12f probe, 6.1.7): the arranger clip selection's item handler
+     * for the clip ({@code selection.editable.itemHandler}) runs the slice the dialog's OK runs ({@code
+     * selection.itemHandler.sliceInPlace}) on the clip alone, with the mode, straight subdivision, the arranger editor
+     * and the sensitivity as values, so the dialog's slice settings are neither read nor written. It cuts the clip into
+     * clips on its lane in one undo step and empties the arranger clip selection (its clip cursor stays); a time
+     * selection plays no part. Bound on first use, so a host without these keys fails only this feature.
+     */
+    final class Slicing {
+        final Method handler, slice;
+        final Map<String, Object> modes;
+        final Object straight;
+
+        Slicing() throws ReflectiveOperationException {
+            Class<?> itemHandler = a.type("selection.itemHandler"),
+                    mode = a.type("slice.inPlaceMode"),
+                    subdivision = a.type("quantize.subdivision");
+            handler = a.exactMethod(
+                    "selection.editable.itemHandler", itemHandler, false, Collection.class, boolean.class);
+            slice = a.exactMethod(
+                    "selection.itemHandler.sliceInPlace",
+                    void.class,
+                    false,
+                    Collection.class,
+                    mode,
+                    subdivision,
+                    a.type("selection.editor"),
+                    double.class);
+            modes = NativeHost.constants(mode, ArrangerEdits.IN_PLACE_MODES.values());
+            straight = NativeHost.constant(subdivision, "STRAIGHT");
+        }
+    }
+
+    Slicing slicing() {
+        return slicing.get(Slicing::new);
+    }
+
+    @Override
+    public JsonArray sliceInPlace(
+            Object trackProxy, JsonObject ref, String mode, double sensitivity, Runnable check, Runnable beforeWrite) {
+        Slicing bound = slicing();
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        double s = (Double) a.invoke(start, clip.clip), e = s + (Double) a.invoke(length, clip.clip);
+        Selections selections = new Selections(clip.lane.project);
+        List<Object> others = clip.lane.clips();
+        others.remove(clip.clip);
+        List<Object> target = new ArrayList<>(List.of(clip.clip));
+        Object handler = a.invoke(bound.handler, selections.objects, target, true);
+        clip.guard();
+        beforeWrite.run();
+        a.invoke(bound.slice, handler, target, bound.modes.get(mode), bound.straight, selections.editor, sensitivity);
+        clip.lane.guard(check);
+        List<Object> after = clip.lane.clips(), parts = new ArrayList<>();
+        List<double[]> spans = new ArrayList<>();
+        for (Object part : after)
+            if (!others.contains(part)) {
+                double from = (Double) a.invoke(start, part);
+                parts.add(part);
+                spans.add(new double[] {from, from + (Double) a.invoke(length, part)});
+            }
+        JsonArray out = new JsonArray();
+        for (int i : SplitReadback.tiling(spans, s, e))
+            out.add(lanes.describe(parts.get(i), after.indexOf(parts.get(i))));
         return out;
     }
 
