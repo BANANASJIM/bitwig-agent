@@ -3,8 +3,10 @@ package dev.bitwigagent;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.actions.ActionModule;
+import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.Errors;
@@ -53,6 +55,7 @@ import dev.bitwigagent.nativehost.NativePorts;
 import dev.bitwigagent.project.ContextModule;
 import dev.bitwigagent.project.DiscoveryModule;
 import dev.bitwigagent.project.KeySignatureModule;
+import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
 import dev.bitwigagent.recovery.AckModule;
 import dev.bitwigagent.recovery.JobsModule;
@@ -110,6 +113,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new ChainModule(scheduler, chains, transportSafety));
         register(new ActionModule(scheduler, application, projectState, selection));
         register(projectModule);
+        register(new MidiExportModule(scheduler, project, natives.midiExport()));
         register(new KeySignatureModule(scheduler, project, transportSafety, natives.keySignature(), holds));
         TransportModule transportModule =
                 new TransportModule(transport, application, scheduler, transportSafety, projectState);
@@ -172,11 +176,14 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                         host.createArrangerCursorClip(1, 1),
                         natives.arrangerEdits(),
                         natives.clipCommands(),
-                        natives.noteWrites())));
+                        natives.noteWrites(),
+                        transport),
+                new ArrangerCopies(scheduler, arranger, natives.arrangerCopies())));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);
+        register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
         register(new AutomationModule(
                 scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
         register(new RoutingModule(

@@ -187,7 +187,7 @@ def overview() -> str:
             f"bitwig-agent {views.version()}: control Bitwig Studio from a shell",
             "",
             "Usage:",
-            "  bitwig-agent <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set is the same as tracks set)",
+            "  bitwig-agent <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set = tracks set)",
             "  bitwig-agent <resource> --help | <resource> <verb> --help | help <resource> <verb>",
             f"  bitwig-agent help <topic>   topics: {', '.join(views.help()['topics'])}",
             "",

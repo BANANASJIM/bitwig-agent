@@ -3,10 +3,10 @@ package dev.bitwigagent.arranger;
 import com.bitwig.extension.controller.api.Application;
 import com.bitwig.extension.controller.api.Clip;
 import com.bitwig.extension.controller.api.Track;
+import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -21,7 +21,6 @@ import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.launcher.Note;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -32,9 +31,9 @@ import java.util.function.Predicate;
  * located by its ref and checked before anything changes; then it is selected alone in the arranger's clip selection
  * and read back. Transpose, quantize and the loop and play fields go through the API's arranger cursor clip once it is
  * observed on the clip; a Bitwig clip command is dispatched under arranger focus; Split cuts at the arranger time
- * selection. Afterwards the user's selection (and focus, when it moved) is put back on its own short operation, which
- * never changes the outcome; every result after the selection says what was put back ({@code selectionSideEffect},
- * {@code focusSideEffect}).
+ * selection. Afterwards the user's selection (and focus, when it moved) and then the play position, which the selection
+ * change moves, are put back on their own short operations, which never change the outcome; every result after the
+ * selection says what was put back ({@code selectionSideEffect}, {@code focusSideEffect}, {@code positionSideEffect}).
  */
 public final class ArrangerEdits {
     /** The native arranger selection; every method but {@link #execute} runs on the native document thread. */
@@ -67,7 +66,7 @@ public final class ArrangerEdits {
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
 
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
-    private static final long RESTORE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+    private static final long RESTORE_NANOS = ArrangerRestore.NANOS;
     private static final double EPS = ArrangerNotes.EPS;
     private static final Map<String, ValueMatch> EXPECT =
             Map.of("name", ValueMatch.EXACT, "length", ValueMatch.raw(EPS));
@@ -80,6 +79,7 @@ public final class ArrangerEdits {
     private final PortHandle<Access> port;
     private final PortHandle<ClipCommands.Access> focus;
     private final PortHandle<NativeNotes.Access> notes;
+    private final Transport transport;
 
     /** {@code cursor} is the API's arranger cursor clip, made during init. */
     public ArrangerEdits(
@@ -89,7 +89,8 @@ public final class ArrangerEdits {
             Clip cursor,
             PortHandle<Access> port,
             PortHandle<ClipCommands.Access> focus,
-            PortHandle<NativeNotes.Access> notes) {
+            PortHandle<NativeNotes.Access> notes,
+            Transport transport) {
         this.scheduler = scheduler;
         this.arranger = arranger;
         this.application = application;
@@ -97,6 +98,8 @@ public final class ArrangerEdits {
         this.port = port;
         this.focus = focus;
         this.notes = notes;
+        this.transport = transport;
+        transport.playPosition().markInterested();
         cursorTrack = cursor.getTrack();
         cursorTrack.channelId().markInterested();
         cursor.exists().markInterested();
@@ -113,12 +116,14 @@ public final class ArrangerEdits {
     }
 
     /**
-     * What a call puts back after each step: the user's arranger selection, and keyboard focus when a command moved
-     * it, both as they were before the call's first step. One per call; a batch's entries share it.
+     * What a call puts back after each step: the user's arranger selection, keyboard focus when a command moved it,
+     * and the play position, all as they were before the call's first step. One per call; a batch's entries share it.
      */
     private static final class Restore {
         private volatile Object prior, focus;
         private volatile boolean focusRead;
+        /** Read and set on the controller thread only. */
+        private Double position;
     }
 
     private Restore restore() {
@@ -474,81 +479,29 @@ public final class ArrangerEdits {
     }
 
     /**
-     * {@code command} on each arranger clip of {@code refs} in order. Every target is located and its kind checked
-     * before any is written; one that fails refuses the whole batch. Writing stops at the first entry that does not
-     * succeed, and past the deadline the entries written so far are the answer.
+     * {@code command} on each arranger clip of {@code refs} in order ({@link ArrangerBatch}): every target is located
+     * and its kind checked before any is written.
      */
     public void transform(HostOperation op, JsonArray refs, ClipCommands.Command command, Consumer<JsonObject> done) {
-        checkAll(op, refs, 0, new JsonArray(), new Reason[1], command, () -> {
-            Batch batch = new Batch(refs.size());
-            next(op, refs, 0, batch, command, restore(), done);
-        });
-    }
-
-    private void checkAll(
-            HostOperation op,
-            JsonArray refs,
-            int i,
-            JsonArray refused,
-            Reason[] first,
-            ClipCommands.Command command,
-            Runnable proceed) {
-        if (i == refs.size()) {
-            Batch.requireChecked(refused, first, refs.size());
-            proceed.run();
-            return;
-        }
-        JsonObject ref = refs.get(i).getAsJsonObject();
-        HostOperation check = op.child();
-        check.result.whenComplete((r, error) -> {
-            if (error != null) Batch.refuse(refused, first, i, Errors.cause(error));
-            scheduler.schedule(op, () -> checkAll(op, refs, i + 1, refused, first, command, proceed), 0);
-        });
-        try {
-            ArrangerModule.Session s = arranger.open(check, ref, true);
-            Access access = port.get(check);
-            scheduler.afterNative(
-                    check,
-                    access::execute,
-                    () -> {
-                        admit(command, access.locate(s.track, ref, s.check));
-                        return true;
-                    },
-                    admitted -> check.result.complete(new JsonObject()));
-        } catch (RpcException failure) {
-            check.fail(failure);
-        }
-    }
-
-    private void next(
-            HostOperation op,
-            JsonArray refs,
-            int i,
-            Batch batch,
-            ClipCommands.Command command,
-            Restore restore,
-            Consumer<JsonObject> done) {
-        if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
-            done.accept(batch.result());
-            return;
-        }
-        HostOperation entry = new HostOperation(op.deadline);
-        entry.result.whenComplete((result, error) -> {
-            if (entry.dispatched()) op.markDispatched();
-            if (batch.record(error == null ? result : Errors.entryResult(error)))
-                scheduler.schedule(op, () -> next(op, refs, i + 1, batch, command, restore, done), 0);
-            else done.accept(batch.result());
-        });
-        scheduler.schedule(
+        Restore restore = restore();
+        ArrangerBatch.run(
+                scheduler,
                 op,
-                () -> {
-                    try {
-                        command(entry, refs.get(i).getAsJsonObject(), command, restore, entry.result::complete);
-                    } catch (RuntimeException failure) {
-                        entry.fail(failure);
-                    }
+                refs,
+                (check, ref) -> {
+                    ArrangerModule.Session s = arranger.open(check, ref, true);
+                    Access access = port.get(check);
+                    scheduler.afterNative(
+                            check,
+                            access::execute,
+                            () -> {
+                                admit(command, access.locate(s.track, ref, s.check));
+                                return true;
+                            },
+                            admitted -> check.result.complete(new JsonObject()));
                 },
-                0);
+                (entry, ref, written) -> command(entry, ref, command, restore, written),
+                done);
     }
 
     // ---- split ----
@@ -646,6 +599,8 @@ public final class ArrangerEdits {
             Consumer<JsonObject> done) {
         Access access = port.get(op);
         ClipCommands.Access commands = focused ? focus.get(op) : null;
+        if (restore.position == null)
+            restore.position = transport.playPosition().get();
         HostOperation step = op.child();
         AtomicBoolean changing = new AtomicBoolean();
         step.result.whenComplete((result, error) -> {
@@ -654,11 +609,7 @@ public final class ArrangerEdits {
                 else op.fail(error);
                 return;
             }
-            JsonObject out = error == null ? result : s.dispatched() ? s.unresolved(error) : Errors.entryResult(error);
-            // An unknown that the request's own failure handling built names only the read; the quarantine needs the
-            // ack.
-            if (s.held() && Results.outcomeOf(out) == Outcome.UNKNOWN) out.addProperty("next", s.next());
-            putBack(access, commands, restore, out, done);
+            putBack(access, commands, restore, s.finish(result, error), done);
         });
         scheduler.afterNative(
                 step,
@@ -716,34 +667,24 @@ public final class ArrangerEdits {
         }
     }
 
-    /** Puts focus and the selection back on their own short operation, recording each in {@code out}. */
+    /**
+     * Puts focus (when a command moved it) and the selection back on their own short operation ({@link
+     * ArrangerRestore}), then the play position.
+     */
     private void putBack(
             Access access, ClipCommands.Access commands, Restore restore, JsonObject out, Consumer<JsonObject> done) {
-        HostOperation back = new HostOperation(scheduler.now() + RESTORE_NANOS);
-        back.result.whenComplete((r, e) -> {
-            if (commands != null && !out.has(FOCUS)) out.addProperty(FOCUS, "arranger");
-            if (!out.has(SELECTION)) out.addProperty(SELECTION, "replaced");
-            done.accept(out);
-        });
-        Runnable check = () -> scheduler.check(back);
-        scheduler.afterNative(
-                back,
+        List<ArrangerRestore.Item> items = new ArrayList<>();
+        if (commands != null)
+            items.add(new ArrangerRestore.Item(
+                    FOCUS, "restored", "arranger", check -> commands.refocus(restore.focus, check)));
+        items.add(new ArrangerRestore.Item(
+                SELECTION, "restored", "replaced", check -> access.restore(restore.prior, check)));
+        ArrangerRestore.run(
+                scheduler,
                 access::execute,
-                () -> {
-                    boolean refocused = commands != null && refocus(commands, restore, check);
-                    boolean restored;
-                    try {
-                        restored = access.restore(restore.prior, check);
-                    } catch (RuntimeException failure) {
-                        restored = false;
-                    }
-                    return new boolean[] {refocused, restored};
-                },
-                put -> {
-                    if (commands != null) out.addProperty(FOCUS, put[0] ? "restored" : "arranger");
-                    out.addProperty(SELECTION, put[1] ? "restored" : "replaced");
-                    back.result.complete(out);
-                });
+                items,
+                out,
+                put -> ArrangerRestore.position(scheduler, transport, restore.position, put, done));
     }
 
     /** Moves focus back to what it was before the call; false when that is not confirmed or the binding throws. */
