@@ -75,6 +75,7 @@ INSPECT: dict[str, str] = {
     "tracks.bounce": "jobs.get",
     "export.audio": "jobs.get",
     "export.midi": "status",
+    "presets.save": "status",
     "markers.insert": "markers.list",
     "markers.set": "markers.list",
     "markers.delete": "markers.list",

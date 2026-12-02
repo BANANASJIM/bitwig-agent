@@ -21,7 +21,7 @@ HEADER_BYTES = 65536
 PROBE_BYTES = 128
 COMMENT_CHARS = 200
 _KEY_RE = re.compile(rb"[A-Za-z0-9_]{1,64}")
-_STRING, _BLOB, _STRING_LIST = 0x08, 0x0D, 0x19
+_INT, _STRING, _BLOB, _STRING_LIST = 0x03, 0x08, 0x0D, 0x19
 
 
 CREATOR_AND_PACKAGE_PARTS = 2
@@ -64,7 +64,9 @@ def read_meta(data: bytes) -> dict[str, Any] | None:
             pos += 8 + klen
             kind = data[pos]
             pos += 1
-            if kind == _STRING:
+            if kind == _INT:
+                pos += 4
+            elif kind == _STRING:
                 (n,) = struct.unpack_from(">I", data, pos)
                 meta[key.decode()] = data[pos + 4 : pos + 4 + n].decode("utf-8", "replace")
                 pos += 4 + n
@@ -117,6 +119,8 @@ def _entry(source: str, root: Path, path: Path, parts: tuple[str, ...]) -> dict[
             entry["creator"] = meta["creator"]
         if meta.get("comment"):
             entry["comment"] = meta["comment"][:COMMENT_CHARS]
+        if meta.get("tags"):
+            entry["tags"] = meta["tags"].split()
     entry["insert"] = {"kind": "file", "path": str(path)}
     return entry
 
@@ -150,7 +154,13 @@ def _norm(text: str) -> str:
 def _haystack(entry: dict[str, Any]) -> tuple[str, str]:
     near = " ".join([entry["name"], *entry.get("folders", [])])
     far = " ".join(
-        str(entry.get(k) or "") for k in ("package", "creator", "device", "category", "deviceCategory", "comment")
+        [
+            *(
+                str(entry.get(k) or "")
+                for k in ("package", "creator", "device", "category", "deviceCategory", "comment")
+            ),
+            *entry.get("tags", []),
+        ]
     )
     return _norm(near), _norm(far)
 

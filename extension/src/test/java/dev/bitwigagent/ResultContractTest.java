@@ -12,6 +12,7 @@ import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.device.ChainExamples;
 import dev.bitwigagent.device.DeviceChainModuleTest;
+import dev.bitwigagent.device.PresetSaveModuleTest;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.mix.TrackReshapeModuleTest;
@@ -118,6 +119,7 @@ final class ResultContractTest {
             "devices.duplicate", DeviceChainModuleTest::duplicateExample,
             "devices.replace", DeviceChainModuleTest::replaceExample,
             "export.midi", MidiExportModuleTest::example,
+            "presets.save", PresetSaveModuleTest::example,
             "tracks.convert", TrackReshapeModuleTest::convertExample,
             "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
             "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example);

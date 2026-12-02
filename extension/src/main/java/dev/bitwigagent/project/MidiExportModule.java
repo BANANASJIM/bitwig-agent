@@ -3,6 +3,7 @@ package dev.bitwigagent.project;
 import com.bitwig.extension.controller.api.Project;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.FileJobs;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -14,7 +15,6 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
@@ -27,6 +27,7 @@ import javax.sound.midi.InvalidMidiDataException;
  */
 public final class MidiExportModule implements HostModule {
     static final String METHOD = "export.midi";
+    private static final String JOB = "Export MIDI job";
     private static final Set<String> EXTENSIONS = Set.of(".mid", ".midi");
     private static final String NO_NOTES =
             "The arranger has no notes: the file holds track names and the tempo only. Launcher clips are not exported; put them on the arranger with clips.copy.";
@@ -81,7 +82,7 @@ public final class MidiExportModule implements HostModule {
                         file,
                         () -> {
                             scheduler.check(op);
-                            refuseUnwritable(file);
+                            FileJobs.refuseUnwritable(file, METHOD, false);
                             op.markDispatched();
                         },
                         () -> done.set(true));
@@ -96,37 +97,14 @@ public final class MidiExportModule implements HostModule {
         });
     }
 
-    /**
-     * Checked on the document thread right before the job starts. Bitwig's writer overwrites, so a file created
-     * between this check and its write (milliseconds) is replaced; nothing guards that window.
-     */
-    private static void refuseUnwritable(Path file) {
-        Path folder = file.getParent();
-        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
-            throw Errors.notApplied(
-                    Reason.TARGET_EXISTS,
-                    file + " exists; export.midi does not start over an existing file.",
-                    "Choose a new path.");
-        if (!Files.isDirectory(folder) || !Files.isWritable(folder))
-            throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "The folder " + folder + " does not exist or is not writable.");
-    }
-
     private void finish(HostOperation op, Access bridge, Path file, boolean ended) {
         if (ended && !Files.exists(file)) {
-            op.fail(Errors.unknown(
-                    Reason.JOB_FAILED,
-                    "Bitwig ended the Export MIDI job without writing " + file + ".",
-                    "Ask the user to press OK on Bitwig's error dialog, then inspect the folder; never retry."));
+            op.fail(FileJobs.endedWithoutFile(JOB, file));
             return;
         }
         JsonObject result;
-        if (!ended) {
-            result = Errors.unknownResult(Errors.unknown(
-                    Reason.DEADLINE,
-                    "Bitwig has not reported the Export MIDI job complete; it was started once and not retried.",
-                    "Inspect " + file + "; never retry."));
-        } else {
+        if (!ended) result = FileJobs.notEnded(JOB, file);
+        else {
             try {
                 result = MidiFileReadback.read(file.toFile());
                 Results.stamp(result, Outcome.APPLIED, Verification.FILE_READBACK);
@@ -137,9 +115,8 @@ public final class MidiExportModule implements HostModule {
                         "Bitwig wrote " + file + " but it does not read back as MIDI: " + Errors.diagnostic(error),
                         "Inspect the file; never retry."));
             }
+            FileJobs.described(result, file);
         }
-        result.addProperty("file", file.toString());
-        if (Files.exists(file)) result.addProperty("bytes", file.toFile().length());
         bridge.provenance(result);
         op.result.complete(result);
     }
