@@ -230,8 +230,7 @@ final class AutomationPlanTest {
 
     /** One display request on a lane whose parameter resolves {@code text} as given. */
     static double resolved(String text, AutomationLane.Parsed parsed, String bottom, String top) {
-        Observed lane =
-                new Observed(false, List.of(), Map.of(text, parsed), n -> n == 0 ? bottom : top, new JsonObject());
+        Observed lane = Lanes.observed(false, List.of(), Map.of(text, parsed), n -> n == 0 ? bottom : top);
         return AutomationPlan.value(lane, shown(0, text));
     }
 
@@ -382,7 +381,7 @@ final class AutomationPlanTest {
     }
 
     static Observed stepped(Values values, Map<String, Parsed> parsed) {
-        return new Observed(true, List.of(), parsed, n -> "C", new JsonObject(), values, n -> Math.rint(n * 11) / 11);
+        return Lanes.observed(true, List.of(), parsed, n -> "C", values, n -> Math.rint(n * 11) / 11);
     }
 
     @Test
@@ -409,14 +408,8 @@ final class AutomationPlanTest {
                         .spread,
                 "a stepped point written back with spread 0 is accepted");
         Point option = new Point(0, 3 / 11.0, false, 0);
-        Observed read = new Observed(
-                true,
-                List.of(option),
-                Map.of(),
-                n -> "D#",
-                new JsonObject(),
-                Values.OPTIONS,
-                n -> Math.rint(n * 11) / 11);
+        Observed read =
+                Lanes.observed(true, List.of(option), Map.of(), n -> "D#", Values.OPTIONS, n -> Math.rint(n * 11) / 11);
         JsonObject row = option.json(read.display);
         assertEquals(0, row.get("spread").getAsDouble(), "an option point reads with spread 0");
         AutomationPlan.Request back = new AutomationPlan.Request(
@@ -452,12 +445,11 @@ final class AutomationPlanTest {
     /** A time signature lane as the adapter reads it: each point's value is its code / MAX, unrounded. */
     static Observed signatures(List<Point> points, String display) {
         int c = CODES.get(display);
-        return new Observed(
+        return Lanes.observed(
                 true,
                 points,
                 Map.of(display, new Parsed(c, c / MAX, c, display)),
                 n -> "",
-                new JsonObject(),
                 Values.CODED,
                 n -> (int) (n * MAX) / MAX);
     }
@@ -491,7 +483,7 @@ final class AutomationPlanTest {
 
     @Test
     void aNormalizedTimeSignatureMustNameOneARealSignatureHas() {
-        Observed lane = new Observed(true, List.of(), Map.of(), n -> "", new JsonObject(), Values.CODED, n -> {
+        Observed lane = Lanes.observed(true, List.of(), Map.of(), n -> "", Values.CODED, n -> {
             int code = (int) (n * MAX);
             if (!CODES.containsValue(code)) throw dev.bitwigagent.core.Errors.invalid(n + " names no time signature");
             return code / MAX;

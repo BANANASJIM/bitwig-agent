@@ -10,6 +10,7 @@ import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.automation.AutomationPlan;
+import dev.bitwigagent.automation.Lanes;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -159,7 +160,7 @@ public final class TestServices {
             List<AutomationLane.Point> points = new ArrayList<>();
             for (double beat : new TreeSet<>(changes.keySet()))
                 points.add(new AutomationLane.Point(beat, beat / 1000, false, 0));
-            return new AutomationLane.Observed(true, points, Map.of(), n -> changes.get(n * 1000), new JsonObject());
+            return Lanes.observed(true, points, Map.of(), n -> changes.get(n * 1000));
         });
     }
 

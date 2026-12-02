@@ -77,6 +77,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Creation> creation =
             new LazyBinding<>("Launcher automation clip creation bindings unavailable: ");
     private final LazyBinding<Spread> spread = new LazyBinding<>("Automation point spread bindings unavailable: ");
+    private final LazyBinding<NativeClipTiming> timing = new LazyBinding<>("Clip timing bindings unavailable: ");
     private final LazyBinding<Arranged> arranged = new LazyBinding<>("Arranger automation clip bindings unavailable: ");
     private final LazyBinding<Placing> placing =
             new LazyBinding<>("Arranger automation clip creation bindings unavailable: ");
@@ -234,17 +235,20 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
      * reads and point writes working.
      */
     private final class Creation {
-        final NativeClipTiming timing;
         final Method create;
 
         Creation() throws ReflectiveOperationException {
-            timing = new NativeClipTiming(a);
             create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
         }
     }
 
     Creation creation() {
         return creation.get(Creation::new);
+    }
+
+    /** Clip play and loop timing, shared by launcher and arranger automation clips; bound on first use. */
+    NativeClipTiming timing() {
+        return timing.get(() -> new NativeClipTiming(a));
     }
 
     /**
@@ -282,10 +286,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
      */
     private final class Arranged {
         final Method length, points;
-        final NativeClipTiming timing;
 
         Arranged() throws ReflectiveOperationException {
-            timing = new NativeClipTiming(a);
             length = a.exactMethod("event.enduring.length", double.class, false);
             points = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
         }
@@ -301,17 +303,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
         /** The clip with its timing, read as arranger.list reads a clip's. */
         AutomationLane.ArrangerClip read(Object clip) {
-            Object t = a.invoke(timing.timing, clip), loop = a.invoke(timing.loop, t);
-            return new AutomationLane.ArrangerClip(
-                    span(clip),
-                    value(a.invoke(timing.position, a.invoke(timing.playStart, t))),
-                    (Boolean) a.invoke(timing.boolGet, a.invoke(timing.loopEnabled, t)),
-                    value(a.invoke(timing.position, loop)),
-                    value(a.invoke(timing.duration, loop)));
-        }
-
-        private double value(Object property) {
-            return (Double) a.invoke(timing.doubleGet, property);
+            NativeClipTiming.Read t = timing().read(clip);
+            return new AutomationLane.ArrangerClip(span(clip), t.playStart, t.loopEnabled, t.loopStart, t.loopLength);
         }
     }
 
@@ -966,8 +959,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     /** A launcher clip's length: where its playback stops. */
     private double clipLength(Object clip) {
-        NativeClipTiming t = creation().timing;
-        return (Double) a.invoke(t.doubleGet, a.invoke(t.position, a.invoke(t.playStop, a.invoke(t.timing, clip))));
+        return timing().read(clip).playStop;
     }
 
     @Override

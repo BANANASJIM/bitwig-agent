@@ -279,26 +279,6 @@ public final class AutomationLane {
                 List<Point> points,
                 Map<String, Parsed> parsed,
                 DoubleFunction<String> display,
-                JsonObject provenance) {
-            this(exists, points, parsed, display, provenance, Values.CONTINUOUS, DoubleUnaryOperator.identity());
-        }
-
-        public Observed(
-                boolean exists,
-                List<Point> points,
-                Map<String, Parsed> parsed,
-                DoubleFunction<String> display,
-                JsonObject provenance,
-                Values values,
-                DoubleUnaryOperator snap) {
-            this(exists, points, parsed, display, provenance, values, snap, List.of());
-        }
-
-        public Observed(
-                boolean exists,
-                List<Point> points,
-                Map<String, Parsed> parsed,
-                DoubleFunction<String> display,
                 JsonObject provenance,
                 Values values,
                 DoubleUnaryOperator snap,

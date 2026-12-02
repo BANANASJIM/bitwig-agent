@@ -546,6 +546,44 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void anInsertedArrangerClipTakesTheLaneInsideItAndTheLaneKeepsTheRest() {
+        Fixture f = new Fixture(false);
+        JsonObject seed = set(points(
+                point(0, 0.2, "linear"),
+                point(8, 0.4, "linear"),
+                point(12, 0.6, "linear"),
+                point(16, 0.8, "linear"),
+                point(24, 0.3, "linear")));
+        seed.remove("expect");
+        f.call("automation.points.set", seed);
+        JsonObject clip = f.call("automation.clips.insert", arranged("automation.clips.insert", 8, 8));
+        JsonObject lane = f.call("automation.points.get", get("volume"));
+        assertEquals("[0.0, 4.0, 8.0]", beats(clip), "the clip holds the lane's points over its range: " + clip);
+        assertEquals("[0.0, 8.0, 16.0, 24.0]", beats(lane), "the lane keeps its points outside the clip: " + lane);
+        assertEquals(
+                "hold",
+                lane.getAsJsonArray("points")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("interpolation")
+                        .getAsString(),
+                "the lane point at the clip's start holds");
+        JsonObject second = f.call("automation.clips.insert", arranged("automation.clips.insert", 18, 4));
+        assertEquals("[2.0, 6.0]", beats(second), "a clip over a ramp takes the values at its edges: " + second);
+        assertEquals(
+                "[0.0, 4.0, 8.0]",
+                beats(f.call("automation.points.get", arranged("automation.points.get", 8, 8))),
+                "each clip keeps its own points");
+    }
+
+    static String beats(JsonObject read) {
+        List<Double> out = new ArrayList<>();
+        for (JsonElement point : read.getAsJsonArray("points"))
+            out.add(point.getAsJsonObject().get("beat").getAsDouble());
+        return out.toString();
+    }
+
+    @Test
     void aScopedWriteNeedsTheArrangerAutomationClip() {
         Fixture f = new Fixture(false);
         HostOperation missing = f.start("automation.points.set", arranged("automation.points.set", 8, 8));
