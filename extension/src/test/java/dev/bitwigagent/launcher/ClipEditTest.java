@@ -112,7 +112,7 @@ public final class ClipEditTest {
         JsonObject launcherRef = f.clip(0);
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "length", 8)));
         JsonObject arranger = arrangerRef(f, 8, "Verse");
-        assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "playStart", 1)));
+        assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "loopEnabled", true)));
         assertRpcError(
                 "unsupported_scope",
                 f.start("clips.set", params("target", launcherRef, "loop", obj("{\"start\":1,\"length\":4}"))));
@@ -138,13 +138,14 @@ public final class ClipEditTest {
         LauncherFake f = lane();
         f.arranger.add(8, 4, "Verse");
         f.arranger.follow = false;
-        JsonObject out = f.call("clips.set", params("target", arrangerRef(f, 8, "Verse"), "length", 6, "playStop", 2));
+        JsonObject out =
+                f.call("clips.set", params("target", arrangerRef(f, 8, "Verse"), "length", 6, "loopEnabled", false));
         assertEquals("not_applied", out.get("outcome").getAsString(), out.toString());
         assertEquals("applied", outcomeOf(out, "length"));
         assertEquals(
                 "not_ready",
                 out.getAsJsonObject("fields")
-                        .getAsJsonObject("playStop")
+                        .getAsJsonObject("loopEnabled")
                         .get("reason")
                         .getAsString());
         assertEquals("restored", out.get("selectionSideEffect").getAsString());

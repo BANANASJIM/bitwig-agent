@@ -115,12 +115,15 @@ final class ArrangerEditsTest {
         JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
         assertEquals("applied", out.get("outcome").getAsString());
         assertEquals("replaced", out.get("selectionSideEffect").getAsString());
-        verse.kind = "audio";
         timeline.restoreThrows = false;
         timeline.restorable = false;
-        out = f.call("clips.gain", params("target", verse(), "deltaDb", 1));
-        assertEquals("sent", out.get("outcome").getAsString());
-        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+        f.onAction = id -> verse.notes.add(Note.canonical(0, 67, 3, 1, 80));
+        JsonObject entry = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"))
+                .getAsJsonArray("entries")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals("applied", entry.get("outcome").getAsString());
+        assertEquals("replaced", entry.get("selectionSideEffect").getAsString());
     }
 
     @Test
@@ -198,31 +201,20 @@ final class ArrangerEditsTest {
     // ---- loop and play fields ----
 
     @Test
-    void loopAndPlayFieldsAreWrittenThroughTheCursorClipAndReadBackNatively() {
+    void loopFieldsAreWrittenThroughTheCursorClipAndReadBackNatively() {
         JsonObject out = f.call(
                 "clips.set",
-                params(
-                        "target",
-                        verse(),
-                        "loopEnabled",
-                        false,
-                        "loop",
-                        obj("{\"start\":1,\"length\":2}"),
-                        "playStart",
-                        0.5,
-                        "playStop",
-                        3));
+                params("target", verse(), "loopEnabled", false, "loop", obj("{\"start\":1,\"length\":2}")));
         assertEquals("applied", out.get("outcome").getAsString(), out.toString());
         JsonObject fields = out.getAsJsonObject("fields");
-        for (String key : List.of("loopEnabled", "loop", "playStart", "playStop"))
+        for (String key : List.of("loopEnabled", "loop"))
             assertEquals("applied", fields.getAsJsonObject(key).get("outcome").getAsString(), key);
         assertFalse(verse.loopEnabled);
         assertEquals(1, verse.loopStart);
         assertEquals(2, verse.loopLength);
-        assertEquals(3, verse.playStop);
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals(verse(), out.get("ref"));
-        out = f.call("clips.set", params("target", verse(), "playStart", 0.5));
+        out = f.call("clips.set", params("target", verse(), "loop", obj("{\"length\":2}")));
         assertEquals("already_matched", out.get("outcome").getAsString());
     }
 
@@ -231,19 +223,19 @@ final class ArrangerEditsTest {
         assertRpcError(
                 "target_changed",
                 f.startAndDrain(
-                        "clips.set", params("target", verse(), "playStop", 2, "expect", obj("{\"length\":5}"))));
+                        "clips.set", params("target", verse(), "loopEnabled", false, "expect", obj("{\"length\":5}"))));
         assertEquals(0, timeline.selects);
     }
 
     @Test
     void timingThatDoesNotReadBackIsUnknownPerField() {
         timeline.applyCursor = false;
-        JsonObject out = f.call("clips.set", params("target", verse(), "playStop", 2));
+        JsonObject out = f.call("clips.set", params("target", verse(), "loop", obj("{\"start\":1}")));
         assertEquals("unknown", out.get("outcome").getAsString());
         assertEquals(
                 "readback_mismatch",
                 out.getAsJsonObject("fields")
-                        .getAsJsonObject("playStop")
+                        .getAsJsonObject("loop")
                         .get("reason")
                         .getAsString());
         assertFalse(f.services.holds.list().isEmpty());
@@ -266,16 +258,17 @@ final class ArrangerEditsTest {
     }
 
     @Test
-    void anAudioCommandIsSentAndUnchangedNotesAreUnknown() {
+    void anArrangerAudioClipTakesNoCommandAndUnchangedNotesAreUnknown() {
         verse.kind = "audio";
-        JsonObject out = f.call("clips.gain", params("target", verse(), "deltaDb", -7));
-        assertEquals("sent", out.get("outcome").getAsString());
-        assertEquals(List.of("reduce_gain_6db", "reduce_gain_1db"), f.actions);
-        assertEquals("gain", out.get("op").getAsString());
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "reverse")));
+        assertEquals(0, timeline.selects, "refused before anything is selected");
+        assertEquals(List.of(), f.actions);
         verse.kind = "instrument";
         f.commands.refocusable = false;
         timeline.restorable = false;
-        out = f.call("clips.transform", params("targets", array(verse()), "op", "legato"));
+        JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "legato"));
         JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
         assertEquals("unknown", entry.get("outcome").getAsString());
         assertEquals("arranger", entry.get("focusSideEffect").getAsString());
@@ -286,15 +279,22 @@ final class ArrangerEditsTest {
     @Test
     void aFocusThatCannotReachTheArrangerIsRefusedBeforeTheSelection() {
         f.commands.focusable = false;
-        verse.kind = "audio";
-        assertRpcError("not_ready", f.startAndDrain("clips.gain", params("target", verse(), "deltaDb", 6)));
+        JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        assertEquals(
+                "not_ready",
+                out.getAsJsonArray("entries")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("reason")
+                        .getAsString());
         assertEquals(0, timeline.selects);
         assertEquals(List.of(), f.actions);
         f.commands.focusable = true;
         timeline.onSelect = () -> f.commands.focusable = false;
-        JsonObject out = f.call("clips.gain", params("target", verse(), "deltaDb", 6));
-        assertEquals("not_applied", out.get("outcome").getAsString());
-        assertEquals("not_ready", out.get("reason").getAsString());
+        out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
+        assertEquals("not_applied", entry.get("outcome").getAsString());
+        assertEquals("not_ready", entry.get("reason").getAsString());
         assertEquals(List.of(), f.actions);
     }
 
@@ -335,6 +335,19 @@ final class ArrangerEditsTest {
         assertEquals("unknown", entries.get(0).getAsJsonObject().get("outcome").getAsString());
         assertEquals(
                 "not_reached", entries.get(1).getAsJsonObject().get("reason").getAsString());
+    }
+
+    @Test
+    void whatTheNativeRunDisprovedIsRefusedBeforeDispatch() {
+        verse.kind = "audio";
+        for (String field : List.of("playStart", "playStop"))
+            assertRpcError("invalid_params", f.startAndDrain("clips.set", params("target", verse(), field, 2)));
+        assertRpcError("invalid_params", f.startAndDrain("clips.gain", params("target", verse(), "deltaDb", 6)));
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "normalize")));
+        assertEquals(0, timeline.reads, "nothing reached the native access");
+        assertEquals(List.of(), f.actions);
     }
 
     // ---- split ----

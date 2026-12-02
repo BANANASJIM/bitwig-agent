@@ -64,7 +64,7 @@ public final class ArrangerEdits {
     }
 
     /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
-    public static final List<String> TIMING = List.of("loopEnabled", "loop", "playStart", "playStop");
+    public static final List<String> TIMING = List.of("loopEnabled", "loop");
 
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
     private static final long RESTORE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
@@ -116,12 +116,12 @@ public final class ArrangerEdits {
      * What a call puts back after each step: the user's arranger selection, and keyboard focus when a command moved
      * it, both as they were before the call's first step. One per call; a batch's entries share it.
      */
-    public static final class Restore {
+    private static final class Restore {
         private volatile Object prior, focus;
         private volatile boolean focusRead;
     }
 
-    public Restore restore() {
+    private Restore restore() {
         return new Restore();
     }
 
@@ -302,8 +302,6 @@ public final class ArrangerEdits {
             if (loop.has("length"))
                 cursor.getLoopLength().set(loop.get("length").getAsDouble());
         }
-        if (p.has("playStart")) cursor.getPlayStart().set(p.get("playStart").getAsDouble());
-        if (p.has("playStop")) cursor.getPlayStop().set(p.get("playStop").getAsDouble());
     }
 
     /** Polls the clip's native row until every requested field reads back; past the deadline, each field's own outcome. */
@@ -390,10 +388,10 @@ public final class ArrangerEdits {
     // ---- Bitwig clip commands ----
 
     /**
-     * {@code command} on the arranger clip {@code ref} names, under arranger focus; {@code method} only names the
-     * call. Note clips are verified by their notes changing, the other kinds are sent.
+     * {@code command} on the arranger note clip {@code ref} names, under arranger focus, verified by its notes
+     * changing.
      */
-    public void command(
+    private void command(
             HostOperation op,
             JsonObject ref,
             ClipCommands.Command command,
@@ -411,8 +409,8 @@ public final class ArrangerEdits {
                 true,
                 Pick.SELECT,
                 row -> {
-                    ClipCommands.Verify verify = admit(command, row);
-                    return verify == ClipCommands.Verify.NOTES ? read(reader, s, ref) : null;
+                    admit(command, row);
+                    return read(reader, s, ref);
                 },
                 (step, before, row) -> scheduler.afterNative(
                         step,
@@ -427,11 +425,6 @@ public final class ArrangerEdits {
                             s.beforeWrite.run();
                             for (String action : command.actions)
                                 application.getAction(action).invoke();
-                            if (before == null) {
-                                s.settled();
-                                step.result.complete(Results.sent());
-                                return;
-                            }
                             awaitNotes(
                                     step,
                                     s,
@@ -458,16 +451,19 @@ public final class ArrangerEdits {
                 });
     }
 
-    /** How {@code command} verifies the clip the row describes; refused when it does not take the clip. */
-    private static ClipCommands.Verify admit(ClipCommands.Command command, JsonObject row) {
+    /**
+     * Refuses a command that does not run on arranger clips, and any arranger clip but a note clip: on an arranger
+     * audio clip Bitwig ran normalize and gain on the previously selected clip (X9a native E2E, 6.1.7), so no audio
+     * command is sent there.
+     */
+    private static void admit(ClipCommands.Command command, JsonObject row) {
         if (!command.arranger)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, command.name + " takes launcher clips only.");
-        String kind = row.get("kind").getAsString();
-        return ClipCommands.verify(
-                command,
-                kind.equals("instrument")
-                        ? ClipCommands.Kind.NOTES
-                        : kind.equals("audio") ? ClipCommands.Kind.AUDIO : null);
+        if (!row.get("kind").getAsString().equals("instrument"))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    command.name + " on an arranger clip takes note clips only; audio clips are not reached reliably.");
+        ClipCommands.verify(command, ClipCommands.Kind.NOTES);
     }
 
     static RpcException notFocused() {
@@ -514,8 +510,11 @@ public final class ArrangerEdits {
             scheduler.afterNative(
                     check,
                     access::execute,
-                    () -> admit(command, access.locate(s.track, ref, s.check)),
-                    verify -> check.result.complete(new JsonObject()));
+                    () -> {
+                        admit(command, access.locate(s.track, ref, s.check));
+                        return true;
+                    },
+                    admitted -> check.result.complete(new JsonObject()));
         } catch (RpcException failure) {
             check.fail(failure);
         }

@@ -270,14 +270,7 @@ public final class ClipModule implements HostModule {
                 command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));
                 break;
             case "clips.gain":
-                if (isArranger(p.getAsJsonObject("target")))
-                    edits.command(
-                            op,
-                            p.getAsJsonObject("target"),
-                            ClipCommands.gain(p.get("deltaDb").getAsInt()),
-                            edits.restore(),
-                            op.result::complete);
-                else command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
+                command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
                 break;
             case "clips.split":
                 edits.split(op, p, op.result::complete);

@@ -113,13 +113,13 @@ public final class ClipCommands {
     }
 
     /** Bitwig's whole-dB gain commands summing to {@code db}: as many 6 dB steps as fit, then 1 dB steps. */
-    public static Command gain(int db) {
+    static Command gain(int db) {
         String sign = db > 0 ? "increase" : "reduce";
         int size = Math.abs(db);
         List<String> actions = new ArrayList<>();
         for (int i = 0; i < size / GAIN_STEP_DB; i++) actions.add(sign + "_gain_6db");
         for (int i = 0; i < size % GAIN_STEP_DB; i++) actions.add(sign + "_gain_1db");
-        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE), true);
+        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE), false);
     }
 
     private final LauncherState state;

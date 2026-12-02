@@ -459,7 +459,7 @@ NEXT_ACTION = (
 )
 LAUNCH = ("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference")
 LAUNCHER_ONLY = ("color", *NEXT_ACTION, *LAUNCH)
-ARRANGER_ONLY = ("length", "loopEnabled", "playStart", "playStop")
+ARRANGER_ONLY = ("length", "loopEnabled")
 SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
 
@@ -472,8 +472,6 @@ class ClipSetArgs(StatusArgs):
     )
     loop: SetLoop = omitted(description="Launcher clip: {length}. Arranger clip: {start?, length?}.")
     loopEnabled: bool = omitted(description="Arranger clip only: loop on or off.")
-    playStart: Beats = omitted(description="Arranger clip only: the play start, in clip time.")
-    playStop: Beats = omitted(description="Arranger clip only: the play stop, in clip time.")
     nextAction: Literal["play_next", "stop"] = omitted()
     nextActionEnabled: bool = omitted()
     nextActionLinkToLoop: bool = omitted()
@@ -500,7 +498,7 @@ class ClipSetArgs(StatusArgs):
             wrong = [key for key in LAUNCHER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {*LAUNCHER_ONLY, "loop"}
             ]
-            hint = "an arranger clip takes name, length, loop {start, length}, loopEnabled, playStart and playStop"
+            hint = "an arranger clip takes name, length, loop {start, length} and loopEnabled"
         else:
             wrong = [key for key in ARRANGER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {"length"}
@@ -569,7 +567,7 @@ CLIP_OPS: dict[str, ClipOp] = {
     "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}, arranger=True),
     "makeUnique": ClipOp("make_unique", {"notes": "none", "audio": "none"}),
     "mergeDuplicatePatterns": ClipOp("merge_duplicate_patterns", {"notes": "none", "audio": "none"}),
-    "normalize": ClipOp("normalize", {"audio": "none"}, arranger=True),
+    "normalize": ClipOp("normalize", {"audio": "none"}),
     "autoFade": ClipOp("auto_fade", {"audio": "none"}),
     "resetFades": ClipOp("reset_fades", {"audio": "none"}),
 }
@@ -627,7 +625,7 @@ class ClipStretchArgs(ClipTargetArgs):
     tempo: Literal["detected", "project"]
 
 
-class ClipGainArgs(AnyClipTargetArgs):
+class ClipGainArgs(ClipTargetArgs):
     deltaDb: int = Field(
         ge=-MAX_GAIN_DB, le=MAX_GAIN_DB, description="Whole dB, nonzero; relative to the current gain."
     )
@@ -742,8 +740,8 @@ CLIPS_SET_DESCRIPTION = (
     "(nextAction play_next|stop, nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay; "
     "native, no selection) and launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
     "options lists the host's own values; clips.get does not report them, the per-field outcomes are the evidence). Arranger clip: name, length (the start stays; overlap is refused), "
-    "and loop {start, length}, loopEnabled, playStart, playStop in clip time (arranger.list reads them) through the arranger "
-    "cursor clip: "
+    "and loop {start, length} and loopEnabled (arranger.list reads them) through the arranger cursor clip (play start "
+    "and stop are not written: Bitwig's cursor-clip setters do not set them in clip time): "
     + ARRANGER_CURSOR
     + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Returns the new ref. Never retry unknown."
@@ -812,10 +810,12 @@ NATIVE_COMMAND = (
     "6.1.4/6.1.7 only. Each command is one Bitwig Undo step."
 )
 ARRANGER_COMMAND = (
-    "An arranger clip target runs the same way under arranger focus: focus moves to the arranger timeline "
+    "An arranger note clip target runs the same way under arranger focus (arranger audio clips are refused: Bitwig "
+    "ran the command on the previously selected clip): focus moves to the arranger timeline "
     "(focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read "
     "back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or "
-    "replaced). Arranger writes need a stopped transport and a settled project."
+    "replaced). While the arranger holds a time selection, only the first arranger command is taken; the next is "
+    "not_applied/not_ready until a clip click clears it. Arranger writes need a stopped transport and a settled project."
 )
 CLIPS_TRANSFORM_DESCRIPTION = (
     "Apply op to each clip of targets in order. doubleContent doubles the loop and repeats the content "
@@ -856,7 +856,7 @@ CLIPS_STRETCH_DESCRIPTION = (
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
     "Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. Outcome sent: nothing to "
-    "read back; capture before and after to compare. " + NATIVE_COMMAND + " " + ARRANGER_COMMAND
+    "read back; capture before and after to compare. " + NATIVE_COMMAND
 )
 CLIPS_SPLIT_DESCRIPTION = (
     "Split one arranger clip at each beat of at (arranger time, increasing, each strictly inside the clip): Bitwig's "
@@ -970,7 +970,7 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "length": 8},
             {"target": ARRANGER_CLIP_REF, "loopEnabled": True, "loop": {"start": 0, "length": 4}},
         ),
-        summary="Set fields of one clip. Launcher: name, color, loop, Next Action, launch fields; arranger: name, length, loop, loopEnabled, playStart, playStop. Runs next action, launch, clip fields in order; the first failure stops the rest. Next Action and launch need a stopped transport.",
+        summary="Set fields of one clip. Launcher: name, color, loop, Next Action, launch fields; arranger: name, length, loop, loopEnabled. Runs next action, launch, clip fields in order; the first failure stops the rest. Next Action and launch need a stopped transport.",
     ),
     "clips.delete": ToolSpec(
         ClipDeleteArgs, CLIPS_DELETE_DESCRIPTION, False, examples=({"target": CLIP_REF},), requires=STOPPED
@@ -1064,9 +1064,9 @@ SPECS: dict[str, ToolSpec] = {
         ClipGainArgs,
         CLIPS_GAIN_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "deltaDb": 6}, {"target": ARRANGER_CLIP_REF, "deltaDb": -3}),
+        examples=({"target": CLIP_REF, "deltaDb": 6},),
         annotations=EDIT,
-        summary="Change an audio clip's gain by whole dB (relative); outcome sent. Selects the clip and focuses the Clip Launcher (the arranger for an arranger clip).",
+        summary="Change a launcher audio clip's gain by whole dB (relative); outcome sent. Selects the clip and focuses the Clip Launcher.",
     ),
     "clips.split": ToolSpec(
         ClipSplitArgs,

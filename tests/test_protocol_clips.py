@@ -182,13 +182,17 @@ def test_set_takes_launcher_fields_in_one_call_without_splitting_the_paths():
 def test_set_arranger_clip_takes_name_length_loop_and_play_fields():
     args = {"target": ARRANGER_CLIP_REF, "name": "Chorus", "length": 8, "expect": {"length": 4}}
     assert validate_call("clips.set", args)[0]["length"] == 8
-    timing = {"loop": {"start": 1, "length": 2}, "loopEnabled": False, "playStart": 0.5, "playStop": 3}
+    timing = {"loop": {"start": 1, "length": 2}, "loopEnabled": False}
     assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, **timing})[0]["loop"] == {"start": 1, "length": 2}
     assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {"start": 1}})
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "color": "#ff8800"}) == "unsupported_scope"
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "nextAction": "stop"}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "length": 8}) == "unsupported_scope"
-    assert reason("clips.set", {"target": CLIP_REF, "playStart": 1}) == "unsupported_scope"
+    assert reason("clips.set", {"target": CLIP_REF, "loopEnabled": True}) == "unsupported_scope"
+    # The X9a native run showed Bitwig's cursor-clip play start/stop setters do not set clip-time values: not taken.
+    for field in ("playStart", "playStop"):
+        with pytest.raises(ValidationError):
+            validate_call("clips.set", {"target": ARRANGER_CLIP_REF, field: 2})
     assert reason("clips.set", {"target": CLIP_REF, "loop": {"start": 1, "length": 4}}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "loop": {"start": 1}}) == "unsupported_scope"
     with pytest.raises(ValidationError):
@@ -373,11 +377,13 @@ def test_notes_take_a_launcher_clip_ref_an_optional_range_and_records():
 
 def test_arranger_targets_take_the_ops_bitwig_runs_on_arranger_clips():
     assert validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": "legato"})
-    assert validate_call("clips.gain", {"target": ARRANGER_CLIP_REF, "deltaDb": -3})
     assert validate_call("clips.transpose", {"target": ARRANGER_CLIP_REF, "semitones": 12})
     assert validate_call("clips.quantize", {"target": ARRANGER_CLIP_REF, "amount": 1})
-    for op in ("doubleContent", "makeUnique", "autoFade"):
+    for op in ("doubleContent", "makeUnique", "autoFade", "normalize"):
         assert reason("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": op}) == "unsupported_scope"
+    # On an arranger audio clip Bitwig ran gain on the previously selected clip (X9a native run): launcher only.
+    with pytest.raises(ValidationError):
+        validate_call("clips.gain", {"target": ARRANGER_CLIP_REF, "deltaDb": -3})
     with pytest.raises(ValidationError):
         validate_call("clips.duplicate", {"target": ARRANGER_CLIP_REF})
     with pytest.raises(ValidationError):

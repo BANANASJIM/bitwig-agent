@@ -145,7 +145,9 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         if (!same(selections.selected(selections.objects), List.of(clip.clip))
                 || a.invoke(clipCursor, selections.objects) != clip.clip)
             throw Errors.notApplied(
-                    Reason.NOT_READY, "The arranger clip selection did not take the clip; nothing was sent.");
+                    Reason.NOT_READY,
+                    "The arranger clip selection did not take the clip; nothing was sent. A time selection in the "
+                            + "arranger blocks it: click a clip (clearing the time selection) and retry.");
         return clip.row();
     }
 
