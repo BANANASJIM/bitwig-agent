@@ -6,6 +6,8 @@ import com.bitwig.extension.callback.IntegerValueChangedCallback;
 import com.bitwig.extension.controller.api.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import java.util.HashSet;
+import java.util.Set;
 
 /** The fixed track window with its device banks and parent-track proxies, and slot lookup by track id. */
 public final class TrackWindow {
@@ -159,6 +161,25 @@ public final class TrackWindow {
         }
         throw Errors.notApplied(
                 Reason.OUTSIDE_WINDOW, "Track UUID is absent from the current " + TRACKS + "-track window.");
+    }
+
+    /** The channel ids of the window's tracks. */
+    public Set<String> channelIds() {
+        Set<String> out = new HashSet<>();
+        for (int i = 0; i < TRACKS; i++) {
+            Track track = at(i);
+            if (track.exists().get()) out.add(track.channelId().get());
+        }
+        return out;
+    }
+
+    /** The window slot of a track whose id is not in {@code before} (from {@link #channelIds}); -1 while none is. */
+    public int added(Set<String> before) {
+        for (int i = 0; i < TRACKS; i++) {
+            Track track = at(i);
+            if (track.exists().get() && !before.contains(track.channelId().get())) return i;
+        }
+        return -1;
     }
 
     public boolean trackMatches(String trackId, Track track) {

@@ -419,7 +419,7 @@ public final class ClipCommands {
             this.finish = finish;
             name = target.slot.api.name().get();
             occupied = occupied();
-            tracks = trackIds();
+            tracks = state.window.channelIds();
         }
 
         /** Runs right after the actions were invoked, on the controller thread. */
@@ -513,16 +513,6 @@ public final class ClipCommands {
             Track track = state.window.at(slot);
             return track.exists().get() && !tracks.contains(track.channelId().get()) ? trackRefs.ref(slot) : null;
         }
-    }
-
-    /** The channel ids of the window's tracks. */
-    private Set<String> trackIds() {
-        Set<String> out = new HashSet<>();
-        for (int i = 0; i < HostLimits.TRACKS; i++) {
-            Track track = state.window.at(i);
-            if (track.exists().get()) out.add(track.channelId().get());
-        }
-        return out;
     }
 
     private static List<Note> sorted(NativeNotes.Observed clip) {

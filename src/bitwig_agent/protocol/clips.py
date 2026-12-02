@@ -37,6 +37,7 @@ MAX_ARRANGER_CLIP_BEATS = 65536
 MAX_TRANSFORM_TARGETS = 16
 MAX_GAIN_DB = 24
 MAX_SPLIT_POINTS = 16
+MAX_SLICES = 128
 COLOR = r"^#[0-9a-fA-F]{6}$"
 
 
@@ -641,8 +642,32 @@ class ClipDuplicateArgs(ClipTargetArgs):
     alias: bool = omitted(description="true: the copy is an alias of the clip (Bitwig's Duplicate as Alias).")
 
 
-class ClipSliceArgs(ClipTargetArgs):
-    to: Literal["slicedSampler"]
+SliceBy = Literal["onset", "bar", "1/2", "1/4", "1/8", "1/16", "1/32"]
+
+
+class ClipSliceArgs(StatusArgs):
+    target: ClipRef = Field(
+        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher."
+    )
+    to: Literal["drumMachine", "multisample", "slicedSampler"]
+    by: SliceBy = omitted(
+        description="drumMachine/multisample: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
+    )
+    sensitivity: Unit = omitted(description="With by onset: 0..1, higher finds more transients; default 1.")
+    maxSlices: int = omitted(
+        ge=1, le=MAX_SLICES, description=f"drumMachine/multisample: keep the first slices only; default {MAX_SLICES}."
+    )
+
+    @model_validator(mode="after")
+    def validate_slice(self) -> Self:
+        if self.to == "slicedSampler":
+            if isinstance(self.target, ArrangerClipRef):
+                raise ReasonError("unsupported_scope", "slicedSampler takes a launcher clip")
+            if self.by is not None or self.sensitivity is not None or self.maxSlices is not None:
+                raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
+        if self.sensitivity is not None and self.by != "onset":
+            raise ValueError("sensitivity goes with by onset")
+        return self
 
 
 class ClipStretchArgs(ClipTargetArgs):
@@ -881,12 +906,19 @@ CLIPS_DUPLICATE_DESCRIPTION = (
     + " An unobserved duplicate is unknown and holds the slot; never retry."
 )
 CLIPS_SLICE_DESCRIPTION = (
-    "Slice one launcher audio clip into a new track with a sliced Sampler (Bitwig's Slice to sliced Sampler, no "
-    "dialog). Verified by a new track appearing right after the clip's track: track is its ref. The new track holds "
-    "the sliced Sampler and no clip (observed on 6.1.7: add one to play the slices). Bitwig renames the track after "
-    "the sample asynchronously, so the ref can carry the pre-rename name; tracks.list reads the new one. "
+    "Slice one audio clip into a new instrument track, as Bitwig's Slice to Drum Machine / Slice to Multisample do "
+    "without their dialog. to:drumMachine makes a Drum Machine with a pad (Slice N, holding a Sampler) per slice; "
+    "to:multisample a Sampler holding the slices; both add a note clip, one note per slice from C1 (36) in slice "
+    "order, that replays the clip: in the clip's scene for a launcher clip, at the clip's start for an arranger "
+    "clip. The track is added after the last main track. No selection, focus or dialog settings are used; "
+    "the slices cut the clip's audio as recorded (Bitwig's slice-unwarped mode) on its beats. Verified by the new "
+    "track and its note clip being observed: track and clip are their refs (the note clip has an empty name), "
+    "slices the number of pads or notes. One Bitwig Undo step. Arranger clips need a stopped transport. "
+    "Bitwig 6.1.4/6.1.7 only. to:slicedSampler (launcher clips only) is Bitwig's Slice to sliced Sampler command: "
+    "a new track right after the clip's track with a sliced Sampler and no clip; Bitwig renames that track after "
+    "the sample asynchronously, so the ref can carry the pre-rename name. "
     + NATIVE_COMMAND
-    + " An unobserved slice is unknown and holds the slot; never retry."
+    + " An unobserved slice is unknown and holds the slot (arranger: arranger writes); never retry."
 )
 CLIPS_STRETCH_DESCRIPTION = (
     "Set one launcher audio clip's tempo: detected (Bitwig's Detect Event Tempo) or project (Set Event to current "
@@ -1097,9 +1129,15 @@ SPECS: dict[str, ToolSpec] = {
         ClipSliceArgs,
         CLIPS_SLICE_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "to": "slicedSampler"},),
+        examples=(
+            {"target": CLIP_REF, "to": "drumMachine"},
+            {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0.5},
+            {"target": CLIP_REF, "to": "multisample", "by": "1/4", "maxSlices": 4},
+            {"target": CLIP_REF, "to": "slicedSampler"},
+        ),
         annotations=EDIT,
-        summary="Slice a launcher audio clip into a new sliced-Sampler track; returns the new track ref. Selects the clip and focuses the Clip Launcher.",
+        requires=PROJECT_READY + NOT_RECORDING,
+        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only.",
     ),
     "clips.stretch": ToolSpec(
         ClipStretchArgs,

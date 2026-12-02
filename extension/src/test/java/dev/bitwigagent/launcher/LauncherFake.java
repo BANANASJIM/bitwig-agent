@@ -53,6 +53,7 @@ public final class LauncherFake {
     public final SettingsAccess settings = new SettingsAccess();
     final NotesAccess nativeNotes = new NotesAccess();
     public final CommandsAccess commands = new CommandsAccess();
+    public final SlicesAccess slices = new SlicesAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -460,7 +461,8 @@ public final class LauncherFake {
         services = new TestServices(host.proxy(ControllerHost.class), tasks::now);
         launcher = services.launcher();
         noteModule = services.notes(nativeWrites ? nativeNotes : null);
-        clipModule = services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands, arranger);
+        clipModule =
+                services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands, arranger, null, slices);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -847,6 +849,55 @@ public final class LauncherFake {
             if (!drop) for (Note n : notes) put(scene, n);
             if (emitCreateContent) observeContent(scene, true);
             return observed(scene);
+        }
+    }
+
+    /**
+     * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
+     * with a note clip in the source's scene (launcher) or at the source's start (arranger), as Bitwig does (X12a
+     * probe, 6.1.7).
+     */
+    public final class SlicesAccess implements ClipSlicer.Access {
+        /** Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}). */
+        public boolean audio = true, apply = true, noteClip = true;
+
+        public int cut = 8, dispatched;
+        public ClipSlicer.Slice slice;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public int launcher(
+                Object slot,
+                String trackId,
+                String name,
+                ClipSlicer.Slice slice,
+                Runnable check,
+                ClipSlicer.Admit admit) {
+            int scene = nativeNotes.target(slot, trackId, name, check);
+            return slice(slice, admit, () -> extraContent[scene] = true);
+        }
+
+        @Override
+        public int arranger(
+                Object trackProxy, JsonObject ref, ClipSlicer.Slice slice, Runnable check, ClipSlicer.Admit admit) {
+            check.run();
+            return slice(slice, admit, () -> {
+                lane.clips.add(new double[] {ref.get("start").getAsDouble(), 4});
+                lane.names.add("");
+            });
+        }
+
+        private int slice(ClipSlicer.Slice slice, ClipSlicer.Admit admit, Runnable noteClip) {
+            admit.admit(audio);
+            this.slice = slice;
+            dispatched++;
+            if (apply) trackCount = 2;
+            if (apply && this.noteClip) noteClip.run();
+            return Math.min(cut, slice.max);
         }
     }
 
