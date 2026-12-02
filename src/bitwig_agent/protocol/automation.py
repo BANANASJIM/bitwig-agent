@@ -29,7 +29,7 @@ class AutomationRange(StrictModel):
 
 class AutomationClipPlace(StrictModel):
     start: float = Field(ge=0, le=MAX_BEAT, description="Beat (quarter note) where the clip starts on the arrangement.")
-    length: float = Field(gt=0, le=MAX_BEAT, description="Its length in beats.")
+    length: float = Field(ge=1 / POINT_BEAT_DIVISOR, le=MAX_BEAT, description="Its length in beats.")
 
 
 class AutomationScope(StrictModel):
@@ -220,6 +220,12 @@ SPECS: dict[str, ToolSpec] = {
                 "target": FILTER_FREQUENCY,
                 "scope": {"clip": LAUNCHER_CLIP},
                 "points": [{"beat": 0, "value": 0.2}, {"beat": 4, "value": 0.8}],
+                "range": "all",
+            },
+            {
+                "target": TRACK_VOLUME,
+                "scope": {"automationClip": {"start": 32, "length": 16}},
+                "points": [{"beat": 0, "value": 0.3}, {"beat": 16, "value": 0.9}],
                 "range": "all",
             },
         ),

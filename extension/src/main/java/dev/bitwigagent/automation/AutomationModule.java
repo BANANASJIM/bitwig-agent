@@ -212,8 +212,6 @@ public final class AutomationModule implements HostModule {
 
     static void validateParams(String method, JsonObject p) {
         range(p);
-        if (p.has("scope") && p.getAsJsonObject("scope").has("automationClip"))
-            span(p.getAsJsonObject("scope").getAsJsonObject("automationClip"));
         if (method.equals(SET)) points(p);
     }
 
@@ -230,10 +228,8 @@ public final class AutomationModule implements HostModule {
 
     /** An arranger automation clip's place, as a scope names it: its start and length on the lane. */
     static AutomationLane.Span span(JsonObject clip) {
-        AutomationLane.Span span = new AutomationLane.Span(
+        return new AutomationLane.Span(
                 clip.get("start").getAsDouble(), clip.get("length").getAsDouble());
-        if (!(span.length > 0)) throw Errors.invalid("scope.automationClip.length must be at least one 2^-20 beat.");
-        return span;
     }
 
     /** A point's spread, normalized like its value. */
