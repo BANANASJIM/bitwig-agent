@@ -96,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Quantize audio to beat markers | ○ Not supported | — |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Make alias clips, make a clip unique | ◑ Partial, not yet verified: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
 

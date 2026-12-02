@@ -572,8 +572,8 @@ class ClipCopyArgs(StatusArgs):
         description="A slot ref or {track, start} for a clip; {start} for a scene; a scene ref for a range."
     )
     alias: bool = omitted(
-        description="Arranger clip onto a timeline only: true makes the copy an alias (same pattern; editing one edits "
-        "both)."
+        description="Arranger clip onto its own track's timeline only: true makes the copy an alias (same pattern; "
+        "editing one edits both)."
     )
 
     @model_validator(mode="after")
@@ -598,6 +598,17 @@ class ClipCopyArgs(StatusArgs):
             raise ReasonError(
                 "unsupported_scope",
                 "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})",
+            )
+        if (
+            self.alias
+            and isinstance(self.from_, ArrangerClipRef)
+            and isinstance(self.to, ArrangerDestination)
+            and self.from_.track.id != self.to.track.id
+        ):
+            raise ReasonError(
+                "unsupported_scope",
+                "alias:true copies onto the source clip's own track only; Bitwig does not share a pattern across "
+                "tracks. Copy without alias onto the other track.",
             )
         return self
 
@@ -882,7 +893,8 @@ CLIPS_COPY_DESCRIPTION = (
     "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
     "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
     "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
-    "source's pattern (aliasOf in the result). An arranger clip copies into an empty slot of its own track (to: a "
+    "source's pattern (aliasOf in the result) and works on the source clip's own track only (another to.track is "
+    "unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). An arranger clip copies into an empty slot of its own track (to: a "
     "slot ref; another track, a taken slot or a scene the project does not have is refused before anything changes), "
     "in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, "
     "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
@@ -1142,7 +1154,7 @@ SPECS: dict[str, ToolSpec] = {
             {"from": SCENE_REF, "to": {"start": 64}},
             {"from": {"range": {"tracks": [TRACK_REF], "start": 64, "end": 72}}, "to": SCENE_REF},
         ),
-        summary="Copy a launcher clip to an empty slot or its track's timeline; an arranger clip onto any track's timeline (to {track, start}; alias:true shares its pattern) or into an empty slot of its track; a scene onto the arranger ({start}); a beat range of tracks into a scene. Returns the new refs.",
+        summary="Copy a launcher clip to an empty slot or its track's timeline; an arranger clip onto any track's timeline (to {track, start}; alias:true shares its pattern, own track only) or into an empty slot of its track; a scene onto the arranger ({start}); a beat range of tracks into a scene. Returns the new refs.",
         requires=NOT_RECORDING,
     ),
     "clips.move": ToolSpec(

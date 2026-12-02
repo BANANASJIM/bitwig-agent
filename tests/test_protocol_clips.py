@@ -267,6 +267,11 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
     assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": other}) == "unsupported_scope"
     assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT, "alias": True}) == "unsupported_scope"
     assert reason("clips.copy", {"from": CLIP_REF, "to": START, "alias": True}) == "unsupported_scope"
+    # Bitwig shares a pattern on one track only: an alias onto another track is refused, a plain copy is not.
+    elsewhere = {**START, "track": other["track"]}
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": elsewhere, "alias": True}) == "unsupported_scope"
+    plain = {"from": ARRANGER_CLIP_REF, "to": elsewhere, "alias": False}
+    assert validate_call("clips.copy", plain)[0] == plain
     for bad in (
         {"from": CLIP_REF, "to": TRACK_REF},
         {"from": CLIP_REF},
