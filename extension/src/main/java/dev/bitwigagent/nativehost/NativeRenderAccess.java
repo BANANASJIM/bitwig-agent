@@ -311,12 +311,12 @@ public final class NativeRenderAccess implements RenderModule.Access {
             return started(project, bounceJob);
         }
         NewTrack bindings = newTrack();
-        beforeDispatch.run();
         Object timing = a.invoke(bindings.arranger, a.invoke(bindings.selections, project));
         List<Object> requests = new ArrayList<>();
         for (Object channel : channels) requests.add(a.construct(bindings.request, channel, start, end, timing));
         Object options = a.invoke(bindings.options, null, taps.get(tap));
         a.invoke(bindings.inPlace, options, false);
+        beforeDispatch.run();
         a.invoke(bindings.perform, a.invoke(bindings.operation, null, requests, options));
         return started(project, bindings.job);
     }

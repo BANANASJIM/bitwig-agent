@@ -160,7 +160,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         final List<String> warnings = new ArrayList<>();
         final Set<String> fixes = new LinkedHashSet<>();
         final Map<String, String> typesBefore = new LinkedHashMap<>();
-        /** Bounce to new tracks: the track list (flat window, offset 0) before dispatch; null for in place. */
+        /** Bounce to new tracks: the track list (flat window) before dispatch; null for in place. */
         List<String> layout;
 
         volatile boolean dispatched, settled, reported, returned, abandoned;
@@ -368,8 +368,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
         result.addProperty(
                 "binding",
-                "exact_" + SharedData.hostVersions()
-                        + "_hash_gated_export_audio_and_bounce_in_place_jobs_with_native_latch");
+                "exact_" + SharedData.hostVersions() + "_hash_gated_export_audio_and_bounce_jobs_with_native_latch");
         return result;
     }
 
@@ -434,11 +433,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 next.typesBefore.put(
                         ids.get(i), ((Track) proxies.get(i)).trackType().get());
             if (p.has("inPlace") && !p.get("inPlace").getAsBoolean()) {
-                if (window.offset() != 0 || window.total() + ids.size() > HostLimits.TRACKS)
+                if (window.total() + ids.size() > HostLimits.TRACKS)
                     throw Errors.notApplied(
                             Reason.OUTSIDE_WINDOW,
-                            "Bouncing to new tracks needs the whole project and the new tracks inside the "
-                                    + HostLimits.TRACKS + "-track window; nothing changed.");
+                            "Bouncing to new tracks needs the new tracks inside the " + HostLimits.TRACKS
+                                    + "-track window; nothing changed.");
                 next.layout = layout().ids;
             }
         }
@@ -583,7 +582,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                 op.result.complete(deadline(current, bridge));
                                 return;
                             }
-                            complete(op, current, bridge, evaluation);
+                            complete(op, current, bridge, evaluation, now);
                         },
                         0);
             } catch (RuntimeException | Error error) {
@@ -742,11 +741,12 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         return true;
     }
 
-    /** The flat track window (offset 0) in order: ids, bank proxies and refs. */
+    /** The flat track window in order: ids, bank proxies, refs and track types, read on the controller thread. */
     private static final class Layout {
         final List<String> ids = new ArrayList<>();
         final List<Object> proxies = new ArrayList<>();
         final List<JsonObject> refs = new ArrayList<>();
+        final List<String> types = new ArrayList<>();
 
         /** A source's proxy where it is now: the new tracks before it have moved it down the list. */
         Object proxy(String id) {
@@ -767,6 +767,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             out.ids.add(window.at(slot).channelId().get());
             out.proxies.add(window.bank().getItemAt(slot));
             out.refs.add(trackRefs.ref(slot));
+            out.types.add(window.at(slot).trackType().get());
         }
         return out;
     }
@@ -805,7 +806,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         current.reported = true;
     }
 
-    private void complete(HostOperation op, Job current, Access bridge, JsonObject evaluation) {
+    private void complete(HostOperation op, Job current, Access bridge, JsonObject evaluation, Layout listed) {
         Outcome outcome = outcome(evaluation);
         report(current, outcome);
         boolean bounce = current.bounce();
@@ -820,7 +821,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                     ? "; nothing was written (Bitwig reports the reason as a notification)"
                                     : "; inspect them, never retry")
                             + ": ";
-            String detail = message + evaluation.get(bounce ? "tracks" : "files");
+            String detail = message
+                    + evaluation.get(bounce ? "tracks" : "files")
+                    + (evaluation.has("problem")
+                            ? " " + evaluation.get("problem").getAsString()
+                            : "");
             Reason reason = failure(current, outcome);
             if (outcome == Outcome.NOT_APPLIED) op.result.completeExceptionally(Errors.notApplied(reason, detail));
             else op.fail(Errors.unknown(reason, detail));
@@ -831,7 +836,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         common(result, current, bridge);
         if (bounce) {
             result.add("tracks", evaluation.get("tracks"));
-            trackTypes(current, evaluation.getAsJsonArray("tracks"));
+            trackTypes(current, evaluation.getAsJsonArray("tracks"), listed);
             result.addProperty("nativeUndo", true);
         } else {
             result.add("files", evaluation.get("files"));
@@ -850,12 +855,17 @@ public final class RenderModule implements HostModule, JobsModule.Source {
      * Bouncing notes to audio in place turns an instrument track into a Hybrid track (audio clips on a note track);
      * deleting the bounced clip does not turn it back, Undo does. The public type can lag the job by a flush.
      */
-    private void trackTypes(Job current, JsonArray rows) {
+    private static void trackTypes(Job current, JsonArray rows, Layout listed) {
         for (int i = 0; i < rows.size(); i++) {
             JsonObject row = rows.get(i).getAsJsonObject();
             String id = current.ids.get(i),
                     before = current.typesBefore.get(id),
-                    after = window.at(window.trackSlot(id)).trackType().get();
+                    after =
+                            listed == null
+                                    ? ((Track) current.proxies.get(i))
+                                            .trackType()
+                                            .get()
+                                    : listed.types.get(listed.ids.indexOf(id));
             row.addProperty("trackTypeBefore", before);
             row.addProperty("trackTypeAfter", after);
             if (before != null && !before.equals(after))

@@ -831,6 +831,19 @@ public final class RenderModuleTest {
                         .contains("no_new_track_after_source"),
                 "a track added anywhere but right after the source is unknown");
 
+        Sim other = new Sim();
+        other.newTracks = List.of(C, D);
+        other.extraTrack = "00000000-0000-0000-0000-000000000005";
+        op = other.start("tracks.bounce", newTrack(A, B), 5000);
+        other.drainUntil(op);
+        assertTrue(
+                assertUnknown("readback_mismatch", op)
+                                .get("message")
+                                .getAsString()
+                                .contains("other_tracks_changed")
+                        && other.holds().size() == 1,
+                "new tracks right after every target plus a change elsewhere is unknown and holds bounces");
+
         Sim full = new Sim();
         for (int slot = 2; slot < HostLimits.TRACKS; slot++) full.fixture.addTrack(slot, "t" + slot, "Audio");
         op = full.start("tracks.bounce", newTrack(A), 5000);
@@ -990,9 +1003,9 @@ public final class RenderModuleTest {
         /** Lane per track; the JsonObject instances stand in for native clip objects (identity). */
         final Map<String, List<JsonObject>> clips = new HashMap<>();
 
-        static final java.util.function.Function<List<JsonObject>, List<JsonObject>> DEFAULT_AFTER =
-                before -> new ArrayList<>();
-        java.util.function.Function<List<JsonObject>, List<JsonObject>> afterBounce = DEFAULT_AFTER;
+        /** What a bounce leaves in each bounced lane; null: in place empties it, to a new track leaves it. */
+        java.util.function.Function<List<JsonObject>, List<JsonObject>> afterBounce;
+
         boolean finish = true, write = true, garbage, deleteOld, done, lost, codecs = true;
         /** What the launcher reports for every track: null = unobserved. */
         Boolean launcherContent;
@@ -1011,17 +1024,24 @@ public final class RenderModuleTest {
         /**
          * Bounce to new tracks, as observed natively: one audio track per source, inserted right after it (shift moves it
          * further down), named "^" + the source's name, holding one audio clip over the range; null ids add none.
+         * extraTrack, when set, is one more track appended to the list by something else.
          */
         List<String> newTracks = new ArrayList<>();
+
+        String extraTrack;
 
         int shift;
         List<JsonObject> newLane = lanes(clip(0, 16, "Bounce", "audio"));
 
         void completeBounce() {
-            if (inPlace)
-                for (String id : bounced) clips.put(id, afterBounce.apply(clips.getOrDefault(id, new ArrayList<>())));
-            else {
-                if (afterBounce != DEFAULT_AFTER) clips.put(A, afterBounce.apply(clips.get(A)));
+            if (inPlace || afterBounce != null)
+                for (String id : bounced)
+                    clips.put(
+                            id,
+                            afterBounce == null
+                                    ? new ArrayList<>()
+                                    : afterBounce.apply(clips.getOrDefault(id, new ArrayList<>())));
+            if (!inPlace) {
                 List<String[]> list = new ArrayList<>();
                 int count = (Integer) fixture.bank.child("itemCount").data;
                 for (int slot = 0; slot < count; slot++)
@@ -1037,6 +1057,7 @@ public final class RenderModuleTest {
                             new String[] {newTracks.get(k), "^" + list.get(at)[1]});
                     clips.put(newTracks.get(k), newLane);
                 }
+                if (extraTrack != null) list.add(new String[] {extraTrack, "Other"});
                 for (int slot = 0; slot < list.size(); slot++) {
                     fixture.tracks[slot].child("exists").emit(true);
                     fixture.tracks[slot].child("channelId").emit(list.get(slot)[0]);
