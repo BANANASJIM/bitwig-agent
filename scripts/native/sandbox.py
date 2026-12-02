@@ -6,6 +6,7 @@ paths instead of changing HOME. Audio guard: hiding audio-host-api-plugins leave
 makes (self/other connect modes) and keeps the session manager from linking it (node.autoconnect).
 """
 
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ SESSION_ENV = (
 )
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 PIPEWIRE_PROPS = "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false }"
+USER_DIRS = ("Projects", "Library")  # Bitwig's projects folder and user library inside ~/Bitwig Studio
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,28 @@ def mounts(root: Path, iso: Path, home: Path, tmp: Path) -> list[Mount]:
         Mount("bind", home / ".java", iso / "java", snapshot=True),
         Mount("bind", tmp, iso / "tmp", snapshot=True),
     ]
+
+
+def link_user_dirs(bws: Path, user: Path) -> None:
+    """Make bws/<name> (~/Bitwig Studio/<name> in the sandbox) a symlink to a new, empty user/<name> of the run.
+
+    A bind mount would give the folder a second name; through the symlink a path under user names the same file inside
+    the sandbox and for the CLI outside it, and Bitwig's projects-folder check (ProjectSaveAsPlan.real) resolves it.
+    """
+    for name in USER_DIRS:
+        (user / name).mkdir(parents=True)
+        (bws / name).unlink(missing_ok=True)
+        (bws / name).symlink_to(user / name)
+
+
+def client_environment(user: Path, iso: Path, home: Path) -> dict[str, str]:
+    """The CLI's file roots outside the sandbox, the folders Bitwig uses inside it: the run's user library and the
+    read-only bound installed packages for presets.search, the isolated log for diagnostics.get."""
+    roots = [user / "Library", home / ".BitwigStudio/installed-packages"]
+    return {
+        "BITWIG_PRESET_ROOTS": os.pathsep.join(str(r) for r in roots),
+        "BITWIG_LOG_PATH": str(iso / "BitwigStudio/log/BitwigStudio.log"),
+    }
 
 
 def iso_dirs(table: list[Mount], iso: Path) -> list[Path]:
