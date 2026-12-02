@@ -50,6 +50,24 @@ def test_project_save_as_takes_a_final_bwproject_path_and_explicit_flags():
             validate_call("project.saveAs", bad)
 
 
+def test_export_midi_takes_a_new_mid_path_and_never_overwrites():
+    path = "/home/me/Music/Song.mid"
+    assert TOOLS["export.midi"].read_only is False
+    assert validate_call("export.midi", {"path": path}) == ({"path": path}, 5000)
+    assert validate_call("export.midi", {"path": "/p/Song.MIDI"})[0] == {"path": "/p/Song.MIDI"}
+    for bad in (
+        {},
+        {"path": "Song.mid"},
+        {"path": "~/Song.mid"},
+        {"path": "/p/Song.txt"},
+        {"path": "/p/Song"},
+        {"path": "/p/../Song.mid"},
+        {"path": path, "overwrite": True},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("export.midi", bad)
+
+
 def test_activate_engine_is_a_write_tool_without_arguments():
     assert TOOLS["project.activateEngine"].read_only is False
     assert validate_call("project.activateEngine", {})[0] == {}

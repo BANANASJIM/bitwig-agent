@@ -362,6 +362,7 @@
  "members": {
   "app.asyncExec": {"owner": "app", "name": "asyncExec", "desc": "(Ljava/lang/Runnable;)V"},
   "app.documentWindow": {"owner": "app", "name": "Anf", "desc": "(Lcom/bitwig/flt/document/core/master/CmH;)Lcom/bitwig/flt/app/PES;"},
+  "app.exportMidi": {"owner": "app", "name": "beI", "desc": "(LaCG;Ljava/io/File;Ljava/lang/Runnable;)V"},
   "app.isDocumentThread": {"owner": "app", "name": "isEventDispatchThread", "desc": "()Z"},
   "app.projectsRoot": {"owner": "app", "name": "WYl", "desc": "()Ljava/io/File;"},
   "app.resource": {"owner": "app", "name": "beI", "desc": "(Ljava/util/UUID;)Ljava/io/File;"},
