@@ -180,7 +180,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Detect an audio event's tempo, set it as the project tempo | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: stretch a clip to its detected tempo or to the project tempo; the detected tempo is not reported and cannot be set as the project tempo. | [`clips.stretch`](../PROTOCOL.md#domain-controls) |
+| Detect an audio event's tempo, set it as the project tempo | ◑ Partial, verified on 6.1.7 Linux: Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. (also verified on 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: auto-fade and reset fades; fade lengths and curves cannot be set, and clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
