@@ -57,6 +57,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `modulators.map`, `modulators.insert` `map` and `modulators.list`: a mapping amount is Bitwig's own, in the target's value units (semitones on Polysynth Pitch and Filter Frequency), not a normalized −1..1 share as documented; so 0.5 on Pitch was half a semitone, about 1/72 of its range. The documentation now says so, every mapping row carries the target's `modulationRange` (its whole span in those units), and an amount up to that range is accepted instead of only −1..1.
 - Arranger selection edits (`clips.transpose`, `clips.quantize`, the loop fields of `clips.set`, arranger `clips.transform` commands, `clips.split`) no longer leave the play position at the clip they selected: it is put back afterwards and reported as `positionSideEffect` `restored` or `moved`.
 - `audio.capture` without `soloTrack` reported `otherTracksPlaying: []` while exactly one track had a playing launcher clip, although that clip was in the recording. It now lists every track with a playing launcher clip, with a warning.
 - The capability map now lists mapping a modulator to a device's own parameter (`modulators.map`, `modulators.unmap`, since #164) and clip auto-fade and reset fades (`clips.transform`) as partial instead of not supported.
