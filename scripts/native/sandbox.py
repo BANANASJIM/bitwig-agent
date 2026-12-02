@@ -27,6 +27,9 @@ SESSION_ENV = (
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 PIPEWIRE_PROPS = "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false }"
 USER_DIRS = ("Projects", "Library")  # Bitwig's projects folder and user library inside ~/Bitwig Studio
+CONFIG = ".BitwigStudio"
+ISO_CONFIG = "BitwigStudio"
+PACKAGES = "installed-packages"
 
 
 @dataclass(frozen=True)
@@ -38,13 +41,13 @@ class Mount:
 
 
 def mounts(root: Path, iso: Path, home: Path, tmp: Path) -> list[Mount]:
-    config = home / ".BitwigStudio"
+    config = home / CONFIG
     table = [] if root == INSTALL else [Mount("bind", INSTALL, root)]
     return [
         *table,
         Mount("tmpfs", INSTALL / "lib/audio-host-api-plugins"),
-        Mount("bind", config, iso / "BitwigStudio", snapshot=True),
-        Mount("ro-bind", config / "installed-packages", config / "installed-packages"),
+        Mount("bind", config, iso / ISO_CONFIG, snapshot=True),
+        Mount("ro-bind", config / PACKAGES, config / PACKAGES),
         Mount("bind", home / "Bitwig Studio", iso / "BWS", snapshot=True),
         Mount("bind", home / ".cache", iso / "cache"),  # every desktop application writes here: no snapshot
         Mount("bind", home / ".java", iso / "java", snapshot=True),
@@ -57,7 +60,12 @@ def link_user_dirs(bws: Path, user: Path) -> None:
 
     A bind mount would give the folder a second name; through the symlink a path under user names the same file inside
     the sandbox and for the CLI outside it, and Bitwig's projects-folder check (ProjectSaveAsPlan.real) resolves it.
+    Refuses, before creating anything, an isolated home whose entry is still a real directory (made before #202).
     """
+    legacy = [bws / name for name in USER_DIRS if (bws / name).exists() and not (bws / name).is_symlink()]
+    if legacy:
+        raise SystemExit(f"refusing: {legacy} are real directories; move them aside once (see VERIFICATION.md)")
+    user = user.resolve()
     for name in USER_DIRS:
         (user / name).mkdir(parents=True)
         (bws / name).unlink(missing_ok=True)
@@ -67,10 +75,10 @@ def link_user_dirs(bws: Path, user: Path) -> None:
 def client_environment(user: Path, iso: Path, home: Path) -> dict[str, str]:
     """The CLI's file roots outside the sandbox, the folders Bitwig uses inside it: the run's user library and the
     read-only bound installed packages for presets.search, the isolated log for diagnostics.get."""
-    roots = [user / "Library", home / ".BitwigStudio/installed-packages"]
+    roots = [user / "Library", home / CONFIG / PACKAGES]
     return {
         "BITWIG_PRESET_ROOTS": os.pathsep.join(str(r) for r in roots),
-        "BITWIG_LOG_PATH": str(iso / "BitwigStudio/log/BitwigStudio.log"),
+        "BITWIG_LOG_PATH": str(iso / ISO_CONFIG / "log/BitwigStudio.log"),
     }
 
 

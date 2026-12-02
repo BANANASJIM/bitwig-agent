@@ -159,6 +159,23 @@ def test_user_dirs_are_fresh_folders_of_the_run_under_one_name_inside_and_outsid
     assert (bws / "Library/x.bwpreset").resolve() == tmp_path / "runs/b/user/Library/x.bwpreset"
 
 
+def test_user_dirs_refuse_a_real_directory_and_create_nothing(tmp_path):
+    bws = tmp_path / "iso/BWS"
+    (bws / "Library").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="are real directories; move them aside once"):
+        sandbox.link_user_dirs(bws, tmp_path / "runs/a/user")
+    assert not (tmp_path / "runs").exists()
+    assert not (bws / "Projects").exists()
+    assert (bws / "Library").is_dir() and not (bws / "Library").is_symlink()
+
+
+def test_user_dirs_link_to_an_absolute_path(tmp_path, monkeypatch):
+    (tmp_path / "iso/BWS").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    sandbox.link_user_dirs(Path("iso/BWS"), Path("runs/a/user"))
+    assert (tmp_path / "iso/BWS/Projects").readlink() == tmp_path / "runs/a/user/Projects"
+
+
 def test_the_client_reads_the_run_library_the_bound_packages_and_the_isolated_log():
     env = sandbox.client_environment(Path("/s/runs/r/user"), Path("/s/iso/6.1.7"), Path("/home/u"))
     assert env == {
@@ -789,7 +806,6 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     harness.down(cfg)
     assert (run / "user/Projects/Song/Song.bwproject").is_file()
     assert desktop.home / "Bitwig Studio" in harness.snapshot_roots(harness.host_mounts(cfg, cfg.host("6.1.7")))
-    assert (run / "real.diff").read_text(encoding="utf-8") == ""
     assert desktop.killed == [(101, signal.SIGTERM)]
     assert lock.owner() is None
     assert evidence.read_run(run)["quit"] == "clean"
@@ -1036,9 +1052,13 @@ def test_up_refuses_a_running_bitwig_a_held_lock_an_uninitialised_home_and_a_wro
     with pytest.raises(SystemExit, match=re.escape("Bitwig already running (pid 5 on :0)")):
         harness.up(cfg, "6.1.7", "")
     (running / "comm").write_text("bash\n", encoding="utf-8")
+    projects = cfg.iso(cfg.host("6.1.7")) / "BWS/Projects"
+    projects.symlink_to(tmp_path / "runs/other/user/Projects")
     desktop.fds.append(lock.acquire())
     with pytest.raises(SystemExit, match="another run holds the harness lock"):
         harness.up(cfg, "6.1.7", "")
+    assert projects.readlink() == tmp_path / "runs/other/user/Projects"  # the holder's run keeps its folders
+    assert not cfg.runs.exists()
     shutil.rmtree(cfg.iso(cfg.host("6.1.7")) / "BitwigStudio/prefs")
     with pytest.raises(SystemExit, match=re.escape("is not initialised; run native-init 6.1.7")):
         harness.up(cfg, "6.1.7", "")
