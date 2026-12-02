@@ -24,6 +24,8 @@ from . import evidence
 from .config import ROOT, Config
 
 VERDICTS = "verdicts.jsonl"
+PACKAGE = Path(bitwig_agent.__file__).resolve().parent
+"""The bitwig_agent the contract hashes come from."""
 RECORDS = ROOT / "docs" / "verification"
 CLEAN_BUILD = re.compile(r"([0-9a-f]{7,40})\+[0-9a-f]+")
 """`<short sha>+<classes digest>`: an uncommitted build carries `-dirty`, one outside git `unknown`."""
@@ -45,7 +47,7 @@ def clean_commit(run: Path) -> str:
 def checkout_at(commit: str) -> None:
     """Contract hashes come from this checkout, so it must be the extension's commit with unchanged sources."""
     if (
-        not Path(bitwig_agent.__file__).resolve().is_relative_to(ROOT / "src")
+        not PACKAGE.is_relative_to(ROOT / "src")
         or not build.git_output("rev-parse", "HEAD").startswith(commit)
         or build.git_output("status", "--porcelain", "--", "src/bitwig_agent")
     ):

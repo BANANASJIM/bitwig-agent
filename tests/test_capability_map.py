@@ -8,16 +8,9 @@ import pytest
 from pydantic import ValidationError
 
 from bitwig_agent.protocol.bundle import export_bundle
-from bitwig_agent.protocol.capabilities import PARTIAL, TAXONOMY
+from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, TAXONOMY
 from bitwig_agent.protocol.shared import shared
-from bitwig_agent.protocol.verification import (
-    Record,
-    Verdicts,
-    contract_hash,
-    contract_hashes,
-    headline_host,
-    tagged,
-)
+from bitwig_agent.protocol.verification import Record, Verdicts, contract_hash, contract_hashes, headline_host
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capabilities as generator
@@ -26,6 +19,10 @@ HASHES = contract_hashes()
 JARS = {entry["version"]: entry["jarSha256"] for entry in shared("host")}
 HEADLINE = "6.1.7 linux"
 TITLES = {capability.title: capability.id for capability in TAXONOMY}
+
+
+def tagged(capability):
+    return [name for name, ids in CAPABILITIES.items() if capability in ids]
 
 
 def record(checks, *, version="6.1.7", platform="linux", jar=None, date="2026-11-27"):

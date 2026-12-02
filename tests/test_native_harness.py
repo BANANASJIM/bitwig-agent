@@ -1103,6 +1103,7 @@ def recordable_run(tmp_path: Path, monkeypatch, **overrides) -> Path:
     git = {"rev-parse": "2e1bd8c9" + "0" * 32, "status": ""}
     monkeypatch.setattr(record.build, "git_output", lambda *args: git[args[0]])
     monkeypatch.setattr(record, "RECORDS", tmp_path / "verification")
+    monkeypatch.setattr(record, "PACKAGE", record.ROOT / "src/bitwig_agent")  # CI installs a wheel
     (tmp_path / "verification").mkdir()
     return run
 
@@ -1203,6 +1204,6 @@ def test_a_pass_is_refused_for_a_method_the_run_never_called_successfully(tmp_pa
 
 def test_hashes_are_refused_from_another_checkouts_environment(tmp_path, monkeypatch):
     run = recordable_run(tmp_path, monkeypatch)
-    monkeypatch.setattr(record, "ROOT", tmp_path)
+    monkeypatch.setattr(record, "PACKAGE", tmp_path / "site-packages/bitwig_agent")
     with pytest.raises(SystemExit, match="run from this checkout's environment"):
         record.verdict(run, "project.save", "pass", "agent")
