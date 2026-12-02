@@ -55,7 +55,7 @@ class TrackSetArgs(TrackArgs):
     mute: bool = omitted()
     solo: bool = omitted()
     arm: bool = omitted(
-        description="Record arm. Bitwig will not arm an audio, instrument or hybrid track whose input is none: arm true is then refused no_input before anything is written (set an input with tracks.routing.set)."
+        description="Record arm. Bitwig will not arm an audio or instrument track whose input is none (observed natively; hybrid tracks take the same check): arm true is then refused no_input before anything is written (set an input with tracks.routing.set)."
     )
     color: Color = omitted(description="Track color as #RRGGBB.")
     activated: bool = omitted(description="Track activated (false = deactivated, no processing).")
