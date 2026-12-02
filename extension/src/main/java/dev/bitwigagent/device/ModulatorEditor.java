@@ -630,12 +630,14 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
     private JsonObject mappingRow(Scope s, Object mapping) {
         JsonObject row = new JsonObject();
-        row.add("target", describe(s, a.mappingTarget(mapping)));
+        Object target = a.mappingTarget(mapping);
+        row.add("target", describe(s, target));
         row.addProperty("amount", a.amount(mapping));
         row.addProperty("transfer", a.transfer(mapping));
         row.addProperty("enabled", a.enabled(mapping));
         row.addProperty("polyphonic", a.polyphonic(mapping));
         row.addProperty("scaledByAnotherSource", a.scaled(mapping));
+        if (target != null) row.addProperty("modulationRange", a.range(target));
         return row;
     }
 

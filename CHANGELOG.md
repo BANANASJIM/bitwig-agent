@@ -55,6 +55,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `modulators.map`, `modulators.insert` `map` and `modulators.list`: a mapping amount is Bitwig's own, in the target's value units (semitones on Polysynth Pitch and Filter Frequency), not a normalized −1..1 share as documented; so 0.5 on Pitch was half a semitone, about 1/72 of its range. The documentation now says so, every mapping row carries the target's `modulationRange` (its whole span in those units), and an amount up to that range is accepted instead of only −1..1.
 - The capability map now lists mapping a modulator to a device's own parameter (`modulators.map`, `modulators.unmap`, since #164) and clip auto-fade and reset fades (`clips.transform`) as partial instead of not supported.
 - Key chroma in `audio.analyze` no longer folds energy from above 2 kHz (#141).
 - `markers.insert` works when the playhead sits on an occupied beat (#143).
