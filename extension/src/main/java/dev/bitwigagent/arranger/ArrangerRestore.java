@@ -85,9 +85,10 @@ final class ArrangerRestore {
             if (!out.has(POSITION)) out.addProperty(POSITION, "moved");
             done.accept(out);
         });
-        // The observed position can trail the document by a push, so the poll may read a stale value; natively,
-        // transport get read the position back after each of the three Time commands on 6.1.4 and 6.1.7 (PR 182 E2E,
-        // round 2), so no further wait is added.
+        // Accepted residual: the observed position can trail the document by a push, so the poll can pass on a stale
+        // observation. No extra wait is added, because some ops never move the position. Natively, transport get read
+        // the position back after the three Time commands (PR 182 E2E, round 2) and read 3 after every selection edit
+        // (PR 187 recheck, runs 2026-12-01-222056-6.1.7 and 2026-12-01-222236-6.1.4).
         long until = scheduler.now() + NANOS;
         scheduler.schedule(
                 back,

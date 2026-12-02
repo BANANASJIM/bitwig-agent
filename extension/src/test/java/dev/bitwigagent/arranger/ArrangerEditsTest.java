@@ -40,10 +40,14 @@ final class ArrangerEditsTest {
         return ((Number) f.base.transport.child("playPosition").data).doubleValue();
     }
 
-    /** Selecting an arranger clip moves the play position to its start (X9a and PR 182 native E2E, 6.1.4/6.1.7). */
+    /**
+     * Selecting an arranger clip moves the play position to its start (a split, to the cut) (X9a, PR 182 and PR 187
+     * native runs, 6.1.4/6.1.7).
+     */
     private void selectingMovesThePosition() {
         f.base.transport.child("playPosition").emit(3.0);
-        timeline.onSelect = () -> f.base.transport.child("playPosition").emit(8.0);
+        timeline.onSelect = clip -> f.base.transport.child("playPosition").emit(clip.start);
+        timeline.onCut = at -> f.base.transport.child("playPosition").emit(at);
     }
 
     private void heldThenRefused() {
@@ -319,7 +323,7 @@ final class ArrangerEditsTest {
         assertEquals(0, timeline.selects);
         assertEquals(List.of(), f.actions);
         f.commands.focusable = true;
-        timeline.onSelect = () -> f.commands.focusable = false;
+        timeline.onSelect = clip -> f.commands.focusable = false;
         out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
         JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
         assertEquals("not_applied", entry.get("outcome").getAsString());
@@ -383,6 +387,7 @@ final class ArrangerEditsTest {
 
     @Test
     void splitCutsAtEachPointAndReturnsTheNewRefs() {
+        selectingMovesThePosition();
         timeline.timeFrom = 1;
         timeline.timeTo = 2;
         JsonObject out = f.call("clips.split", params("target", verse(), "at", array(9, 10.5)));
@@ -391,6 +396,7 @@ final class ArrangerEditsTest {
         assertEquals(array(ref(9, "Verse"), ref(10.5, "Verse")), out.get("created"));
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals("restored", out.get("positionSideEffect").getAsString());
+        assertEquals(3.0, position());
         assertEquals(1, timeline.timeFrom);
         assertEquals(3, timeline.clips.size());
         assertTrue(f.services.holds.list().isEmpty());

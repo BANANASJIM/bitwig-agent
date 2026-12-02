@@ -122,6 +122,7 @@ public final class ArrangerEdits {
     private static final class Restore {
         private volatile Object prior, focus;
         private volatile boolean focusRead;
+        /** Read and set on the controller thread only. */
         private Double position;
     }
 

@@ -850,8 +850,9 @@ ARRANGER_COMMAND = (
     "ran the command on the previously selected clip): focus moves to the arranger timeline "
     "(focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read "
     "back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or "
-    "replaced), then the play position the selection moves (positionSideEffect restored or moved). While the arranger holds a time selection, only the first arranger command is taken; the next is "
-    "not_applied/not_ready until a clip click clears it. Arranger writes need a stopped transport and a settled project."
+    "replaced), then the play position the selection moves (positionSideEffect restored or moved). While the "
+    "arranger holds a time selection, only the first arranger command is taken; the next is not_applied/not_ready "
+    "until a clip click clears it. Arranger writes need a stopped transport and a settled project."
 )
 CLIPS_TRANSFORM_DESCRIPTION = (
     "Apply op to each clip of targets in order. doubleContent doubles the loop and repeats the content "
