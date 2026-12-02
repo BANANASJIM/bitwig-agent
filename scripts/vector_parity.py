@@ -68,6 +68,11 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for f in ("length", "mask")
     },
     **{
+        ("arranger.time", f"range.{f}", "accept"): "range.end must exceed range.start, so start at the beat cap and "
+        "end at 0 have no partner; rejects still run"
+        for f in ("start", "end")
+    },
+    **{
         (
             m,
             f,
@@ -99,11 +104,11 @@ def as_path(value):
     return ROOT + "a" * (replaced - len(ROOT)) + value[skipped:] if value else value
 
 
-def module_file(field):
-    """Set field to an absolute .wt path of the vector's UTF-16 length: the Grid module loader takes no other file."""
+def suffixed_file(field, suffix):
+    """Set field to an absolute path ending in suffix, of the vector's UTF-16 length: the only files the method takes."""
 
     def fix(params, value):
-        path, suffix = as_path(value), ".wt"
+        path = as_path(value)
         cut, units = len(path), 0
         while units < len(suffix) and cut > len(ROOT):
             cut -= 1
@@ -251,9 +256,9 @@ FIXUPS = {
     ("grid.modules.replace", "typeId"): drop("typeName"),
     ("grid.parameters.set", "display"): drop("value"),
     ("transport.set", "timeSignature"): lambda p, v: p.__setitem__("timeSignature", "3/4"),
-    ("grid.modules.insert", "file"): module_file("file"),
-    ("grid.modules.insert", "modules.0.file"): module_file("modules.0.file"),
-    ("grid.modules.replace", "file"): module_file("file"),
+    ("grid.modules.insert", "file"): suffixed_file("file", ".wt"),
+    ("grid.modules.insert", "modules.0.file"): suffixed_file("modules.0.file", ".wt"),
+    ("grid.modules.replace", "file"): suffixed_file("file", ".wt"),
     ("devices.insert", "insert.path"): file_insert,
     ("devices.replace", "insert.path"): file_insert,
     ("clips.import", "path"): lambda p, v: p.__setitem__("path", as_path(v)),
@@ -261,6 +266,7 @@ FIXUPS = {
     ("clips.set", "expect"): lambda p, v: p.__setitem__("expect", {"name": "Hook"}),
     ("clips.split", "at"): lambda p, v: p.__setitem__("at", [64.0 + i for i in range(v)]),
     ("project.saveAs", "path"): project_path,
+    ("export.midi", "path"): suffixed_file("path", ".mid"),
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),
     **{
         (m, f"range.{f}"): note_range_fix(f)
@@ -733,6 +739,20 @@ class Ledger:
         ]
 
 
+def cross_field_rejects():
+    """Requests each side must refuse by a rule across fields that the schema cannot say."""
+    copy = TOOLS["clips.copy"].examples
+    launcher_to_arranger, arranger_alias = copy[1], copy[2]
+    return (
+        ("clips.copy", {**launcher_to_arranger, "alias": True}),
+        ("clips.copy", {**arranger_alias, "to": copy[0]["to"]}),
+        ("clips.copy", {"from": arranger_alias["from"], "to": copy[0]["to"]}),
+    )
+
+
+CROSS_FIELD_REJECTS = cross_field_rejects()
+
+
 async def run(port):
     """Compare both validators on every vector; return the number checked."""
     checked = 0
@@ -749,6 +769,12 @@ async def run(port):
             java, error = await java_verdict(port, method, params)
             checked += 1
             ledger.judge(method, vector, py, java, error)
+    for method, params in CROSS_FIELD_REJECTS:
+        py = python_verdict(method, params)
+        java, error = await java_verdict(port, method, params)
+        checked += 1
+        if py or java:
+            ledger.problems.append(f"{method} {params} must be rejected by both: python={py} java={java} {error}")
     insert = TOOLS["grid.modules.insert"].examples[0]
     for name in ("<", "=", ">", "\u2260", "\u2264", "\u2265", "Slope \u2197", "---", "\u00b2"):
         for params in (

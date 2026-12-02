@@ -81,27 +81,58 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         final List<Object> objects, lanes;
         final Object cursor;
         final double from, to;
+        /** The clip lanes the step works on, and the clips each held before it. */
+        final List<NativeArrangerAccess.Lane> watched;
 
-        Prior(Selections selections, List<Object> objects, Object cursor, List<Object> lanes, double from, double to) {
+        final List<List<Object>> held;
+
+        Prior(
+                Selections selections,
+                List<Object> objects,
+                Object cursor,
+                List<Object> lanes,
+                double from,
+                double to,
+                List<NativeArrangerAccess.Lane> watched) {
             this.selections = selections;
             this.objects = objects;
             this.cursor = cursor;
             this.lanes = lanes;
             this.from = from;
             this.to = to;
+            this.watched = watched;
+            held = new ArrayList<>();
+            for (NativeArrangerAccess.Lane lane : watched) held.add(lane.clips());
+        }
+
+        /** Whether the step deleted {@code clip}: it was on a lane the step works on and is not there now. */
+        boolean deleted(Object clip) {
+            for (int i = 0; i < watched.size(); i++)
+                if (held.get(i).contains(clip) && !watched.get(i).clips().contains(clip)) return true;
+            return false;
         }
     }
 
     @Override
     public Object prior(Object trackProxy, JsonObject ref, Runnable check) {
-        Selections now = new Selections(lanes.locate(trackProxy, ref, check).lane.project);
+        NativeArrangerAccess.Lane lane = lanes.locate(trackProxy, ref, check).lane;
+        return prior(lane.project, List.of(lane));
+    }
+
+    /**
+     * The clip selection, its clip cursor and the time selection of {@code project}, and the clips of the lanes the
+     * step works on ({@code watched}), for {@link #restore}.
+     */
+    Object prior(Object project, List<NativeArrangerAccess.Lane> watched) {
+        Selections now = new Selections(project);
         return new Prior(
                 now,
                 now.selected(now.objects),
                 a.invoke(clipCursor, now.objects),
                 now.selected(now.time),
                 (Double) a.invoke(from, now.time),
-                (Double) a.invoke(to, now.time));
+                (Double) a.invoke(to, now.time),
+                watched);
     }
 
     @Override
@@ -109,13 +140,19 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.documentThread();
         check.run();
         Prior p = (Prior) prior;
+        // A clip the step deleted (Remove Time) is not put back into the selection.
+        List<Object> objects = new ArrayList<>(p.objects);
+        objects.removeIf(p::deleted);
+        Object cursor = p.cursor != null && p.deleted(p.cursor) ? null : p.cursor;
         a.invoke(set, p.selections.time, p.lanes);
         a.invoke(setRange, p.selections.time, p.from, p.to);
-        a.invoke(set, p.selections.objects, p.objects);
+        a.invoke(set, p.selections.objects, objects);
         // Setting the selection moves the clip cursor; it is put back after, as it was.
-        a.invoke(setClipCursor, p.selections.objects, p.cursor);
-        return same(p.selections.selected(p.selections.objects), p.objects)
-                && a.invoke(clipCursor, p.selections.objects) == p.cursor
+        a.invoke(setClipCursor, p.selections.objects, cursor);
+        return objects.size() == p.objects.size()
+                && cursor == p.cursor
+                && same(p.selections.selected(p.selections.objects), objects)
+                && a.invoke(clipCursor, p.selections.objects) == cursor
                 && same(p.selections.selected(p.selections.time), p.lanes)
                 && (Double) a.invoke(from, p.selections.time) == p.from
                 && (Double) a.invoke(to, p.selections.time) == p.to;
@@ -149,6 +186,23 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
                     "The arranger clip selection did not take the clip; nothing was sent. A time selection in the "
                             + "arranger blocks it: click a clip (clearing the time selection) and retry.");
         return clip.row();
+    }
+
+    /**
+     * Sets the time selection of {@code project} to [from, to) on {@code timeLanes} and reads it back; the time
+     * selection, on which Bitwig's Time menu commands run. A time selection that does not read back is not_ready with
+     * nothing sent.
+     */
+    Object timeSelection(Object project, List<Object> timeLanes, double from, double to) {
+        Selections selections = new Selections(project);
+        a.invoke(set, selections.time, new ArrayList<>(timeLanes));
+        a.invoke(setRange, selections.time, from, to);
+        if (!same(selections.selected(selections.time), timeLanes)
+                || (Double) a.invoke(this.from, selections.time) != from
+                || (Double) a.invoke(this.to, selections.time) != to)
+            throw Errors.notApplied(
+                    Reason.NOT_READY, "The arranger time selection did not take the range; nothing was sent.");
+        return selections.time;
     }
 
     @Override

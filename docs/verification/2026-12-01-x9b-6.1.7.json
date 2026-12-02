@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "date": "2026-12-01",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "22a00667",
+    "build": "22a00667+6f0a72180ac2"
+  },
+  "checks": [
+    {
+      "capability": "arranger-clips.move",
+      "methods": {
+        "clips.move": "sha256:3a2cf4582a524490f09f2a7a6027c7ad64222dcf1ec411ff84166897acb18ec5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.copy",
+      "methods": {
+        "clips.copy": "sha256:47a803aaa49800b8dc107a8d87c051b1f99b9f204e8fc3240d3a316021adc1eb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.alias",
+      "methods": {
+        "clips.copy": "sha256:47a803aaa49800b8dc107a8d87c051b1f99b9f204e8fc3240d3a316021adc1eb",
+        "clips.transform": "sha256:5624a84148f199be8ea4b51b83b68fa17c8eb7b0a0a756f228de755761231ba2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.to-arranger",
+      "methods": {
+        "clips.copy": "sha256:47a803aaa49800b8dc107a8d87c051b1f99b9f204e8fc3240d3a316021adc1eb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.arranger-copy",
+      "methods": {
+        "clips.copy": "sha256:47a803aaa49800b8dc107a8d87c051b1f99b9f204e8fc3240d3a316021adc1eb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.time-menu",
+      "methods": {
+        "arranger.time": "sha256:f82a79c095c40b476aac650f853c666e2c75254256c18fac10e48ce679f25c27"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:306e83587c65b1ca"
+}

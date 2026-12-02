@@ -2,8 +2,10 @@ package dev.bitwigagent;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationLane;
 import dev.bitwigagent.automation.AutomationModule;
@@ -53,6 +55,7 @@ import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.nativehost.NativePorts;
 import dev.bitwigagent.project.ContextModule;
 import dev.bitwigagent.project.KeySignatureModule;
+import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
 import dev.bitwigagent.recovery.AckModule;
 import dev.bitwigagent.render.RenderModule;
@@ -300,6 +303,17 @@ public final class TestServices {
             NativeNotes.Access notes,
             ClipCommands.Access commands,
             ArrangerEdits.Access edits) {
+        return clips(settings, arranger, notes, commands, edits, null);
+    }
+
+    /** {@code copies} null: the arranger copy bindings are tried on the test host, which fails closed. */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits,
+            ArrangerCopies.Access copies) {
         ArrangerModule lanes = arranger(arranger);
         return new ClipModule(
                 launcherState(),
@@ -321,7 +335,14 @@ public final class TestServices {
                         host.createArrangerCursorClip(1, 1),
                         port(edits, natives.arrangerEdits()),
                         port(commands, natives.clipCommands()),
-                        port(notes, natives.noteWrites())));
+                        port(notes, natives.noteWrites()),
+                        transport),
+                new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())));
+    }
+
+    /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
+    public ArrangerTime arrangerTime(ArrangerModule.Access lanes, ArrangerTime.Access access) {
+        return new ArrangerTime(scheduler, arranger(lanes), port(access, natives.arrangerTime()), transport);
     }
 
     public ContextModule context(MixModule mix, TransportModule transport) {
@@ -398,6 +419,10 @@ public final class TestServices {
 
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
         return new ProjectModule(scheduler, application, project, projectState, port(access, natives.saveAs()), holds);
+    }
+
+    public MidiExportModule midiExport(MidiExportModule.Access access) {
+        return new MidiExportModule(scheduler, project, port(access, natives.midiExport()));
     }
 
     public KeySignatureModule keySignature(KeySignatureModule.Access access) {

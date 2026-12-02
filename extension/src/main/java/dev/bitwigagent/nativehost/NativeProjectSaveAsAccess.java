@@ -17,19 +17,15 @@ import java.util.Set;
  */
 public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAccess {
     private final NativeHost.Access a;
+    private final NativeProjectWindow windows;
     private final String completed, failed, refused, succeeded;
-    private final Class<?> projectType, projectProxyType, callbackType;
-    private final Method application, target, window, save, projectsRoot, saving;
+    private final Class<?> callbackType;
+    private final Method save, projectsRoot, saving;
 
     /** The exact bindings, or native_unavailable when a descriptor does not match the loaded host. */
     NativeProjectSaveAsAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
-        Class<?> app = a.type("app");
-        application = a.exactMethod("app.singleton", app, true);
-        projectType = a.type("project");
-        projectProxyType = a.type("proxy.project");
-        target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
-        window = a.exactMethod("app.documentWindow", a.type("app.projectWindow"), false, projectType);
+        windows = new NativeProjectWindow(a);
         callbackType = a.type("async.task");
         if (!callbackType.isInterface() || !Modifier.isPublic(callbackType.getModifiers()))
             throw new NoSuchMethodException("Save callback type is not a public interface");
@@ -75,31 +71,18 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
         a.provenance(out);
     }
 
-    private Object app() {
-        Object app = a.invoke(application, null);
-        if (app == null) throw Errors.notApplied(Reason.NOT_READY, "Native application is not ready.");
-        return app;
-    }
-
     @Override
     public Path projectsRoot() {
         a.documentThread();
-        File root = (File) a.invoke(projectsRoot, app());
+        File root = (File) a.invoke(projectsRoot, windows.app());
         return root == null ? null : root.toPath();
     }
 
     @Override
     public void saveAs(Object projectProxy, Path file, Runnable beforeDispatch, ProjectModule.Completion done) {
         a.documentThread();
-        if (!projectProxyType.isInstance(projectProxy))
-            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Controller Project is not the native project proxy.");
-        Object project = a.invoke(target, projectProxy);
-        if (!projectType.isInstance(project))
-            throw Errors.notApplied(Reason.NOT_READY, "Controller Project proxy is not bound to an open project.");
-        Object app = app(), documentWindow = a.invoke(window, app, project);
-        if (documentWindow == null)
-            throw Errors.notApplied(Reason.NOT_READY, "The current project has no document window.");
-        if (Boolean.TRUE.equals(a.invoke(saving, project)))
+        NativeProjectWindow.Target project = windows.resolve(projectProxy);
+        if (Boolean.TRUE.equals(a.invoke(saving, project.project)))
             throw Errors.notApplied(Reason.BUSY, "Bitwig is already saving this project.");
         Object callback = Proxy.newProxyInstance(
                 callbackType.getClassLoader(), new Class<?>[] {callbackType}, (proxy, method, args) -> {
@@ -129,6 +112,6 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
                     }
                 });
         beforeDispatch.run();
-        a.invoke(save, app, documentWindow, file.toFile(), false, false, callback);
+        a.invoke(save, project.app, project.window, file.toFile(), false, false, callback);
     }
 }

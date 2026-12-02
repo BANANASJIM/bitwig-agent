@@ -516,12 +516,28 @@ class ClipDeleteArgs(StatusArgs):
 
 
 class ClipCopyArgs(StatusArgs):
-    from_: LauncherClipRef = Field(alias="from")
+    from_: ClipRef = Field(alias="from", description="A launcher clip (slot ref) or an arranger clip (lane ref).")
     to: Destination
+    alias: bool = omitted(
+        description="Arranger clip only: true makes the copy an alias (same pattern; editing one edits both)."
+    )
+
+    @model_validator(mode="after")
+    def validate_route(self) -> Self:
+        if isinstance(self.from_, ArrangerClipRef):
+            if isinstance(self.to, SlotRef):
+                raise ReasonError(
+                    "unsupported_scope",
+                    "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot",
+                )
+        elif self.alias is not None:
+            raise ReasonError("unsupported_scope", "alias takes an arranger clip (from: lane ref)")
+        return self
 
 
 class ArrangerMove(StrictModel):
     start: Beats
+    track: TrackRef = omitted(description="Another track to move the clip to; omitted keeps its own track.")
 
 
 class ClipMoveArgs(StatusArgs):
@@ -573,11 +589,18 @@ CLIP_OPS: dict[str, ClipOp] = {
 }
 """The native clips.transform ops (the bundle's clipOps, which the extension dispatches from)."""
 TRANSFORM_OPS = ("doubleContent", *CLIP_OPS)
+NATIVE_ARRANGER_OPS = ("makeUnique",)
+"""Ops an arranger clip takes through a native model call on the clip, not a Bitwig command under focus."""
 
 
 def bundle_clip_ops() -> dict[str, Any]:
     return {
-        name: {"action": op.action, "verifiedBy": op.verified_by, "arranger": op.arranger}
+        name: {
+            "action": op.action,
+            "verifiedBy": op.verified_by,
+            "arranger": op.arranger,
+            "arrangerNative": name in NATIVE_ARRANGER_OPS,
+        }
         for name, op in CLIP_OPS.items()
     }
 
@@ -605,10 +628,11 @@ class ClipTransformArgs(StatusArgs):
         arranger = [isinstance(t, ArrangerClipRef) for t in self.targets]
         if any(arranger) and not all(arranger):
             raise ValueError("targets are all launcher clips or all arranger clips")
-        if self.op not in ARRANGER_OPS and any(arranger):
+        if self.op not in ARRANGER_OPS + NATIVE_ARRANGER_OPS and any(arranger):
             raise ReasonError(
                 "unsupported_scope",
-                f"{self.op} takes launcher clips only; arranger clips take {', '.join(ARRANGER_OPS)}",
+                f"{self.op} takes launcher clips only; arranger clips take "
+                f"{', '.join(ARRANGER_OPS + NATIVE_ARRANGER_OPS)}",
             )
         return self
 
@@ -730,7 +754,8 @@ CLIPS_IMPORT_ARRANGER = (
 ARRANGER_CURSOR = (
     "the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be "
     "observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip "
-    "selection is set back: selectionSideEffect restored or replaced. Arranger writes need a stopped transport and a "
+    "selection is set back: selectionSideEffect restored or replaced, then the play position the selection moves: "
+    "positionSideEffect restored or moved. Arranger writes need a stopped transport and a "
     "settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack."
 )
 CLIPS_SET_DESCRIPTION = (
@@ -751,19 +776,30 @@ CLIPS_DELETE_DESCRIPTION = (
     "idle; an arranger delete also needs a settled project. Verified by the slot being empty (launcher) or the clip absent from the lane (arranger). An unobserved "
     "delete is outcome unknown and holds that slot until you inspect it and ack the hold; never retry."
 )
+ARRANGER_STRUCTURE = (
+    "Arranger writes select nothing (selectionSideEffect none), need a stopped transport and a settled project, and "
+    "an unknown outcome refuses further arranger writes until you inspect arranger.list and ack the hold; never retry."
+)
 CLIPS_COPY_DESCRIPTION = (
     "Copy an occupied launcher clip (from) to another empty slot of the same track (to: a slot ref) or onto the same "
     "track's arranger timeline (to {track, start}; Bitwig's copy of launcher clips, any overlap is refused). "
     "Slot to slot works only within 16 scenes of the source (else unsupported_scope: copy via an empty slot within 16 "
     "scenes, or notes.get + clips.insert {notes} for MIDI clips). Returns the new clip's ref; nameChanged is "
     "reported if the host renames a slot copy. Needs a stopped transport, recording/automation-write off; arranger "
-    "writes also need a settled project. An unobserved copy is outcome unknown and holds that slot; never retry."
+    "writes also need a settled project. An unobserved copy is outcome unknown and holds that slot; never retry. "
+    "An arranger clip (from: lane ref) copies onto any audio/instrument/hybrid track's timeline at to.start (a note "
+    "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
+    "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
+    "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
+    "source's pattern (aliasOf in the result). " + ARRANGER_STRUCTURE
 )
 CLIPS_MOVE_DESCRIPTION = (
-    "Move one arranger clip to to.start on its own track; the length is kept and an overlap with another clip "
-    "is refused. One native undoable edit verified by native readback; already_matched when it is already there. "
-    "Arranger writes need a settled project and a stopped transport with recording/automation-write off; an unknown "
-    "outcome refuses further arranger writes until you inspect arranger.list and ack the hold."
+    "Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with "
+    "another clip is refused. Same track: one native undoable edit verified by native readback; already_matched "
+    "when it is already there. Another track (a note clip needs an instrument or hybrid track, an audio clip an "
+    "audio or hybrid track): in one Undo step the clip appears on to.track at to.start with its content (not the "
+    "source's pattern, so an alias is not known to stay an alias) and leaves its own track, read back natively; the "
+    "result's ref is the new one. " + ARRANGER_STRUCTURE
 )
 CLIPS_RECORD_DESCRIPTION = (
     "Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The "
@@ -814,8 +850,9 @@ ARRANGER_COMMAND = (
     "ran the command on the previously selected clip): focus moves to the arranger timeline "
     "(focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read "
     "back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or "
-    "replaced). While the arranger holds a time selection, only the first arranger command is taken; the next is "
-    "not_applied/not_ready until a clip click clears it. Arranger writes need a stopped transport and a settled project."
+    "replaced), then the play position the selection moves (positionSideEffect restored or moved). While the "
+    "arranger holds a time selection, only the first arranger command is taken; the next is not_applied/not_ready "
+    "until a clip click clears it. Arranger writes need a stopped transport and a settled project."
 )
 CLIPS_TRANSFORM_DESCRIPTION = (
     "Apply op to each clip of targets in order. doubleContent doubles the loop and repeats the content "
@@ -825,7 +862,9 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     "legato and quantizeToKey; the others are sent (nothing to read back). A clip of a kind the op does not take is not_applied/unsupported_scope. "
     "Arranger clips take "
     + ", ".join(ARRANGER_OPS)
-    + ". "
+    + " (as Bitwig commands) and makeUnique: a native call on the clip, nothing selected or focused, one Undo step "
+    "each, verified by the clip's pattern changing and no longer being shared (pattern {clips} in the result); a clip "
+    "whose pattern is not shared is already_matched. "
     + NATIVE_COMMAND
     + " "
     + ARRANGER_COMMAND
@@ -863,7 +902,8 @@ CLIPS_SPLIT_DESCRIPTION = (
     "Split on the arranger time selection, set to each point on the clip's lane in turn; no focus moves. All cuts are "
     "one Undo step. Verified by native readback: the lane holds one more clip per point, starting at each point, "
     "and created lists the refs of the clips from the first point on (the clip keeps its ref). The arranger time "
-    "selection and clip selection are set back afterwards (selectionSideEffect restored or replaced). Needs a "
+    "selection and clip selection are set back afterwards (selectionSideEffect restored or replaced), then the play "
+    "position the split moves (positionSideEffect restored or moved). Needs a "
     "stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect "
     "arranger.list and ack."
 )
@@ -979,16 +1019,24 @@ SPECS: dict[str, ToolSpec] = {
         ClipCopyArgs,
         CLIPS_COPY_DESCRIPTION,
         False,
-        examples=({"from": CLIP_REF, "to": SLOT_REF}, {"from": CLIP_REF, "to": {"track": TRACK_REF, "start": 0}}),
-        summary="Copy a launcher clip (from) to an empty slot of the same track or onto its arranger timeline (to). Returns the new clip's ref.",
+        examples=(
+            {"from": CLIP_REF, "to": SLOT_REF},
+            {"from": CLIP_REF, "to": {"track": TRACK_REF, "start": 0}},
+            {"from": ARRANGER_CLIP_REF, "to": {"track": TRACK_REF, "start": 80}, "alias": True},
+        ),
+        summary="Copy a launcher clip (from) to an empty slot or onto its track's timeline, or an arranger clip onto any track's timeline at a beat (to {track, start}; alias:true shares its pattern). Returns the new clip's ref; arranger copies are read back natively.",
         requires=NOT_RECORDING,
     ),
     "clips.move": ToolSpec(
         ClipMoveArgs,
         CLIPS_MOVE_DESCRIPTION,
         False,
-        examples=({"target": ARRANGER_CLIP_REF, "to": {"start": 32}},),
+        examples=(
+            {"target": ARRANGER_CLIP_REF, "to": {"start": 32}},
+            {"target": ARRANGER_CLIP_REF, "to": {"track": TRACK_REF, "start": 64}},
+        ),
         requires=STOPPED,
+        summary="Move an arranger clip to to.start, on its own track or another (to.track); overlaps are refused. Read back natively; a move to another track returns the new ref.",
     ),
     "clips.launch": ToolSpec(
         ClipTargetArgs,
@@ -1032,9 +1080,10 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "doubleContent"},
             {"targets": [CLIP_REF], "op": "reverse"},
             {"targets": [ARRANGER_CLIP_REF], "op": "legato"},
+            {"targets": [ARRANGER_CLIP_REF], "op": "makeUnique"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher), or a Bitwig clip command (reverse, legato, normalize, ...; focuses the Clip Launcher, or the arranger for arranger clips). Every target is checked first; it writes in order and stops at the first entry not applied, already_matched or sent. Selects each clip.",
+        summary="Apply op to each clip in targets: doubleContent (launcher) or a Bitwig clip command (reverse, legato, normalize, ...; focuses the launcher or arranger); makeUnique on arranger clips is native. Every target is checked first; stops at the first entry not applied, already_matched or sent.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,

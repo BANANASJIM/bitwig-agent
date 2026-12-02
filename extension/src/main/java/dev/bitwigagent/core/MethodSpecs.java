@@ -160,10 +160,13 @@ public final class MethodSpecs {
         public final Map<String, String> verifiedBy;
         /** Whether it also takes arranger clips, under arranger focus. */
         public final boolean arranger;
+        /** Whether it takes arranger clips through a native call on the clip instead (no focus, nothing selected). */
+        public final boolean arrangerNative;
 
         private ClipOp(JsonObject object) {
             action = object.get("action").getAsString();
             arranger = object.get("arranger").getAsBoolean();
+            arrangerNative = object.get("arrangerNative").getAsBoolean();
             Map<String, String> map = new TreeMap<>();
             for (Map.Entry<String, JsonElement> entry :
                     object.getAsJsonObject("verifiedBy").entrySet())

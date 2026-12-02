@@ -78,12 +78,15 @@ public final class ClipCommands {
         public final List<String> actions;
         final Map<Kind, Verify> verify;
         public final boolean arranger;
+        /** Whether arranger clips take it through a native call on the clip (no command, no focus). */
+        public final boolean arrangerNative;
 
-        Command(String name, List<String> actions, Map<Kind, Verify> verify, boolean arranger) {
+        Command(String name, List<String> actions, Map<Kind, Verify> verify, boolean arranger, boolean arrangerNative) {
             this.name = name;
             this.actions = actions;
             this.verify = verify;
             this.arranger = arranger;
+            this.arrangerNative = arrangerNative;
         }
 
         /** The actions as a JSON array, as results list them. */
@@ -101,15 +104,17 @@ public final class ClipCommands {
     private static final long RESTORE_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250);
 
     static Command duplicate(boolean alias) {
-        return new Command("duplicate", List.of(alias ? "Duplicate Reference" : "Duplicate"), CLIPS_OF_ANY, false);
+        return new Command(
+                "duplicate", List.of(alias ? "Duplicate Reference" : "Duplicate"), CLIPS_OF_ANY, false, false);
     }
 
     static Command slice() {
-        return new Command("slice", List.of("slice_to_sliced_sampler_track"), Map.of(Kind.AUDIO, Verify.TRACKS), false);
+        return new Command(
+                "slice", List.of("slice_to_sliced_sampler_track"), Map.of(Kind.AUDIO, Verify.TRACKS), false, false);
     }
 
     static Command stretch(String tempo) {
-        return new Command("stretch", List.of(STRETCH.get(tempo)), Map.of(Kind.AUDIO, Verify.NONE), false);
+        return new Command("stretch", List.of(STRETCH.get(tempo)), Map.of(Kind.AUDIO, Verify.NONE), false, false);
     }
 
     /** Bitwig's whole-dB gain commands summing to {@code db}: as many 6 dB steps as fit, then 1 dB steps. */
@@ -119,7 +124,7 @@ public final class ClipCommands {
         List<String> actions = new ArrayList<>();
         for (int i = 0; i < size / GAIN_STEP_DB; i++) actions.add(sign + "_gain_6db");
         for (int i = 0; i < size % GAIN_STEP_DB; i++) actions.add(sign + "_gain_1db");
-        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE), false);
+        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE), false, false);
     }
 
     private final LauncherState state;
@@ -149,7 +154,12 @@ public final class ClipCommands {
                         Verify.valueOf(row.getValue().toUpperCase(Locale.ROOT)));
             this.ops.put(
                     op.getKey(),
-                    new Command(op.getKey(), List.of(op.getValue().action), verify, op.getValue().arranger));
+                    new Command(
+                            op.getKey(),
+                            List.of(op.getValue().action),
+                            verify,
+                            op.getValue().arranger,
+                            op.getValue().arrangerNative));
         }
     }
 

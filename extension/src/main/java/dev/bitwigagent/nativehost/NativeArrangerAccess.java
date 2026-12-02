@@ -154,6 +154,34 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         return located;
     }
 
+    /** The main clip lane of the track {@code trackId} names behind {@code proxy}. */
+    Lane lane(Object proxy, String trackId, Runnable check) {
+        return new Lane(proxy, trackId, check);
+    }
+
+    double start(Object event) {
+        return (Double) a.invoke(start, event);
+    }
+
+    double length(Object event) {
+        return (Double) a.invoke(length, event);
+    }
+
+    String name(Object clip) {
+        return (String) a.invoke(name, clip);
+    }
+
+    /** Puts {@code event} (not on any lane yet) on {@code lane} at {@code at}, as Bitwig's own copies do. */
+    void place(Lane lane, Object event, double at) {
+        a.invoke(setStart, event, at);
+        a.invoke(insert, lane.timeline, event, false, false, null);
+    }
+
+    /** Deletes {@code clip} from {@code lane}. */
+    void remove(Lane lane, Object clip) {
+        a.invoke(delete, lane.timeline, new ArrayList<>(List.of(clip)));
+    }
+
     /** One resolved main clip lane; every native call re-checks it against the proxy. */
     final class Lane {
         final Object proxy, track, lane, timeline, project;
@@ -261,7 +289,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         return new RenderModule.Clips(clips, rows);
     }
 
-    private void requireFree(Lane lane, List<Object> clips, Object except, double from, double to) {
+    void requireFree(Lane lane, List<Object> clips, Object except, double from, double to) {
         for (int i = 0; i < clips.size(); i++) {
             Object clip = clips.get(i);
             if (clip == except) continue;
@@ -274,7 +302,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         }
     }
 
-    private Object added(List<Object> before, List<Object> after) {
+    Object added(List<Object> before, List<Object> after) {
         Object found = null;
         for (Object clip : after)
             if (!before.contains(clip)) {
@@ -309,7 +337,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         return Math.abs(a - b) <= EPS;
     }
 
-    private static RpcException mismatch(String what) {
+    static RpcException mismatch(String what) {
         return Errors.unknown(Reason.READBACK_MISMATCH, "Native readback differs after dispatch: " + what);
     }
 
