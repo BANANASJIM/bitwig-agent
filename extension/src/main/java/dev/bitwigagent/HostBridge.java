@@ -176,7 +176,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                         host.createArrangerCursorClip(1, 1),
                         natives.arrangerEdits(),
                         natives.clipCommands(),
-                        natives.noteWrites()),
+                        natives.noteWrites(),
+                        transport),
                 new ArrangerCopies(scheduler, arranger, natives.arrangerCopies())));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
         register(markers);

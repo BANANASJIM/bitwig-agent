@@ -57,7 +57,11 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public boolean follow = true, selectable = true, restorable = true, applyCursor = true, applySplit = true;
 
     public int selects, clears, splits, cursorWrites, reads;
-    public Runnable onSelect = () -> {};
+    /** Runs as a clip is selected alone, with that clip. */
+    public java.util.function.Consumer<Clip> onSelect = clip -> {};
+    /** Runs at each cut of a split, with its beat. */
+    public java.util.function.DoubleConsumer onCut = at -> {};
+
     private final Supplier<String> trackId;
     private final ScheduledTasks tasks;
     private final FakeHost cursor = FakeHost.of(com.bitwig.extension.controller.api.Clip.class, "arrangerCursor");
@@ -230,7 +234,7 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         check.run();
         Clip clip = find(ref);
         selects++;
-        onSelect.run();
+        onSelect.accept(clip);
         if (!selectable) throw Errors.notApplied(Reason.NOT_READY, "fixture: the selection did not take the clip");
         select(List.of(clip));
         return row(clip);
@@ -254,6 +258,7 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         double end = clip.start + clip.length;
         JsonArray created = new JsonArray();
         for (int i = 0; i < at.length; i++) {
+            onCut.accept(at[i]);
             Clip part = add(at[i], (i + 1 < at.length ? at[i + 1] : end) - at[i], clip.name);
             created.add(row(part));
         }

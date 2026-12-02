@@ -335,7 +335,8 @@ public final class TestServices {
                         host.createArrangerCursorClip(1, 1),
                         port(edits, natives.arrangerEdits()),
                         port(commands, natives.clipCommands()),
-                        port(notes, natives.noteWrites())),
+                        port(notes, natives.noteWrites()),
+                        transport),
                 new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())));
     }
 
