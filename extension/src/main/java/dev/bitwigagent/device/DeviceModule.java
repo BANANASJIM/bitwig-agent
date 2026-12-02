@@ -68,7 +68,7 @@ public final class DeviceModule implements HostModule {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         if (method.equals("devices.catalog")) {
-            op.result.complete(filtered(deviceCatalog, p));
+            op.result.complete(filtered(withPlugins(deviceCatalog, PluginCatalog.settings()), p));
             return;
         }
         JsonObject target = p.getAsJsonObject("target");
@@ -217,8 +217,18 @@ public final class DeviceModule implements HostModule {
     }
 
     /**
-     * The catalog narrowed by the optional {@code query} (case-insensitive substring of name or category) and
-     * {@code category} (case-insensitive exact); the unfiltered catalog is cached, so a filter only copies.
+     * The cached factory catalog plus the plug-ins of Bitwig's last scan, read again on every call so a rescan shows
+     * up without restarting the extension.
+     */
+    static JsonObject withPlugins(JsonObject factory, Path settings) {
+        JsonObject result = factory.deepCopy();
+        PluginCatalog.addRows(settings, result);
+        return result;
+    }
+
+    /**
+     * The catalog narrowed by the optional {@code query} (case-insensitive substring of name, vendor or category) and
+     * {@code category} (case-insensitive exact).
      */
     static JsonObject filtered(JsonObject catalog, JsonObject p) {
         String query = p.has("query") ? p.get("query").getAsString().toLowerCase(java.util.Locale.ROOT) : null;
@@ -228,8 +238,8 @@ public final class DeviceModule implements HostModule {
         JsonArray kept = new JsonArray();
         for (JsonElement element : catalog.getAsJsonArray("devices")) {
             JsonObject item = element.getAsJsonObject();
-            String name = text(item, "name"), own = text(item, "category");
-            if (query != null && !name.contains(query) && !own.contains(query)) continue;
+            String name = text(item, "name"), own = text(item, "category"), vendor = text(item, "vendor");
+            if (query != null && !name.contains(query) && !own.contains(query) && !vendor.contains(query)) continue;
             if (category != null && !own.equals(category)) continue;
             kept.add(item);
         }
@@ -248,8 +258,7 @@ public final class DeviceModule implements HostModule {
     /** Every factory device file under the installation, with category and description read from its localization resources at runtime. */
     static JsonObject catalog(String installation) {
         JsonObject result = new JsonObject();
-        result.addProperty("scope", "installed_bitwig_factory_devices");
-        result.addProperty("completePluginCatalog", false);
+        result.addProperty("scope", "installed_bitwig_devices_and_plugins");
         Results.readBy(result, Verification.FILE_READBACK);
         result.addProperty("bitwigIdAvailable", false);
         JsonArray devices = new JsonArray();

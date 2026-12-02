@@ -236,7 +236,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "chains.insert": ("devices.drum-machine", "devices.layers-new", "devices.drum-pad-content"),
     "devices.set": ("devices.enable",),
     "devices.select": ("devices.list-select",),
-    "devices.catalog": ("browser.device-catalog",),
+    "devices.catalog": ("browser.device-catalog", "devices.plugin-insert"),
     "devices.insert": (
         "browser.insert-device",
         "browser.sample-to-sampler",
@@ -372,7 +372,7 @@ PARTIAL = {
     "mix.track-io-hardware": Partial("scope", "Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen."),
     "devices.duplicate": Partial("scope", "Top-level devices only, duplicated in place; not devices inside chains, not to another track."),
     "devices.synths": Partial("fields", "Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler."),
-    "devices.plugin-insert": Partial("fields", "No plug-in list; you need the plug-in's id or a preset saved for it."),
+    "devices.plugin-insert": Partial("fields", "The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested."),
     "devices.preset-load": Partial("scope", "Top-level devices only, not devices inside a chain."),
     "devices.effects": Partial("fields", "Insert and parameters only; graphic editors outside the parameter list are not available."),
     "devices.remote-define": Partial("scope", "Pages on top-level devices only, not devices inside chains."),

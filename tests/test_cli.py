@@ -1236,7 +1236,7 @@ async def test_unknown_method_suggests_the_same_verb_under_another_resource():
 
 async def test_catalog_rows_print_as_records_and_filters_reach_the_host(host, monkeypatch):
     result = {
-        "scope": "installed_bitwig_factory_devices",
+        "scope": "installed_bitwig_devices_and_plugins",
         "devices": [{"name": "Delay+", "kind": "file", "path": "/x/Delay+.bwdevice", "category": "Delay"}],
     }
     out = await stdout_of(

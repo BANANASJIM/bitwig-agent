@@ -73,7 +73,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Search preset files by name, folder, creator and category | ◑ Partial, not yet verified: Searches preset files by name, folder, creator and category; no tags, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Browse the device catalog | ● Verified on 6.1.7 Linux | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
+| Browse the device catalog | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | Insert a device or preset | ◔ Available, not yet verified | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Drop a sample on a track to get a Sampler | ◑ Partial, not yet verified: Makes a plain Sampler; the drop modifiers for other Sampler setups are not available. | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
@@ -157,7 +157,7 @@ Tasks marked † are less common and not counted above.
 | Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Track and project Remote Controls pages † | ◑ Partial, not yet verified: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ◔ Available, not yet verified | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, not yet verified: No plug-in list; you need the plug-in's id or a preset saved for it. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.7 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Configure a sliced Sampler | ◑ Partial, not yet verified: Parameters only; slice points cannot be edited. | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Move a device in its chain † | ◔ Available, not yet verified | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |

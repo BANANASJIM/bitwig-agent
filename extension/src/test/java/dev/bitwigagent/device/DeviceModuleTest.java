@@ -87,7 +87,7 @@ public final class DeviceModuleTest {
     @Test
     void catalogFiltersNarrowByNameOrCategoryAndKeepTheEnvelope() {
         JsonObject all = new JsonObject();
-        all.addProperty("scope", "installed_bitwig_factory_devices");
+        all.addProperty("scope", "installed_bitwig_devices_and_plugins");
         JsonArray rows = new JsonArray();
         for (String[] row :
                 new String[][] {{"Poly Grid", "The Grid"}, {"Delay+", "Delay"}, {"Hat", "Drum"}, {"Mystery", null}}) {
@@ -100,7 +100,7 @@ public final class DeviceModuleTest {
         assertTrue(DeviceModule.filtered(all, new JsonObject()) == all, "no filter returns the cached catalog");
         JsonObject byName = DeviceModule.filtered(all, params("query", "POLY"));
         assertEquals(1, byName.getAsJsonArray("devices").size());
-        assertEquals("installed_bitwig_factory_devices", byName.get("scope").getAsString());
+        assertEquals("installed_bitwig_devices_and_plugins", byName.get("scope").getAsString());
         assertEquals(
                 1,
                 DeviceModule.filtered(all, params("query", "grid"))
