@@ -27,6 +27,8 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         public String name, kind = "instrument";
         public boolean loopEnabled = true;
         public final List<Note> notes = new ArrayList<>();
+        /** An audio clip's beat markers: {sample time, tempo}. */
+        public final List<double[]> markers = new ArrayList<>();
 
         Clip(double start, double length, String name) {
             this.start = start;
@@ -65,6 +67,16 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public String sliceMode;
 
     public double sliceSensitivity;
+    /** The sample times a Quantize Audio leaves markers at (null changes nothing), and whether settings come back. */
+    public double[] quantizedAt;
+
+    public boolean settingsRestored = true;
+    public int quantizes;
+    /** The values of the last Quantize Audio. */
+    public double quantizeAmount;
+
+    public String quantizeGrid;
+    public Double quantizeSensitivity;
     /** Runs as a clip is selected alone, with that clip. */
     public java.util.function.Consumer<Clip> onSelect = clip -> {};
     /** Runs at each cut of a split, with its beat. */
@@ -301,6 +313,42 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         for (Clip part : parts) out.add(row(part));
         selection = new ArrayList<>();
         return out;
+    }
+
+    /** The beat markers; a marker Quantize Audio left gets its tempo after this read (X12g probe, 6.1.7). */
+    @Override
+    public List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check) {
+        check.run();
+        List<double[]> out = new ArrayList<>();
+        for (double[] marker : find(ref).markers) {
+            out.add(marker.clone());
+            if (marker[1] == 0) marker[1] = 60;
+        }
+        return out;
+    }
+
+    /** Leaves markers at {@link #quantizedAt} with their tempos not yet computed. */
+    @Override
+    public boolean quantizeAudio(
+            Object trackProxy,
+            JsonObject ref,
+            double amount,
+            String grid,
+            Double sensitivity,
+            Runnable check,
+            Runnable beforeWrite) {
+        check.run();
+        Clip clip = find(ref);
+        beforeWrite.run();
+        quantizes++;
+        quantizeAmount = amount;
+        quantizeGrid = grid;
+        quantizeSensitivity = sensitivity;
+        if (quantizedAt != null) {
+            clip.markers.clear();
+            for (double at : quantizedAt) clip.markers.add(new double[] {at, 0});
+        }
+        return settingsRestored;
     }
 
     // ---- the native note binding's arranger half ----

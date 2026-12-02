@@ -141,6 +141,11 @@ public final class ClipModule implements HostModule {
             case "clips.slice":
                 validateSlice(p);
                 break;
+            case "clips.quantize":
+                if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an arranger audio clip");
+                break;
             case "clips.split":
                 JsonArray at = p.getAsJsonArray("at");
                 for (int i = 1; i < at.size(); i++)

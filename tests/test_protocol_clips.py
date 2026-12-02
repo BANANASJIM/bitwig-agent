@@ -405,6 +405,14 @@ def test_a_sliced_sampler_takes_a_launcher_clip_only():
     assert reason("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}) == "unsupported_scope"
 
 
+def test_quantize_audio_settings_take_an_arranger_clip():
+    args = {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5}
+    assert validate_call("clips.quantize", args)[0] == args
+    assert reason("clips.quantize", {"target": CLIP_REF, "amount": 1, "grid": "1/8"}) == "unsupported_scope"
+    with pytest.raises(ValidationError):
+        validate_call("clips.quantize", {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/64"})
+
+
 def test_a_slice_in_place_takes_an_arranger_clip_only():
     assert reason("clips.slice", {"target": CLIP_REF, "to": "inPlace"}) == "unsupported_scope"
 

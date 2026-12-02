@@ -638,8 +638,23 @@ class ClipTransposeArgs(AnyClipTargetArgs):
         return self
 
 
+QuantizeGrid = Literal["1/2", "1/4", "1/8", "1/16", "1/32"]
+
+
 class ClipQuantizeArgs(AnyClipTargetArgs):
     amount: float = Field(gt=0, le=1)
+    grid: QuantizeGrid = omitted(
+        description="Arranger audio clips: the grid transients move toward; default Bitwig's own (1/16)."
+    )
+    sensitivity: Unit = omitted(
+        description="Arranger audio clips: 0..1, higher finds more transients; default Bitwig's own (1)."
+    )
+
+    @model_validator(mode="after")
+    def validate_audio_settings(self) -> Self:
+        if (self.grid is not None or self.sensitivity is not None) and not isinstance(self.target, ArrangerClipRef):
+            raise ReasonError("unsupported_scope", "grid and sensitivity take an arranger audio clip")
+        return self
 
 
 class ClipOp(NamedTuple):
@@ -956,7 +971,15 @@ CLIPS_QUANTIZE_DESCRIPTION = (
     "(sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, "
     "no hold). Below amount 1 an unobserved outcome holds the slot; never retry. Arranger clip: verified by native "
     "readback (same notes by channel, pitch, velocity and duration, at least one start moved); amount 1 with nothing "
-    "moved is unknown/not_observed without a hold; " + ARRANGER_CURSOR
+    "moved is unknown/not_observed without a hold; "
+    + ARRANGER_CURSOR
+    + " Arranger audio clip: Bitwig's Quantize Audio without its dialog, in one Undo step: beat markers on the "
+    "clip's transients move toward grid (default 1/16) by amount, detected with sensitivity (default 1); the other "
+    "Quantize Audio settings are Bitwig's defaults. The project's Quantize Audio settings are used for the call and "
+    "put back right after it (settingsSideEffect restored or changed). Selects nothing. Verified by the clip's beat "
+    "markers read back natively once Bitwig has computed them (compared: markersBefore, markersAfter); amount 1 with "
+    "nothing changed is unknown/not_observed without a hold, otherwise an unobserved result holds arranger writes. "
+    "grid and sensitivity take an audio clip (a note clip is invalid_params); launcher audio clips are not supported."
 )
 NATIVE_COMMAND = (
     "Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back "
@@ -1210,9 +1233,13 @@ SPECS: dict[str, ToolSpec] = {
         ClipQuantizeArgs,
         CLIPS_QUANTIZE_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "amount": 0.5}, {"target": ARRANGER_CLIP_REF, "amount": 1}),
+        examples=(
+            {"target": CLIP_REF, "amount": 0.5},
+            {"target": ARRANGER_CLIP_REF, "amount": 1},
+            {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5},
+        ),
         annotations=EDIT,
-        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. Needs a moved start with the notes otherwise unchanged. Below amount 1 an unobserved result holds; never retry.",
+        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's quantize grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. Needs a moved start with the notes otherwise unchanged. An arranger audio clip runs Quantize Audio (grid, sensitivity) instead, verified by its beat markers. Below amount 1 an unobserved result holds; never retry.",
     ),
     "clips.transform": ToolSpec(
         ClipTransformArgs,

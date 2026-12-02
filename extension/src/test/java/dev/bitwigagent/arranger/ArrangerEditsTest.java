@@ -488,6 +488,81 @@ final class ArrangerEditsTest {
         heldThenRefused();
     }
 
+    // ---- quantize audio ----
+
+    private ArrangerTimeline.Clip drums() {
+        ArrangerTimeline.Clip drums = timeline.add(24, 4, "Drums");
+        drums.kind = "audio";
+        drums.markers.add(new double[] {0, 60});
+        drums.markers.add(new double[] {4, 60});
+        return drums;
+    }
+
+    private JsonObject quantizeDrums(Object... extra) {
+        JsonObject p = params("target", ref(24, "Drums"));
+        for (int i = 0; i < extra.length; i += 2) p.add((String) extra[i], toJson(extra[i + 1]));
+        return p;
+    }
+
+    @Test
+    void quantizeAudioMovesTheBeatMarkersWithFreshSettingsAndSelectsNothing() {
+        drums();
+        timeline.select(List.of(verse));
+        timeline.quantizedAt = new double[] {0, 0.54, 4};
+        JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 1, "grid", "1/8", "sensitivity", 0.5));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(2, out.getAsJsonObject("compared").get("markersBefore").getAsInt());
+        assertEquals(3, out.getAsJsonObject("compared").get("markersAfter").getAsInt());
+        assertEquals("restored", out.get("settingsSideEffect").getAsString());
+        assertEquals("quantize", out.get("op").getAsString());
+        assertEquals(ref(24, "Drums"), out.get("ref"));
+        assertEquals(1.0, timeline.quantizeAmount);
+        assertEquals("EIGHTH", timeline.quantizeGrid);
+        assertEquals(0.5, timeline.quantizeSensitivity);
+        assertEquals(0, timeline.selects + timeline.clears, "nothing is selected");
+        assertEquals(List.of(verse), timeline.selection());
+        assertFalse(out.has("selectionSideEffect"), out.toString());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void quantizeAudioLeavesUnsetValuesToBitwigAndSaysWhenSettingsDidNotComeBack() {
+        drums();
+        timeline.quantizedAt = new double[] {0, 1, 4};
+        timeline.settingsRestored = false;
+        JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 0.5));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("changed", out.get("settingsSideEffect").getAsString());
+        assertNull(timeline.quantizeGrid);
+        assertNull(timeline.quantizeSensitivity);
+    }
+
+    @Test
+    void nothingChangedAtAmountOneIsNotObservedAndBelowItHolds() {
+        drums();
+        JsonObject out = f.call("clips.quantize", quantizeDrums("amount", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+        out = f.call("clips.quantize", quantizeDrums("amount", 0.5));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
+        heldThenRefused();
+    }
+
+    @Test
+    void gridAndSensitivityTakeAnArrangerAudioClip() {
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain("clips.quantize", params("target", verse(), "amount", 1, "grid", "1/8")));
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.quantize", params("target", f.clip(0), "amount", 1, "sensitivity", 0.5)));
+        assertEquals(0, timeline.quantizes);
+        assertEquals(0, timeline.cursorWrites, "the note clip is not quantized");
+    }
+
     // ---- notes ----
 
     @Test

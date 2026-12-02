@@ -325,7 +325,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.launch": ("launcher.launch-clip",),
     "clips.record": ("launcher.record-slot",),
     "clips.transpose": ("notes.transpose", "arranger-clips.transpose"),
-    "clips.quantize": ("notes.quantize", "arranger-clips.quantize"),
+    "clips.quantize": ("notes.quantize", "arranger-clips.quantize", "arranger-clips.quantize-audio"),
     "clips.transform": (
         "launcher.double-content",
         "launcher.clip-commands",

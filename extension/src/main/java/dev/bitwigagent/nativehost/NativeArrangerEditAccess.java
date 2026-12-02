@@ -33,6 +33,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     private final Method from, to;
     private final Method start, length;
     private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
+    private final LazyBinding<Quantizing> quantizing = new LazyBinding<>("Exact Quantize Audio bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -58,12 +59,16 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.execute(work);
     }
 
-    /** The arranger editor, its clip selection and its time selection, of the project the clip belongs to. */
+    /**
+     * The project's selection document, its arranger editor and the editor's clip selection and time selection, of the
+     * project the clip belongs to.
+     */
     private final class Selections {
-        final Object editor, objects, time;
+        final Object document, editor, objects, time;
 
         Selections(Object project) {
-            editor = a.invoke(arranger, a.invoke(selections, project));
+            document = a.invoke(selections, project);
+            editor = a.invoke(arranger, document);
             objects = a.invoke(NativeArrangerEditAccess.this.objects, editor);
             time = a.invoke(NativeArrangerEditAccess.this.time, editor);
         }
@@ -252,11 +257,8 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         final Object straight;
 
         Slicing() throws ReflectiveOperationException {
-            Class<?> itemHandler = a.type("selection.itemHandler"),
-                    mode = a.type("slice.inPlaceMode"),
-                    subdivision = a.type("quantize.subdivision");
-            handler = a.exactMethod(
-                    "selection.editable.itemHandler", itemHandler, false, Collection.class, boolean.class);
+            Class<?> mode = a.type("slice.inPlaceMode"), subdivision = a.type("quantize.subdivision");
+            handler = itemHandler();
             slice = a.exactMethod(
                     "selection.itemHandler.sliceInPlace",
                     void.class,
@@ -269,6 +271,16 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
             modes = NativeHost.constants(mode, ArrangerEdits.IN_PLACE_MODES.values());
             straight = NativeHost.constant(subdivision, "STRAIGHT");
         }
+    }
+
+    /** The arranger clip selection's item handler for some clips ({@code selection.editable.itemHandler}). */
+    private Method itemHandler() throws ReflectiveOperationException {
+        return a.exactMethod(
+                "selection.editable.itemHandler",
+                a.type("selection.itemHandler"),
+                false,
+                Collection.class,
+                boolean.class);
     }
 
     Slicing slicing() {
@@ -302,6 +314,127 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         for (int i : SplitReadback.tiling(spans, s, e))
             out.add(lanes.describe(parts.get(i), after.indexOf(parts.get(i))));
         return out;
+    }
+
+    /**
+     * Quantize Audio without its dialog (X12g probe, 6.1.7). The item handler's Quantize Audio ({@code
+     * selection.itemHandler.quantizeAudio}, the dialog's OK) reads the project's Quantize Audio settings ({@code
+     * selection.documentBase.quantizeAudio}) and runs in its own "Quantize Audio" Undo step. The public path that takes
+     * settings as values needs a non-public adapter, so the project's settings take the values of fresh settings
+     * ({@code audio.quantizeSettings.create}, Bitwig's defaults) with the request's overrides, property by property,
+     * for the call and are put back right after it in the same task; they are outside the Undo history and leave the
+     * project unmodified (probe). The clip's beat markers are its audio events' warp markers.
+     */
+    final class Quantizing {
+        final Method handler, settings, create, get, set, quantize, content, lanes, events, warp, list, time, tempo;
+        final Method amount, grid, sensitivity;
+        final List<Method> properties = new ArrayList<>();
+        final Map<String, Object> grids;
+
+        Quantizing() throws ReflectiveOperationException {
+            handler = itemHandler();
+            Class<?> settingsType = a.type("audio.quantizeSettings"),
+                    real = a.type("model.floatProperty"),
+                    bool = a.type("model.booleanProperty"),
+                    choice = a.type("model.enum");
+            settings = a.exactMethod("selection.documentBase.quantizeAudio", settingsType, false);
+            create = a.exactMethod("audio.quantizeSettings.create", settingsType, true);
+            sensitivity = property("audio.quantizeSettingsBase.onsetSensitivity", real);
+            property("audio.quantizeSettingsBase.keepBeatMarkers", bool);
+            property("quantize.settings.useEditorGrid", bool);
+            grid = property("quantize.settings.grid", choice);
+            property("quantize.settings.subdivision", choice);
+            property("quantize.settings.startAmount", real);
+            property("quantize.settings.endAmount", real);
+            amount = property("quantize.settings.positionAmount", real);
+            property("quantize.settings.humanize", real);
+            property("quantize.settings.swing", real);
+            property("quantize.settings.endQuantization", choice);
+            property("quantize.settings.overlapCorrection", bool);
+            get = a.exactMethod("model.property.get", Object.class, false);
+            set = a.exactMethod("model.propertyBase.set", void.class, false, Object.class);
+            quantize = a.exactMethod(
+                    "selection.itemHandler.quantizeAudio",
+                    void.class,
+                    false,
+                    Collection.class,
+                    a.type("selection.editor"));
+            content = a.exactMethod("clip.audio.content", a.type("audio.content"), false);
+            lanes = a.exactMethod("audio.content.lanes", List.class, false);
+            events = a.exactMethod("audio.lane.events", List.class, false);
+            warp = a.exactMethod("audio.event.warpMarkers", a.type("audio.warpTimeline"), false);
+            list = a.exactMethod("event.list.events", List.class, false);
+            time = a.exactMethod("audio.warpMarker.sampleTime", double.class, false);
+            tempo = a.exactMethod("audio.warpMarker.tempo", double.class, false);
+            grids = NativeHost.constants(a.type("quantize.grid"), ArrangerEdits.GRIDS.values());
+        }
+
+        private Method property(String key, Class<?> type) throws ReflectiveOperationException {
+            Method method = a.exactMethod(key, type, false);
+            properties.add(method);
+            return method;
+        }
+
+        Object[] values(Object of) {
+            Object[] out = new Object[properties.size()];
+            for (int i = 0; i < out.length; i++) out[i] = a.invoke(get, a.invoke(properties.get(i), of));
+            return out;
+        }
+
+        void put(Object into, Object[] values) {
+            for (int i = 0; i < values.length; i++) a.invoke(set, a.invoke(properties.get(i), into), values[i]);
+        }
+
+        void put(Object into, Method property, Object value) {
+            a.invoke(set, a.invoke(property, into), value);
+        }
+    }
+
+    Quantizing quantizing() {
+        return quantizing.get(Quantizing::new);
+    }
+
+    @Override
+    public List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check) {
+        Quantizing bound = quantizing();
+        Object clip = lanes.locate(trackProxy, ref, check).clip;
+        List<double[]> out = new ArrayList<>();
+        for (Object lane : (List<?>) a.invoke(bound.lanes, a.invoke(bound.content, clip)))
+            for (Object event : (List<?>) a.invoke(bound.events, lane))
+                for (Object marker : (List<?>) a.invoke(bound.list, a.invoke(bound.warp, event)))
+                    out.add(new double[] {(Double) a.invoke(bound.time, marker), (Double) a.invoke(bound.tempo, marker)
+                    });
+        return out;
+    }
+
+    @Override
+    public boolean quantizeAudio(
+            Object trackProxy,
+            JsonObject ref,
+            double amount,
+            String grid,
+            Double sensitivity,
+            Runnable check,
+            Runnable beforeWrite) {
+        Quantizing bound = quantizing();
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        Selections selections = new Selections(clip.lane.project);
+        List<Object> target = new ArrayList<>(List.of(clip.clip));
+        Object handler = a.invoke(bound.handler, selections.objects, target, true);
+        Object live = a.invoke(bound.settings, selections.document), fresh = a.invoke(bound.create, null);
+        bound.put(fresh, bound.amount, amount);
+        if (grid != null) bound.put(fresh, bound.grid, bound.grids.get(grid));
+        if (sensitivity != null) bound.put(fresh, bound.sensitivity, sensitivity);
+        Object[] saved = bound.values(live);
+        clip.guard();
+        beforeWrite.run();
+        bound.put(live, bound.values(fresh));
+        try {
+            a.invoke(bound.quantize, handler, target, selections.editor);
+        } finally {
+            bound.put(live, saved);
+        }
+        return Arrays.equals(bound.values(live), saved);
     }
 
     /** Whether the two lists hold the same objects, by identity. */

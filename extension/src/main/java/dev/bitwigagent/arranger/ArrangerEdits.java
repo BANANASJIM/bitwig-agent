@@ -73,7 +73,33 @@ public final class ArrangerEdits {
                 double sensitivity,
                 Runnable check,
                 Runnable beforeWrite);
+
+        /** The beat markers of every audio event of the audio clip {@code ref} names, in order: {sample time, tempo}. */
+        List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check);
+
+        /**
+         * Bitwig's Quantize Audio on the audio clip {@code ref} names, in its own Undo step, with fresh Quantize Audio
+         * settings apart from the position {@code amount}, {@code grid} (the name of its quantize grid constant, null for
+         * the fresh value) and the onset {@code sensitivity} (null for the fresh value); true when the project's Quantize
+         * Audio settings read back as they were before.
+         */
+        boolean quantizeAudio(
+                Object trackProxy,
+                JsonObject ref,
+                double amount,
+                String grid,
+                Double sensitivity,
+                Runnable check,
+                Runnable beforeWrite);
     }
+
+    /** Bitwig's quantize grids by clips.quantize's grid. */
+    public static final Map<String, String> GRIDS = Map.of(
+            "1/2", "HALFS",
+            "1/4", "QUARTERS",
+            "1/8", "EIGHTH",
+            "1/16", "SIXTEENTH",
+            "1/32", "THIRTY_SECONDS");
 
     /** Bitwig's slice-in-place modes by clips.slice's by. */
     public static final Map<String, String> IN_PLACE_MODES = Map.of(
@@ -158,9 +184,11 @@ public final class ArrangerEdits {
     /** clips.transpose on an arranger clip: every note moves by semitones, read back natively. */
     public void transpose(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         int semitones = p.get("semitones").getAsInt();
+        JsonObject ref = p.getAsJsonObject("target");
         noteEdit(
                 op,
-                p.getAsJsonObject("target"),
+                arranger.open(op, ref, true),
+                ref,
                 "transpose",
                 before -> {
                     int low = before.stream().mapToInt(n -> n.pitch).min().getAsInt(),
@@ -181,28 +209,42 @@ public final class ArrangerEdits {
                 done);
     }
 
-    /**
-     * clips.quantize on an arranger clip: verified by the same notes apart from their starts (by channel, pitch,
-     * velocity and duration) with at least one start moved. Amount 1 snaps to the host grid and is idempotent, so
-     * nothing moved there is not_observed without a hold.
-     */
+    /** clips.quantize on an arranger clip: Quantize Audio on an audio clip, the cursor clip's quantize otherwise. */
     public void quantize(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        JsonObject ref = p.getAsJsonObject("target");
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        scheduler.afterNative(op, access::execute, () -> access.locate(s.track, ref, s.check), row -> {
+            if ("audio".equals(row.get("kind").getAsString())) quantizeAudio(op, s, ref, p, done);
+            else quantizeNotes(op, s, ref, p, done);
+        });
+    }
+
+    /**
+     * Verified by the same notes apart from their starts (by channel, pitch, velocity and duration) with at least one
+     * start moved. Amount 1 snaps to the host grid and is idempotent, so nothing moved there is not_observed without a
+     * hold.
+     */
+    private void quantizeNotes(
+            HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
+        if (p.has("grid") || p.has("sensitivity")) throw Errors.invalid("grid and sensitivity take an audio clip");
         double amount = p.get("amount").getAsDouble();
         noteEdit(
                 op,
-                p.getAsJsonObject("target"),
+                s,
+                ref,
                 "quantize",
                 before -> now -> !now.equals(before) && unplaced(now).equals(unplaced(before)),
                 () -> cursor.quantize(amount),
-                (s, before, now) -> {
+                (session, before, now) -> {
                     if (amount == 1 && now.equals(before)) {
-                        s.settled();
+                        session.settled();
                         JsonObject out = Results.unknown();
                         out.addProperty("reason", Reason.NOT_OBSERVED.wire());
                         out.addProperty("note", "no start moved: already on the host quantize grid; nothing is held");
                         return out;
                     }
-                    return s.unresolved(
+                    return session.unresolved(
                             now.equals(before) ? Reason.NOT_OBSERVED : Reason.READBACK_MISMATCH,
                             "The quantize was sent but the notes did not read back as quantized; arranger writes are"
                                     + " held.");
@@ -218,13 +260,13 @@ public final class ArrangerEdits {
     /** Selects the note clip, sends {@code write} through the cursor clip and waits for {@code plan}'s readback. */
     private void noteEdit(
             HostOperation op,
+            ArrangerModule.Session s,
             JsonObject ref,
             String kind,
             Function<List<Note>, Predicate<List<Note>>> plan,
             Runnable write,
             Unmatched unmatched,
             Consumer<JsonObject> done) {
-        ArrangerModule.Session s = arranger.open(op, ref, true);
         NativeNotes.Access reader = notes.get(op);
         List<Note> before = new ArrayList<>();
         step(
@@ -276,6 +318,91 @@ public final class ArrangerEdits {
         for (Note n : notes)
             out.merge(List.of(n.channel, n.pitch, n.velocity, n.duration, n.features), 1, Integer::sum);
         return out;
+    }
+
+    // ---- quantize audio ----
+
+    /**
+     * Quantize Audio on an arranger audio clip with fresh settings: Bitwig moves beat markers on the clip's transients
+     * toward the grid and computes their tempos after its Undo step (X12g probe, 6.1.7), so the markers are read until
+     * every tempo is set and then compared with before. Amount 1 is idempotent: nothing changed there is not_observed
+     * without a hold. The project's Quantize Audio settings are set for the call and put back in the same native task;
+     * settingsSideEffect says whether they read back as before.
+     */
+    private void quantizeAudio(
+            HostOperation op, ArrangerModule.Session s, JsonObject ref, JsonObject p, Consumer<JsonObject> done) {
+        double amount = p.get("amount").getAsDouble();
+        String grid = p.has("grid") ? GRIDS.get(p.get("grid").getAsString()) : null;
+        Double sensitivity = p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : null;
+        Access access = port.get(op);
+        HostOperation step = op.child();
+        step.result.whenComplete((result, error) -> {
+            if (error != null && !s.dispatched()) op.fail(error);
+            else {
+                JsonObject out = s.finish(result, error);
+                out.addProperty("op", "quantize");
+                out.add("ref", ref);
+                done.accept(out);
+            }
+        });
+        List<double[]> before = new ArrayList<>();
+        scheduler.afterNative(
+                step,
+                access::execute,
+                () -> {
+                    before.addAll(access.markers(s.track, ref, s.check));
+                    return access.quantizeAudio(s.track, ref, amount, grid, sensitivity, s.check, s.beforeWrite);
+                },
+                restored -> awaitMarkers(step, s, ref, access, amount, before, restored));
+    }
+
+    /** Reads the clip's beat markers until every tempo is set or the deadline passes, then compares them. */
+    private void awaitMarkers(
+            HostOperation step,
+            ArrangerModule.Session s,
+            JsonObject ref,
+            Access access,
+            double amount,
+            List<double[]> before,
+            boolean restored) {
+        long until = scheduler.deadlineUntil(step);
+        scheduler.afterNative(step, access::execute, () -> access.markers(s.track, ref, s.check), now -> {
+            boolean set = now.stream().allMatch(marker -> marker[1] > 0);
+            if (set || scheduler.now() >= until) {
+                JsonObject out = quantized(s, amount, before, now, set);
+                out.addProperty("settingsSideEffect", restored ? "restored" : "changed");
+                step.result.complete(out);
+            } else
+                scheduler.schedule(
+                        step, () -> awaitMarkers(step, s, ref, access, amount, before, restored), Scheduler.POLL_MS);
+        });
+    }
+
+    private static JsonObject quantized(
+            ArrangerModule.Session s, double amount, List<double[]> before, List<double[]> now, boolean set) {
+        boolean same = before.size() == now.size()
+                && java.util.stream.IntStream.range(0, now.size())
+                        .allMatch(i -> Arrays.equals(before.get(i), now.get(i)));
+        if (set && !same) {
+            s.settled();
+            JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+            JsonObject compared = new JsonObject();
+            compared.addProperty("markersBefore", before.size());
+            compared.addProperty("markersAfter", now.size());
+            out.add("compared", compared);
+            return out;
+        }
+        if (set && amount == 1) {
+            s.settled();
+            JsonObject out = Results.unknown();
+            out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+            out.addProperty("note", "no beat marker changed: already on the grid; nothing is held");
+            return out;
+        }
+        return s.unresolved(
+                Reason.NOT_OBSERVED,
+                "Quantize Audio was sent but the clip's beat markers did not read back changed; arranger writes are"
+                        + " held.");
     }
 
     // ---- loop and play fields ----
