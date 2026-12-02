@@ -56,6 +56,15 @@ public final class AutomationModuleTest {
         bad("automation.points.get", reversed);
         accepted("automation.points.set", set(points(point(0, 0.25, "linear"), point(4, 1, "hold"))));
         accepted("automation.points.set", set(new JsonArray()));
+        JsonObject spreadPoint = point(0, 0.5, "linear");
+        spreadPoint.addProperty("spread", 1);
+        accepted("automation.points.set", set(points(spreadPoint)));
+        for (double wrong : new double[] {-0.1, 1.5}) {
+            JsonObject outside = point(0, 0.5, "linear");
+            outside.addProperty("spread", wrong);
+            bad("automation.points.set", set(points(outside)));
+            assertRpcError("invalid_params", () -> AutomationModule.points(set(points(outside))));
+        }
         JsonObject omitted = point(0, 0.5, "linear");
         omitted.remove("interpolation");
         accepted("automation.points.set", set(points(omitted)));
@@ -173,9 +182,9 @@ public final class AutomationModuleTest {
                 "range filters listed points, count covers the lane");
         assertEquals(
                 HostFixture.json(
-                        "{\"beat\": 10.0, \"value\": 0.5, \"display\": \"-27.0 dB\", \"interpolation\": \"linear\", \"curve\": 0.25}"),
+                        "{\"beat\": 10.0, \"value\": 0.5, \"display\": \"-27.0 dB\", \"interpolation\": \"linear\", \"curve\": 0.25, \"spread\": 0.0}"),
                 summary.getAsJsonArray("points").get(0),
-                "a point carries its display and curve");
+                "a point carries its display, curve and spread");
         assertEquals(
                 "all",
                 AutomationLane.json(new JsonObject(), lane, AutomationLane.ALL)
@@ -291,6 +300,32 @@ public final class AutomationModuleTest {
                         .get("curve")
                         .getAsDouble());
         assertEquals(AutomationPlanTest.summary(0, 1, 0, 0), bent.getAsJsonObject("summary"));
+        JsonObject random = point(3, 0.75, "hold");
+        random.addProperty("spread", 0.25);
+        JsonObject spread = set(points(random));
+        spread.remove("expect");
+        assertEquals(
+                0.25,
+                f.call("automation.points.set", spread)
+                        .getAsJsonArray("points")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("spread")
+                        .getAsDouble());
+        JsonObject moved = set(points(point(3, 0.5, "hold")));
+        moved.remove("expect");
+        assertEquals(
+                0.25,
+                f.call("automation.points.set", moved)
+                        .getAsJsonArray("points")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("spread")
+                        .getAsDouble(),
+                "a value update keeps the point's spread");
+        JsonObject restored = set(points(point(3, 0.75, "hold")));
+        restored.remove("expect");
+        f.call("automation.points.set", restored);
         JsonObject display = point(4, 0, "linear");
         display.add("value", HostFixture.json("{\"display\": \"-6 dB\"}"));
         JsonObject shown = set(points(display));

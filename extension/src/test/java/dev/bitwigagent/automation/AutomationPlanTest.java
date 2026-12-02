@@ -88,7 +88,7 @@ final class AutomationPlanTest {
     }
 
     static AutomationPlan.Request step(double beat, double value, int ordinal) {
-        return new AutomationPlan.Request(beat, value, null, null, null, ordinal);
+        return new AutomationPlan.Request(beat, value, null, null, null, null, ordinal);
     }
 
     /** A lane with a step at beat 8: 0.2 (linear) then 0.8 (hold, curve 0.5), between points at 0 and 16. */
@@ -115,7 +115,7 @@ final class AutomationPlanTest {
         List<AutomationPlan.Request> asRead = List.of(
                 step(0, 0.1, 0),
                 step(8, 0.2, 0),
-                new AutomationPlan.Request(8, 0.8, null, false, 0.5, 1),
+                new AutomationPlan.Request(8, 0.8, null, false, 0.5, null, 1),
                 step(16, 0.9, 0));
         assertTrue(
                 new AutomationPlan(null, asRead, AutomationLane.ALL).apply(observed).empty,
@@ -134,9 +134,9 @@ final class AutomationPlanTest {
         List<Point> lane = List.of(p(4, 0.1, true), p(4, 0.5, false), p(4, 0.9, true));
         Observed observed = lane(lane);
         List<AutomationPlan.Request> asRead = List.of(
-                new AutomationPlan.Request(4, 0.1, null, true, 0.0, 0),
-                new AutomationPlan.Request(4, 0.5, null, false, 0.0, 1),
-                new AutomationPlan.Request(4, 0.9, null, true, 0.0, 2));
+                new AutomationPlan.Request(4, 0.1, null, true, 0.0, null, 0),
+                new AutomationPlan.Request(4, 0.5, null, false, 0.0, null, 1),
+                new AutomationPlan.Request(4, 0.9, null, true, 0.0, null, 2));
         assertTrue(new AutomationPlan(null, asRead, AutomationLane.ALL).apply(observed).empty, "get then set(all)");
         RpcException fewer = assertThrows(
                 RpcException.class, () -> new AutomationPlan(null, asRead.subList(0, 2), null).apply(observed));
@@ -319,13 +319,58 @@ final class AutomationPlanTest {
         assertEquals(p(1.0 / 3, 0.1, true), p(1.0 / 3 + 1e-9, 0.1 + 1e-12, true));
         assertNotEquals(p(0, 0.1, true), p(0, 0.1, false));
         assertNotEquals(p(0, 0.1, true), "point");
-        assertEquals(p(0, 0.1, true).hashCode(), new Point(0, 0.1, true, 0, new Object()).hashCode());
+        assertEquals(p(0, 0.1, true).hashCode(), new Point(0, 0.1, true, 0, 0, new Object()).hashCode());
         assertEquals(EMPTY, AutomationLane.hash(List.of()), "empty lane hash is SHA-256 of nothing");
         assertNotEquals(AutomationLane.hash(List.of(p(0, 0.1, true))), AutomationLane.hash(List.of(p(0, 0.1, false))));
         assertNotEquals(
                 AutomationLane.hash(List.of(p(0, 0.1, true))),
                 AutomationLane.hash(List.of(new Point(0, 0.1, true, 0.1))),
                 "curve changes the hash");
+    }
+
+    @Test
+    void spreadEntersTheHashOnlyWhenItIsNotZero() throws Exception {
+        java.security.MessageDigest sha = java.security.MessageDigest.getInstance("SHA-256");
+        byte[] digest = sha.digest("0.0,0.1,linear,0.0\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        StringBuilder before = new StringBuilder();
+        for (byte b : digest) before.append(String.format("%02x", b));
+        assertEquals(
+                before.toString(),
+                AutomationLane.hash(List.of(p(0, 0.1, true))),
+                "a lane without spread keeps the hash it had before spread was read");
+        Point spread = new Point(0, 0.1, true, 0, 0.25, null);
+        assertNotEquals(AutomationLane.hash(List.of(p(0, 0.1, true))), AutomationLane.hash(List.of(spread)));
+        assertNotEquals(p(0, 0.1, true), spread, "spread is part of the point");
+        assertEquals(0.25, spread.json(n -> "").get("spread").getAsDouble());
+        assertTrue(spread.toString().contains("spread 0.25")
+                && !p(0, 0.1, true).toString().contains("spread"));
+    }
+
+    static AutomationPlan.Request spread(double beat, double value, Double spread) {
+        return new AutomationPlan.Request(beat, value, null, null, null, spread, 0);
+    }
+
+    @Test
+    void spreadIsWrittenWhenGivenAndKeptWhenOmitted() {
+        Point random = new Point(8, 0.4, true, 0, 0.3, null);
+        AutomationPlan.Write moved = plan(List.of(random), null, r(8, 0.6, null));
+        assertEquals(List.of(new Point(8, 0.6, true, 0, 0.3, null)), moved.desired, "an update keeps its spread");
+        assertTrue(plan(List.of(random), null, r(8, 0.4, null)).empty, "a listed point keeps the spread it omits");
+        AutomationPlan.Write cleared =
+                new AutomationPlan(null, List.of(spread(8, 0.4, 0.0)), null).apply(lane(List.of(random)));
+        assertEquals(List.of(new Point(8, 0.4, true, 0)), cleared.desired, "a given spread replaces the point's");
+        assertEquals(
+                List.of(new Point(8, 0.4, true, 0)),
+                plan(List.of(random), new double[] {8, 8}, r(8, 0.4, null)).desired,
+                "with a range an omitted spread is 0");
+        assertEquals(
+                0.5,
+                new AutomationPlan(null, List.of(spread(2, 0.1, 0.5)), null)
+                        .apply(lane(List.of()))
+                        .desired
+                        .get(0)
+                        .spread,
+                "a new point takes the given spread");
     }
 
     static void assertUnknown(String message, AutomationPlan.Write write, List<Native> after) {
@@ -354,6 +399,15 @@ final class AutomationPlanTest {
                 () -> new AutomationPlan(null, List.of(new AutomationPlan.Request(0, 0.3, null, null, 0.5)), null)
                         .apply(key));
         assertRpcError("unsupported_unit", () -> new AutomationPlan(null, List.of(shown(0, "H")), null).apply(key));
+        assertRpcError("invalid_params", () -> new AutomationPlan(null, List.of(spread(0, 0.3, 0.1)), null).apply(key));
+        assertEquals(
+                0,
+                new AutomationPlan(null, List.of(spread(0, 0.3, 0.0)), null)
+                        .apply(key)
+                        .desired
+                        .get(0)
+                        .spread,
+                "a stepped point written back with spread 0 is accepted");
     }
 
     /** Bitwig's time signature codes (its codec on 6.1.4 and 6.1.7) by display. */

@@ -69,7 +69,7 @@ final class AutomationFake implements AutomationModule.Access {
         List<Point> points = new ArrayList<>();
         for (Native n : lane) {
             Point p = n.point;
-            points.add(new Point(p.beat, p.value, p.linear, p.curve, n));
+            points.add(new Point(p.beat, p.value, p.linear, p.curve, p.spread, n));
         }
         Map<String, Parsed> parsed = new HashMap<>();
         for (String text : displays) parsed.put(text, parse(text));

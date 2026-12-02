@@ -68,6 +68,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Transport> transport = new LazyBinding<>("Transport lane bindings unavailable: ");
     private final LazyBinding<Steps> steps = new LazyBinding<>("Option and time signature lane bindings unavailable: ");
     private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
+    private final LazyBinding<Spread> spread = new LazyBinding<>("Automation point spread bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -218,6 +219,24 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             playerSlot = a.exactMethod("track.player.slot", a.type("launcher.slotBase"), false, int.class);
             create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
         }
+    }
+
+    /**
+     * A decimal point's spread: {@code automation.decimalPoint.spread} reads what Bitwig's own {@code
+     * decimal_value_event/spread} property reads (observed on 6.1.7 and 6.1.4). Bound on first use, so a failure leaves
+     * option and time signature lanes working.
+     */
+    private final class Spread {
+        final Method get, set;
+
+        Spread() throws ReflectiveOperationException {
+            get = a.exactMethod("automation.decimalPoint.spread", double.class, false);
+            set = a.exactMethod("automation.decimalPoint.setSpread", void.class, false, double.class);
+        }
+    }
+
+    Spread spread() {
+        return spread.get(Spread::new);
     }
 
     Transport transport() {
@@ -561,6 +580,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         (Double) a.invoke(normalized, r, point),
                         mode == linear,
                         (Double) a.invoke(curve, point),
+                        values.normalizedSpread(point),
                         point));
             }
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
@@ -682,6 +702,22 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
 
         /**
+         * A decimal point's spread, normalized like its value: Bitwig keeps it in the range's plain units (Adjust
+         * Spread clamps it to 0..max-min), which the range maps linearly.
+         */
+        double normalizedSpread(Object point) {
+            double plain = (Double) a.invoke(spread().get, point);
+            Text t = text();
+            return (Double) a.invoke(t.normalize, range, (Double) a.invoke(t.denormalize, range, 0.0) + plain);
+        }
+
+        /** The plain spread Bitwig stores for a normalized one. */
+        double plainSpread(double normalized) {
+            Text t = text();
+            return (Double) a.invoke(t.denormalize, range, normalized) - (Double) a.invoke(t.denormalize, range, 0.0);
+        }
+
+        /**
          * A time signature point's value, from its own code: the range cannot normalize a point ({@code
          * value.scale.normalized} throws for it), and the point's raw value is its code.
          */
@@ -750,12 +786,14 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         lane.transaction("Set Automation Points", () -> {
             lane.ensure();
             Object valueRange = lane.valueRange();
+            Values values = new Values(valueRange);
             for (Object point : write.delete) a.invoke(delete, lane.timeline, point);
             for (int i = 0; i < write.insert.size(); i++) {
                 AutomationLane.Point p = write.insert.get(i);
                 Object point = a.invoke(newPoint, valueRange, p.beat, p.value, p.linear ? linear : hold, p.curve);
                 if (point == null)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create an automation point.");
+                if (p.spread != 0) a.invoke(spread().set, point, values.plainSpread(p.spread));
                 a.invoke(insert, lane.timeline, point, write.at.get(i));
             }
         });
