@@ -3,6 +3,7 @@ package dev.bitwigagent.arranger;
 import com.bitwig.extension.controller.api.Application;
 import com.bitwig.extension.controller.api.Clip;
 import com.bitwig.extension.controller.api.Track;
+import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -30,9 +31,9 @@ import java.util.function.Predicate;
  * located by its ref and checked before anything changes; then it is selected alone in the arranger's clip selection
  * and read back. Transpose, quantize and the loop and play fields go through the API's arranger cursor clip once it is
  * observed on the clip; a Bitwig clip command is dispatched under arranger focus; Split cuts at the arranger time
- * selection. Afterwards the user's selection (and focus, when it moved) is put back on its own short operation, which
- * never changes the outcome; every result after the selection says what was put back ({@code selectionSideEffect},
- * {@code focusSideEffect}).
+ * selection. Afterwards the user's selection (and focus, when it moved) and then the play position, which the selection
+ * change moves, are put back on their own short operations, which never change the outcome; every result after the
+ * selection says what was put back ({@code selectionSideEffect}, {@code focusSideEffect}, {@code positionSideEffect}).
  */
 public final class ArrangerEdits {
     /** The native arranger selection; every method but {@link #execute} runs on the native document thread. */
@@ -78,6 +79,7 @@ public final class ArrangerEdits {
     private final PortHandle<Access> port;
     private final PortHandle<ClipCommands.Access> focus;
     private final PortHandle<NativeNotes.Access> notes;
+    private final Transport transport;
 
     /** {@code cursor} is the API's arranger cursor clip, made during init. */
     public ArrangerEdits(
@@ -87,7 +89,8 @@ public final class ArrangerEdits {
             Clip cursor,
             PortHandle<Access> port,
             PortHandle<ClipCommands.Access> focus,
-            PortHandle<NativeNotes.Access> notes) {
+            PortHandle<NativeNotes.Access> notes,
+            Transport transport) {
         this.scheduler = scheduler;
         this.arranger = arranger;
         this.application = application;
@@ -95,6 +98,8 @@ public final class ArrangerEdits {
         this.port = port;
         this.focus = focus;
         this.notes = notes;
+        this.transport = transport;
+        transport.playPosition().markInterested();
         cursorTrack = cursor.getTrack();
         cursorTrack.channelId().markInterested();
         cursor.exists().markInterested();
@@ -111,12 +116,13 @@ public final class ArrangerEdits {
     }
 
     /**
-     * What a call puts back after each step: the user's arranger selection, and keyboard focus when a command moved
-     * it, both as they were before the call's first step. One per call; a batch's entries share it.
+     * What a call puts back after each step: the user's arranger selection, keyboard focus when a command moved it,
+     * and the play position, all as they were before the call's first step. One per call; a batch's entries share it.
      */
     private static final class Restore {
         private volatile Object prior, focus;
         private volatile boolean focusRead;
+        private Double position;
     }
 
     private Restore restore() {
@@ -592,6 +598,8 @@ public final class ArrangerEdits {
             Consumer<JsonObject> done) {
         Access access = port.get(op);
         ClipCommands.Access commands = focused ? focus.get(op) : null;
+        if (restore.position == null)
+            restore.position = transport.playPosition().get();
         HostOperation step = op.child();
         AtomicBoolean changing = new AtomicBoolean();
         step.result.whenComplete((result, error) -> {
@@ -658,7 +666,10 @@ public final class ArrangerEdits {
         }
     }
 
-    /** Puts focus (when a command moved it) and the selection back on their own short operation ({@link ArrangerRestore}). */
+    /**
+     * Puts focus (when a command moved it) and the selection back on their own short operation ({@link
+     * ArrangerRestore}), then the play position.
+     */
     private void putBack(
             Access access, ClipCommands.Access commands, Restore restore, JsonObject out, Consumer<JsonObject> done) {
         List<ArrangerRestore.Item> items = new ArrayList<>();
@@ -667,7 +678,12 @@ public final class ArrangerEdits {
                     FOCUS, "restored", "arranger", check -> commands.refocus(restore.focus, check)));
         items.add(new ArrangerRestore.Item(
                 SELECTION, "restored", "replaced", check -> access.restore(restore.prior, check)));
-        ArrangerRestore.run(scheduler, access::execute, items, out, done);
+        ArrangerRestore.run(
+                scheduler,
+                access::execute,
+                items,
+                out,
+                put -> ArrangerRestore.position(scheduler, transport, restore.position, put, done));
     }
 
     /** Moves focus back to what it was before the call; false when that is not confirmed or the binding throws. */

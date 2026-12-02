@@ -36,6 +36,16 @@ final class ArrangerEditsTest {
         return ref(8, "Verse");
     }
 
+    private double position() {
+        return ((Number) f.base.transport.child("playPosition").data).doubleValue();
+    }
+
+    /** Selecting an arranger clip moves the play position to its start (X9a and PR 182 native E2E, 6.1.4/6.1.7). */
+    private void selectingMovesThePosition() {
+        f.base.transport.child("playPosition").emit(3.0);
+        timeline.onSelect = () -> f.base.transport.child("playPosition").emit(8.0);
+    }
+
     private void heldThenRefused() {
         assertFalse(f.services.holds.list().isEmpty(), "the unknown write holds arranger writes");
         assertRpcError("unresolved", f.startAndDrain("clips.transpose", params("target", verse(), "semitones", 1)));
@@ -47,6 +57,7 @@ final class ArrangerEditsTest {
     void transposeMovesEveryNoteThroughTheCursorClipAndPutsTheSelectionBack() {
         ArrangerTimeline.Clip other = timeline.add(0, 4, "Intro");
         timeline.select(List.of(other));
+        selectingMovesThePosition();
         JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
         assertEquals("applied", out.get("outcome").getAsString());
         assertEquals("native_readback", out.get("verification").getAsString());
@@ -54,10 +65,22 @@ final class ArrangerEditsTest {
                 List.of(72, 76), verse.notes.stream().map(n -> n.pitch).collect(java.util.stream.Collectors.toList()));
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals(List.of(other), timeline.selection());
+        assertEquals("restored", out.get("positionSideEffect").getAsString());
+        assertEquals(3.0, position());
         assertEquals(verse(), out.get("ref"));
         assertEquals(2, out.getAsJsonObject("compared").get("notesAfter").getAsInt());
         assertFalse(out.has("focusSideEffect"), "the cursor clip needs no focus");
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aPlayPositionThatDoesNotComeBackIsReportedAndLeavesTheOutcomeAlone() {
+        selectingMovesThePosition();
+        f.base.transport.on("setPosition", a -> null);
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("moved", out.get("positionSideEffect").getAsString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
     }
 
     @Test
@@ -202,6 +225,7 @@ final class ArrangerEditsTest {
 
     @Test
     void loopFieldsAreWrittenThroughTheCursorClipAndReadBackNatively() {
+        selectingMovesThePosition();
         JsonObject out = f.call(
                 "clips.set",
                 params("target", verse(), "loopEnabled", false, "loop", obj("{\"start\":1,\"length\":2}")));
@@ -213,6 +237,8 @@ final class ArrangerEditsTest {
         assertEquals(1, verse.loopStart);
         assertEquals(2, verse.loopLength);
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals("restored", out.get("positionSideEffect").getAsString());
+        assertEquals(3.0, position());
         assertEquals(verse(), out.get("ref"));
         out = f.call("clips.set", params("target", verse(), "loop", obj("{\"length\":2}")));
         assertEquals("already_matched", out.get("outcome").getAsString());
@@ -245,6 +271,7 @@ final class ArrangerEditsTest {
 
     @Test
     void aNoteCommandRunsUnderArrangerFocusAndIsVerifiedByTheChangedNotes() {
+        selectingMovesThePosition();
         f.onAction = id -> verse.notes.add(Note.canonical(0, 67, 3, 1, 80));
         JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
         JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
@@ -253,6 +280,8 @@ final class ArrangerEditsTest {
         assertEquals("restored", entry.get("focusSideEffect").getAsString());
         assertEquals("restored", entry.get("selectionSideEffect").getAsString());
         assertEquals("device panel", f.commands.focus);
+        assertEquals("restored", entry.get("positionSideEffect").getAsString());
+        assertEquals(3.0, position());
         assertEquals(3, entry.getAsJsonObject("compared").get("notesAfter").getAsInt());
         assertTrue(f.services.holds.list().isEmpty());
     }
@@ -361,6 +390,7 @@ final class ArrangerEditsTest {
         assertEquals(verse(), out.get("ref"));
         assertEquals(array(ref(9, "Verse"), ref(10.5, "Verse")), out.get("created"));
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals("restored", out.get("positionSideEffect").getAsString());
         assertEquals(1, timeline.timeFrom);
         assertEquals(3, timeline.clips.size());
         assertTrue(f.services.holds.list().isEmpty());
