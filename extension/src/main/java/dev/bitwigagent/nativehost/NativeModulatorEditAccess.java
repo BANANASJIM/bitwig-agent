@@ -486,12 +486,8 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
             Object source, Object target, Object mapping, double value, boolean on, String function) {
         Update u = update();
         requireExact(source, target);
-        if (mapping == null || mapping.getClass() != mappingType)
-            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Not an inspected modulation mapping model.");
         Object chosen = transfer(function);
         Object project = bindings.invoke(u.project, source);
-        if (project == null)
-            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The modulation source has no project.");
         return () -> {
             bindings.invoke(u.begin, project, UPDATE_LABEL, false);
             try {

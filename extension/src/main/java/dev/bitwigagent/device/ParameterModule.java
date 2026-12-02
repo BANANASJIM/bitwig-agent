@@ -29,7 +29,8 @@ import java.util.function.Consumer;
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
  * observed through its proxy; those of a device inside a chain are read and written natively through
- * {@link NativeChains} on each request, and so are a root plug-in's writes, whose new value the proxy never reports. A Remote Control and a modulator control are written by their own modules.
+ * {@link NativeChains} on each request, and so are a root plug-in's values and writes, whose new value the proxy never
+ * reports. A Remote Control and a modulator control are written by their own modules.
  */
 public final class ParameterModule implements HostModule, ParameterResolver.DirectParameters {
     static final Set<String> METHODS = Set.of("parameters.list", "parameters.set");
@@ -152,7 +153,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             HostOperation op, DeviceSources.Source device, ParameterSource source, RequestSnapshot snapshot) {
         String[] ids = source.parameterIds.toArray(new String[0]);
         if (ids.length == 0 || source.displayOwner != null) {
-            op.result.complete(listing(device, source, -1));
+            finish(op, device, listing(device, source, -1));
             return;
         }
         long mark = displaySequence;
@@ -166,7 +167,30 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     for (String id : ids) if (source.parameter(id).displaySequence <= mark) return false;
                     return true;
                 },
-                complete -> op.result.complete(listing(device, source, mark)));
+                complete -> finish(op, device, listing(device, source, mark)));
+    }
+
+    /**
+     * Completes a listing; a plug-in's values are read natively first, because the proxy never reports a plug-in
+     * parameter's new value (its display it does).
+     */
+    private void finish(HostOperation op, DeviceSources.Source device, JsonObject listed) {
+        if (!device.plugin()) {
+            op.result.complete(listed);
+            return;
+        }
+        JsonObject deviceRef = listed.getAsJsonObject("target");
+        chains.run(op, deviceRef, walk -> {
+            Object root = walk.owner(deviceRef);
+            for (JsonElement element : listed.getAsJsonArray("parameters")) {
+                JsonObject row = element.getAsJsonObject();
+                Object parameter = walk.a.parameter(
+                        root, row.getAsJsonObject("ref").get("id").getAsString());
+                Double value = parameter == null ? null : finite(walk.a.value(parameter));
+                row.getAsJsonObject("value").add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+            }
+            return listed;
+        });
     }
 
     private void claimDisplays(HostOperation op, ParameterSource source) {

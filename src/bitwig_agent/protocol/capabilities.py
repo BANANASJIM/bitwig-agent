@@ -395,7 +395,7 @@ PARTIAL = {
     "devices.synths": Partial("fields", "Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler."),
     "devices.plugin-insert": Partial("fields", "The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested."),
     "devices.preset-load": Partial("scope", "Top-level devices only, not devices inside a chain."),
-    "devices.plugin-params": Partial("fields", "Normalized values only: a display cannot be written, and the value parameters.list shows does not follow writes (its display does)."),
+    "devices.plugin-params": Partial("fields", "Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig 6.1.4 and 6.1.7): plug-in values are read and written natively, elsewhere native_unavailable."),
     "devices.effects": Partial("fields", "Insert and parameters only; graphic editors outside the parameter list are not available."),
     "devices.remote-define": Partial("scope", "Pages on top-level devices only, not devices inside chains."),
     "devices.track-modulators": Partial("scope", "Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators."),

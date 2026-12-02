@@ -267,7 +267,7 @@ public final class ParameterModuleTest {
     @Test
     void aPluginParameterIsWrittenAndReadBackNativelyAndItsDisplayIsNotSolved() {
         Fixture f = new Fixture();
-        f.compNode.child("isPlugin").data = true;
+        f.compNode.child("isPlugin").emit(true);
         FakeChains.Param ratio = f.host.services
                 .nativeChains
                 .root(0, 1, FakeChains.device("Comp"))
@@ -280,6 +280,11 @@ public final class ParameterModuleTest {
                 written.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
         assertFalse(observed.has("display"), "a plug-in's display lags its write: " + observed);
         assertEquals(0, f.compParameters.writes, "the proxy, which never reports a plug-in's new value, is not used");
+        JsonObject row = f.run("parameters.list", list(comp))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(.5, row.getAsJsonObject("value").get("value").getAsDouble(), 1e-4, "listed natively: " + row);
         assertEquals(
                 "already_matched",
                 f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"))
