@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -18,7 +19,8 @@ import javax.sound.midi.Track;
 /**
  * A simulated Export MIDI job as observed natively (6.1.7 probe P-D): a type 1 file at 960 ticks per beat, one named
  * track per track with content, tempo and time signature in the first, then the completion callback; or, when Bitwig
- * fails (a missing folder), the callback without a file.
+ * fails (a missing folder), the callback without a file. The coordinator-requested branches beyond that: a job that
+ * never calls back, and one that writes bytes that are not MIDI.
  */
 public final class FakeMidiExport implements MidiExportModule.Access {
     private static final int TEMPO = 0x51, TRACK_NAME = 0x03, TIME_SIGNATURE = 0x58, QUARTER_US = 500_000;
@@ -26,7 +28,7 @@ public final class FakeMidiExport implements MidiExportModule.Access {
     /** Note count by track name, in export order. */
     final Map<String, Integer> tracks = new LinkedHashMap<>();
 
-    boolean failWithoutFile;
+    boolean failWithoutFile, neverCallBack, writeNonMidi;
     int dispatches;
 
     @Override
@@ -43,7 +45,14 @@ public final class FakeMidiExport implements MidiExportModule.Access {
     public void export(Object projectProxy, Path file, Runnable beforeDispatch, Runnable done) {
         beforeDispatch.run();
         dispatches++;
-        if (!failWithoutFile) write(file);
+        if (neverCallBack) return;
+        if (writeNonMidi) {
+            try {
+                Files.writeString(file, "not a MIDI file");
+            } catch (IOException error) {
+                throw new UncheckedIOException(error);
+            }
+        } else if (!failWithoutFile) write(file);
         done.run();
     }
 

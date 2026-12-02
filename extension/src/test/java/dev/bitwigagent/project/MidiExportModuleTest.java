@@ -100,11 +100,37 @@ public final class MidiExportModuleTest {
     }
 
     @Test
-    void aJobThatEndsWithoutAFileIsAnErrorNamingBitwigsDialog() {
+    void aJobThatEndsWithoutAFileIsUnknownAndNamesBitwigsDialog() {
         job.failWithoutFile = true;
-        HostOperation op = run(folder.resolve("Song.mid"));
-        assertTrue(assertRpcError("job_failed", op).next.contains("OK"), "the dialog to close is named");
+        JsonObject result = assertUnknown("job_failed", run(folder.resolve("Song.mid")));
+        assertTrue(result.get("next").getAsString().contains("OK"), "the dialog to close is named: " + result);
+        neverResend(result);
         assertEquals(1, job.dispatches, "dispatched once, never retried");
+    }
+
+    @Test
+    void aJobThatNeverCallsBackIsUnknownAtTheDeadline() {
+        job.neverCallBack = true;
+        Path file = folder.resolve("Song.mid");
+        HostOperation op = f.submit(module, "export.midi", params(file.toString()), f.tasks.after(500));
+        f.drain();
+        JsonObject result = assertUnknown("deadline", op);
+        assertEquals(file.toString(), result.get("file").getAsString());
+        assertFalse(result.has("bytes"), "no file, no size: " + result);
+        neverResend(result);
+    }
+
+    @Test
+    void aFileThatIsNotMidiIsUnknown() {
+        job.writeNonMidi = true;
+        JsonObject result = assertUnknown("readback_mismatch", run(folder.resolve("Song.mid")));
+        assertTrue(result.has("bytes"), "the written file is described: " + result);
+        neverResend(result);
+    }
+
+    private static void neverResend(JsonObject result) {
+        String next = result.get("next").getAsString().toLowerCase(java.util.Locale.ROOT);
+        assertTrue(next.contains("never retry") && !next.contains("resend") && !next.contains("try again"), next);
     }
 
     @Test

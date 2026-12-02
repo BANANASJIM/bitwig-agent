@@ -70,13 +70,7 @@ public final class MidiExportModule implements HostModule {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject params) {
         scheduler.check(op);
-        Path file = Path.of(params.get("path").getAsString()), folder = file.getParent();
-        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
-            throw Errors.notApplied(
-                    Reason.TARGET_EXISTS, file + " exists; export.midi never overwrites.", "Choose a new path.");
-        if (!Files.isDirectory(folder) || !Files.isWritable(folder))
-            throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "The folder " + folder + " does not exist or is not writable.");
+        Path file = Path.of(params.get("path").getAsString());
         Access bridge = access.get(op);
         AtomicBoolean done = new AtomicBoolean();
         bridge.execute(() -> {
@@ -87,6 +81,7 @@ public final class MidiExportModule implements HostModule {
                         file,
                         () -> {
                             scheduler.check(op);
+                            refuseUnwritable(file);
                             op.markDispatched();
                         },
                         () -> done.set(true));
@@ -101,33 +96,46 @@ public final class MidiExportModule implements HostModule {
         });
     }
 
+    /**
+     * Checked on the document thread right before the job starts. Bitwig's writer overwrites, so a file created
+     * between this check and its write (milliseconds) is replaced; nothing guards that window.
+     */
+    private static void refuseUnwritable(Path file) {
+        Path folder = file.getParent();
+        if (Files.exists(file, LinkOption.NOFOLLOW_LINKS))
+            throw Errors.notApplied(
+                    Reason.TARGET_EXISTS,
+                    file + " exists; export.midi does not start over an existing file.",
+                    "Choose a new path.");
+        if (!Files.isDirectory(folder) || !Files.isWritable(folder))
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET, "The folder " + folder + " does not exist or is not writable.");
+    }
+
     private void finish(HostOperation op, Access bridge, Path file, boolean ended) {
         if (ended && !Files.exists(file)) {
-            op.result.completeExceptionally(Errors.notApplied(
+            op.fail(Errors.unknown(
                     Reason.JOB_FAILED,
                     "Bitwig ended the Export MIDI job without writing " + file + ".",
-                    "Bitwig shows an error dialog: press OK in its window, then check the folder."));
+                    "Ask the user to press OK on Bitwig's error dialog, then inspect the folder; never retry."));
             return;
         }
         JsonObject result;
         if (!ended) {
-            result = Errors.unknownResult(
-                    Errors.unknown(
-                            Reason.DEADLINE,
-                            "Bitwig has not reported the Export MIDI job complete; it was started once and not retried."),
-                    "Inspect " + file + "; never retry.");
+            result = Errors.unknownResult(Errors.unknown(
+                    Reason.DEADLINE,
+                    "Bitwig has not reported the Export MIDI job complete; it was started once and not retried.",
+                    "Inspect " + file + "; never retry."));
         } else {
             try {
                 result = MidiFileReadback.read(file.toFile());
                 Results.stamp(result, Outcome.APPLIED, Verification.FILE_READBACK);
                 if (result.get("notes").getAsInt() == 0) Results.addWarning(result, NO_NOTES);
             } catch (IOException | InvalidMidiDataException error) {
-                result = Errors.unknownResult(
-                        Errors.unknown(
-                                Reason.READBACK_MISMATCH,
-                                "Bitwig wrote " + file + " but it does not read back as MIDI: "
-                                        + Errors.diagnostic(error)),
-                        "Inspect the file; never retry.");
+                result = Errors.unknownResult(Errors.unknown(
+                        Reason.READBACK_MISMATCH,
+                        "Bitwig wrote " + file + " but it does not read back as MIDI: " + Errors.diagnostic(error),
+                        "Inspect the file; never retry."));
             }
         }
         result.addProperty("file", file.toString());
