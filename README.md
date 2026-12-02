@@ -12,7 +12,7 @@
 [Quickstart](#quickstart) · [Documentation](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
 
 > **Experimental — use a disposable project and keep backups.**
-> **`0.5.0` supports Bitwig 6.1.4 and 6.1.7 for private Grid/modulator access**, each with an exact loaded host-JAR check; other versions fail closed. Older releases keep their own boundary ([supported versions](#supported-bitwig-versions)). `0.5.0` speaks protocol 0.5 with no 0.4 compatibility. Update Python and the extension together. Read the [bounded native evidence](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md) and [safety boundaries](#safety-and-compatibility).
+> **`0.5.0` supports Bitwig 6.1.4 and 6.1.7 for private Grid/modulator access**, each with an exact loaded host-JAR check; other versions fail closed. Older releases keep their own boundary ([supported versions](#supported-bitwig-versions)). `0.5.0` speaks protocol 0.5 with no 0.4 compatibility. Update Python and the extension together. The [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) lists, task by task, what is natively verified on Linux; also read the [bounded native evidence](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md) and [safety boundaries](#safety-and-compatibility).
 
 ## Quickstart
 
@@ -29,7 +29,7 @@ pipx install bitwig-agent
 bitwig-agent-install
 ```
 
-This installs the Python tools, then downloads and verifies the matching extension before copying it into your Bitwig Extensions directory. Changed existing bytes are backed up; identical bytes are left untouched.
+This installs the Python tools, then downloads and verifies the matching extension before copying it into your Bitwig Extensions directory (Linux default `~/Bitwig Studio/Extensions/`; `--destination` picks another, see [installation](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#custom-location-and-existing-installations)). Changed existing bytes are backed up; identical bytes are left untouched.
 
 For offline audio analysis (`audio analyze`, and the levels `audio capture` reports) install the optional extra instead: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile).
 

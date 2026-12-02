@@ -6,7 +6,7 @@ This is the implementation reference, not a tutorial or a host-acceptance report
 
 - [Results, errors and recovery](#results-errors-and-recovery)
 - [Discovery and direct parameters](#core-discovery-and-direct-parameters)
-- [One-hop layer devices](#one-hop-layer-devices)
+- [Chains and the devices inside them](#chains-and-the-devices-inside-them)
 - [Host Actions](#host-actions)
 - [Domain controls](#domain-controls)
 - [Notes: one record, one range rule](#notes-one-record-one-range-rule)
@@ -15,8 +15,7 @@ This is the implementation reference, not a tutorial or a host-acceptance report
 - [Arranger automation points](#arranger-automation-points-version-gated)
 - [Track routing and device sidechains](#track-routing-and-device-sidechains-version-gated)
 - [Export audio and tracks.bounce](#export-audio-and-tracksbounce-version-gated)
-- [Read-only primary modulators](#read-only-primary-modulators)
-- [Device modulators: insert, set, map](#device-modulators-insert-set-map)
+- [Device modulators](#device-modulators)
 - [Grid controls](#version-gated-grid-controls)
 - [Architecture and evidence boundary](#architecture-and-evidence-boundary)
 
