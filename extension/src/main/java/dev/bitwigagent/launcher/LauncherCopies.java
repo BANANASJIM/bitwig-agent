@@ -14,9 +14,9 @@ import java.util.function.Supplier;
 
 /**
  * Copies from the arranger into the Clip Launcher: Bitwig's own model call behind its paste of arranger clips into a
- * slot, given the clip directly, so the clipboard and the selection are never touched (C1 native probe, 6.1.4 and
- * 6.1.7: both read unchanged, the copy is in the slot when the call returns, one Undo step). The written slot is held
- * until it reads back.
+ * slot, given the clip directly: the call does not use the clipboard (code path), and the selection reads unchanged,
+ * the copy is in the slot when the call returns and one Undo removes it (C1 native probe, 6.1.4 and 6.1.7). The
+ * written slot is held until it reads back.
  */
 public final class LauncherCopies {
     /** The native copies; every method but {@link #execute} runs on the native document thread. */
