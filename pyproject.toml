@@ -67,6 +67,9 @@ preview = true
 explicit-preview-rules = true
 extend-select = ["PLW1514"]  # text I/O must name its encoding: Windows defaults to cp1252
 
+[tool.ruff.lint.isort]
+known-first-party = ["build"]  # scripts/build.py; a local build/ output dir must not change its classification
+
 [tool.ruff.lint.mccabe]
 max-complexity = 12
 

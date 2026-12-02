@@ -100,6 +100,21 @@ Pull requests follow [the template](.github/pull_request_template.md): why, a be
 - Review staged files before committing. Do not submit credentials, private conversations, raw machine/process snapshots, original tool-call identifiers, personal paths, Bitwig host binaries or proprietary factory assets. Use minimal synthetic reproductions and redacted diagnostics.
 - Preserve third-party notices. Project contributions are distributed under the [MIT License](LICENSE); third-party material retains its own applicable license.
 
+### Before you open a native-write PR
+
+Each class below has been found repeatedly in review.
+
+- An unknown outcome never tells the caller to resend or finish the unknown step (the contract test enforces this).
+- A failure after dispatch is `unknown` with the hold's `next`, never `not_applied`.
+- Check every target before any write in a batch: kind, window, slot occupancy, refs.
+- Resolve by the identity the request saw (captured id, ticket), never by a live slot index.
+- Wait for an observed transition before trusting a cursor or selection follow.
+- A restore runs on its own short operation and never changes the outcome; report it honestly.
+- Bind new native keys lazily so a missing key fails only its own feature.
+- Degrade only on named reasons, never on a catch-all `RuntimeException`.
+- The capability map never claims more than the methods do.
+- No ops that are not shown to work natively.
+
 For security-sensitive issues, use the private route in [SECURITY.md](SECURITY.md), not a public issue containing exploit details or private data.
 
 ## Contributing a platform name table
