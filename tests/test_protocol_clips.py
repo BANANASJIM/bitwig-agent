@@ -179,13 +179,24 @@ def test_set_takes_launcher_fields_in_one_call_without_splitting_the_paths():
     assert {k: v for k, v in params.items() if k != "loop"} == {k: v for k, v in mixed.items() if k != "loop"}
 
 
-def test_set_arranger_clip_takes_name_and_length_only():
+def test_set_arranger_clip_takes_name_length_loop_and_play_fields():
     args = {"target": ARRANGER_CLIP_REF, "name": "Chorus", "length": 8, "expect": {"length": 4}}
     assert validate_call("clips.set", args)[0]["length"] == 8
+    timing = {"loop": {"start": 1, "length": 2}, "loopEnabled": False}
+    assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, **timing})[0]["loop"] == {"start": 1, "length": 2}
+    assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {"start": 1}})
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "color": "#ff8800"}) == "unsupported_scope"
-    assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {"length": 8}}) == "unsupported_scope"
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "nextAction": "stop"}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "length": 8}) == "unsupported_scope"
+    assert reason("clips.set", {"target": CLIP_REF, "loopEnabled": True}) == "unsupported_scope"
+    # The X9a native run showed Bitwig's cursor-clip play start/stop setters do not set clip-time values: not taken.
+    for field in ("playStart", "playStop"):
+        with pytest.raises(ValidationError):
+            validate_call("clips.set", {"target": ARRANGER_CLIP_REF, field: 2})
+    assert reason("clips.set", {"target": CLIP_REF, "loop": {"start": 1, "length": 4}}) == "unsupported_scope"
+    assert reason("clips.set", {"target": CLIP_REF, "loop": {"start": 1}}) == "unsupported_scope"
+    with pytest.raises(ValidationError):
+        validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {}})
 
 
 def test_set_refuses_expect_keys_the_clip_kind_cannot_have():
@@ -305,7 +316,12 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     for op in TRANSFORM_OPS:
         assert validate_call("clips.transform", {"targets": [CLIP_REF], "op": op})[0]["op"] == op
     bundled = export_bundle()["clipOps"]
-    assert bundled["reverse"] == {"action": "reverse", "verifiedBy": {"notes": "notes", "audio": "none"}}
+    assert bundled["reverse"] == {
+        "action": "reverse",
+        "verifiedBy": {"notes": "notes", "audio": "none"},
+        "arranger": True,
+    }
+    assert bundled["makeUnique"]["arranger"] is False
     assert set(bundled) == set(CLIP_OPS)
     for clip_op in CLIP_OPS.values():
         assert set(clip_op.verified_by) <= {"notes", "audio"}
@@ -356,8 +372,32 @@ def test_notes_take_a_launcher_clip_ref_an_optional_range_and_records():
         for gone in ({"steps": 8}, {"channel": 0}, {"detail": "full"}, {"edits": [note()]}):
             with pytest.raises(ValidationError):
                 validate_call(method, {"target": CLIP_REF, **gone, **extra})
+        assert validate_call(method, {"target": ARRANGER_CLIP_REF, **extra})[0]["target"]["lane"] == "main"
+
+
+def test_arranger_targets_take_the_ops_bitwig_runs_on_arranger_clips():
+    assert validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": "legato"})
+    assert validate_call("clips.transpose", {"target": ARRANGER_CLIP_REF, "semitones": 12})
+    assert validate_call("clips.quantize", {"target": ARRANGER_CLIP_REF, "amount": 1})
+    for op in ("doubleContent", "makeUnique", "autoFade", "normalize"):
+        assert reason("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": op}) == "unsupported_scope"
+    # On an arranger audio clip Bitwig ran gain on the previously selected clip (X9a native run): launcher only.
+    with pytest.raises(ValidationError):
+        validate_call("clips.gain", {"target": ARRANGER_CLIP_REF, "deltaDb": -3})
+    with pytest.raises(ValidationError):
+        validate_call("clips.duplicate", {"target": ARRANGER_CLIP_REF})
+    with pytest.raises(ValidationError):
+        validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF, CLIP_REF], "op": "reverse"})
+
+
+def test_split_takes_an_arranger_clip_and_increasing_points():
+    params, _ = validate_call("clips.split", {"target": ARRANGER_CLIP_REF, "at": [66, 70]})
+    assert params["at"] == [66, 70]
+    for at in ([], [70, 66], [66, 66]):
         with pytest.raises(ValidationError):
-            validate_call(method, {"target": ARRANGER_CLIP_REF, **extra})
+            validate_call("clips.split", {"target": ARRANGER_CLIP_REF, "at": at})
+    with pytest.raises(ValidationError):
+        validate_call("clips.split", {"target": CLIP_REF, "at": [1]})
 
 
 def test_the_note_methods_wait_longer_by_default_for_the_public_grid():

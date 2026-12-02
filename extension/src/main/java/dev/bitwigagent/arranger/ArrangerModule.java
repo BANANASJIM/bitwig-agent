@@ -366,8 +366,87 @@ public final class ArrangerModule implements HostModule {
         return out;
     }
 
-    private void run(
-            HostOperation op, int[] indexes, int offset, boolean write, Call call, Consumer<List<JsonObject>> done) {
+    /**
+     * One native arranger operation on the track of an arranger clip ref: opened by {@link #open}, which refuses while
+     * another is pending or (for a write) while an earlier write's outcome is unknown.
+     */
+    public final class Session {
+        public final Track track;
+        public final String id;
+        public final JsonObject trackRef;
+        /** The request is live, the track window did not move and, for a write, the transport is still safe. */
+        public final Runnable check;
+        /** The check, then the request marked dispatched and arranger writes quarantined until {@link #settled}. */
+        public final Runnable beforeWrite;
+
+        private volatile boolean dispatched, settled;
+
+        private Session(Track track, String id, JsonObject trackRef, Runnable check, Runnable beforeWrite) {
+            this.track = track;
+            this.id = id;
+            this.trackRef = trackRef;
+            this.check = check;
+            this.beforeWrite = () -> {
+                beforeWrite.run();
+                dispatched = true;
+            };
+        }
+
+        /** Whether {@link #beforeWrite} ran: a later failure may have left a change behind. */
+        public boolean dispatched() {
+            return dispatched;
+        }
+
+        /** The unknown result of a failure after the dispatch, with the quarantine's next step. */
+        public JsonObject unresolved(Throwable failure) {
+            RpcException error = Errors.cause(failure);
+            return unresolved(error.reason, error.getMessage());
+        }
+
+        /** Lifts the quarantine: what was dispatched was read back, or its outcome is sent. */
+        public void settled() {
+            settled = true;
+            holds.release(QUARANTINE);
+        }
+
+        /** Whether this operation's write placed the quarantine and has not lifted it. */
+        public boolean held() {
+            return dispatched && !settled;
+        }
+
+        /** An unknown result: arranger writes stay refused until the agent inspects arranger.list and acks. */
+        public JsonObject unresolved(Reason reason, String message) {
+            JsonObject out = Results.unknown();
+            out.addProperty("reason", reason.wire());
+            out.addProperty("message", message);
+            out.addProperty("next", next());
+            return out;
+        }
+
+        /** What an unknown arranger write asks next: inspect arranger.list, then ack the quarantine. */
+        public String next() {
+            return holds.blocked(QUARANTINE, "", "Inspect arranger.list").next;
+        }
+
+        /** The clip ref of the arranger clip that starts at {@code start} on this track and is named {@code name}. */
+        public JsonObject clipRef(double start, String name) {
+            return Refs.arrangerClip(trackRef, start, name);
+        }
+    }
+
+    /** Opens a native arranger operation on the track {@code clipRef} names, held until {@code op} completes. */
+    public Session open(HostOperation op, JsonObject clipRef, boolean write) {
+        int index = trackRefs.resolve(clipRef.getAsJsonObject("track"), false);
+        Track track = window.at(index);
+        String id = track.channelId().get();
+        Runnable[] guards = guards(op, new int[] {index}, -1, write, id);
+        holds.inFlight(PENDING, "A native arranger operation on track " + id + " is running.");
+        op.result.whenComplete((r, e) -> holds.release(PENDING));
+        return new Session(track, id, trackRefs.ref(index), guards[0], guards[1]);
+    }
+
+    /** The check and the before-write step of an operation on the tracks at {@code indexes}; refuses while blocked. */
+    private Runnable[] guards(HostOperation op, int[] indexes, int offset, boolean write, String where) {
         if (holds.held(PENDING)) throw Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
         if (write && holds.held(QUARANTINE))
             throw holds.blocked(
@@ -375,18 +454,10 @@ public final class ArrangerModule implements HostModule {
                     "An earlier arranger clip write has an unknown outcome; arranger writes are refused.",
                     "Inspect arranger.list");
         if (write) projectState.requireReady();
-        Track[] tracks = new Track[indexes.length];
-        String[] ids = new String[indexes.length];
         long[] epoch = new long[indexes.length];
-        for (int i = 0; i < indexes.length; i++) {
-            tracks[i] = window.at(indexes[i]);
-            ids[i] = tracks[i].channelId().get();
-            epoch[i] = epochs.get(indexes[i]);
-        }
-        String where = ids.length == 1 ? "track " + ids[0] : ids.length + " tracks";
+        for (int i = 0; i < indexes.length; i++) epoch[i] = epochs.get(indexes[i]);
         if (write) op.inspect = dev.bitwigagent.core.Refs.read("clip:arranger");
         Runnable safety = write ? transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED) : null;
-        Access bridge = access.get(op);
         Runnable check = () -> {
             scheduler.check(op);
             boolean moved = offset >= 0 && window.sceneOffset() != offset;
@@ -402,6 +473,21 @@ public final class ArrangerModule implements HostModule {
             op.markDispatched();
             holds.place(QUARANTINE, "An arranger clip write on " + where + " has an unknown outcome until read back.");
         };
+        return new Runnable[] {check, beforeWrite};
+    }
+
+    private void run(
+            HostOperation op, int[] indexes, int offset, boolean write, Call call, Consumer<List<JsonObject>> done) {
+        Track[] tracks = new Track[indexes.length];
+        String[] ids = new String[indexes.length];
+        for (int i = 0; i < indexes.length; i++) {
+            tracks[i] = window.at(indexes[i]);
+            ids[i] = tracks[i].channelId().get();
+        }
+        String where = ids.length == 1 ? "track " + ids[0] : ids.length + " tracks";
+        Runnable[] guards = guards(op, indexes, offset, write, where);
+        Runnable check = guards[0], beforeWrite = guards[1];
+        Access bridge = access.get(op);
         holds.inFlight(PENDING, "A native arranger operation on " + where + " is running.");
         try {
             bridge.execute(() -> {

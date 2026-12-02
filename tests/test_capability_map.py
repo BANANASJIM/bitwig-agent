@@ -62,7 +62,7 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
         sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
     )
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
-    assert "| Split a timeline clip | ○ Not supported | — |" in text
+    assert "| Copy a timeline clip, also to another track | ○ Not supported | — |" in text
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
     for internal in ("sha256", "evidence", "145", "audit", "records"):
         assert internal not in text.lower()

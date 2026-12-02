@@ -1,0 +1,194 @@
+package dev.bitwigagent.nativehost;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.bitwigagent.arranger.ArrangerEdits;
+import dev.bitwigagent.arranger.SplitReadback;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
+import java.lang.reflect.Method;
+import java.util.*;
+
+/**
+ * Exact bindings for the arranger's own selection (S2): the clip selection an arranger clip command and the arranger
+ * cursor clip follow, and the time selection Bitwig's Split cuts at.
+ *
+ * <p>The project's selection state ({@code project.state.selections}) holds the arranger editor selection ({@code
+ * selection.document.arranger}); its {@code selection.panel.objects} is the arranger clip selection and {@code
+ * selection.panel.time} the time selection. Setting the clip selection to one clip ({@code selection.editable.set})
+ * moves its clip cursor ({@code selection.base.clipCursor}) there, and the API's arranger cursor clip follows the clip
+ * cursor (S2 native probe, 6.1.4). The time selection takes a range ({@code selection.timeBase.setRange}) and its lanes
+ * ({@code selection.editable.set}); {@code selection.timeBase.split} cuts every lane of it at both ends of the range,
+ * once when they are equal, and the play-head plays no part (S2 native probe). Undo clears the lane list, so the lanes
+ * are set before every cut. Selection is not part of the undo history; the cuts run in one outer transaction. A
+ * cursor-clip edit first empties the clip selection and sets the clip cursor to none ({@code
+ * selection.base.setClipCursor(null)}, which the cursor setter accepts), so the API cursor clip is observed empty before
+ * it is observed on the target.
+ */
+public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
+    static final String SPLIT_LABEL = "Split";
+    private final NativeHost.Access a;
+    private final NativeArrangerAccess lanes;
+    private final Method selections, arranger, objects, time, items, set, clipCursor, setClipCursor, setRange, split;
+    private final Method from, to;
+    private final Method start, length;
+
+    public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
+        this.a = a;
+        lanes = new NativeArrangerAccess(a);
+        selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
+        arranger = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
+        objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
+        time = a.exactMethod("selection.panel.time", a.type("selection.time"), false);
+        items = a.exactMethod("selection.base.items", List.class, false);
+        set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
+        clipCursor = a.exactMethod("selection.base.clipCursor", a.type("clip.event"), false);
+        setClipCursor = a.exactMethod("selection.base.setClipCursor", void.class, false, a.type("clip.event"));
+        setRange = a.exactMethod("selection.timeBase.setRange", void.class, false, double.class, double.class);
+        split = a.exactMethod("selection.timeBase.split", void.class, false);
+        from = a.exactMethod("selection.timeBase.from", double.class, false);
+        to = a.exactMethod("selection.timeBase.to", double.class, false);
+        start = a.exactMethod("event.timed.start", double.class, false);
+        length = a.exactMethod("event.enduring.length", double.class, false);
+    }
+
+    @Override
+    public void execute(Runnable work) {
+        a.execute(work);
+    }
+
+    /** The arranger clip selection and time selection of the project the clip belongs to. */
+    private final class Selections {
+        final Object objects, time;
+
+        Selections(Object project) {
+            Object editor = a.invoke(arranger, a.invoke(selections, project));
+            objects = a.invoke(NativeArrangerEditAccess.this.objects, editor);
+            time = a.invoke(NativeArrangerEditAccess.this.time, editor);
+        }
+
+        List<Object> selected(Object selection) {
+            return new ArrayList<>((List<?>) a.invoke(items, selection));
+        }
+    }
+
+    /**
+     * What {@link #restore} puts back: the clip selection and its clip cursor (which the API cursor clip follows), the
+     * time range and the time selection's lanes.
+     */
+    private static final class Prior {
+        final Selections selections;
+        final List<Object> objects, lanes;
+        final Object cursor;
+        final double from, to;
+
+        Prior(Selections selections, List<Object> objects, Object cursor, List<Object> lanes, double from, double to) {
+            this.selections = selections;
+            this.objects = objects;
+            this.cursor = cursor;
+            this.lanes = lanes;
+            this.from = from;
+            this.to = to;
+        }
+    }
+
+    @Override
+    public Object prior(Object trackProxy, JsonObject ref, Runnable check) {
+        Selections now = new Selections(lanes.locate(trackProxy, ref, check).lane.project);
+        return new Prior(
+                now,
+                now.selected(now.objects),
+                a.invoke(clipCursor, now.objects),
+                now.selected(now.time),
+                (Double) a.invoke(from, now.time),
+                (Double) a.invoke(to, now.time));
+    }
+
+    @Override
+    public boolean restore(Object prior, Runnable check) {
+        a.documentThread();
+        check.run();
+        Prior p = (Prior) prior;
+        a.invoke(set, p.selections.time, p.lanes);
+        a.invoke(setRange, p.selections.time, p.from, p.to);
+        a.invoke(set, p.selections.objects, p.objects);
+        // Setting the selection moves the clip cursor; it is put back after, as it was.
+        a.invoke(setClipCursor, p.selections.objects, p.cursor);
+        return same(p.selections.selected(p.selections.objects), p.objects)
+                && a.invoke(clipCursor, p.selections.objects) == p.cursor
+                && same(p.selections.selected(p.selections.time), p.lanes)
+                && (Double) a.invoke(from, p.selections.time) == p.from
+                && (Double) a.invoke(to, p.selections.time) == p.to;
+    }
+
+    @Override
+    public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
+        return lanes.locate(trackProxy, ref, check).row();
+    }
+
+    @Override
+    public void clear(Object trackProxy, JsonObject ref, Runnable check) {
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        Selections selections = new Selections(clip.lane.project);
+        a.invoke(set, selections.objects, new ArrayList<>());
+        a.invoke(setClipCursor, selections.objects, (Object) null);
+        if (!selections.selected(selections.objects).isEmpty() || a.invoke(clipCursor, selections.objects) != null)
+            throw Errors.notApplied(Reason.NOT_READY, "The arranger clip selection did not empty; nothing was sent.");
+    }
+
+    @Override
+    public JsonObject select(Object trackProxy, JsonObject ref, Runnable check) {
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        Selections selections = new Selections(clip.lane.project);
+        a.invoke(set, selections.objects, new ArrayList<>(List.of(clip.clip)));
+        clip.guard();
+        if (!same(selections.selected(selections.objects), List.of(clip.clip))
+                || a.invoke(clipCursor, selections.objects) != clip.clip)
+            throw Errors.notApplied(
+                    Reason.NOT_READY,
+                    "The arranger clip selection did not take the clip; nothing was sent. A time selection in the "
+                            + "arranger blocks it: click a clip (clearing the time selection) and retry.");
+        return clip.row();
+    }
+
+    @Override
+    public JsonObject split(Object trackProxy, JsonObject ref, double[] at, Runnable check, Runnable beforeWrite) {
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        double s = (Double) a.invoke(start, clip.clip), e = s + (Double) a.invoke(length, clip.clip);
+        Selections selections = new Selections(clip.lane.project);
+        List<Object> before = clip.lane.clips();
+        clip.guard();
+        beforeWrite.run();
+        clip.lane.transaction(SPLIT_LABEL, () -> {
+            for (double point : at) {
+                a.invoke(set, selections.time, new ArrayList<>(List.of(clip.lane.lane)));
+                a.invoke(setRange, selections.time, point, point);
+                a.invoke(split, selections.time);
+            }
+        });
+        clip.lane.guard(check);
+        List<Object> after = clip.lane.clips();
+        List<double[]> spans = new ArrayList<>();
+        for (Object part : after) {
+            double from = (Double) a.invoke(start, part);
+            spans.add(new double[] {from, from + (Double) a.invoke(length, part)});
+        }
+        int[] parts = SplitReadback.parts(spans, before.size(), s, e, at);
+        JsonArray created = new JsonArray();
+        for (int i = 1; i < parts.length; i++) created.add(lanes.describe(after.get(parts[i]), parts[i]));
+        JsonObject out = new JsonObject();
+        out.add("clip", lanes.describe(after.get(parts[0]), parts[0]));
+        out.add("created", created);
+        a.provenance(out);
+        return out;
+    }
+
+    /** Whether the two lists hold the same objects, by identity. */
+    private static boolean same(List<?> now, List<?> wanted) {
+        Set<Object> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Object> expected = Collections.newSetFromMap(new IdentityHashMap<>());
+        seen.addAll(now);
+        expected.addAll(wanted);
+        return seen.equals(expected);
+    }
+}

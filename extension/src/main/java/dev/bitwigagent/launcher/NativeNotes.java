@@ -1,5 +1,6 @@
 package dev.bitwigagent.launcher;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.RangeEdit;
@@ -58,6 +59,17 @@ public final class NativeNotes {
                 Function<Observed, RangeEdit.Change<Note>> plan,
                 Runnable beforeWrite);
 
+        /** Every note of the arranger clip {@code ref} names (by start and name on its track's main lane). */
+        Observed readArranger(Object trackProxy, JsonObject ref, Runnable check);
+
+        /** {@link #edit} on the arranger clip {@code ref} names. */
+        Observed editArranger(
+                Object trackProxy,
+                JsonObject ref,
+                Runnable check,
+                Function<Observed, RangeEdit.Change<Note>> plan,
+                Runnable beforeWrite);
+
         /**
          * Creates a named note clip of {@code clipLength} in the empty slot holding {@code notes}, one undo step;
          * returns the clip read back.
@@ -72,7 +84,7 @@ public final class NativeNotes {
                 Runnable beforeWrite);
     }
 
-    private final PortHandle<Access> port;
+    final PortHandle<Access> port;
     private String unavailable;
 
     public NativeNotes(PortHandle<Access> port) {

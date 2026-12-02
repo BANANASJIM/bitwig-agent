@@ -39,7 +39,7 @@ public final class ClipCommands {
     }
 
     /** How a command's effect is read back: the clip's notes, a new clip on the track, a new track, or not at all. */
-    enum Verify {
+    public enum Verify {
         NOTES,
         CLIPS,
         TRACKS,
@@ -62,20 +62,35 @@ public final class ClipCommands {
          */
         boolean focusLauncher(Runnable check);
 
+        /** Moves keyboard focus to the main window's arranger timeline and reads it back, as {@link #focusLauncher}. */
+        boolean focusArranger(Runnable check);
+
         /** Moves keyboard focus back to {@code widget} (from {@link #focused}) and reads it back. */
         boolean refocus(Object widget, Runnable check);
     }
 
-    /** One command: the actions invoked in order and, by each clip kind it takes, how its effect is verified. */
-    static final class Command {
-        final String name;
-        final List<String> actions;
+    /**
+     * One command: the actions invoked in order, by each clip kind it takes how its effect is verified, and whether it
+     * also runs on arranger clips.
+     */
+    public static final class Command {
+        public final String name;
+        public final List<String> actions;
         final Map<Kind, Verify> verify;
+        public final boolean arranger;
 
-        Command(String name, List<String> actions, Map<Kind, Verify> verify) {
+        Command(String name, List<String> actions, Map<Kind, Verify> verify, boolean arranger) {
             this.name = name;
             this.actions = actions;
             this.verify = verify;
+            this.arranger = arranger;
+        }
+
+        /** The actions as a JSON array, as results list them. */
+        public JsonArray actionsJson() {
+            JsonArray out = new JsonArray();
+            actions.forEach(out::add);
+            return out;
         }
     }
 
@@ -86,15 +101,15 @@ public final class ClipCommands {
     private static final long RESTORE_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250);
 
     static Command duplicate(boolean alias) {
-        return new Command("duplicate", List.of(alias ? "Duplicate Reference" : "Duplicate"), CLIPS_OF_ANY);
+        return new Command("duplicate", List.of(alias ? "Duplicate Reference" : "Duplicate"), CLIPS_OF_ANY, false);
     }
 
     static Command slice() {
-        return new Command("slice", List.of("slice_to_sliced_sampler_track"), Map.of(Kind.AUDIO, Verify.TRACKS));
+        return new Command("slice", List.of("slice_to_sliced_sampler_track"), Map.of(Kind.AUDIO, Verify.TRACKS), false);
     }
 
     static Command stretch(String tempo) {
-        return new Command("stretch", List.of(STRETCH.get(tempo)), Map.of(Kind.AUDIO, Verify.NONE));
+        return new Command("stretch", List.of(STRETCH.get(tempo)), Map.of(Kind.AUDIO, Verify.NONE), false);
     }
 
     /** Bitwig's whole-dB gain commands summing to {@code db}: as many 6 dB steps as fit, then 1 dB steps. */
@@ -104,7 +119,7 @@ public final class ClipCommands {
         List<String> actions = new ArrayList<>();
         for (int i = 0; i < size / GAIN_STEP_DB; i++) actions.add(sign + "_gain_6db");
         for (int i = 0; i < size % GAIN_STEP_DB; i++) actions.add(sign + "_gain_1db");
-        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE));
+        return new Command("gain", actions, Map.of(Kind.AUDIO, Verify.NONE), false);
     }
 
     private final LauncherState state;
@@ -132,17 +147,19 @@ public final class ClipCommands {
                 verify.put(
                         Kind.valueOf(row.getKey().toUpperCase(Locale.ROOT)),
                         Verify.valueOf(row.getValue().toUpperCase(Locale.ROOT)));
-            this.ops.put(op.getKey(), new Command(op.getKey(), List.of(op.getValue().action), verify));
+            this.ops.put(
+                    op.getKey(),
+                    new Command(op.getKey(), List.of(op.getValue().action), verify, op.getValue().arranger));
         }
     }
 
     /** The clips.transform op Bitwig runs as its own command; null for an op done through the API. */
-    Command op(String name) {
+    public Command op(String name) {
         return ops.get(name);
     }
 
     /** How {@code command} verifies a clip of {@code kind}; a kind it does not take is refused. */
-    static Verify verify(Command command, Kind kind) {
+    public static Verify verify(Command command, Kind kind) {
         Verify verify = kind == null ? null : command.verify.get(kind);
         if (verify == null)
             throw Errors.notApplied(
@@ -286,9 +303,7 @@ public final class ClipCommands {
                 if (!out.has("selectionSideEffect")) out.addProperty("selectionSideEffect", "replaced");
                 out.addProperty("op", command.name);
                 out.add("ref", ref);
-                JsonArray actions = new JsonArray();
-                command.actions.forEach(actions::add);
-                out.add("actions", actions);
+                out.add("actions", command.actionsJson());
                 done.accept(out);
             });
             state.scheduler.schedule(back, () -> putBack(back, access, restore, out), 0);

@@ -1,0 +1,411 @@
+package dev.bitwigagent.arranger;
+
+import static dev.bitwigagent.RpcAssert.*;
+import static dev.bitwigagent.TestJson.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.google.gson.*;
+import dev.bitwigagent.core.Refs;
+import dev.bitwigagent.launcher.LauncherFake;
+import dev.bitwigagent.launcher.Note;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/** Arranger clip edits through the arranger selection on a simulated timeline; consumer tests, never native evidence. */
+final class ArrangerEditsTest {
+    private final LauncherFake f = LauncherFake.withNativeNotes();
+    private final ArrangerTimeline timeline = f.arranger;
+    private final ArrangerTimeline.Clip verse = timeline.add(8, 4, "Verse");
+
+    ArrangerEditsTest() {
+        verse.notes.add(Note.canonical(0, 60, 0.25, 1, 100));
+        verse.notes.add(Note.canonical(1, 64, 1.5, 0.5, 90));
+    }
+
+    private JsonObject ref(double start, String name) {
+        return Refs.arrangerClip(f.track(), start, name);
+    }
+
+    private static JsonArray array(Object... items) {
+        JsonArray out = new JsonArray();
+        for (Object item : items) out.add(toJson(item));
+        return out;
+    }
+
+    private JsonObject verse() {
+        return ref(8, "Verse");
+    }
+
+    private void heldThenRefused() {
+        assertFalse(f.services.holds.list().isEmpty(), "the unknown write holds arranger writes");
+        assertRpcError("unresolved", f.startAndDrain("clips.transpose", params("target", verse(), "semitones", 1)));
+    }
+
+    // ---- transpose and quantize through the cursor clip ----
+
+    @Test
+    void transposeMovesEveryNoteThroughTheCursorClipAndPutsTheSelectionBack() {
+        ArrangerTimeline.Clip other = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(other));
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(
+                List.of(72, 76), verse.notes.stream().map(n -> n.pitch).collect(java.util.stream.Collectors.toList()));
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(List.of(other), timeline.selection());
+        assertEquals(verse(), out.get("ref"));
+        assertEquals(2, out.getAsJsonObject("compared").get("notesAfter").getAsInt());
+        assertFalse(out.has("focusSideEffect"), "the cursor clip needs no focus");
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aLaggingCursorClipOnALookAlikeClipIsNeverWritten() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        intro.notes.add(Note.canonical(0, 50, 0, 1, 100));
+        timeline.lagMs = 100;
+        timeline.select(List.of(intro));
+        f.tasks.advance(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200));
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(50, intro.notes.get(0).pitch, "the clip that held the previous selection is untouched");
+        assertEquals(
+                List.of(72, 76), verse.notes.stream().map(n -> n.pitch).collect(java.util.stream.Collectors.toList()));
+        assertEquals(1, timeline.clears);
+    }
+
+    @Test
+    void aCursorClipThatNeverLeavesThePreviousSelectionSendsNothing() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(intro));
+        timeline.lagMs = 5000;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 12));
+        assertEquals("not_applied", out.get("outcome").getAsString());
+        assertEquals("not_ready", out.get("reason").getAsString());
+        assertEquals(0, timeline.cursorWrites);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void everyFollowValueMustMatchBeforeAnythingIsSent() {
+        for (String field : List.of("loopEnabled", "loopStart", "loopLength", "playStart", "playStop")) {
+            timeline.skew.clear();
+            timeline.skew.put(field, 0.5);
+            JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+            assertEquals("not_ready", out.get("reason").getAsString(), field);
+            assertEquals(0, timeline.cursorWrites, field);
+        }
+    }
+
+    @Test
+    void aFailureAfterTheDispatchIsUnknownWithTheQuarantinesNextStep() {
+        timeline.failReadAfterWrite = true;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertTrue(out.get("next").getAsString().contains("arranger.list"));
+        assertTrue(out.get("next").getAsString().contains("ack"));
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        heldThenRefused();
+    }
+
+    @Test
+    void aRestoreThatFailsLeavesTheOutcomeAlone() {
+        timeline.restoreThrows = true;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+        timeline.restoreThrows = false;
+        timeline.restorable = false;
+        f.onAction = id -> verse.notes.add(Note.canonical(0, 67, 3, 1, 80));
+        JsonObject entry = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"))
+                .getAsJsonArray("entries")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals("applied", entry.get("outcome").getAsString());
+        assertEquals("replaced", entry.get("selectionSideEffect").getAsString());
+    }
+
+    @Test
+    void theSelectionIsPutBackEvenPastTheRequestDeadline() {
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(intro));
+        timeline.readMs = 1500;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(List.of(intro), timeline.selection());
+    }
+
+    @Test
+    void aCursorClipThatDoesNotFollowSendsNothing() {
+        timeline.follow = false;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("not_applied", out.get("outcome").getAsString());
+        assertEquals("not_ready", out.get("reason").getAsString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(0, timeline.cursorWrites);
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void whatTransposeCannotVerifyIsRefusedBeforeAnythingIsSelected() {
+        verse.notes.add(Note.canonical(0, 120, 2, 1, 100));
+        assertRpcError(
+                "invalid_params", f.startAndDrain("clips.transpose", params("target", verse(), "semitones", 12)));
+        verse.notes.clear();
+        assertRpcError("no_notes", f.startAndDrain("clips.transpose", params("target", verse(), "semitones", 1)));
+        verse.kind = "audio";
+        assertRpcError(
+                "unsupported_scope", f.startAndDrain("clips.transpose", params("target", verse(), "semitones", 1)));
+        assertRpcError(
+                "target_not_found",
+                f.startAndDrain("clips.transpose", params("target", ref(4, "Verse"), "semitones", 1)));
+        assertEquals(0, timeline.selects);
+    }
+
+    @Test
+    void anUnobservedTransposeIsUnknownAndHoldsArrangerWrites() {
+        timeline.applyCursor = false;
+        JsonObject out = f.call("clips.transpose", params("target", verse(), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertTrue(out.get("next").getAsString().contains("arranger.list"));
+        heldThenRefused();
+    }
+
+    @Test
+    void quantizeIsVerifiedByMovedStartsWithTheNotesOtherwiseKept() {
+        JsonObject out = f.call("clips.quantize", params("target", verse(), "amount", 0.5));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(
+                List.of(0L, 2L),
+                verse.notes.stream().map(n -> n.beat / Note.TICKS).collect(java.util.stream.Collectors.toList()));
+        assertEquals("quantize", out.get("op").getAsString());
+    }
+
+    @Test
+    void aQuantizeAtFullAmountThatMovesNothingIsNotObservedWithoutAHold() {
+        verse.notes.clear();
+        verse.notes.add(Note.canonical(0, 60, 1, 1, 100));
+        JsonObject out = f.call("clips.quantize", params("target", verse(), "amount", 1));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+        assertFalse(out.has("next"), "nothing is held, so there is nothing to ack: " + out);
+        out = f.call("clips.quantize", params("target", verse(), "amount", 0.5));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        heldThenRefused();
+    }
+
+    // ---- loop and play fields ----
+
+    @Test
+    void loopFieldsAreWrittenThroughTheCursorClipAndReadBackNatively() {
+        JsonObject out = f.call(
+                "clips.set",
+                params("target", verse(), "loopEnabled", false, "loop", obj("{\"start\":1,\"length\":2}")));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        JsonObject fields = out.getAsJsonObject("fields");
+        for (String key : List.of("loopEnabled", "loop"))
+            assertEquals("applied", fields.getAsJsonObject(key).get("outcome").getAsString(), key);
+        assertFalse(verse.loopEnabled);
+        assertEquals(1, verse.loopStart);
+        assertEquals(2, verse.loopLength);
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(verse(), out.get("ref"));
+        out = f.call("clips.set", params("target", verse(), "loop", obj("{\"length\":2}")));
+        assertEquals("already_matched", out.get("outcome").getAsString());
+    }
+
+    @Test
+    void anExpectOnTheTimingAloneIsComparedBeforeAnythingIsSelected() {
+        assertRpcError(
+                "target_changed",
+                f.startAndDrain(
+                        "clips.set", params("target", verse(), "loopEnabled", false, "expect", obj("{\"length\":5}"))));
+        assertEquals(0, timeline.selects);
+    }
+
+    @Test
+    void timingThatDoesNotReadBackIsUnknownPerField() {
+        timeline.applyCursor = false;
+        JsonObject out = f.call("clips.set", params("target", verse(), "loop", obj("{\"start\":1}")));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals(
+                "readback_mismatch",
+                out.getAsJsonObject("fields")
+                        .getAsJsonObject("loop")
+                        .get("reason")
+                        .getAsString());
+        assertFalse(f.services.holds.list().isEmpty());
+    }
+
+    // ---- Bitwig clip commands under arranger focus ----
+
+    @Test
+    void aNoteCommandRunsUnderArrangerFocusAndIsVerifiedByTheChangedNotes() {
+        f.onAction = id -> verse.notes.add(Note.canonical(0, 67, 3, 1, 80));
+        JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
+        assertEquals("applied", entry.get("outcome").getAsString(), out.toString());
+        assertEquals(List.of("reverse"), f.actions);
+        assertEquals("restored", entry.get("focusSideEffect").getAsString());
+        assertEquals("restored", entry.get("selectionSideEffect").getAsString());
+        assertEquals("device panel", f.commands.focus);
+        assertEquals(3, entry.getAsJsonObject("compared").get("notesAfter").getAsInt());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void anArrangerAudioClipTakesNoCommandAndUnchangedNotesAreUnknown() {
+        verse.kind = "audio";
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "reverse")));
+        assertEquals(0, timeline.selects, "refused before anything is selected");
+        assertEquals(List.of(), f.actions);
+        verse.kind = "instrument";
+        f.commands.refocusable = false;
+        timeline.restorable = false;
+        JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "legato"));
+        JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
+        assertEquals("unknown", entry.get("outcome").getAsString());
+        assertEquals("arranger", entry.get("focusSideEffect").getAsString());
+        assertEquals("replaced", entry.get("selectionSideEffect").getAsString());
+        heldThenRefused();
+    }
+
+    @Test
+    void aFocusThatCannotReachTheArrangerIsRefusedBeforeTheSelection() {
+        f.commands.focusable = false;
+        JsonObject out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        assertEquals(
+                "not_ready",
+                out.getAsJsonArray("entries")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("reason")
+                        .getAsString());
+        assertEquals(0, timeline.selects);
+        assertEquals(List.of(), f.actions);
+        f.commands.focusable = true;
+        timeline.onSelect = () -> f.commands.focusable = false;
+        out = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"));
+        JsonObject entry = out.getAsJsonArray("entries").get(0).getAsJsonObject();
+        assertEquals("not_applied", entry.get("outcome").getAsString());
+        assertEquals("not_ready", entry.get("reason").getAsString());
+        assertEquals(List.of(), f.actions);
+    }
+
+    @Test
+    void everyTargetIsCheckedBeforeAnyIsWritten() {
+        timeline.add(16, 4, "Chorus").kind = "audio";
+        JsonObject error = assertRpcError(
+                        "unsupported_scope",
+                        f.startAndDrain(
+                                "clips.transform",
+                                params("targets", array(verse(), ref(16, "Chorus")), "op", "legato")))
+                .entries
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(1, error.get("index").getAsInt());
+        assertEquals(0, timeline.selects);
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain("clips.transform", params("targets", array(verse(), f.clip(0)), "op", "reverse")));
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "makeUnique")));
+    }
+
+    @Test
+    void aBatchRestoresTheUsersSelectionAfterEachEntryAndStopsAtTheFirstFailure() {
+        ArrangerTimeline.Clip chorus = timeline.add(16, 4, "Chorus");
+        chorus.notes.add(Note.canonical(0, 50, 0, 1, 100));
+        f.onAction = id -> timeline.selection().get(0).notes.add(Note.canonical(0, 40, 3, 1, 80));
+        JsonObject out =
+                f.call("clips.transform", params("targets", array(verse(), ref(16, "Chorus")), "op", "quantizeToKey"));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(4, timeline.selects, "each entry selects its clip, and again right before the dispatch");
+        assertEquals(List.of(), timeline.selection());
+        f.onAction = id -> {};
+        out = f.call("clips.transform", params("targets", array(verse(), ref(16, "Chorus")), "op", "reverse"));
+        JsonArray entries = out.getAsJsonArray("entries");
+        assertEquals("unknown", entries.get(0).getAsJsonObject().get("outcome").getAsString());
+        assertEquals(
+                "not_reached", entries.get(1).getAsJsonObject().get("reason").getAsString());
+    }
+
+    @Test
+    void whatTheNativeRunDisprovedIsRefusedBeforeDispatch() {
+        verse.kind = "audio";
+        for (String field : List.of("playStart", "playStop"))
+            assertRpcError("invalid_params", f.startAndDrain("clips.set", params("target", verse(), field, 2)));
+        assertRpcError("invalid_params", f.startAndDrain("clips.gain", params("target", verse(), "deltaDb", 6)));
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "normalize")));
+        assertEquals(0, timeline.reads, "nothing reached the native access");
+        assertEquals(List.of(), f.actions);
+    }
+
+    // ---- split ----
+
+    @Test
+    void splitCutsAtEachPointAndReturnsTheNewRefs() {
+        timeline.timeFrom = 1;
+        timeline.timeTo = 2;
+        JsonObject out = f.call("clips.split", params("target", verse(), "at", array(9, 10.5)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(verse(), out.get("ref"));
+        assertEquals(array(ref(9, "Verse"), ref(10.5, "Verse")), out.get("created"));
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(1, timeline.timeFrom);
+        assertEquals(3, timeline.clips.size());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aPointOutsideTheClipIsRefusedAndAnUnreadSplitHolds() {
+        assertRpcError("invalid_params", f.startAndDrain("clips.split", params("target", verse(), "at", array(12))));
+        assertRpcError("invalid_params", f.startAndDrain("clips.split", params("target", verse(), "at", array(10, 9))));
+        assertEquals(0, timeline.splits);
+        timeline.applySplit = false;
+        JsonObject out = f.call("clips.split", params("target", verse(), "at", array(10)));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.get("next").getAsString().contains("ack"), out.toString());
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        heldThenRefused();
+    }
+
+    // ---- notes ----
+
+    @Test
+    void notesOfAnArrangerClipAreReadAndWrittenInTheSameRecordNatively() {
+        JsonObject read = f.call("notes.get", params("target", verse(), "range", obj("{\"start\":0,\"end\":1}")));
+        assertEquals(1, read.get("count").getAsInt());
+        assertTrue(read.get("exact").getAsBoolean());
+        assertEquals(verse(), read.get("ref"));
+        JsonObject note = params("beat", 2, "pitch", 62, "velocity", 70, "duration", 1, "chance", 0.5);
+        JsonObject out = f.call("notes.set", params("target", verse(), "range", "all", "notes", array(note)));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("one_step", out.get("undo").getAsString());
+        assertEquals(2, out.getAsJsonObject("summary").get("removed").getAsInt());
+        assertEquals(1, verse.notes.size());
+        assertEquals(0.5, verse.notes.get(0).features.chance.doubleValue(), 1e-6);
+        out = f.call("notes.set", params("target", verse(), "range", "all", "notes", array(note)));
+        assertEquals("already_matched", out.get("outcome").getAsString());
+        assertEquals(0, timeline.selects, "notes select nothing");
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void arrangerNotesHaveNoPublicPath() {
+        LauncherFake plain = new LauncherFake();
+        plain.arranger.add(8, 4, "Verse");
+        assertRpcError(
+                "host_mismatch",
+                plain.startAndDrain("notes.get", params("target", Refs.arrangerClip(plain.track(), 8, "Verse"))));
+    }
+}

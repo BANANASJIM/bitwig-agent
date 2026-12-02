@@ -3,6 +3,7 @@ package dev.bitwigagent;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.actions.ActionModule;
+import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationModule;
@@ -136,8 +137,6 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new LauncherModule(launcher, trackRefs, application, transport));
         RenderModule render = new RenderModule(
                 scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher);
-        NoteModule notes = new NoteModule(launcher, new NativeNotes(natives.noteWrites()));
-        register(notes);
         MarkerModule markers = new MarkerModule(host, transport, scheduler, transportSafety, holds);
         ArrangerModule arranger = new ArrangerModule(
                 scheduler,
@@ -151,6 +150,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 transport,
                 project,
                 natives.automation());
+        NoteModule notes = new NoteModule(launcher, new NativeNotes(natives.noteWrites()), arranger);
+        register(notes);
         register(new ClipModule(
                 launcher,
                 trackRefs,
@@ -163,7 +164,15 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                         application,
                         natives.clipCommands(),
                         natives.noteWrites(),
-                        specs.clipOps())));
+                        specs.clipOps()),
+                new ArrangerEdits(
+                        scheduler,
+                        arranger,
+                        application,
+                        host.createArrangerCursorClip(1, 1),
+                        natives.arrangerEdits(),
+                        natives.clipCommands(),
+                        natives.noteWrites())));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
