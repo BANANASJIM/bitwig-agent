@@ -27,6 +27,7 @@ import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.NativeRemoteValues;
 import dev.bitwigagent.device.ParameterModule;
 import dev.bitwigagent.device.ParameterResolver;
+import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
@@ -136,6 +137,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new TrackReshapeModule(
                 scheduler, window, trackRefs, transportSafety, selection, natives.trackReshape(), mix));
         register(new DeviceModule(scheduler, sources, chains, selection));
+        register(new PresetSaveModule(scheduler, chains, natives.presetSave()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
         LauncherState launcher =

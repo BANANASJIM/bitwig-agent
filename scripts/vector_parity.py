@@ -267,6 +267,7 @@ FIXUPS = {
     ("clips.split", "at"): lambda p, v: p.__setitem__("at", [64.0 + i for i in range(v)]),
     ("project.saveAs", "path"): project_path,
     ("export.midi", "path"): suffixed_file("path", ".mid"),
+    ("presets.save", "path"): suffixed_file("path", ".bwpreset"),
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),
     **{
         (m, f"range.{f}"): note_range_fix(f)
