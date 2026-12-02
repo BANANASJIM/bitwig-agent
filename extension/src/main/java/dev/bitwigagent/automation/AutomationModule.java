@@ -26,11 +26,12 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.LauncherState;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
- * transport lane, or with {@code scope.clip} the launcher automation clip under a launcher clip, which {@code
- * automation.clips.insert} creates.
+ * transport lane, with {@code scope.clip} the launcher automation clip under a launcher clip, or with {@code
+ * scope.automationClip} an arranger automation clip on the lane; {@code automation.clips.insert} creates either.
  */
 public final class AutomationModule implements HostModule {
     static final String GET = "automation.points.get",
@@ -40,7 +41,8 @@ public final class AutomationModule implements HostModule {
 
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
-     * parameter or a transport lane; and where on it: the arranger, or the launcher automation clip of {@link #clip}.
+     * parameter or a transport lane; and where on it: the arranger, the launcher automation clip of {@link #clip}, or
+     * the arranger automation clip at {@link #automationClip}.
      */
     public static final class Target {
         public final Kind kind;
@@ -48,8 +50,10 @@ public final class AutomationModule implements HostModule {
         public final DeviceSources.Source device;
         /** The parameter ref, as the request gave it. */
         public final JsonObject ref;
-        /** The launcher clip whose automation clip is meant; null for the arranger lane. */
+        /** The launcher clip whose automation clip is meant; null on the arranger. */
         public final Clip clip;
+        /** The arranger automation clip meant, by its place on the lane; null otherwise. */
+        public final AutomationLane.Span automationClip;
 
         public enum Kind {
             VOLUME,
@@ -75,14 +79,15 @@ public final class AutomationModule implements HostModule {
 
         /** The arranger lane of a transport parameter ref. */
         public static Target transport(JsonObject ref) {
-            return new Target(Kind.TRANSPORT, null, ref, null);
+            return new Target(Kind.TRANSPORT, null, ref, null, null);
         }
 
-        Target(Kind kind, DeviceSources.Source device, JsonObject ref, Clip clip) {
+        Target(Kind kind, DeviceSources.Source device, JsonObject ref, Clip clip, AutomationLane.Span automationClip) {
             this.kind = kind;
             this.device = device;
             this.ref = ref;
             this.clip = clip;
+            this.automationClip = automationClip;
         }
 
         public UUID moduleId() {
@@ -122,10 +127,17 @@ public final class AutomationModule implements HostModule {
                 Runnable beforeWrite);
 
         /**
-         * The launcher automation clip of {@code target} (which has a clip): when there is none, runs {@code beforeWrite}
-         * and in one transaction creates the arranger lane when missing and the automation clip, then reads it again.
+         * The automation clip of {@code target} (which has a clip or an automation clip scope): reads it and asks
+         * {@code create} whether to create it; if so runs {@code beforeWrite} and in one transaction creates the arranger
+         * lane when missing and the automation clip, then reads it again.
          */
-        Inserted insert(Object proxy, String trackId, Target target, Runnable check, Runnable beforeWrite);
+        Inserted insert(
+                Object proxy,
+                String trackId,
+                Target target,
+                Predicate<Observed> create,
+                Runnable check,
+                Runnable beforeWrite);
 
         /** The ref ids of the track's MIDI automation lanes, in Bitwig's order (a group's are on its own channel). */
         List<String> midiLanes(Object trackProxy, String trackId, Runnable check);
@@ -214,6 +226,12 @@ public final class AutomationModule implements HostModule {
         return new double[] {start, end};
     }
 
+    /** An arranger automation clip's place, as a scope names it: its start and length on the lane. */
+    static AutomationLane.Span span(JsonObject clip) {
+        return new AutomationLane.Span(
+                clip.get("start").getAsDouble(), clip.get("length").getAsDouble());
+    }
+
     /** A point's spread, normalized like its value. */
     private static double spread(double spread) {
         if (!(spread >= 0 && spread <= 1)) throw Errors.invalid("points[].spread must be from 0 to 1.");
@@ -287,14 +305,49 @@ public final class AutomationModule implements HostModule {
         }
     }
 
-    /** A write into a launcher automation clip needs the clip: a point write never creates it. */
+    /** A write into an automation clip needs the clip: a point write never creates it. */
     static AutomationPlan.Write inClip(AutomationPlan.Write write, Observed clip) {
         if (!write.empty && !clip.exists)
             throw Errors.notApplied(
                     Reason.TARGET_NOT_FOUND,
-                    "No launcher automation clip for this parameter under that clip; nothing was written.",
+                    "No automation clip of this parameter at that scope; nothing was written.",
                     INSERT);
         return write;
+    }
+
+    /**
+     * An arranger lane write never reaches behind an arranger automation clip, where Bitwig plays the clip instead of
+     * the lane: with a range, the range must stay clear of every clip; without one, every listed point.
+     */
+    static void outsideClips(Observed lane, List<AutomationPlan.Request> points, double[] range) {
+        for (AutomationLane.ArrangerClip read : lane.clips) {
+            AutomationLane.Span clip = read.span;
+            if (range != null
+                    ? clip.covers(range[0], range[1])
+                    : points.stream().anyMatch(p -> clip.covers(p.beat, p.beat)))
+                throw Errors.notApplied(
+                        Reason.OVERLAP,
+                        "This write reaches behind " + clip
+                                + ", where Bitwig plays the clip instead of the lane; nothing"
+                                + " was written. Write into the clip with scope {automationClip: {start, length}}, or keep"
+                                + " clear of it.",
+                        SET);
+        }
+    }
+
+    /**
+     * Whether an insert creates the automation clip: not when it is there already. An arranger automation clip never
+     * overlaps another: Bitwig's Insert Clip would cut the other one.
+     */
+    static boolean create(Target target, Observed before) {
+        if (before.exists) return false;
+        if (target.automationClip != null)
+            for (AutomationLane.ArrangerClip clip : before.clips)
+                if (clip.span.overlaps(target.automationClip))
+                    throw Errors.notApplied(
+                            Reason.OVERLAP,
+                            "The new automation clip would overlap " + clip.span + "; nothing was written.");
+        return true;
     }
 
     /** The read result: the lane as observed. */
@@ -321,13 +374,17 @@ public final class AutomationModule implements HostModule {
         return out;
     }
 
-    /** The insert result: applied when the automation clip appeared, already_matched when it was there. */
-    static JsonObject inserted(Inserted inserted) {
+    /**
+     * The insert result: applied when the automation clip appeared (on the arranger: and the lane holds exactly the
+     * clips it held and the new one), already_matched when it was there.
+     */
+    static JsonObject inserted(Target target, Inserted inserted) {
         boolean applied = !inserted.before.exists;
-        if (!inserted.after.exists)
+        if (!inserted.after.exists
+                || applied && target.automationClip != null && !added(inserted, target.automationClip))
             throw Errors.unknown(
                     Reason.READBACK_MISMATCH,
-                    "No launcher automation clip reads back after the insert; inspect automation.points.get.");
+                    "The automation clip does not read back as inserted; inspect automation.points.get.");
         JsonObject out = AutomationLane.json(
                 Results.outcome(applied ? Outcome.APPLIED : Outcome.ALREADY_MATCHED, Verification.NATIVE_READBACK),
                 inserted.after,
@@ -335,6 +392,19 @@ public final class AutomationModule implements HostModule {
         out.addProperty("laneCreated", inserted.laneCreated);
         out.addProperty("nativeUndo", applied);
         out.addProperty("undoGroupingVerified", false);
+        return out;
+    }
+
+    private static boolean added(Inserted inserted, AutomationLane.Span clip) {
+        List<AutomationLane.Span> expected = spans(inserted.before.clips);
+        expected.add(clip);
+        expected.sort(Comparator.comparingDouble(span -> span.start));
+        return spans(inserted.after.clips).equals(expected);
+    }
+
+    private static List<AutomationLane.Span> spans(List<AutomationLane.ArrangerClip> clips) {
+        List<AutomationLane.Span> out = new ArrayList<>();
+        for (AutomationLane.ArrangerClip clip : clips) out.add(clip.span);
         return out;
     }
 
@@ -353,10 +423,12 @@ public final class AutomationModule implements HostModule {
                     "Inspect automation.points.get");
         JsonObject ref = p.getAsJsonObject("target");
         Target.Kind kind = kind(ref);
-        JsonObject clip = p.has("scope") ? p.getAsJsonObject("scope").getAsJsonObject("clip") : null;
+        JsonObject scope = p.has("scope") ? p.getAsJsonObject("scope") : new JsonObject();
+        JsonObject clip = scope.has("clip") ? scope.getAsJsonObject("clip") : null;
+        AutomationLane.Span automationClip =
+                scope.has("automationClip") ? span(scope.getAsJsonObject("automationClip")) : null;
         if (kind == Target.Kind.TRANSPORT) {
-            if (clip != null)
-                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A transport lane has no launcher automation clips.");
+            if (p.has("scope")) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A transport lane takes no scope.");
             Runnable check = () -> {
                 scheduler.check(op);
                 if (write) transportSafety.recheck(op);
@@ -385,7 +457,7 @@ public final class AutomationModule implements HostModule {
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
         };
         if (clip == null) {
-            run(op, p, method, new Target(kind, resolved.device(), ref, null), track, id, check, after);
+            run(op, p, method, new Target(kind, resolved.device(), ref, null, automationClip), track, id, check, after);
             return;
         }
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
@@ -399,7 +471,8 @@ public final class AutomationModule implements HostModule {
                     kind,
                     resolved.device(),
                     ref,
-                    new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene));
+                    new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene),
+                    null);
             run(
                     op,
                     p,
@@ -443,18 +516,27 @@ public final class AutomationModule implements HostModule {
                 try {
                     check.run();
                     JsonObject result;
-                    if (method.equals(INSERT)) result = inserted(bridge.insert(proxy, id, target, check, beforeWrite));
+                    if (method.equals(INSERT))
+                        result = inserted(
+                                target,
+                                bridge.insert(proxy, id, target, before -> create(target, before), check, beforeWrite));
                     else if (write) {
+                        List<AutomationPlan.Request> requests = points(p);
                         AutomationPlan plan = new AutomationPlan(
                                 p.has("expect")
                                         ? p.getAsJsonObject("expect")
                                                 .get("pointsHash")
                                                 .getAsString()
                                         : null,
-                                points(p),
+                                requests,
                                 range);
                         Function<Observed, AutomationPlan.Write> planned =
-                                target.clip == null ? plan : clip -> inClip(plan.apply(clip), clip);
+                                target.clip == null && target.automationClip == null
+                                        ? lane -> {
+                                            outsideClips(lane, requests, range);
+                                            return plan.apply(lane);
+                                        }
+                                        : clip -> inClip(plan.apply(clip), clip);
                         result = written(
                                 bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
                     } else result = read(bridge.read(proxy, id, target, List.of(), check), range);

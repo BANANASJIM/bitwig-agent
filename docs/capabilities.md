@@ -173,7 +173,7 @@ Tasks marked † are less common and not counted above.
 | Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.7 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.7 Linux: Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten. (also verified on 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.7 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.7 Linux: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events

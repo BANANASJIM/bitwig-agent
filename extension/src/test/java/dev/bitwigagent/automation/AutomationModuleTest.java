@@ -504,6 +504,152 @@ public final class AutomationModuleTest {
                 "nothing is created and no hold is left");
     }
 
+    static JsonObject arranged(String method, double start, double length) {
+        JsonObject p = get("volume"), scope = new JsonObject(), clip = new JsonObject();
+        clip.addProperty("start", start);
+        clip.addProperty("length", length);
+        scope.add("automationClip", clip);
+        p.add("scope", scope);
+        if (method.equals("automation.points.set")) p.add("points", points(point(1, 0.7, "hold")));
+        return p;
+    }
+
+    @Test
+    void anArrangerAutomationClipIsInsertedOnceBesideTheOthersAndTakesScopedPoints() {
+        Fixture f = new Fixture(false);
+        JsonObject p = arranged("automation.clips.insert", 45, 4);
+        accepted("automation.clips.insert", p);
+        JsonObject created = f.call("automation.clips.insert", p);
+        JsonObject clip = created.getAsJsonArray("automationClips").get(0).getAsJsonObject();
+        assertTrue(
+                created.get("outcome").getAsString().equals("applied")
+                        && created.getAsJsonObject("lane").get("exists").getAsBoolean()
+                        && created.get("laneCreated").getAsBoolean()
+                        && created.get("selectionSideEffect").getAsString().equals("none")
+                        && clip.get("start").getAsDouble() == 45
+                        && clip.get("length").getAsDouble() == 4
+                        && clip.get("playStart").getAsDouble() == 1
+                        && f.lane.lastTarget.automationClip.equals(new AutomationLane.Span(45, 4))
+                        && f.lane.lastTarget.clip == null,
+                created.toString());
+        JsonObject again = f.call("automation.clips.insert", p);
+        assertTrue(
+                again.get("outcome").getAsString().equals("already_matched") && f.lane.inserts == 1, again.toString());
+        HostOperation overlapping = f.start("automation.clips.insert", arranged("automation.clips.insert", 47, 4));
+        f.drain();
+        assertRpcError("overlap", overlapping);
+        assertTrue(!overlapping.dispatched() && f.lane.inserts == 1, "an overlapping clip is never inserted");
+        JsonObject beside = f.call("automation.clips.insert", arranged("automation.clips.insert", 32, 13));
+        assertEquals(2, beside.getAsJsonArray("automationClips").size(), "a clip that only touches another is fine");
+        JsonObject written = f.call("automation.points.set", arranged("automation.points.set", 45, 4));
+        assertEquals("applied", written.get("outcome").getAsString(), written.toString());
+    }
+
+    @Test
+    void anInsertedArrangerClipTakesTheLaneInsideItAndTheLaneKeepsTheRest() {
+        Fixture f = new Fixture(false);
+        JsonObject seed = set(points(
+                point(0, 0.2, "linear"),
+                point(8, 0.4, "linear"),
+                point(12, 0.6, "linear"),
+                point(16, 0.8, "linear"),
+                point(24, 0.3, "linear")));
+        seed.remove("expect");
+        f.call("automation.points.set", seed);
+        JsonObject clip = f.call("automation.clips.insert", arranged("automation.clips.insert", 8, 8));
+        JsonObject lane = f.call("automation.points.get", get("volume"));
+        assertEquals("[0.0, 4.0, 8.0]", beats(clip), "the clip holds the lane's points over its range: " + clip);
+        assertEquals("[0.0, 8.0, 16.0, 24.0]", beats(lane), "the lane keeps its points outside the clip: " + lane);
+        assertEquals(
+                "hold",
+                lane.getAsJsonArray("points")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("interpolation")
+                        .getAsString(),
+                "the lane point at the clip's start holds");
+        JsonObject second = f.call("automation.clips.insert", arranged("automation.clips.insert", 18, 4));
+        assertEquals("[2.0, 6.0]", beats(second), "a clip over a ramp takes the values at its edges: " + second);
+        assertEquals(
+                "[0.0, 4.0, 8.0]",
+                beats(f.call("automation.points.get", arranged("automation.points.get", 8, 8))),
+                "each clip keeps its own points");
+    }
+
+    static String beats(JsonObject read) {
+        List<Double> out = new ArrayList<>();
+        for (JsonElement point : read.getAsJsonArray("points"))
+            out.add(point.getAsJsonObject().get("beat").getAsDouble());
+        return out.toString();
+    }
+
+    @Test
+    void aScopedWriteNeedsTheArrangerAutomationClip() {
+        Fixture f = new Fixture(false);
+        HostOperation missing = f.start("automation.points.set", arranged("automation.points.set", 8, 8));
+        f.drain();
+        assertEquals("automation.clips.insert", assertRpcError("target_not_found", missing).next);
+        assertEquals(0, f.lane.writes, "a point write never creates the clip");
+    }
+
+    @Test
+    void anArrangerInsertThatDoesNotReadBackIsUnknown() {
+        Fixture f = new Fixture(false);
+        f.lane.afterWrite = points -> f.lane.clips.clear();
+        HostOperation failed = f.start("automation.clips.insert", arranged("automation.clips.insert", 8, 8));
+        f.drain();
+        assertUnknown("readback_mismatch", failed);
+    }
+
+    @Test
+    void laneWritesStayClearOfArrangerAutomationClips() {
+        Fixture f = new Fixture(false);
+        f.lane.clips.add(new AutomationLane.ArrangerClip(new AutomationLane.Span(8, 8), 0, false, 0, 8));
+        JsonObject inside = set(points(point(10, 0.5, "hold")));
+        inside.remove("expect");
+        JsonObject crossing = set(points());
+        crossing.remove("expect");
+        crossing.add("range", range(4, 20));
+        JsonObject all = crossing.deepCopy();
+        all.addProperty("range", "all");
+        for (JsonObject p : List.of(inside, crossing, all)) {
+            HostOperation refused = f.start("automation.points.set", p);
+            f.drain();
+            assertEquals("automation.points.set", assertRpcError("overlap", refused).next, p.toString());
+            assertFalse(refused.dispatched(), "nothing is written behind a clip");
+        }
+        JsonObject edges = set(points(point(8, 0.5, "hold"), point(16, 0.5, "hold")));
+        edges.remove("expect");
+        assertEquals(
+                "applied", f.call("automation.points.set", edges).get("outcome").getAsString());
+        JsonObject after = set(points(point(20, 0.5, "hold")));
+        after.remove("expect");
+        after.add("range", range(16, 24));
+        assertEquals(
+                "applied", f.call("automation.points.set", after).get("outcome").getAsString());
+        JsonObject read = f.call("automation.points.get", get("volume"));
+        assertEquals(
+                8,
+                read.getAsJsonArray("automationClips")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("length")
+                        .getAsDouble());
+    }
+
+    @Test
+    void anArrangerScopeIsOneOfTheScopesAndNotOnTransportLanes() {
+        JsonObject both = arranged("automation.points.get", 0, 4);
+        both.getAsJsonObject("scope").add("clip", Refs.launcherClip(TRACK, Refs.scene(0, null), "Riff"));
+        bad("automation.points.get", both);
+        bad("automation.points.get", arranged("automation.points.get", 0, 0));
+        bad("automation.clips.insert", arranged("automation.clips.insert", 0, 1e-9));
+        JsonObject tempo = transport("tempo");
+        tempo.add("scope", arranged("automation.points.get", 0, 4).get("scope"));
+        Fixture f = new Fixture(false);
+        assertRpcError("unsupported_scope", f.start("automation.points.get", tempo));
+    }
+
     @Test
     void anEmptyWriteNeedsNoAutomationClip() {
         AutomationLane.Observed none = AutomationFake.observed(false, List.of(), List.of());

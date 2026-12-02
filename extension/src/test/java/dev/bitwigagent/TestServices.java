@@ -71,6 +71,7 @@ import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** The shared services a module test needs, wired as {@link HostBridge} wires them, with a factory per module. */
@@ -159,7 +160,15 @@ public final class TestServices {
             List<AutomationLane.Point> points = new ArrayList<>();
             for (double beat : new TreeSet<>(changes.keySet()))
                 points.add(new AutomationLane.Point(beat, beat / 1000, false, 0));
-            return new AutomationLane.Observed(true, points, Map.of(), n -> changes.get(n * 1000), new JsonObject());
+            return new AutomationLane.Observed(
+                    true,
+                    points,
+                    Map.of(),
+                    n -> changes.get(n * 1000),
+                    new JsonObject(),
+                    AutomationLane.Values.CONTINUOUS,
+                    n -> n,
+                    List.of());
         });
     }
 
@@ -205,6 +214,7 @@ public final class TestServices {
                     Object proxy,
                     String trackId,
                     AutomationModule.Target target,
+                    Predicate<AutomationLane.Observed> create,
                     Runnable check,
                     Runnable beforeWrite) {
                 throw new UnsupportedOperationException("a listing only reads");

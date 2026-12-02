@@ -410,6 +410,7 @@
   "automation.lane.content": {"owner": "automation.lane", "name": "tWW", "desc": "()LQQZ;"},
   "automation.lane.createClip": {"owner": "automation.lane", "name": "Gef", "desc": "(ID)V"},
   "automation.lane.slots": {"owner": "automation.lane", "name": "SQL", "desc": "()LuUV;"},
+  "automation.laneContent.insertClip": {"owner": "automation.laneContent", "name": "sCA", "desc": "(DDLPws;)V"},
   "automation.laneContent.points": {"owner": "automation.laneContent", "name": "Fhl", "desc": "()LBrN;"},
   "automation.laneSet.add": {"owner": "automation.laneSet", "name": "Gef", "desc": "(Lcom/bitwig/flt/document/core/iface/Lpf;ZZZ)LeIn;"},
   "automation.laneSet.find": {"owner": "automation.laneSet", "name": "sCA", "desc": "(Lcom/bitwig/flt/document/core/iface/Lpf;)LeIn;"},

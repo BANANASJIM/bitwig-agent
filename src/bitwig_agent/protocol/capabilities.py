@@ -399,7 +399,7 @@ PARTIAL = {
     "devices.modulator-map-native": Partial("scope", "The device's own parameters only; targets on other devices or inside chains are refused."),
     "audio.fades": Partial("fields", "Only audio clips in the Clip Launcher: auto-fade and reset fades; fade lengths and curves cannot be set, and clips on the timeline are not available."),
     "devices.track-remote-pages": Partial("scope", "Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots."),
-    "automation.clips": Partial("scope", "Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten."),
+    "automation.clips": Partial("scope", "Create launcher and arranger automation clips and write inside them; not wrap or flatten."),
     "automation.midi-lanes": Partial("scope", "CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips."),
     "devices.sampler-sliced": Partial("fields", "Parameters only; slice points cannot be edited."),
     "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
