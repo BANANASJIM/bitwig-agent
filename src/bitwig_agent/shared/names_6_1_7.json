@@ -627,6 +627,8 @@
   "modulation.mappingBase.enabled": {"owner": "modulation.mappingBase", "name": "tWW", "desc": "()Z"},
   "modulation.mappingBase.polyphonic": {"owner": "modulation.mappingBase", "name": "Gak", "desc": "()Z"},
   "modulation.mappingBase.scaled": {"owner": "modulation.mappingBase", "name": "ymo", "desc": "()Z"},
+  "modulation.mappingBase.setEnabled": {"owner": "modulation.mappingBase", "name": "beI", "desc": "(Z)V"},
+  "modulation.mappingBase.setTransfer": {"owner": "modulation.mappingBase", "name": "beI", "desc": "(LUgB;)V"},
   "modulation.mappingBase.target": {"owner": "modulation.mappingBase", "name": "cCV", "desc": "()Lcom/bitwig/flt/document/core/master/SZB;"},
   "modulation.mappingBase.transfer": {"owner": "modulation.mappingBase", "name": "LRq", "desc": "()LUgB;"},
   "modulation.source.accepts": {"owner": "modulation.source", "name": "beI", "desc": "(LWrh;)Z"},

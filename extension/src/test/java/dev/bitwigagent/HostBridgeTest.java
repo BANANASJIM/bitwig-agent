@@ -1216,6 +1216,7 @@ public final class HostBridgeTest {
                     node.put("position", d);
                     node.put("deviceType", "audio-effect");
                     node.put("isEnabled", true);
+                    node.put("isPlugin", false);
                     HostFixture.remotePage(node);
                     displayObserver(node);
                     for (String observer : List.of(

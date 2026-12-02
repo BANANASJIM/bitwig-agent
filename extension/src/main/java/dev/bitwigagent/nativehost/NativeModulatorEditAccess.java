@@ -77,6 +77,8 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final String completed;
     private final Class<?> transferType;
     String structureError, mapError, insertError;
+    private static final String UPDATE_LABEL = "Change Modulation";
+    private final LazyBinding<Update> update = new LazyBinding<>("Exact modulation mapping setters unavailable: ");
 
     public NativeModulatorEditAccess(NativeHost.Access bindings, NativeGridAdapter gridAccess)
             throws ReflectiveOperationException {
@@ -470,12 +472,60 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public Runnable prepareMap(Object source, Object target, double value, boolean on, String function) {
         requireExact(source, target);
-        Object constant = null;
-        for (Object item : transferType.getEnumConstants())
-            if (((Enum<?>) item).name().equalsIgnoreCase(function)) constant = item;
-        if (constant == null) throw Errors.notApplied(Reason.INVALID_PARAMS, "Unknown transfer function.");
-        Object chosen = constant;
+        Object chosen = transfer(function);
         return () -> bindings.invoke(map, source, target, value, on, chosen, null);
+    }
+
+    /**
+     * Bitwig's map of an existing mapping sets only its amount, so the amount goes through the same map and the
+     * transfer and enabled through the mapping's own setters (the ones Bitwig's inspector and "Invert enable all
+     * modulations" call), all inside one project transaction.
+     */
+    @Override
+    public Runnable prepareUpdate(
+            Object source, Object target, Object mapping, double value, boolean on, String function) {
+        Update u = update();
+        requireExact(source, target);
+        if (mapping == null || mapping.getClass() != mappingType)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Not an inspected modulation mapping model.");
+        Object chosen = transfer(function);
+        Object project = bindings.invoke(u.project, source);
+        if (project == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The modulation source has no project.");
+        return () -> {
+            bindings.invoke(u.begin, project, UPDATE_LABEL, false);
+            try {
+                bindings.invoke(map, source, target, value, on, chosen, null);
+                bindings.invoke(u.transfer, mapping, chosen);
+                bindings.invoke(u.enabled, mapping, on);
+            } finally {
+                bindings.invoke(u.end, project, false);
+            }
+        };
+    }
+
+    /** The mapping setters, bound on first use. */
+    Update update() {
+        return update.get(() -> new Update(bindings, transferType));
+    }
+
+    private Object transfer(String function) {
+        for (Object item : transferType.getEnumConstants())
+            if (((Enum<?>) item).name().equalsIgnoreCase(function)) return item;
+        throw Errors.notApplied(Reason.INVALID_PARAMS, "Unknown transfer function.");
+    }
+
+    /** The mapping setters and the project transaction an update runs in, bound on first use. */
+    static final class Update {
+        final Method transfer, enabled, project, begin, end;
+
+        Update(NativeHost.Access bindings, Class<?> transferType) throws ReflectiveOperationException {
+            transfer = bindings.exactMethod("modulation.mappingBase.setTransfer", void.class, false, transferType);
+            enabled = bindings.exactMethod("modulation.mappingBase.setEnabled", void.class, false, boolean.class);
+            project = bindings.exactMethod("model.element.project", bindings.type("project"), false);
+            begin = bindings.exactMethod("project.begin", void.class, false, String.class, boolean.class);
+            end = bindings.exactMethod("project.end", void.class, false, boolean.class);
+        }
     }
 
     @Override

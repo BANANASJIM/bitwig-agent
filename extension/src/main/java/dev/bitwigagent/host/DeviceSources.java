@@ -210,12 +210,18 @@ public final class DeviceSources {
                 if (replaced) retire();
                 else changed(change, false);
             });
+            device.isPlugin().markInterested();
             device.name().addValueObserver((StringValueChangedCallback) value -> {
                 boolean change = name != null && !name.equals(value);
                 name = (String) value;
                 nameSequence++;
                 changed(false, change);
             });
+        }
+
+        /** Whether the device is a VST2, VST3 or CLAP plug-in. */
+        public boolean plugin() {
+            return device.isPlugin().get();
         }
 
         public boolean metadataReady() {

@@ -12,6 +12,10 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
@@ -21,6 +25,26 @@ import org.junit.jupiter.api.Test;
  */
 public final class DeviceChainModuleTest {
     private static final String NATIVE = "11111111-2222-4333-8444-555555555555";
+    private static final Path FILES;
+
+    static {
+        try {
+            FILES = Files.createTempDirectory("device-chain-files");
+        } catch (IOException error) {
+            throw new UncheckedIOException(error);
+        }
+    }
+
+    /** An existing file named as the literal's last element: a root file insertion refuses a missing one. */
+    private static String existing(String literal) {
+        Path file = FILES.resolve(Path.of(literal).getFileName().toString());
+        try {
+            if (!Files.exists(file)) Files.createFile(file);
+        } catch (IOException error) {
+            throw new UncheckedIOException(error);
+        }
+        return file.toString();
+    }
 
     private static JsonObject insert(JsonObject parent, String kind, String id) {
         return params("to", parent, "insert", params("kind", kind, "id", id));
@@ -163,10 +187,26 @@ public final class DeviceChainModuleTest {
                     item[1], f.top.lastArgument.toString(), "the identifier is passed without guessing or expansion");
         }
         DeviceFixture f = DeviceFixture.twins();
-        String literal = TestPaths.absolute("/tmp/Device $(not-a-command).bwpreset");
+        String literal = existing("/tmp/Device $(not-a-command).bwpreset");
         f.call(f.chains(), "devices.insert", file(f.trackRef, literal));
         assertEquals("insertFile", f.top.lastInsertion);
         assertEquals(literal, f.top.lastArgument, "a file path is literal host API input, never a shell command");
+    }
+
+    @Test
+    void aMissingFileIsRefusedBeforeDispatch() {
+        String missing = FILES.resolve("Missing.bwpreset").toString();
+        DeviceFixture f = DeviceFixture.twins();
+        assertRpcError("invalid_target", f.run(f.chains(), "devices.insert", file(f.trackRef, missing)));
+        assertNull(f.top.lastInsertion, "nothing is inserted");
+        DeviceFixture r = abc();
+        assertRpcError(
+                "invalid_target",
+                r.run(
+                        r.chains(),
+                        "devices.replace",
+                        params("target", r.device(1, "B"), "insert", params("kind", "file", "path", missing))));
+        assertTrue(r.top.points.isEmpty(), "nothing replaces the device");
     }
 
     @Test
@@ -316,7 +356,7 @@ public final class DeviceChainModuleTest {
     }
 
     private static JsonObject replace(JsonObject ref, String file) {
-        return params("target", ref, "insert", params("kind", "file", "path", TestPaths.absolute(file)));
+        return params("target", ref, "insert", params("kind", "file", "path", existing(file)));
     }
 
     @Test
@@ -350,7 +390,7 @@ public final class DeviceChainModuleTest {
         DeviceFixture f = abc();
         JsonObject result = f.call(f.chains(), "devices.replace", replace(f.device(1, "B")));
         assertEquals(List.of("replace:1:insertFile"), f.top.points);
-        assertEquals(TestPaths.absolute("/presets/Warm Pad.bwpreset"), f.top.lastArgument);
+        assertEquals(existing("/presets/Warm Pad.bwpreset"), f.top.lastArgument);
         assertEquals(List.of("A", "Replaced", "C"), f.top.names());
         assertEquals("applied", result.get("outcome").getAsString(), result.toString());
         assertEquals("api_readback", result.get("verification").getAsString());
