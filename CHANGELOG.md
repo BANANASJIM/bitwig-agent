@@ -16,6 +16,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- Grid: `grid.apply` loads a Sampler from a `.multisample` or `.sfz` file (`sample:{file}`) and a Wavetable from a `.wt` file (`wavetable:{file}`); `replace:true` swaps a module of another type in place with Bitwig's Replace Module, keeping its position and the cords of shared port keys, or reloads a module from its file (X10).
 - [What Bitwig Agent can do](docs/capabilities.md): a capability map generated from the code, by Bitwig User Guide task, showing what is natively verified, available but not yet verified, partial or not supported, and which methods do each task (#169). It now carries the verdicts of the native runs on Bitwig 6.1.4 and 6.1.7 made while 0.5.0 was developed.
 - Recording: `transport.set` writes Global Record, overdub, automation write and `automationWriteMode`; new `clips.record` for a launcher slot; track inputs can be hardware audio buses and controller note inputs; each host write declares its transport requirement, shown by `help` as `Requires:` (#156).
 - MIDI automation lanes: `automation.points.get/set` on a track's CC, pitch bend and channel pressure lanes (`id: "midi/<channel>/cc/<n>"`, `midi/<channel>/pitchBend`, `midi/<channel>/pressure`); `tracks.get` lists them in `midiLanes`.

@@ -28,6 +28,7 @@ public final class GridModule implements HostModule {
             "grid.modules.move",
             "grid.modules.delete",
             "grid.modules.insert",
+            "grid.modules.replace",
             "grid.modules.set",
             "grid.connections.set",
             "grid.voicing.get",
@@ -102,11 +103,17 @@ public final class GridModule implements HostModule {
                 Params.fields(
                         p,
                         many ? Set.of("target", "modules") : Set.of("target", "x", "y"),
-                        many ? Set.of("graph") : Set.of("graph", "typeId", "typeName"));
+                        many ? Set.of("graph") : Set.of("graph", "typeId", "typeName", "file"));
                 graphMode(p);
                 deviceRef(p);
                 if (many) GridInsertionWriter.Request.parseBatch(p);
                 else GridInsertionWriter.Request.parse(p);
+                return;
+            case "grid.modules.replace":
+                Params.fields(p, Set.of("target", "moduleId"), Set.of("graph", "typeId", "typeName", "file"));
+                graphMode(p);
+                deviceRef(p);
+                GridInsertionWriter.Request.parseReplace(p);
                 return;
             case "grid.modules.set":
                 Params.fields(p, Set.of("target", "moduleId", "expectedCustomName", "customName"), Set.of("graph"));
@@ -240,9 +247,10 @@ public final class GridModule implements HostModule {
         final boolean moving = method.equals("grid.modules.move");
         final boolean connection = method.equals("grid.connections.set");
         final boolean inserting = method.equals("grid.modules.insert");
+        final boolean replacing = method.equals("grid.modules.replace");
         final boolean renaming = method.equals("grid.modules.set");
         final boolean moduleEditing = moving || method.equals("grid.modules.delete");
-        final boolean topology = moduleEditing || connection || inserting || renaming;
+        final boolean topology = moduleEditing || connection || inserting || replacing || renaming;
         final boolean voicingGet = method.equals("grid.voicing.get"), voicingSet = method.equals("grid.voicing.set");
         final boolean remoteDefine = method.equals("devices.remote.define"),
                 remoteDelete = method.equals("devices.remote.delete"),
@@ -264,8 +272,9 @@ public final class GridModule implements HostModule {
         final boolean insertBatch = inserting && p.has("modules");
         final java.util.List<GridInsertionWriter.Request> insertions =
                 insertBatch ? GridInsertionWriter.Request.parseBatch(p) : null;
-        final GridInsertionWriter.Request insertion =
-                inserting && !insertBatch ? GridInsertionWriter.Request.parse(p) : null;
+        final GridInsertionWriter.Request insertion = inserting && !insertBatch
+                ? GridInsertionWriter.Request.parse(p)
+                : replacing ? GridInsertionWriter.Request.parseReplace(p) : null;
         final GridModuleNameWriter.Request name = renaming ? GridModuleNameWriter.Request.parse(p) : null;
         final GridVoicingWriter.Request voicing = voicingSet ? GridVoicingWriter.Request.parse(p) : null;
         final GridRemotePageWriter.Request remotePage = remoteDefine ? GridRemotePageWriter.Request.parse(p) : null;
@@ -325,7 +334,8 @@ public final class GridModule implements HostModule {
                                 dispatch,
                                 complete,
                                 op::fail);
-                    else if (inserting) adapter.insertModule(source, insertion, check, dispatch, complete, op::fail);
+                    else if (inserting || replacing)
+                        adapter.insertModule(source, insertion, check, dispatch, complete, op::fail);
                     else if (renaming)
                         adapter.renameModule(source, moduleId, name, check, dispatch, complete, op::fail);
                     else if (cableBatch) adapter.setConnections(source, cables, check, dispatch, complete, op::fail);

@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import TRACK
+from bitwig_agent.protocol.capabilities import PARTIAL
 from bitwig_agent.protocol.grid import DEVICE, TARGET
 
 
@@ -921,6 +922,7 @@ def test_hidden_grid_parts_stay_out_of_the_surface():
         "grid.voicing.get",
         "grid.voicing.set",
         "grid.modules.insert",
+        "grid.modules.replace",
         "grid.modules.set",
         "grid.modules.move",
         "grid.modules.delete",
@@ -956,3 +958,36 @@ def test_partial_apply_entries_refuse_prune_and_replace(extra):
     partial = {"name": "F: lp", "params": {"CUTOFF": 84}}
     with pytest.raises(ValidationError, match="partial"):
         validate_call("grid.apply", {**TARGET, "modules": [partial], **extra})
+
+
+def test_replace_and_file_inserts_validate_their_shape():
+    replace = {**TARGET, "moduleId": "abcdef01-2345-6789-abcd-0123456789ab", "typeName": "Sampler", "file": "/k.sfz"}
+    assert validate_call("grid.modules.replace", replace)[0] == replace
+    for bad in ({**replace, "file": "relative.wav"}, {k: v for k, v in replace.items() if k != "typeName"}):
+        with pytest.raises(ValidationError):
+            validate_call("grid.modules.replace", bad)
+    insert = {**TARGET, "typeName": "Sampler", "x": 0, "y": 0, "file": "/k.sfz"}
+    assert validate_call("grid.modules.insert", insert)[0] == insert
+    batch = {**TARGET, "modules": [{"typeName": "Wavetable", "x": 0, "y": 0, "file": "/t.wt"}]}
+    assert validate_call("grid.modules.insert", batch)[0] == batch
+    with pytest.raises(ValidationError):
+        validate_call("grid.modules.insert", {**batch, "file": "/k.sfz"})
+
+
+def test_apply_entries_take_one_file_and_never_in_partial_form():
+    module = {"name": "S", "type": "Sampler", "x": 0, "y": 0, "sample": {"file": "/k.sfz"}}
+    assert validate_call("grid.apply", {**TARGET, "modules": [module]})[0]["modules"] == [module]
+    for bad in (
+        {**module, "wavetable": {"file": "/t.wt"}},
+        {"name": "S", "params": {"PITCH": 0}, "sample": {"file": "/k.sfz"}},
+        {**module, "sample": {"file": "k.sfz"}},
+        {**module, "sample": {"file": "/Kick.wav"}},  # the Grid module loader refuses plain audio
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("grid.apply", {**TARGET, "modules": [bad]})
+
+
+def test_the_module_files_capability_names_the_supported_files_plainly():
+    assert PARTIAL["grid.module-files"].missing.startswith(
+        "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported."
+    )
