@@ -220,7 +220,7 @@ Tasks marked † are less common and not counted above.
 | Save the project as a new file | ◔ Available, not yet verified | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ◔ Available, not yet verified | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ Partial, not yet verified: No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Export the arrangement as a MIDI file † | ◔ Available, not yet verified | [`export.midi`](../PROTOCOL.md#domain-controls) |
+| Export the arrangement as a MIDI file † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`export.midi`](../PROTOCOL.md#domain-controls) |
 | Activate the audio engine † | ◔ Available, not yet verified | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
 
 ## The Grid
