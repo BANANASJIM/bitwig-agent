@@ -78,6 +78,8 @@ public final class HostFixture {
             track.child("pan").child("value").data = .5;
             track.child("pan").child("displayedValue").data = "0.00 %";
             for (String key : List.of("mute", "solo", "arm", "selected")) track.child(key).data = false;
+            track.child("sourceSelector").child("hasAudioInputSelected").data = true;
+            track.child("sourceSelector").child("hasNoteInputSelected").data = false;
             track.child("color").data = new float[] {0f, 0f, 0f};
             track.child("isActivated").data = true;
             track.child("isGroup").data = false;

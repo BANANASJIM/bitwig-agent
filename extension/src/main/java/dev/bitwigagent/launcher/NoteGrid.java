@@ -13,11 +13,10 @@ public final class NoteGrid {
 
     /** A window of the grid: {@code steps} cells of {@code size} beats from step {@code start}, over a pitch range. */
     static final class Window {
-        final int channel, start, steps, pitch, pitches;
+        final int start, steps, pitch, pitches;
         final double size;
 
-        Window(int channel, double size, int start, int steps, int pitch, int pitches) {
-            this.channel = channel;
+        Window(double size, int start, int steps, int pitch, int pitches) {
             this.size = size;
             this.start = start;
             this.steps = steps;
@@ -27,11 +26,10 @@ public final class NoteGrid {
     }
 
     /** Whole clip loop over all pitches at the finest of 1/32 and 1/16 note that fits 128 steps; never coarser. */
-    static Window loopWindow(Clip clip, int channel) {
+    static Window loopWindow(Clip clip) {
         double start = clip.getLoopStart().get(), length = clip.getLoopLength().get();
         double size = length / 0.125 <= 128 + 1e-9 ? 0.125 : 0.25;
         return new Window(
-                channel,
                 size,
                 (int) Math.floor(start / size + 1e-9),
                 Math.max(1, Math.min(128, (int) Math.ceil(length / size - 1e-9))),

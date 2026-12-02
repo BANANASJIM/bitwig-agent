@@ -146,6 +146,45 @@ def test_a_second_install_is_bound_over_the_install_path_before_anything_inside_
     assert "/s/6.1.7/root" not in [str(p) for p in sandbox.iso_dirs(table, Path("/s/iso/6.1.7"))]
 
 
+def test_user_dirs_are_fresh_folders_of_the_run_under_one_name_inside_and_outside(tmp_path):
+    bws = tmp_path / "iso/BWS"
+    bws.mkdir(parents=True)
+    sandbox.link_user_dirs(bws, tmp_path / "runs/a/user")
+    (bws / "Projects/Song").mkdir()
+    sandbox.link_user_dirs(bws, tmp_path / "runs/b/user")
+    for name in sandbox.USER_DIRS:
+        assert (bws / name).readlink() == tmp_path / "runs/b/user" / name
+        assert list((bws / name).iterdir()) == []
+    assert (tmp_path / "runs/a/user/Projects/Song").is_dir()
+    assert (bws / "Library/x.bwpreset").resolve() == tmp_path / "runs/b/user/Library/x.bwpreset"
+
+
+def test_user_dirs_refuse_a_real_directory_and_create_nothing(tmp_path):
+    bws = tmp_path / "iso/BWS"
+    (bws / "Library").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="are real directories; move them aside once"):
+        sandbox.link_user_dirs(bws, tmp_path / "runs/a/user")
+    assert not (tmp_path / "runs").exists()
+    assert not (bws / "Projects").exists()
+    assert (bws / "Library").is_dir()
+    assert not (bws / "Library").is_symlink()
+
+
+def test_user_dirs_link_to_an_absolute_path(tmp_path, monkeypatch):
+    (tmp_path / "iso/BWS").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    sandbox.link_user_dirs(Path("iso/BWS"), Path("runs/a/user"))
+    assert (tmp_path / "iso/BWS/Projects").readlink() == tmp_path / "runs/a/user/Projects"
+
+
+def test_the_client_reads_the_run_library_the_bound_packages_and_the_isolated_log():
+    env = sandbox.client_environment(Path("/s/runs/r/user"), Path("/s/iso/6.1.7"), Path("/home/u"))
+    assert env == {
+        "BITWIG_PRESET_ROOTS": "/s/runs/r/user/Library:/home/u/.BitwigStudio/installed-packages",
+        "BITWIG_LOG_PATH": "/s/iso/6.1.7/BitwigStudio/log/BitwigStudio.log",
+    }
+
+
 def test_environment_selects_the_test_display_port_and_jack_guard():
     caller = {
         "WAYLAND_DISPLAY": "wayland-0",
@@ -413,12 +452,23 @@ def test_cli_logs_the_command_status_and_output(tmp_path, monkeypatch):
 
     def run(command, **kwargs):
         env = kwargs["env"]
-        seen.update(command=command, port=env["BITWIG_AGENT_PORT"], cache=env["XDG_CACHE_HOME"])
+        seen.update(
+            command=command,
+            port=env["BITWIG_AGENT_PORT"],
+            cache=env["XDG_CACHE_HOME"],
+            roots=env["BITWIG_PRESET_ROOTS"],
+        )
         return completed(command, 1, '{"code":"unavailable"}\n')
 
     monkeypatch.setattr(subprocess, "run", run)
+    evidence.update_run(tmp_path, client={"BITWIG_PRESET_ROOTS": "/r/user/Library"})
     assert bitwig.cli(["status"], 61174, tmp_path).returncode == 1
-    assert seen == {"command": ["bitwig-agent", "status"], "port": "61174", "cache": str(tmp_path)}
+    assert seen == {
+        "command": ["bitwig-agent", "status"],
+        "port": "61174",
+        "cache": str(tmp_path),
+        "roots": "/r/user/Library",
+    }
     log = (tmp_path / "cli.log").read_text(encoding="utf-8")
     assert log.startswith("$ bitwig-agent status  # ")
     assert "port=61174 rc=1\n" in log
@@ -750,7 +800,13 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert "managed; missing mounts []" in capsys.readouterr().out
     monkeypatch.setenv("BWA_NATIVE_RUN", run.name)
     assert harness.cli(["tracks", "list"]) == 0
+    bws = cfg.iso(cfg.host("6.1.7")) / "BWS"
+    assert data["client"]["BITWIG_PRESET_ROOTS"].split(os.pathsep)[0] == str(run / "user/Library")
+    (bws / "Projects/Song").mkdir()  # what Bitwig writes into ~/Bitwig Studio/Projects lands in the run
+    (bws / "Projects/Song/Song.bwproject").write_bytes(b"p")
     harness.down(cfg)
+    assert (run / "user/Projects/Song/Song.bwproject").is_file()
+    assert desktop.home / "Bitwig Studio" in harness.snapshot_roots(harness.host_mounts(cfg, cfg.host("6.1.7")))
     assert desktop.killed == [(101, signal.SIGTERM)]
     assert lock.owner() is None
     assert evidence.read_run(run)["quit"] == "clean"
@@ -997,9 +1053,13 @@ def test_up_refuses_a_running_bitwig_a_held_lock_an_uninitialised_home_and_a_wro
     with pytest.raises(SystemExit, match=re.escape("Bitwig already running (pid 5 on :0)")):
         harness.up(cfg, "6.1.7", "")
     (running / "comm").write_text("bash\n", encoding="utf-8")
+    projects = cfg.iso(cfg.host("6.1.7")) / "BWS/Projects"
+    projects.symlink_to(tmp_path / "runs/other/user/Projects")
     desktop.fds.append(lock.acquire())
     with pytest.raises(SystemExit, match="another run holds the harness lock"):
         harness.up(cfg, "6.1.7", "")
+    assert projects.readlink() == tmp_path / "runs/other/user/Projects"  # the holder's run keeps its folders
+    assert not cfg.runs.exists()
     shutil.rmtree(cfg.iso(cfg.host("6.1.7")) / "BitwigStudio/prefs")
     with pytest.raises(SystemExit, match=re.escape("is not initialised; run native-init 6.1.7")):
         harness.up(cfg, "6.1.7", "")

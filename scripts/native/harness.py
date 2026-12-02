@@ -151,6 +151,8 @@ def start_run(config: Config, host: Host, extension: str, jar: str | None) -> tu
     run.mkdir(parents=True)
     shutil.copytree(config.fixture, run / "project" / config.fixture.name)
     table = host_mounts(config, host)
+    iso, user = config.iso(host), run / "user"
+    sandbox.link_user_dirs(iso / "BWS", user)
     commit = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent, capture_output=True, text=True, check=False
     ).stdout.strip()
@@ -165,6 +167,7 @@ def start_run(config: Config, host: Host, extension: str, jar: str | None) -> tu
         port=config.port,
         display=config.display,
         mounts=[str(m.target) for m in table],
+        client=sandbox.client_environment(user, iso, Path(account().pw_dir)),
         started=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     )
     for path in snapshot_roots(table):
@@ -249,6 +252,7 @@ def up(config: Config, name: str, extension: str) -> Path:
             f"export {TOKEN}={run.name}\npixi run native-down"
         ) from exc
     print(f"up: {name} pid {pid} port {config.port} display {config.display}; evidence {run}")
+    print(f"Bitwig's projects folder {run / 'user/Projects'}, user library {run / 'user/Library'}")
     print(f"export {TOKEN}={run.name}")
     return run
 

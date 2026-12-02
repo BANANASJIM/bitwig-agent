@@ -8,6 +8,7 @@ import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HexColor;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -1073,15 +1074,15 @@ public final class ClipModule implements HostModule {
                     () -> new JsonPrimitive(target.slot.api.name().get()),
                     done));
         if (p.has("color")) {
-            float[] want = rgb(p.get("color").getAsString());
+            String want = p.get("color").getAsString();
             queue.add(done -> cursorField(
                     op,
                     target,
                     "color",
                     p.get("color"),
-                    () -> colorIs(want),
-                    () -> state.clip.color().set(want[0], want[1], want[2]),
-                    () -> new JsonPrimitive(hex()),
+                    () -> HexColor.withinOneStep(HexColor.of(state.clip.color()), want),
+                    () -> HexColor.set(state.clip.color(), want),
+                    () -> new JsonPrimitive(HexColor.of(state.clip.color())),
                     done));
         }
         if (p.has("loop"))
@@ -1249,29 +1250,6 @@ public final class ClipModule implements HostModule {
                 unread);
     }
 
-    private static float[] rgb(String hex) {
-        return new float[] {
-            Integer.parseInt(hex.substring(1, 3), 16) / 255f,
-            Integer.parseInt(hex.substring(3, 5), 16) / 255f,
-            Integer.parseInt(hex.substring(5, 7), 16) / 255f
-        };
-    }
-
-    private boolean colorIs(float[] want) {
-        float tolerance = 0.5f / 255 + 1e-4f;
-        return Math.abs(state.clip.color().red() - want[0]) <= tolerance
-                && Math.abs(state.clip.color().green() - want[1]) <= tolerance
-                && Math.abs(state.clip.color().blue() - want[2]) <= tolerance;
-    }
-
-    private String hex() {
-        return String.format(
-                "#%02x%02x%02x",
-                Math.round(state.clip.color().red() * 255),
-                Math.round(state.clip.color().green() * 255),
-                Math.round(state.clip.color().blue() * 255));
-    }
-
     // ---- note-content edits: transpose, quantize, transform ----
 
     private void gridOp(HostOperation op, String kind, JsonObject p) {
@@ -1285,7 +1263,7 @@ public final class ClipModule implements HostModule {
                     op,
                     target,
                     false,
-                    () -> NoteGrid.loopWindow(state.clip, 0),
+                    () -> NoteGrid.loopWindow(state.clip),
                     state.until(op),
                     (o, t, end, w) -> gridEdit(o, t, kind, p, end, w, o.result::complete));
         });
@@ -1411,7 +1389,7 @@ public final class ClipModule implements HostModule {
                     child,
                     target,
                     false,
-                    () -> NoteGrid.loopWindow(state.clip, 0),
+                    () -> NoteGrid.loopWindow(state.clip),
                     state.until(child),
                     (o, t, end, w) -> gridEdit(o, t, "transform", null, end, w, o.result::complete));
         } catch (RuntimeException failure) {
@@ -1419,17 +1397,23 @@ public final class ClipModule implements HostModule {
         }
     }
 
-    /** Onset cells of the window as x*128+pitch -> {velocity, duration}; the same bounded read as notes.get. */
+    /**
+     * Onset cells of the window, every channel, as (channel*steps+x)*128+pitch -> {velocity, duration}; the same
+     * bounded read as notes.get. Bitwig's transpose, quantize and duplicate content act on every channel.
+     */
     private Map<Integer, double[]> onsets(NoteGrid.Window w) {
         Map<Integer, double[]> cells = new TreeMap<>();
-        for (int x = 0; x < w.steps; x++)
-            for (int pitch = w.pitch; pitch < w.pitch + w.pitches; pitch++) {
-                NoteStep note = state.clip.getStep(w.channel, x, pitch);
-                if (note == null || note.state() == null)
-                    throw Errors.notApplied(Reason.NOT_READY, "Note grid is not readable");
-                if (NoteGrid.hasState(note, "NoteOn"))
-                    cells.put(x * 128 + pitch, new double[] {Note.midi(note.velocity()), note.duration()});
-            }
+        for (int c = 0; c < 16; c++)
+            for (int x = 0; x < w.steps; x++)
+                for (int pitch = w.pitch; pitch < w.pitch + w.pitches; pitch++) {
+                    NoteStep note = state.clip.getStep(c, x, pitch);
+                    if (note == null || note.state() == null)
+                        throw Errors.notApplied(Reason.NOT_READY, "Note grid is not readable");
+                    if (NoteGrid.hasState(note, "NoteOn"))
+                        cells.put(
+                                (c * w.steps + x) * 128 + pitch,
+                                new double[] {Note.midi(note.velocity()), note.duration()});
+                }
         return cells;
     }
 
@@ -1482,8 +1466,7 @@ public final class ClipModule implements HostModule {
             if (before.isEmpty())
                 throw Errors.notApplied(
                         Reason.NO_NOTES,
-                        "No channel-0 onsets observed in the clip, so " + kind
-                                + " could not be verified; nothing was changed");
+                        "No onsets observed in the clip, so " + kind + " could not be verified; nothing was changed");
         }
         int semitones = kind.equals("transpose") ? p.get("semitones").getAsInt() : 0;
         if (kind.equals("transpose")
@@ -1496,7 +1479,6 @@ public final class ClipModule implements HostModule {
         JsonObject summary = new JsonObject();
         summary.addProperty("notesBefore", before.size());
         summary.addProperty("loopLengthBeatsBefore", loop);
-        summary.addProperty("verifiedChannel", w.channel);
         if (!before.isEmpty()) {
             summary.addProperty("pitchMinBefore", beforePitches.get(0));
             summary.addProperty("pitchMaxBefore", beforePitches.get(beforePitches.size() - 1));
@@ -1516,10 +1498,10 @@ public final class ClipModule implements HostModule {
             out.addProperty(
                     "comparison",
                     kind.equals("transpose")
-                            ? "channel-0 onset cells each moved by semitones with velocity and duration kept; loop length unchanged"
+                            ? "onset cells of every channel each moved by semitones with velocity and duration kept; loop length unchanged"
                             : kind.equals("quantize")
-                                    ? "channel-0 onset count, pitch multiset and loop length unchanged and at least one onset cell moved; positions inside a grid cell are not observable"
-                                    : "loop length doubled and the original first half of the channel-0 onset cells unchanged; the copied second half is not read");
+                                    ? "onset count, pitch multiset and loop length unchanged over every channel and at least one onset cell moved; positions inside a grid cell are not observable"
+                                    : "loop length doubled and the original first half of the onset cells of every channel unchanged; the copied second half is not read");
             out.add("slot", state.slotJson(target));
             state.addClipMetadata(out);
             state.finishMutation();

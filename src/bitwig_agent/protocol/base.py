@@ -117,7 +117,7 @@ _REASONS_BY_CODE: dict[ErrorCode, tuple[str, ...]] = {
         "not_reached",
     ),
     ErrorCode.PENDING: ("busy", "unresolved"),
-    ErrorCode.UNSAFE_STATE: ("unsafe_state", "engine_inactive", "unsaved_changes", "not_isolated"),
+    ErrorCode.UNSAFE_STATE: ("unsafe_state", "engine_inactive", "unsaved_changes", "not_isolated", "no_input"),
     ErrorCode.UNAVAILABLE: (
         "not_ready",
         "native_unavailable",
