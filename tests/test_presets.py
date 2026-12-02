@@ -179,6 +179,7 @@ def test_save_takes_a_device_and_a_new_preset_path():
         {"target": device, "path": "/p/.bwpreset"},
         {"target": device, "path": "relative/Night.bwpreset"},
         {"target": device, "path": path, "tags": ""},
+        {"target": device, "path": path, "tags": " \t "},
         {"target": device, "path": path, "overwrite": True},
         {"path": path},
     ):

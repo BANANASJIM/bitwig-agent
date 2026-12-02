@@ -11,8 +11,8 @@ import java.util.EnumMap;
  * What Bitwig's Save Preset dialog does on OK (6.1.7 native probe P-E): the device's public preset document (6.1.7
  * {@code sgH.qbl()}, a copy of the device's state, for Grid, built-in and plug-in devices alike), the five setters of
  * its metadata, then {@code save(File, external, packaged)}, which starts an async job that creates missing folders,
- * writes the file (overwriting) and disposes the document; the flags embed external and packaged samples, and the
- * dialog's defaults are true and false. The dialog also renames the source device's own preset information in an undo
+ * writes the file (overwriting) and then disposes the document ({@code a3u.run}, in a finally block); the flags embed
+ * external and packaged samples, and the dialog's defaults are true and false. The dialog also renames the source device's own preset information in an undo
  * step; that is not done here, so the project does not change.
  */
 final class NativePresetAccess implements PresetSaveModule.Access {
@@ -44,6 +44,11 @@ final class NativePresetAccess implements PresetSaveModule.Access {
     }
 
     @Override
+    public void execute(Runnable work) {
+        a.execute(work);
+    }
+
+    @Override
     public Object document(Object device) {
         a.documentThread();
         return a.invoke(document, device);
@@ -71,6 +76,7 @@ final class NativePresetAccess implements PresetSaveModule.Access {
 
     @Override
     public boolean ended(Object document) {
+        a.documentThread();
         return (Boolean) a.invoke(disposed, document);
     }
 

@@ -377,7 +377,7 @@ PARTIAL = {
     "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available."),
     "notes-audio.slice-to-sampler": Partial("scope", "Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available."),
     "audio.event-tempo": Partial("fields", "Only audio clips in the Clip Launcher: stretch a clip to its detected tempo or to the project tempo; the detected tempo is not reported and cannot be set as the project tempo."),
-    "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator and category; no tags, collections or favorites."),
+    "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites."),
     "browser.sample-to-sampler": Partial("fields", "Makes a plain Sampler; the drop modifiers for other Sampler setups are not available."),
     "arranger-clips.list": Partial("scope", "The main clip lane only; automation clips and take or comp lanes are not read."),
     "arranger-clips.resize": Partial("fields", "Only the end edge moves."),

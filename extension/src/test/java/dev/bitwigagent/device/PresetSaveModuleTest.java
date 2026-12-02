@@ -108,6 +108,7 @@ public final class PresetSaveModuleTest {
         Path file = Files.writeString(folder.resolve("Taken.bwpreset"), "keep");
         assertRpcError("target_exists", run(save(f.device(0, "Polymer"), file)));
         assertEquals("keep", Files.readString(file), "the file is untouched");
+        assertNull(job.last, "refused before the device's preset document is taken");
         assertEquals(0, job.saves);
     }
 
@@ -138,6 +139,24 @@ public final class PresetSaveModuleTest {
     }
 
     @Test
+    void aHeaderThatDoesNotParseIsUnknown() {
+        job.brokenHeader = true;
+        JsonObject result =
+                assertUnknown("readback_mismatch", run(save(f.device(0, "Polymer"), folder.resolve("Odd.bwpreset"))));
+        assertTrue(result.has("bytes"), "the written file is described: " + result);
+        neverResend(result);
+    }
+
+    @Test
+    void aHeaderWithoutTheWrittenMetadataIsUnknown() {
+        job.dropCategory = true;
+        JsonObject result = assertUnknown(
+                "readback_mismatch",
+                run(save(f.device(0, "Polymer"), folder.resolve("Odd.bwpreset"), "category", "Pad")));
+        assertTrue(result.get("message").getAsString().contains("preset_category"), result.toString());
+    }
+
+    @Test
     void aJobThatNeverEndsIsUnknownAtTheDeadline() {
         job.neverEnds = true;
         Path file = folder.resolve("Slow.bwpreset");
@@ -159,6 +178,8 @@ public final class PresetSaveModuleTest {
         JsonObject target = Refs.device(f.trackRef, 0, "Polymer");
         for (String bad : new String[] {"relative/A.bwpreset", "/p/A.txt", "/p/.bwpreset", "/p/../A.bwpreset"})
             assertInvalidParams(() -> module.validate("presets.save", params("target", target, "path", bad)));
+        assertInvalidParams(
+                () -> module.validate("presets.save", save(target, Path.of("/p/A.bwpreset"), "tags", " \t ")));
         JsonObject extra = save(target, Path.of("/p/A.bwpreset"), "overwrite", true);
         assertInvalidParams(() -> module.validate("presets.save", extra));
         module.validate("presets.save", save(target, Path.of("/p/A.BWPRESET")));
