@@ -256,10 +256,16 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
     for destination in (SLOT, START):
         args = {"from": CLIP_REF, "to": destination}
         assert validate_call("clips.copy", args)[0] == args
-    for arranger in ({"from": ARRANGER_CLIP_REF, "to": START}, {"from": ARRANGER_CLIP_REF, "to": START, "alias": True}):
+    for arranger in (
+        {"from": ARRANGER_CLIP_REF, "to": START},
+        {"from": ARRANGER_CLIP_REF, "to": START, "alias": True},
+        {"from": ARRANGER_CLIP_REF, "to": SLOT},
+    ):
         assert validate_call("clips.copy", arranger)[0] == arranger
-    # Arranger to launcher has no native path found on both jars; aliases are arranger copies only.
-    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT}) == "unsupported_scope"
+    # An arranger clip goes into a slot of its own track only; aliases are arranger copies onto a timeline only.
+    other = {**SLOT, "track": {**TRACK_REF, "id": "33333333-3333-3333-3333-333333333333"}}
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": other}) == "unsupported_scope"
+    assert reason("clips.copy", {"from": ARRANGER_CLIP_REF, "to": SLOT, "alias": True}) == "unsupported_scope"
     assert reason("clips.copy", {"from": CLIP_REF, "to": START, "alias": True}) == "unsupported_scope"
     for bad in (
         {"from": CLIP_REF, "to": TRACK_REF},
@@ -269,6 +275,26 @@ def test_copy_goes_from_a_launcher_clip_to_a_slot_or_the_arranger():
     ):
         with pytest.raises(ValidationError):
             validate_call("clips.copy", bad)
+
+
+def test_copy_goes_from_a_scene_to_the_arranger_and_from_a_range_into_a_scene():
+    timeline = {"start": 32}
+    span = {"range": {"tracks": [TRACK_REF], "start": 16, "end": 24}}
+    for args in ({"from": SCENE_REF, "to": timeline}, {"from": span, "to": SCENE_REF}):
+        assert validate_call("clips.copy", args)[0] == args
+    for bad in (
+        {"from": SCENE_REF, "to": SCENE_REF},
+        {"from": SCENE_REF, "to": START},
+        {"from": span, "to": timeline},
+        {"from": span, "to": SLOT},
+        {"from": CLIP_REF, "to": timeline},
+        {"from": ARRANGER_CLIP_REF, "to": SCENE_REF},
+        {"from": {"range": {"tracks": [TRACK_REF, TRACK_REF], "start": 16, "end": 24}}, "to": SCENE_REF},
+        {"from": {"range": {"tracks": [TRACK_REF], "start": 24, "end": 16}}, "to": SCENE_REF},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("clips.copy", bad)
+    assert reason("clips.copy", {"from": SCENE_REF, "to": timeline, "alias": True}) == "unsupported_scope"
 
 
 def test_move_takes_an_arranger_clip_and_a_start():

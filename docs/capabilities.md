@@ -96,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Quantize audio to beat markers | ○ Not supported | — |
 | Transpose a timeline clip | ◔ Available, not yet verified | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.7 Linux: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Make alias clips, make a clip unique | ◑ Partial, not yet verified: Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
 
@@ -112,8 +112,8 @@ Tasks marked † are less common and not counted above.
 | Set a launcher clip's name and color | ◔ Available, not yet verified | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Create an empty clip or import a file into a launcher slot | ◔ Available, not yet verified | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ◔ Available, not yet verified | [`clips.record`](../PROTOCOL.md#domain-controls) |
-| Copy a launcher clip to the arranger | ● Verified on 6.1.7 Linux | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: Launcher to arranger on the same track only; not arranger to launcher, not whole scenes. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy a launcher clip to the arranger | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.7 Linux: On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. (also verified on 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |

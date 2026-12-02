@@ -17,6 +17,7 @@ import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.launcher.ClipCommands;
+import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.mix.TrackLifecycleModule;
@@ -80,6 +81,8 @@ public final class NativePorts {
             port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
     private final PortHandle<ArrangerCopies.Access> arrangerCopies =
             port("Exact arranger clip copy bindings unavailable: ", NativeArrangerCopyAccess::new);
+    private final PortHandle<LauncherCopies.Access> launcherCopies =
+            port("Exact arranger to launcher copy bindings unavailable: ", NativeLauncherCopyAccess::new);
     private final PortHandle<ArrangerTime.Access> arrangerTime =
             port("Exact arranger time bindings unavailable: ", NativeArrangerTimeAccess::new);
 
@@ -177,6 +180,10 @@ public final class NativePorts {
         return arrangerCopies;
     }
 
+    public PortHandle<LauncherCopies.Access> launcherCopies() {
+        return launcherCopies;
+    }
+
     public PortHandle<ArrangerTime.Access> arrangerTime() {
         return arrangerTime;
     }
@@ -203,6 +210,7 @@ public final class NativePorts {
                 clipCommands,
                 arrangerEdits,
                 arrangerCopies,
+                launcherCopies,
                 arrangerTime);
     }
 

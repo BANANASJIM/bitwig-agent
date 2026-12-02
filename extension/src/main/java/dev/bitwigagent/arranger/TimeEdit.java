@@ -12,7 +12,7 @@ import java.util.*;
  * clip that crosses an edge the command cuts at would be cut (and readback could not tell), so it is refused before
  * anything changes.
  */
-final class TimeEdit {
+public final class TimeEdit {
     static final double EPS = ArrangerNotes.EPS;
 
     /** One clip on a lane, as arranger.list reads it. */
@@ -60,8 +60,8 @@ final class TimeEdit {
         boolean insert = op.equals("insertSilence");
         List<Span> out = new ArrayList<>();
         for (Span clip : lane) {
-            crossing(clip, start);
-            if (!insert) crossing(clip, end);
+            crossing(clip.name, clip.start, clip.end(), start);
+            if (!insert) crossing(clip.name, clip.start, clip.end(), end);
             if (clip.start >= (insert ? start : end) - EPS)
                 out.add(clip.at(clip.start + (op.equals("remove") ? -length : length)));
             else if (clip.start < start - EPS) out.add(clip);
@@ -74,11 +74,12 @@ final class TimeEdit {
         return out;
     }
 
-    private static void crossing(Span clip, double edge) {
-        if (clip.start < edge - EPS && clip.end() > edge + EPS)
+    /** Refuses the arranger clip {@code name} over {@code start}..{@code end} when it crosses {@code edge}. */
+    public static void crossing(String name, double start, double end, double edge) {
+        if (start < edge - EPS && end > edge + EPS)
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS,
-                    "Arranger clip " + clip.name + " (" + clip.start + ".." + clip.end() + ") crosses " + edge
+                    "Arranger clip " + name + " (" + start + ".." + end + ") crosses " + edge
                             + "; split it there first (clips.split). Nothing was changed.");
     }
 

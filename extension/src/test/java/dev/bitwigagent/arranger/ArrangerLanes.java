@@ -1,5 +1,6 @@
 package dev.bitwigagent.arranger;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
@@ -149,6 +150,40 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
         out.add("clip", row(lane(ref.getAsJsonObject("track").get("id").getAsString()), clip));
         out.addProperty("patternClips", users(clip.pattern));
         out.addProperty("changed", shared);
+        return out;
+    }
+
+    /**
+     * A scene's launcher clips (each slot proxy is the {@link Clip} it holds) land at start on their own tracks in one
+     * call, each as long as the scene's longest clip, as Bitwig's copy of launcher clips to the arranger did with a
+     * scene's slots (C1 native probe; PR 191 native E2E: 4 and 2 beats beside 8 became 8, 6.1.4 and 6.1.7).
+     */
+    @Override
+    public JsonObject fromScene(
+            List<? extends Object> trackProxies,
+            List<String> trackIds,
+            List<? extends Object> slotProxies,
+            double start,
+            Runnable check,
+            Runnable beforeWrite) {
+        check.run();
+        double longest = 0;
+        for (Object slot : slotProxies) longest = Math.max(longest, ((Clip) slot).length);
+        for (String id : trackIds)
+            for (Clip clip : lane(id))
+                if (start < clip.start + clip.length && clip.start < start + longest)
+                    throw Errors.notApplied(Reason.OVERLAP, "fixture: the range overlaps " + clip.name);
+        beforeWrite.run();
+        writes++;
+        if (!applyWrites) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new arranger clip");
+        JsonArray rows = new JsonArray();
+        for (int i = 0; i < trackIds.size(); i++) {
+            Clip source = (Clip) slotProxies.get(i);
+            rows.add(row(lane(trackIds.get(i)), add(trackIds.get(i), start, longest, source.name)));
+        }
+        if (failAfterWrite) throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: the lane changed after the copy");
+        JsonObject out = new JsonObject();
+        out.add("clips", rows);
         return out;
     }
 

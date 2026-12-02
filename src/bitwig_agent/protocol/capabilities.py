@@ -382,7 +382,7 @@ PARTIAL = {
     "arranger-clips.copy": Partial("scope", "The main clip lane only; automation clips and take or comp lanes are not copied."),
     "arranger-clips.alias": Partial("fields", "Alias copies and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed."),
     "arrange.time-menu": Partial("fields", "Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused."),
-    "launcher.arranger-copy": Partial("scope", "Launcher to arranger on the same track only; not arranger to launcher, not whole scenes."),
+    "launcher.arranger-copy": Partial("scope", "On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified."),
     "mix.track-io-hardware": Partial("scope", "Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen."),
     "devices.duplicate": Partial("scope", "Top-level devices only, duplicated in place; not devices inside chains, not to another track."),
     "devices.synths": Partial("fields", "Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler."),

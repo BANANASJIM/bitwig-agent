@@ -8,8 +8,10 @@ import dev.bitwigagent.HostBridge;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.ScheduledTasks;
 import dev.bitwigagent.TestServices;
+import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.arranger.ArrangerTimeline;
+import dev.bitwigagent.arranger.TimeEdit;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
@@ -58,6 +60,8 @@ public final class LauncherFake {
 
     public Consumer<String> onAction = id -> {};
     final LaneAccess lane = new LaneAccess();
+    public final LauncherCopyAccess launcherCopies = new LauncherCopyAccess();
+    public final SceneCopyAccess sceneCopies = new SceneCopyAccess();
     /** The track's arranger timeline, its selection and the arranger cursor clip. */
     public final ArrangerTimeline arranger = new ArrangerTimeline(() -> this.trackId, tasks);
 
@@ -78,6 +82,9 @@ public final class LauncherFake {
     public int selected, start, writes, creates, failWriteAt, nameWrites, playbackDispatches, stopWrites;
     double size = .25, loopStart;
     public String trackId = ID;
+    /** The second track's id when {@link #trackCount} shows it; it has no arranger clips. */
+    public String secondTrackId = "";
+
     String trackName = "Track";
     boolean emitNotes = true, launchPlaying, stopped = true;
     boolean emitPlaybackState = true, queueStop, stopQueued;
@@ -153,7 +160,7 @@ public final class LauncherFake {
             FakeHost track = base.tracks[t];
             track.live("exists", () -> trackIndex < trackCount);
             FakeHost identity = track.attach("channelId", FakeHost.of(StringValue.class, "channelId"))
-                    .reading(() -> trackIndex == 0 ? trackId : "");
+                    .reading(() -> trackIndex == 0 ? trackId : trackIndex == 1 ? secondTrackId : "");
             if (trackIndex == 0) trackIdentity = identity;
             track.live("name", () -> trackName);
             track.live("position", () -> trackIndex);
@@ -460,7 +467,8 @@ public final class LauncherFake {
         services = new TestServices(host.proxy(ControllerHost.class), tasks::now);
         launcher = services.launcher();
         noteModule = services.notes(nativeWrites ? nativeNotes : null);
-        clipModule = services.clips(settings, lane, nativeWrites ? nativeNotes : null, commands, arranger);
+        clipModule = services.clips(
+                settings, lane, nativeWrites ? nativeNotes : null, commands, arranger, sceneCopies, launcherCopies);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -953,6 +961,175 @@ public final class LauncherFake {
                 return result(Outcome.APPLIED, i);
             }
             throw Errors.targetNotFound(ref, "fixture");
+        }
+    }
+
+    /**
+     * Bitwig's copy of an arranger clip into a slot, as the C1 native probe saw it (6.1.4 and 6.1.7): the slot holds a
+     * clip of the source's name and length at once, with its loop on.
+     */
+    public final class LauncherCopyAccess implements LauncherCopies.Access {
+        /** Whether the copy lands, and a failure once it was dispatched. */
+        public boolean apply = true, failAfterWrite;
+
+        /** How many holds were placed when a range copy was dispatched. */
+        public int copies, heldDuringWrite;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public JsonObject fromArranger(
+                Object trackProxy, JsonObject ref, Object slotProxy, int scene, Runnable check, Runnable beforeWrite) {
+            check.run();
+            double at = ref.get("start").getAsDouble();
+            int index = -1;
+            for (int i = 0; i < lane.clips.size(); i++) if (lane.clips.get(i)[0] == at) index = i;
+            if (index < 0) throw Errors.targetNotFound(ref, "fixture: no arranger clip starts there");
+            String name = lane.names.get(index);
+            if (!name.equals(ref.get("name").getAsString()))
+                throw Errors.targetChanged("fixture", Refs.arrangerClip(ref.getAsJsonObject("track"), at, name));
+            if (slots[scene].content)
+                throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an empty target slot");
+            beforeWrite.run();
+            copies++;
+            if (failAfterWrite) throw Errors.notApplied(Reason.TARGET_CHANGED, "fixture: changed after the write");
+            if (!apply) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new clip in the slot");
+            slots[scene].name = name;
+            slots[scene].length = lane.clips.get(index)[1];
+            observeContent(scene, true);
+            JsonObject clip = new JsonObject();
+            clip.addProperty("name", name);
+            clip.addProperty("kind", "instrument");
+            clip.addProperty("length", slots[scene].length);
+            clip.addProperty("loopEnabled", true);
+            JsonObject out = new JsonObject();
+            out.add("clip", clip);
+            return out;
+        }
+
+        /**
+         * A range of the tracks' arranger timelines into a scene's slots, as the C1 native probe saw it: each track
+         * with clips in the range gets one clip as long as the range, named after its one clip (R0 gave "R0") or ""
+         * for several (R1a and R1b gave ""), and a track with nothing in range gets none. Only the first track has
+         * arranger clips here; a clip crossing an edge is refused, as the adapter refuses it.
+         */
+        @Override
+        public JsonObject fromRange(
+                List<? extends Object> trackProxies,
+                List<String> trackIds,
+                List<? extends Object> slotProxies,
+                int scene,
+                double start,
+                double end,
+                Runnable check,
+                Runnable beforeWrite) {
+            check.run();
+            List<String> inRange = new ArrayList<>();
+            for (int i = 0; i < lane.clips.size(); i++) {
+                double from = lane.clips.get(i)[0], to = from + lane.clips.get(i)[1];
+                TimeEdit.crossing(lane.names.get(i), from, to, start);
+                TimeEdit.crossing(lane.names.get(i), from, to, end);
+                if (from >= start && to <= end) inRange.add(lane.names.get(i));
+            }
+            for (String id : trackIds)
+                if (id.equals(trackId) ? slots[scene].content : extraContent[scene])
+                    throw Errors.notApplied(Reason.TARGET_EXISTS, "clips.copy only accepts an empty target slot");
+            if (!trackIds.contains(trackId) || inRange.isEmpty())
+                throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "fixture: no arranger clip in range");
+            beforeWrite.run();
+            heldDuringWrite = services.holds.list().size();
+            copies++;
+            if (!apply) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no new clip in the slot");
+            slots[scene].name = inRange.size() == 1 ? inRange.get(0) : "";
+            slots[scene].length = end - start;
+            observeContent(scene, true);
+            JsonArray rows = new JsonArray();
+            for (String id : trackIds) {
+                if (!id.equals(trackId)) {
+                    rows.add(JsonNull.INSTANCE);
+                    continue;
+                }
+                JsonObject clip = new JsonObject();
+                clip.addProperty("name", slots[scene].name);
+                clip.addProperty("length", end - start);
+                rows.add(clip);
+            }
+            JsonObject out = new JsonObject();
+            out.add("clips", rows);
+            return out;
+        }
+    }
+
+    /**
+     * Bitwig's copy of a scene's launcher clips to the arranger for the one track: its clip lands at start on the
+     * track's lane (C1 native probe). The other arranger copies are not part of this world and fail closed.
+     */
+    public final class SceneCopyAccess implements ArrangerCopies.Access {
+        public int copies;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
+            throw unavailable();
+        }
+
+        @Override
+        public JsonObject copy(
+                Object fromProxy,
+                JsonObject ref,
+                Object toProxy,
+                String toId,
+                double start,
+                ArrangerCopies.Mode mode,
+                Runnable check,
+                Runnable beforeWrite) {
+            throw unavailable();
+        }
+
+        @Override
+        public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
+            throw unavailable();
+        }
+
+        private RuntimeException unavailable() {
+            return Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: arranger clip copies are not simulated here");
+        }
+
+        @Override
+        public JsonObject fromScene(
+                List<? extends Object> trackProxies,
+                List<String> trackIds,
+                List<? extends Object> slotProxies,
+                double start,
+                Runnable check,
+                Runnable beforeWrite) {
+            check.run();
+            SlotData source =
+                    slots[((ClipLauncherSlot) slotProxies.get(0)).sceneIndex().get()];
+            for (double[] clip : lane.clips)
+                if (start < clip[0] + clip[1] && clip[0] < start + source.length)
+                    throw Errors.notApplied(Reason.OVERLAP, "fixture: the range overlaps an arranger clip");
+            beforeWrite.run();
+            copies++;
+            lane.clips.add(new double[] {start, source.length});
+            lane.names.add(source.name);
+            JsonObject row = new JsonObject();
+            row.addProperty("clipIndex", lane.clips.size() - 1);
+            row.addProperty("start", start);
+            row.addProperty("length", source.length);
+            row.addProperty("name", source.name);
+            JsonArray rows = new JsonArray();
+            rows.add(row);
+            JsonObject out = new JsonObject();
+            out.add("clips", rows);
+            return out;
         }
     }
 

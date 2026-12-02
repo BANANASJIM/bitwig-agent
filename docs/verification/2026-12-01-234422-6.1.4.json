@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "date": "2026-12-01",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "b74469d2",
+    "build": "b74469d2+9d01f0b63fda"
+  },
+  "checks": [
+    {
+      "capability": "launcher.to-arranger",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.arranger-copy",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.copy",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.alias",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36",
+        "clips.transform": "sha256:5624a84148f199be8ea4b51b83b68fa17c8eb7b0a0a756f228de755761231ba2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:bf5ea4a986a4ad53"
+}

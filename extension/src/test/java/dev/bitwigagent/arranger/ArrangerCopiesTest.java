@@ -54,6 +54,75 @@ final class ArrangerCopiesTest {
         assertRpcError("unresolved", start("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(B, 40))));
     }
 
+    // ---- a scene onto the arranger ----
+
+    private HostOperation scene(double start, ArrangerLanes.Clip... slots) {
+        ArrangerCopies copies = new ArrangerCopies(f.services.scheduler, f.services.arranger(null), op -> lanes);
+        HostOperation op = new HostOperation(Long.MAX_VALUE);
+        copies.fromScene(
+                op,
+                java.util.List.of(HostFixture.track(A), HostFixture.track(B)),
+                java.util.List.of(slots),
+                -1,
+                Refs.scene(2, null),
+                start,
+                op.result::complete);
+        f.drain();
+        return op;
+    }
+
+    @Test
+    void aSceneLandsOnEachTrackAtTheStart() {
+        JsonObject out = scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 8, "Bass"))
+                .result
+                .join();
+        assertVerified(out);
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(Refs.scene(2, null), out.get("scene"));
+        JsonArray clips = out.getAsJsonArray("clips");
+        assertEquals(ref(A, 32, "Kick"), clips.get(0).getAsJsonObject().get("ref"));
+        assertEquals(ref(B, 32, "Bass"), clips.get(1).getAsJsonObject().get("ref"));
+        for (int i = 0; i < 2; i++)
+            assertEquals(
+                    8,
+                    clips.get(i)
+                            .getAsJsonObject()
+                            .getAsJsonObject("clip")
+                            .get("length")
+                            .getAsDouble(),
+                    "every clip is laid at the scene's longest length");
+        assertEquals("none", out.get("selectionSideEffect").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aSceneThatOverlapsOnAnyTrackWritesNothing() {
+        lanes.add(B, 30, 4, "Taken");
+        assertRpcError(
+                "overlap", scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 4, "Bass")));
+        assertEquals(0, lanes.writes);
+        assertEquals(1, lanes.lane(A).size(), "only Verse is on track A");
+    }
+
+    @Test
+    void theOverlapCheckUsesTheScenesLongestLengthOnEveryTrack() {
+        lanes.add(B, 34, 4, "Next");
+        assertRpcError(
+                "overlap", scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 2, "Bass")));
+        assertEquals(0, lanes.writes, "Bass would reach Next only at Kick's length");
+    }
+
+    @Test
+    void aSceneCopyThatDoesNotReadBackIsUnknownAndHoldsArrangerWrites() {
+        lanes.applyWrites = false;
+        JsonObject out = scene(32, new ArrangerLanes.Clip(0, 4, "Kick"), new ArrangerLanes.Clip(0, 4, "Bass"))
+                .result
+                .join();
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertTrue(out.get("next").getAsString().contains("arranger.list"));
+        held();
+    }
+
     // ---- copy ----
 
     @Test
