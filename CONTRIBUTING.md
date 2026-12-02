@@ -104,15 +104,15 @@ Pull requests follow [the template](.github/pull_request_template.md): why, a be
 
 Each class below has been found repeatedly in review.
 
-- An unknown outcome never tells the caller to resend or finish the unknown step (the contract test enforces this; e.g. `tracks.duplicate`).
-- A failure after dispatch is `unknown` with the hold's `next`, never `not_applied` (e.g. `clips.set`).
-- Check every target before any write in a batch: kind, window, slot occupancy, refs (e.g. `batch`).
-- Resolve by the identity the request saw (captured id, ticket), never by a live slot index (e.g. `clips.move`).
-- Wait for an observed transition before trusting a cursor or selection follow (e.g. `tracks.select`).
-- A restore runs on its own short operation and never changes the outcome; report it honestly (e.g. `tracks.bounce`).
-- Bind new native keys lazily so a missing key fails only its own feature (e.g. `devices.sidechain.set`).
+- An unknown outcome never tells the caller to resend or finish the unknown step (the contract test enforces this).
+- A failure after dispatch is `unknown` with the hold's `next`, never `not_applied`.
+- Check every target before any write in a batch: kind, window, slot occupancy, refs.
+- Resolve by the identity the request saw (captured id, ticket), never by a live slot index.
+- Wait for an observed transition before trusting a cursor or selection follow.
+- A restore runs on its own short operation and never changes the outcome; report it honestly.
+- Bind new native keys lazily so a missing key fails only its own feature.
 - Degrade only on named reasons, never on a catch-all `RuntimeException`.
-- The capability map never claims more than the methods do (e.g. `clips.slice`).
+- The capability map never claims more than the methods do.
 - No ops that are not shown to work natively.
 
 For security-sensitive issues, use the private route in [SECURITY.md](SECURITY.md), not a public issue containing exploit details or private data.
