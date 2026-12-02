@@ -10,8 +10,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 |---|---:|
 | ● Verified | 21 |
 | ◔ Available, not yet verified | 61 |
-| ◑ Partial | 19 |
-| ○ Not supported | 15 |
+| ◑ Partial | 21 |
+| ○ Not supported | 13 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.7 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -30,9 +30,9 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 0 | 4 | 3 | 8 | `◔◔◔◔◔◑◑◑◑○○○○○○○○○○○` |
 | [Clip launcher](#clip-launcher) | 12 | 4 | 7 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 7 | 1 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑○` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 2 | 17 | 8 | 0 | `●◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 0 | 4 | 1 | 1 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑○○○` |
-| [Audio events](#audio-events) | 3 | 0 | 0 | 1 | 2 | `◑◑◑◑◑◑◑○○○○○○○○○○○○○` |
+| [Audio events](#audio-events) | 3 | 0 | 0 | 2 | 1 | `◑◑◑◑◑◑◑◑◑◑◑◑◑○○○○○○○` |
 | [Notes](#notes) | 8 | 5 | 2 | 1 | 0 | `●●●●●●●●●●●●◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Notes and audio](#notes-and-audio) | 3 | 0 | 1 | 1 | 1 | `◔◔◔◔◔◔◔◑◑◑◑◑◑○○○○○○○` |
@@ -151,7 +151,7 @@ Tasks marked † are less common and not counted above.
 | Add and delete modulators, on Grid devices too | ◔ Available, not yet verified | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
 | Set modulator parameters | ◔ Available, not yet verified | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Map a modulator to a Grid control or another modulator | ◔ Available, not yet verified | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a device parameter | ○ Not supported | — |
+| Map a modulator to a device parameter | ◑ Partial, not yet verified: The device's own parameters only; targets on other devices or inside chains are refused. | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Read and set Remote Controls pages | ◔ Available, not yet verified | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Create a Remote Controls page and assign its controls | ◑ Partial, not yet verified: Pages on top-level devices only, not devices inside chains. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
@@ -180,7 +180,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Detect an audio event's tempo, set it as the project tempo | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: stretch a clip to its detected tempo or to the project tempo; the detected tempo is not reported and cannot be set as the project tempo. | [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ○ Not supported | — |
-| Set fades and fade curves | ○ Not supported | — |
+| Set fades and fade curves | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher: auto-fade and reset fades; fade lengths and curves cannot be set, and clips on the timeline are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
 ## Notes
 
