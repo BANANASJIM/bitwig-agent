@@ -1256,7 +1256,7 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "setProjectTempo"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher) or a Bitwig clip command (reverse, legato, normalize, ...; focuses the launcher or arranger); makeUnique on arranger clips is native; setProjectTempo sets the project tempo from one audio clip (overrides tempo automation). Every target is checked first; stops at the first entry not applied, already_matched or sent.",
+        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger), makeUnique (arranger, native) or setProjectTempo (one audio clip; overrides tempo automation). Checks every target first; stops at the first entry that fails.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
