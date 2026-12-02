@@ -125,9 +125,12 @@ public final class ArrangerCopies {
                 s,
                 access,
                 () -> {
-                    admit(access.locate(s.track, from, s.check), toType);
-                    return access.copy(
+                    JsonObject before = access.locate(s.track, from, s.check);
+                    admit(before, toType);
+                    JsonObject result = access.copy(
                             s.track, from, s.tracks.get(1), s.ids.get(1), start, mode, s.check, s.beforeWrite);
+                    result.add("previous", before);
+                    return result;
                 },
                 result -> {
                     s.settled();
@@ -136,7 +139,8 @@ public final class ArrangerCopies {
                     out.add("ref", clip.remove("ref"));
                     out.add("clip", clip);
                     if (mode == Mode.ALIAS) out.add("aliasOf", from);
-                    if (mode == Mode.MOVE) out.add("previous", from);
+                    // The clip's record before the move, as the same-track move returns it.
+                    if (mode == Mode.MOVE) out.add("previous", s.row(0, result.getAsJsonObject("previous")));
                     out.add("pattern", pattern(result));
                     out.addProperty("op", mode == Mode.MOVE ? "move" : "copy");
                     undoStep(out, true);

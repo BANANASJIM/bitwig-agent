@@ -105,6 +105,16 @@ public final class ArrangerTimeTest {
 
     /** Observed natively (PR 182 E2E, 6.1.4): each op left the unlisted track, the markers and the tempo unchanged. */
     @Test
+    void aSelectedClipTheCommandDeletesIsLeftOutOfTheRestoredSelection() {
+        ArrangerLanes.Clip intro = lanes.lane(A).get(0), verse = lanes.lane(A).get(1);
+        lanes.selected = new ArrayList<>(List.of(intro, verse));
+        JsonObject out = call("remove", range(16, 24, A));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+        assertEquals(List.of(intro), lanes.selected);
+    }
+
+    @Test
     void onlyTheListedTracksChange() {
         call("remove", range(8, 16, A));
         assertEquals(List.of(0.0, 8.0), starts(A));

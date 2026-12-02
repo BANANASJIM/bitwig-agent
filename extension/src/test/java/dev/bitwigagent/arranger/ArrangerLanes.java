@@ -43,6 +43,8 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
 
     String lastCommand;
     Object selection = "user selection";
+    /** The clips the user selected. */
+    List<Clip> selected = new ArrayList<>();
 
     Clip add(String track, double start, double length, String name) {
         Clip clip = new Clip(start, length, name);
@@ -165,18 +167,28 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
     }
 
     @Override
-    public Object prior(Object trackProxy, String trackId, Runnable check) {
+    public Object prior(List<Object> trackProxies, List<String> ids, Runnable check) {
         check.run();
-        return selection;
+        return new Object[] {selection, new ArrayList<>(selected)};
     }
 
+    /**
+     * Puts the selection back; a selected clip no longer on its lane (the command deleted it) is left out and the
+     * selection reads back replaced, as the native adapter's lane membership check does.
+     */
     @Override
     public boolean restore(Object prior, Runnable check) {
         check.run();
         restores++;
         if (restoreThrows) throw new IllegalStateException("fixture restore failure");
-        if (restorable) selection = prior;
-        return restorable;
+        if (!restorable) return false;
+        Object[] p = (Object[]) prior;
+        selection = p[0];
+        @SuppressWarnings("unchecked")
+        List<Clip> before = (List<Clip>) p[1];
+        selected = new ArrayList<>(before);
+        selected.removeIf(clip -> lanes.values().stream().noneMatch(lane -> lane.contains(clip)));
+        return selected.size() == before.size();
     }
 
     @Override

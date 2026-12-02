@@ -35,8 +35,11 @@ public final class ArrangerTime implements HostModule {
         /** The rows (as arranger.list reads them) of each track's main clip lane, in track order. */
         List<List<JsonObject>> rows(List<Object> trackProxies, List<String> ids, Runnable check);
 
-        /** The user's arranger time selection and clip selection, in the project of the track. */
-        Object prior(Object trackProxy, String trackId, Runnable check);
+        /**
+         * The user's arranger time selection and clip selection, in the project of the tracks, and their lanes' clips
+         * (a selected clip the command deletes is left out of the restored selection).
+         */
+        Object prior(List<Object> trackProxies, List<String> ids, Runnable check);
 
         /** Puts {@code prior} back and reads it back: true when both selections are again what they were. */
         boolean restore(Object prior, Runnable check);
@@ -118,7 +121,7 @@ public final class ArrangerTime implements HostModule {
                     List<List<TimeEdit.Span>> expected = new ArrayList<>();
                     for (List<JsonObject> lane : access.rows(tracks, s.ids, s.check))
                         expected.add(TimeEdit.expected(command, spans(lane), start, end));
-                    prior[0] = access.prior(s.track, s.id, s.check);
+                    prior[0] = access.prior(tracks, s.ids, s.check);
                     changing.set(true);
                     List<List<JsonObject>> after =
                             access.run(command, tracks, s.ids, start, end, s.check, s.beforeWrite);
@@ -183,6 +186,9 @@ public final class ArrangerTime implements HostModule {
             if (!out.has(POSITION)) out.addProperty(POSITION, "moved");
             op.result.complete(out);
         });
+        // The observed position can trail the document by a push, so the poll may read a stale value; natively,
+        // transport get read the position back after each of the three commands on 6.1.4 and 6.1.7 (PR 182 E2E,
+        // round 2), so no further wait is added.
         long until = scheduler.now() + ArrangerRestore.NANOS;
         scheduler.schedule(
                 back,

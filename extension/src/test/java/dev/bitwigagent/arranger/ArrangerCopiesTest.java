@@ -151,7 +151,10 @@ final class ArrangerCopiesTest {
         assertVerified(out);
         assertEquals("move", out.get("op").getAsString());
         assertEquals(ref(B, 32, "Verse"), out.get("ref"));
-        assertEquals(ref(A, 8, "Verse"), out.get("previous"));
+        JsonObject previous = out.getAsJsonObject("previous");
+        assertEquals(ref(A, 8, "Verse"), previous.get("ref"), "the clip's record before the move, as a same-lane move");
+        assertEquals(4, previous.get("length").getAsDouble());
+        assertFalse(previous.has("clipIndex"));
         assertTrue(lanes.lane(A).isEmpty());
         assertEquals(4, lanes.lane(B).get(0).length);
         assertTrue(f.services.holds.list().isEmpty(), "a moved clip need not keep the pattern object");

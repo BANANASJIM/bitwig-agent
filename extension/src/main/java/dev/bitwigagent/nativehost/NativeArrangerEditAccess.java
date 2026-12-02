@@ -81,24 +81,49 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         final List<Object> objects, lanes;
         final Object cursor;
         final double from, to;
+        /** The clip lanes the step works on, and the clips each held before it. */
+        final List<NativeArrangerAccess.Lane> watched;
 
-        Prior(Selections selections, List<Object> objects, Object cursor, List<Object> lanes, double from, double to) {
+        final List<List<Object>> held;
+
+        Prior(
+                Selections selections,
+                List<Object> objects,
+                Object cursor,
+                List<Object> lanes,
+                double from,
+                double to,
+                List<NativeArrangerAccess.Lane> watched) {
             this.selections = selections;
             this.objects = objects;
             this.cursor = cursor;
             this.lanes = lanes;
             this.from = from;
             this.to = to;
+            this.watched = watched;
+            held = new ArrayList<>();
+            for (NativeArrangerAccess.Lane lane : watched) held.add(lane.clips());
+        }
+
+        /** Whether the step deleted {@code clip}: it was on a lane the step works on and is not there now. */
+        boolean deleted(Object clip) {
+            for (int i = 0; i < watched.size(); i++)
+                if (held.get(i).contains(clip) && !watched.get(i).clips().contains(clip)) return true;
+            return false;
         }
     }
 
     @Override
     public Object prior(Object trackProxy, JsonObject ref, Runnable check) {
-        return prior(lanes.locate(trackProxy, ref, check).lane.project);
+        NativeArrangerAccess.Lane lane = lanes.locate(trackProxy, ref, check).lane;
+        return prior(lane.project, List.of(lane));
     }
 
-    /** The clip selection, its clip cursor and the time selection of {@code project}, for {@link #restore}. */
-    Object prior(Object project) {
+    /**
+     * The clip selection, its clip cursor and the time selection of {@code project}, and the clips of the lanes the
+     * step works on ({@code watched}), for {@link #restore}.
+     */
+    Object prior(Object project, List<NativeArrangerAccess.Lane> watched) {
         Selections now = new Selections(project);
         return new Prior(
                 now,
@@ -106,7 +131,8 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
                 a.invoke(clipCursor, now.objects),
                 now.selected(now.time),
                 (Double) a.invoke(from, now.time),
-                (Double) a.invoke(to, now.time));
+                (Double) a.invoke(to, now.time),
+                watched);
     }
 
     @Override
@@ -114,10 +140,10 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         a.documentThread();
         check.run();
         Prior p = (Prior) prior;
-        // A clip the step deleted (a move, Remove Time) is not put back into the selection.
+        // A clip the step deleted (Remove Time) is not put back into the selection.
         List<Object> objects = new ArrayList<>(p.objects);
-        objects.removeIf(clip -> !lanes.onTimeline(clip));
-        Object cursor = p.cursor != null && lanes.onTimeline(p.cursor) ? p.cursor : null;
+        objects.removeIf(p::deleted);
+        Object cursor = p.cursor != null && p.deleted(p.cursor) ? null : p.cursor;
         a.invoke(set, p.selections.time, p.lanes);
         a.invoke(setRange, p.selections.time, p.from, p.to);
         a.invoke(set, p.selections.objects, objects);

@@ -57,8 +57,9 @@ public final class NativeArrangerTimeAccess implements ArrangerTime.Access {
     }
 
     @Override
-    public Object prior(Object trackProxy, String trackId, Runnable check) {
-        return selections.prior(lanes.lane(trackProxy, trackId, check).project);
+    public Object prior(List<Object> trackProxies, List<String> ids, Runnable check) {
+        List<NativeArrangerAccess.Lane> resolved = resolve(trackProxies, ids, check);
+        return selections.prior(resolved.get(0).project, resolved);
     }
 
     @Override
