@@ -17,6 +17,7 @@ Turn the user's musical goal into a small, inspectable next step. The CLI knows 
 1. Run `bitwig-agent --help` and follow the loop it prints.
 2. Dots become spaces: method `tracks.sends.set` is the command `bitwig-agent tracks sends set`, and MCP tools use the dotted names.
 3. Details come from `bitwig-agent <resource> <verb> --help` and `bitwig-agent help <topic|method>` (topics: `loop`, `outcomes`, `recovery`, `refs`, `values`, `recipes`). With MCP only, the `help` tool takes `topic=<topic or tool>`. Do not guess fields or copy them from memory.
+4. Which tasks are natively verified, per Bitwig version, is in the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md). A method can exist without being verified on a real Bitwig: for a task marked partial or not yet verified, read the result closely and tell the user.
 
 ## Working mode
 
@@ -33,6 +34,7 @@ Turn the user's musical goal into a small, inspectable next step. The CLI knows 
 | Where am I, what is in the project | `bitwig-agent context get` | none |
 | New instrument or sound (preset first if one fits, else a Poly Grid) | `bitwig-agent presets search --help` | [midi-and-clips](references/midi-and-clips.md), [grid-and-recipes](references/grid-and-recipes.md), [sound-design](references/sound-design.md) |
 | New clip with notes, clip variants | `bitwig-agent clips insert --help` | [midi-and-clips](references/midi-and-clips.md) |
+| Add a device or plug-in | `bitwig-agent devices catalog --help`, then `bitwig-agent devices insert --help` | [sound-design](references/sound-design.md) |
 | Edit notes of an existing clip | `bitwig-agent notes set --help` | [midi-and-clips](references/midi-and-clips.md) |
 | Levels, routing, sidechain, groups | `bitwig-agent devices sidechain set --help` | [mixing-and-export](references/mixing-and-export.md) |
 | Bounce, export, loudness | `bitwig-agent export audio --help` | [mixing-and-export](references/mixing-and-export.md) |
