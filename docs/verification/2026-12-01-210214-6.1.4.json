@@ -7,8 +7,8 @@
     "platform": "linux"
   },
   "extension": {
-    "commit": "c46730a0",
-    "build": "c46730a0+6df4047366a4"
+    "commit": "9b08875b",
+    "build": "9b08875b+76e3d261b976"
   },
   "checks": [
     {
@@ -29,5 +29,5 @@
       "judgement": "agent"
     }
   ],
-  "evidence": "sha256:07a09a499362e7c3"
+  "evidence": "sha256:8ab9bde2cc50705a"
 }
