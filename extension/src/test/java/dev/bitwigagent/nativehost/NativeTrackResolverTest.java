@@ -94,6 +94,9 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeArrangerEditAccess) ports.arrangerEdits().get(op)).slicing(),
                 "slice in place binds on first use");
+        assertTrue(
+                automation.arranged() != null && automation.placing() != null,
+                "arranger automation clips and their creation bind on first use");
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(

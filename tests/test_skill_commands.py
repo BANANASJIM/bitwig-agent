@@ -50,6 +50,7 @@ RESULT_NAMES = {
     "unreadFields",
     "midiLanes",
     "modulationRange",
+    "automationClips",
 }
 
 

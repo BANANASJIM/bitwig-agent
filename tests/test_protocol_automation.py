@@ -160,3 +160,21 @@ def test_clips_insert_names_a_parameter_and_the_launcher_clip():
     for wrong in ({"target": VOLUME}, {**args, "points": []}, {**args, "range": "all"}):
         with pytest.raises(ValidationError):
             validate_call("automation.clips.insert", wrong)
+
+
+ARRANGED = {"automationClip": {"start": 32, "length": 16}}
+
+
+def test_a_scope_is_a_launcher_clip_or_an_arranger_automation_clip():
+    clip = {
+        "kind": "clip",
+        "track": TRACK,
+        "slot": {"scene": {"kind": "scene", "index": 0, "name": None}},
+        "name": "Riff",
+    }
+    for method in ("automation.points.get", "automation.clips.insert"):
+        args = {"target": VOLUME, "scope": ARRANGED}
+        assert validate_call(method, args)[0] == args
+        for scope in ({}, {**ARRANGED, "clip": clip}, {"automationClip": {"start": 0, "length": 0}}):
+            with pytest.raises(ValidationError):
+                validate_call(method, {"target": VOLUME, "scope": scope})

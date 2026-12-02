@@ -14,7 +14,9 @@ import dev.bitwigagent.host.NativeReadContext;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * Exact bindings for the arranger automation lane of one parameter on a player track. Paths follow Bitwig's own
@@ -57,6 +59,10 @@ import java.util.function.Function;
  * length)}, here the launcher clip's length), which does nothing when the slot holds a clip, takes the loop and play
  * range of the track's clip at that scene and seeds one point at beat 0 with the parameter's current value; it changes
  * no launcher selection or cursor clip (observed on 6.1.7 and 6.1.4).
+ *
+ * <p>Arranger automation clips: the lane content holds them as its events, each with its own points; {@link #insert}
+ * places one with the lane content's Insert Clip and no selection. Bitwig moves the lane's points inside the new clip
+ * into it and adds lane points at its edges, so the lane outside plays as before (observed on 6.1.7 and 6.1.4).
  */
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
@@ -71,6 +77,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Creation> creation =
             new LazyBinding<>("Launcher automation clip creation bindings unavailable: ");
     private final LazyBinding<Spread> spread = new LazyBinding<>("Automation point spread bindings unavailable: ");
+    private final LazyBinding<NativeClipTiming> timing = new LazyBinding<>("Clip timing bindings unavailable: ");
+    private final LazyBinding<Arranged> arranged = new LazyBinding<>("Arranger automation clip bindings unavailable: ");
+    private final LazyBinding<Placing> placing =
+            new LazyBinding<>("Arranger automation clip creation bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -225,17 +235,20 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
      * reads and point writes working.
      */
     private final class Creation {
-        final NativeClipTiming timing;
         final Method create;
 
         Creation() throws ReflectiveOperationException {
-            timing = new NativeClipTiming(a);
             create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
         }
     }
 
     Creation creation() {
         return creation.get(Creation::new);
+    }
+
+    /** Clip play and loop timing, shared by launcher and arranger automation clips; bound on first use. */
+    NativeClipTiming timing() {
+        return timing.get(() -> new NativeClipTiming(a));
     }
 
     /**
@@ -263,6 +276,64 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     Spread spread() {
         return spread.get(Spread::new);
+    }
+
+    /**
+     * Arranger automation clips (A3), bound on first use: the lane content is itself the timeline of the lane's
+     * automation clips ({@code event.list.events}), each at its start for its length, holding its own points ({@code
+     * automation.clip.points}) in content beats; its timing, read as for an arranger clip, gives the content beat at its
+     * start (play start) and its loop.
+     */
+    private final class Arranged {
+        final Method length, points;
+
+        Arranged() throws ReflectiveOperationException {
+            length = a.exactMethod("event.enduring.length", double.class, false);
+            points = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
+        }
+
+        /** The automation clips on {@code content}, in lane order. */
+        List<?> clips(Object content) {
+            return (List<?>) a.invoke(events, content);
+        }
+
+        AutomationLane.Span span(Object clip) {
+            return new AutomationLane.Span((Double) a.invoke(time, clip), (Double) a.invoke(length, clip));
+        }
+
+        /** The clip with its timing, read as arranger.list reads a clip's. */
+        AutomationLane.ArrangerClip read(Object clip) {
+            NativeClipTiming.Read t = timing().read(clip);
+            return new AutomationLane.ArrangerClip(span(clip), t.playStart, t.loopEnabled, t.loopStart, t.loopLength);
+        }
+    }
+
+    Arranged arranged() {
+        return arranged.get(Arranged::new);
+    }
+
+    /**
+     * Creating an arranger automation clip, bound on first use apart from {@link Arranged}: Bitwig's own model test
+     * (AutomationClipStretchTest) inserts one with the lane content's Insert Clip ({@code
+     * automation.laneContent.insertClip(start, length, selection)}), which adds the clip to the selection only when it
+     * is given one; none is passed.
+     */
+    private final class Placing {
+        final Method insert;
+
+        Placing() throws ReflectiveOperationException {
+            insert = a.exactMethod(
+                    "automation.laneContent.insertClip",
+                    void.class,
+                    false,
+                    double.class,
+                    double.class,
+                    a.type("note.selection"));
+        }
+    }
+
+    Placing placing() {
+        return placing.get(Placing::new);
     }
 
     Transport transport() {
@@ -514,9 +585,17 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         Reason.TARGET_CHANGED, "The launcher clip is not at that scene of the target track.");
         }
 
-        /** The arranger timeline of a lane, or the points of its launcher automation clip (null without one). */
+        /**
+         * The arranger timeline of a lane, or the points of its launcher or arranger automation clip (null without
+         * one).
+         */
         private Object timelineOf(Object found) {
             if (found == null) return null;
+            if (spec.automationClip != null) {
+                for (Object clip : arranged().clips(a.invoke(laneTimeline, found)))
+                    if (arranged().span(clip).equals(spec.automationClip)) return a.invoke(arranged().points, clip);
+                return null;
+            }
             if (spec.clip == null) return a.invoke(points, a.invoke(laneTimeline, found));
             Clips c = clips();
             Object automationClip =
@@ -527,7 +606,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         void attach(Object found) {
             lane = found;
             timeline = timelineOf(found);
-            if (found != null && spec.clip == null && timeline == null)
+            if (found != null && spec.clip == null && spec.automationClip == null && timeline == null)
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Automation lane has no point timeline.");
             if (timeline != null) a.requireModelThread(timeline);
         }
@@ -551,6 +630,16 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     || (ref == null ? lane != null : a.invoke(findLane, laneSet, ref) != lane)
                     || timelineOf(lane) != timeline)
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Automation lane changed during the native operation.");
+        }
+
+        /** The arranger automation clips on the lane, in lane order; null for a launcher automation clip. */
+        List<AutomationLane.ArrangerClip> automationClips() {
+            if (spec.clip != null) return null;
+            if (lane == null) return List.of();
+            List<AutomationLane.ArrangerClip> out = new ArrayList<>();
+            for (Object clip : arranged().clips(a.invoke(laneTimeline, lane)))
+                out.add(arranged().read(clip));
+            return out;
         }
 
         List<Object> natives() {
@@ -586,7 +675,14 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             a.provenance(provenance);
             if (natives.isEmpty() && displays.isEmpty() && !(write && ref != null))
                 return new AutomationLane.Observed(
-                        timeline != null, List.of(), Map.of(), n -> new Values(valueRange()).display(n), provenance);
+                        timeline != null,
+                        List.of(),
+                        Map.of(),
+                        n -> new Values(valueRange()).display(n),
+                        provenance,
+                        AutomationLane.Values.CONTINUOUS,
+                        DoubleUnaryOperator.identity(),
+                        automationClips());
             Object r = valueRange();
             Values values = new Values(r);
             List<AutomationLane.Point> out = new ArrayList<>();
@@ -612,7 +708,14 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
             for (String shown : displays) parsed.computeIfAbsent(shown, values::parse);
             return new AutomationLane.Observed(
-                    timeline != null, out, parsed, values::display, provenance, values.kind, values::snap);
+                    timeline != null,
+                    out,
+                    parsed,
+                    values::display,
+                    provenance,
+                    values.kind,
+                    values::snap,
+                    automationClips());
         }
 
         /**
@@ -819,27 +922,44 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     @Override
     public AutomationModule.Inserted insert(
-            Object proxy, String trackId, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+            Object proxy,
+            String trackId,
+            AutomationModule.Target target,
+            Predicate<AutomationLane.Observed> create,
+            Runnable check,
+            Runnable beforeWrite) {
         Lane lane = new Lane(proxy, trackId, target, check);
         AutomationLane.Observed before = lane.observe(List.of(), true);
         lane.guard();
-        if (before.exists) return new AutomationModule.Inserted(before, before, false);
+        if (!create.test(before)) return new AutomationModule.Inserted(before, before, false);
         boolean[] created = new boolean[1];
-        double length = clipLength(lane.clip.clip);
+        Runnable place = target.clip != null ? launcherClip(lane, target) : arrangerClip(lane, target.automationClip);
         beforeWrite.run();
         lane.transaction("Create Automation Clip", () -> {
             created[0] = lane.ensure();
-            a.invoke(creation().create, lane.lane, target.clip.scene, length);
+            place.run();
             lane.attach(lane.lane);
         });
         lane.guard();
         return new AutomationModule.Inserted(before, lane.observe(List.of(), false), created[0]);
     }
 
+    /** Bitwig's Create Automation Clip under the launcher clip, for the launcher clip's length. */
+    private Runnable launcherClip(Lane lane, AutomationModule.Target target) {
+        double length = clipLength(lane.clip.clip);
+        Method create = creation().create;
+        return () -> a.invoke(create, lane.lane, target.clip.scene, length);
+    }
+
+    /** The lane content's Insert Clip at the clip's place, with no selection to add it to. */
+    private Runnable arrangerClip(Lane lane, AutomationLane.Span clip) {
+        Method insert = placing().insert;
+        return () -> a.invoke(insert, a.invoke(laneTimeline, lane.lane), clip.start, clip.length, null);
+    }
+
     /** A launcher clip's length: where its playback stops. */
     private double clipLength(Object clip) {
-        NativeClipTiming t = creation().timing;
-        return (Double) a.invoke(t.doubleGet, a.invoke(t.position, a.invoke(t.playStop, a.invoke(t.timing, clip))));
+        return timing().read(clip).playStop;
     }
 
     @Override

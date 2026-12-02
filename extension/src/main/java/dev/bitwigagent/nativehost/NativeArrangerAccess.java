@@ -239,21 +239,16 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 "kind",
                 instrumentClip.isInstance(clip) ? "instrument" : audioClip.isInstance(clip) ? "audio" : "other");
         if (clipType.isInstance(clip)) {
-            Object time = a.invoke(clipTiming.timing, clip), range = a.invoke(clipTiming.loop, time);
-            out.addProperty(
-                    "loopEnabled", (Boolean) a.invoke(clipTiming.boolGet, a.invoke(clipTiming.loopEnabled, time)));
+            NativeClipTiming.Read timing = clipTiming.read(clip);
+            out.addProperty("loopEnabled", timing.loopEnabled);
             JsonObject loop = new JsonObject();
-            loop.addProperty("start", value(a.invoke(clipTiming.position, range)));
-            loop.addProperty("length", value(a.invoke(clipTiming.duration, range)));
+            loop.addProperty("start", timing.loopStart);
+            loop.addProperty("length", timing.loopLength);
             out.add("loop", loop);
-            out.addProperty("playStart", value(a.invoke(clipTiming.position, a.invoke(clipTiming.playStart, time))));
-            out.addProperty("playStop", value(a.invoke(clipTiming.position, a.invoke(clipTiming.playStop, time))));
+            out.addProperty("playStart", timing.playStart);
+            out.addProperty("playStop", timing.playStop);
         }
         return out;
-    }
-
-    private double value(Object nativeNumber) {
-        return (Double) a.invoke(clipTiming.doubleGet, nativeNumber);
     }
 
     private JsonObject result(JsonObject out, Lane lane, List<Object> clips) {

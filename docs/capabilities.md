@@ -73,7 +73,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Search preset files by name, folder, creator and category | ◑ Partial, not yet verified: Searches preset files by name, folder, creator and category; no tags, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Search preset files by name, folder, creator and category | ◑ Partial, not yet verified: Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Browse the device catalog | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | Insert a device or preset | ◔ Available, not yet verified | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Drop a sample on a track to get a Sampler | ◑ Partial, not yet verified: Makes a plain Sampler; the drop modifiers for other Sampler setups are not available. | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
@@ -138,6 +138,7 @@ Tasks marked † are less common and not counted above.
 | Duplicate or copy a device | ◑ Partial, not yet verified: Top-level devices only, duplicated in place; not devices inside chains, not to another track. | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set device parameters, including mix knobs | ◔ Available, not yet verified | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ◑ Partial, not yet verified: Top-level devices only, not devices inside a chain. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Save a device as a preset † | ● Verified on 6.1.7 Linux (also verified on 6.1.4 Linux) | [`presets.save`](../PROTOCOL.md#domain-controls) |
 | Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◑ Partial, not yet verified: Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Use Drum Machine pads mapped to notes | ◔ Available, not yet verified | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Use the effect devices: dynamics, EQ, filters and more | ◑ Partial, not yet verified: Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
@@ -172,7 +173,7 @@ Tasks marked † are less common and not counted above.
 | Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.7 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.7 Linux: Create a launcher automation clip under a clip; not on the arranger, not wrap or flatten. (also verified on 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.7 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.7 Linux: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
