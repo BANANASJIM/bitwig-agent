@@ -93,6 +93,12 @@ public final class MixModuleTest {
             }
 
             @Override
+            public AutomationModule.Inserted insert(
+                    Object proxy, String id, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+                throw new AssertionError();
+            }
+
+            @Override
             public List<String> midiLanes(Object proxy, String trackId, Runnable check) {
                 check.run();
                 asked[0] = trackId;

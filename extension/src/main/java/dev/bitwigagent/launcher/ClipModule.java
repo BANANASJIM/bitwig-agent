@@ -5,6 +5,7 @@ import com.google.gson.*;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.core.Batch;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
@@ -14,6 +15,7 @@ import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
@@ -75,6 +77,7 @@ public final class ClipModule implements HostModule {
     private final ArrangerEdits edits;
     private final ArrangerCopies copies;
     private final ClipSlicer slicer;
+    private final LauncherCopies launcherCopies;
 
     public ClipModule(
             LauncherState state,
@@ -85,6 +88,7 @@ public final class ClipModule implements HostModule {
             ClipCommands commands,
             ArrangerEdits edits,
             ArrangerCopies copies,
+            LauncherCopies launcherCopies,
             ClipSlicer slicer) {
         this.state = state;
         this.scheduler = state.scheduler;
@@ -98,6 +102,7 @@ public final class ClipModule implements HostModule {
         this.edits = edits;
         this.copies = copies;
         this.slicer = slicer;
+        this.launcherCopies = launcherCopies;
     }
 
     @Override
@@ -171,19 +176,31 @@ public final class ClipModule implements HostModule {
                     Reason.UNSUPPORTED_SCOPE, p.get("op").getAsString() + " takes launcher clips only.");
     }
 
-    /** An arranger clip copies onto a timeline, not into a slot; alias takes an arranger clip. */
+    /**
+     * A clip copies to a slot or a timeline, a scene onto the arranger ({start}), a range into a scene; an arranger
+     * clip copies into a slot of its own track; alias takes an arranger clip copied onto a timeline.
+     */
     private static void validateCopy(JsonObject p) {
-        if (isArranger(p.getAsJsonObject("from"))) {
-            if (isSlot(p.getAsJsonObject("to")))
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot");
-        } else if (p.has("alias"))
-            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "alias takes an arranger clip (from: lane ref)");
+        JsonObject from = p.getAsJsonObject("from"), to = p.getAsJsonObject("to");
+        boolean clip = "clip".equals(Refs.kind(from));
+        boolean toClipPlace = isSlot(to) || to.has("track");
+        if (clip != toClipPlace || !clip && isScene(from) == isScene(to))
+            throw Errors.invalid(
+                    "a clip copies to a slot or {track, start}, a scene to {start}, a range to a scene ref");
+        if (from.has("range")) ArrangerTime.validateRange(from.getAsJsonObject("range"));
+        if (isArranger(from) && isSlot(to)) LauncherCopies.requireSameTrack(from, to);
+        if (p.has("alias") && (isSlot(to) || !isArranger(from)))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})");
     }
 
     private static boolean isSlot(JsonObject destination) {
-        return destination.has("kind");
+        return "slot".equals(Refs.kind(destination));
+    }
+
+    private static boolean isScene(JsonObject ref) {
+        return "scene".equals(Refs.kind(ref));
     }
 
     private static boolean isArranger(JsonObject clip) {
@@ -268,8 +285,7 @@ public final class ClipModule implements HostModule {
                 else deleteLauncher(op, p.getAsJsonObject("target"));
                 break;
             case "clips.copy":
-                if (isArranger(p.getAsJsonObject("from"))) copies.copy(op, p, op.result::complete);
-                else copy(op, p.getAsJsonObject("from"), p.getAsJsonObject("to"));
+                copy(op, p);
                 break;
             case "clips.move":
                 if (ArrangerCopies.crossTrack(p)) copies.move(op, p, op.result::complete);
@@ -660,6 +676,15 @@ public final class ClipModule implements HostModule {
                         throw state.unobserved(Reason.NOT_OBSERVED, "Clip delete");
                     });
         });
+    }
+
+    private void copy(HostOperation op, JsonObject p) {
+        JsonObject from = p.getAsJsonObject("from"), to = p.getAsJsonObject("to");
+        if (isScene(from)) launcherCopies.toArranger(op, from, to.get("start").getAsDouble());
+        else if (from.has("range")) launcherCopies.fromRange(op, from.getAsJsonObject("range"), to);
+        else if (!isArranger(from)) copy(op, from, to);
+        else if (isSlot(to)) launcherCopies.fromArranger(op, from, to);
+        else copies.copy(op, p, op.result::complete);
     }
 
     private void copy(HostOperation op, JsonObject from, JsonObject to) {

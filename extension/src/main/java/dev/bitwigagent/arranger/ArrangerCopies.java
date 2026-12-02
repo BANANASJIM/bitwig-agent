@@ -59,6 +59,19 @@ public final class ArrangerCopies {
          * patternClips, changed: false when its pattern was already its own (nothing was written)}.
          */
         JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite);
+
+        /**
+         * Copies the launcher clips behind {@code slotProxies} (a scene's clips, one on each track behind {@code
+         * trackProxies}) onto those tracks' main lanes at {@code start} in one Undo step, refusing an overlap on any
+         * of them before anything changes, and reads every lane back: {clips: each new clip's row, in track order}.
+         */
+        JsonObject fromScene(
+                List<? extends Object> trackProxies,
+                List<String> trackIds,
+                List<? extends Object> slotProxies,
+                double start,
+                Runnable check,
+                Runnable beforeWrite);
     }
 
     /** The track types whose main lane takes a clip of each arranger.list kind. */
@@ -149,6 +162,45 @@ public final class ArrangerCopies {
                 done);
     }
 
+    /**
+     * clips.copy of a scene onto the arranger: the clips behind {@code slotProxies} (the scene's slots on the tracks
+     * {@code trackRefs} name, read in the scene window at {@code offset}) land at {@code start} on their own tracks.
+     */
+    public void fromScene(
+            HostOperation op,
+            List<JsonObject> trackRefs,
+            List<? extends Object> slotProxies,
+            int offset,
+            JsonObject scene,
+            double start,
+            Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, trackRefs, true, offset);
+        Access access = port.get(op);
+        write(
+                op,
+                s,
+                access,
+                () -> access.fromScene(s.tracks, s.ids, slotProxies, start, s.check, s.beforeWrite),
+                result -> {
+                    s.settled();
+                    JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                    out.add("scene", scene);
+                    JsonArray clips = new JsonArray();
+                    JsonArray rows = result.getAsJsonArray("clips");
+                    for (int i = 0; i < rows.size(); i++) {
+                        JsonObject clip = s.row(i, rows.get(i).getAsJsonObject()), entry = new JsonObject();
+                        entry.add("ref", clip.remove("ref"));
+                        entry.add("clip", clip);
+                        clips.add(entry);
+                    }
+                    out.add("clips", clips);
+                    out.addProperty("op", "copyScene");
+                    undoStep(out, true);
+                    return out;
+                },
+                done);
+    }
+
     /** The kind of the clip {@code row} reads, refused unless it is a note or audio clip. */
     private static String kind(JsonObject row) {
         String kind = row.get("kind").getAsString();
@@ -220,7 +272,8 @@ public final class ArrangerCopies {
         return out;
     }
 
-    private static void undoStep(JsonObject out, boolean written) {
+    /** What a native copy says of its side effects: nothing selected, one native Undo step when it wrote. */
+    public static void undoStep(JsonObject out, boolean written) {
         out.addProperty("selectionSideEffect", NONE);
         out.addProperty("nativeUndo", written);
         out.addProperty("undoGroupingVerified", false);

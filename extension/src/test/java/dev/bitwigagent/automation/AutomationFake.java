@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationLane.Observed;
 import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -29,7 +31,9 @@ final class AutomationFake implements AutomationModule.Access {
     private static final Pattern NUMBER = Pattern.compile("^\\s*([+-]?\\d+(?:\\.\\d+)?)\\s*[a-zA-Z%]*\\s*$");
 
     List<Native> lane = new ArrayList<>();
-    boolean exists;
+    /** Whether the lane exists (with a clip scope: its automation clip), and whether its arranger lane does. */
+    boolean exists, arrangerLane;
+
     private final Consumer<Runnable> executor;
     int reads, edits, writes;
     AutomationModule.Target lastTarget;
@@ -67,7 +71,7 @@ final class AutomationFake implements AutomationModule.Access {
         List<Point> points = new ArrayList<>();
         for (Native n : lane) {
             Point p = n.point;
-            points.add(new Point(p.beat, p.value, p.linear, p.curve, n));
+            points.add(new Point(p.beat, p.value, p.linear, p.curve, p.spread, n));
         }
         Map<String, Parsed> parsed = new HashMap<>();
         for (String text : displays) parsed.put(text, parse(text));
@@ -115,6 +119,39 @@ final class AutomationFake implements AutomationModule.Access {
         lane = execute(lane, write);
         afterWrite.accept(lane);
         return new AutomationModule.Edited(before, write, observed(true, lane, List.of()), created);
+    }
+
+    int inserts;
+    /** The parameter's current value, which a new automation clip starts from. */
+    double current = 0.5;
+    /** Whether the parameter's range is one the adapter refuses (a boolean), as its read before a write finds. */
+    boolean unsupportedRange;
+
+    /**
+     * Bitwig's Create Automation Clip, as observed on 6.1.7 and 6.1.4: a clip holding one linear point at beat 0 with
+     * the parameter's current value, nothing when one is there; the arranger lane is created first.
+     */
+    @Override
+    public AutomationModule.Inserted insert(
+            Object track, String id, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+        check.run();
+        lastTarget = target;
+        lastProxy = track;
+        lastId = id;
+        if (unsupportedRange)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "Only decimal, option and time signature automation lanes are supported.");
+        Observed before = observed(exists, lane, List.of());
+        if (exists) return new AutomationModule.Inserted(before, before, false);
+        beforeWrite.run();
+        inserts++;
+        boolean created = !arrangerLane;
+        arrangerLane = true;
+        exists = true;
+        lane = natives(List.of(new Point(0, current, true, 0)));
+        afterWrite.accept(lane);
+        return new AutomationModule.Inserted(before, observed(exists, lane, List.of()), created);
     }
 
     /** The MIDI lane ids the track holds. */

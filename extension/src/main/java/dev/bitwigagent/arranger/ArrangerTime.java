@@ -77,7 +77,11 @@ public final class ArrangerTime implements HostModule {
 
     @Override
     public void validate(String method, JsonObject p) {
-        JsonObject range = p.getAsJsonObject("range");
+        validateRange(p.getAsJsonObject("range"));
+    }
+
+    /** A {tracks, start, end} range: end after start, each track once. */
+    public static void validateRange(JsonObject range) {
         if (range.get("end").getAsDouble() <= range.get("start").getAsDouble())
             throw Errors.invalid("range.end must be after range.start");
         Set<String> ids = new HashSet<>();

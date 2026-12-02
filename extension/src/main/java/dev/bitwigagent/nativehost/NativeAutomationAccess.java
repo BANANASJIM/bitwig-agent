@@ -52,9 +52,11 @@ import java.util.function.Function;
  * automation.laneSlots.slot(scene)}, as Issue6566Test reads them); the slot's clip ({@code
  * automation.launcherSlot.clip}) holds its points ({@code automation.clip.points}), in beats from the clip start. It is
  * the automation clip under the track's launcher clip at the same scene, which is resolved and guarded as for notes
- * and must be the track's slot at that scene ({@code track.player.slot}).
- * Points are written into an existing automation clip only: Bitwig's "Create Automation Clip" also selects the new
- * clip.
+ * and must be the track's slot at that scene ({@code track.player.slot}). A point write needs the automation clip;
+ * {@link #insert} creates it with the lane's own "Create Automation Clip" ({@code automation.lane.createClip(scene,
+ * length)}, here the launcher clip's length), which does nothing when the slot holds a clip, takes the loop and play
+ * range of the track's clip at that scene and seeds one point at beat 0 with the parameter's current value; it changes
+ * no launcher selection or cursor clip (observed on 6.1.7 and 6.1.4).
  */
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
@@ -66,6 +68,9 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Transport> transport = new LazyBinding<>("Transport lane bindings unavailable: ");
     private final LazyBinding<Steps> steps = new LazyBinding<>("Option and time signature lane bindings unavailable: ");
     private final LazyBinding<Clips> clips = new LazyBinding<>("Launcher automation clip bindings unavailable: ");
+    private final LazyBinding<Creation> creation =
+            new LazyBinding<>("Launcher automation clip creation bindings unavailable: ");
+    private final LazyBinding<Spread> spread = new LazyBinding<>("Automation point spread bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -213,6 +218,51 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             clipPoints = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
             playerSlot = a.exactMethod("track.player.slot", a.type("launcher.slotBase"), false, int.class);
         }
+    }
+
+    /**
+     * Creating a launcher automation clip, bound on first use apart from {@link Clips}, so a failure leaves scoped
+     * reads and point writes working.
+     */
+    private final class Creation {
+        final NativeClipTiming timing;
+        final Method create;
+
+        Creation() throws ReflectiveOperationException {
+            timing = new NativeClipTiming(a);
+            create = a.exactMethod("automation.lane.createClip", void.class, false, int.class, double.class);
+        }
+    }
+
+    Creation creation() {
+        return creation.get(Creation::new);
+    }
+
+    /**
+     * A decimal point's spread: {@code automation.decimalPoint.spread} reads what Bitwig's own {@code
+     * decimal_value_event/spread} property reads (observed on 6.1.7 and 6.1.4). Bitwig keeps it in the decimal range's
+     * plain units, 0 to max - min (its Adjust Spread clamps it there), so it is normalized by that span: observed natively
+     * on track volume and EQ-5 frequency, gain and Q; other decimal ranges map linearly (offline, 6.1.7 bytecode). Only decimal (continuous)
+     * lanes have it. Bound on first use, so a failure leaves option and time signature lanes working.
+     */
+    private final class Spread {
+        final Method get, set, min, max;
+
+        Spread() throws ReflectiveOperationException {
+            get = a.exactMethod("automation.decimalPoint.spread", double.class, false);
+            set = a.exactMethod("automation.decimalPoint.setSpread", void.class, false, double.class);
+            min = a.exactMethod("parameter.floatDefinition.min", double.class, false);
+            max = a.exactMethod("parameter.floatDefinition.max", double.class, false);
+        }
+
+        /** The decimal range's span, max - min, which a normalized spread of 1 is. */
+        double span(Object range) {
+            return (Double) a.invoke(max, range) - (Double) a.invoke(min, range);
+        }
+    }
+
+    Spread spread() {
+        return spread.get(Spread::new);
     }
 
     Transport transport() {
@@ -556,12 +606,26 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         (Double) a.invoke(normalized, r, point),
                         mode == linear,
                         (Double) a.invoke(curve, point),
+                        values.normalizedSpread(point),
                         point));
             }
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
             for (String shown : displays) parsed.computeIfAbsent(shown, values::parse);
             return new AutomationLane.Observed(
                     timeline != null, out, parsed, values::display, provenance, values.kind, values::snap);
+        }
+
+        /**
+         * Inside the open transaction: the lane's MIDI parameter when it has none yet (Bitwig's get-or-create), and the
+         * arranger lane when it is missing. True when the lane was created.
+         */
+        boolean ensure() {
+            if (ref == null) bind(midi().obtain(owner, spec.midi()));
+            if (lane != null) return false;
+            attach(a.invoke(addLane, laneSet, ref, false, false, false));
+            if (lane == null)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create the automation lane.");
+            return true;
         }
 
         void transaction(String label, Runnable work) {
@@ -663,6 +727,13 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             }
         }
 
+        /** A point's spread normalized by the decimal range's span; an option point has none. */
+        double normalizedSpread(Object point) {
+            if (kind != AutomationLane.Values.CONTINUOUS) return 0;
+            Spread s = spread();
+            return (Double) a.invoke(s.get, point) / s.span(range);
+        }
+
         /**
          * A time signature point's value, from its own code: the range cannot normalize a point ({@code
          * value.scale.normalized} throws for it), and the point's raw value is its code.
@@ -730,12 +801,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         boolean created = lane.lane == null;
         beforeWrite.run();
         lane.transaction("Set Automation Points", () -> {
-            if (lane.ref == null) lane.bind(midi().obtain(lane.owner, target.midi()));
-            if (created) {
-                lane.attach(a.invoke(addLane, lane.laneSet, lane.ref, false, false, false));
-                if (lane.lane == null)
-                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create the automation lane.");
-            }
+            lane.ensure();
             Object valueRange = lane.valueRange();
             for (Object point : write.delete) a.invoke(delete, lane.timeline, point);
             for (int i = 0; i < write.insert.size(); i++) {
@@ -743,11 +809,37 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 Object point = a.invoke(newPoint, valueRange, p.beat, p.value, p.linear ? linear : hold, p.curve);
                 if (point == null)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Bitwig did not create an automation point.");
+                if (p.spread != 0) a.invoke(spread().set, point, p.spread * spread().span(valueRange));
                 a.invoke(insert, lane.timeline, point, write.at.get(i));
             }
         });
         lane.guard();
         return new AutomationModule.Edited(before, write, lane.observe(List.of(), false), created);
+    }
+
+    @Override
+    public AutomationModule.Inserted insert(
+            Object proxy, String trackId, AutomationModule.Target target, Runnable check, Runnable beforeWrite) {
+        Lane lane = new Lane(proxy, trackId, target, check);
+        AutomationLane.Observed before = lane.observe(List.of(), true);
+        lane.guard();
+        if (before.exists) return new AutomationModule.Inserted(before, before, false);
+        boolean[] created = new boolean[1];
+        double length = clipLength(lane.clip.clip);
+        beforeWrite.run();
+        lane.transaction("Create Automation Clip", () -> {
+            created[0] = lane.ensure();
+            a.invoke(creation().create, lane.lane, target.clip.scene, length);
+            lane.attach(lane.lane);
+        });
+        lane.guard();
+        return new AutomationModule.Inserted(before, lane.observe(List.of(), false), created[0]);
+    }
+
+    /** A launcher clip's length: where its playback stops. */
+    private double clipLength(Object clip) {
+        NativeClipTiming t = creation().timing;
+        return (Double) a.invoke(t.doubleGet, a.invoke(t.position, a.invoke(t.playStop, a.invoke(t.timing, clip))));
     }
 
     @Override

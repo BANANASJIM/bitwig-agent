@@ -36,7 +36,8 @@ import java.util.function.Consumer;
  */
 public final class ArrangerModule implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.list");
-    static final Set<String> LANE_TYPES = Set.of("Audio", "Instrument", "Hybrid");
+    /** The track types with a main clip lane. */
+    public static final Set<String> LANE_TYPES = Set.of("Audio", "Instrument", "Hybrid");
 
     public interface Access {
         void execute(Runnable work);
@@ -474,6 +475,11 @@ public final class ArrangerModule implements HostModule {
      * track), held until {@code op} completes: any of them changing fails its check.
      */
     public Session open(HostOperation op, List<JsonObject> refs, boolean write) {
+        return open(op, refs, write, -1);
+    }
+
+    /** As above; the scene window must also stay at {@code offset} (launcher slots the operation reads), -1 for any. */
+    public Session open(HostOperation op, List<JsonObject> refs, boolean write, int offset) {
         int[] indexes = new int[refs.size()];
         List<Track> tracks = new ArrayList<>();
         List<String> ids = new ArrayList<>();
@@ -485,7 +491,7 @@ public final class ArrangerModule implements HostModule {
             current.add(trackRefs.ref(indexes[i]));
         }
         String where = ids.size() == 1 ? "track " + ids.get(0) : ids.size() + " tracks";
-        Runnable[] guards = guards(op, indexes, -1, write, where);
+        Runnable[] guards = guards(op, indexes, offset, write, where);
         holds.inFlight(PENDING, "A native arranger operation on " + where + " is running.");
         op.result.whenComplete((r, e) -> holds.release(PENDING));
         return new Session(tracks, ids, current, guards[0], guards[1]);

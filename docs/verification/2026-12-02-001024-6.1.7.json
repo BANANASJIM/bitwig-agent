@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "1d6d35cb",
+    "build": "1d6d35cb+50567f66652b"
+  },
+  "checks": [
+    {
+      "capability": "notes-audio.slice-to-drum",
+      "methods": {
+        "clips.slice": "sha256:1b7e037508541a1cff641d341b4ac69cd25c71731b4f2d9001b2f78e92e9701e"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    },
+    {
+      "capability": "notes-audio.slice-to-sampler",
+      "methods": {
+        "clips.slice": "sha256:1b7e037508541a1cff641d341b4ac69cd25c71731b4f2d9001b2f78e92e9701e"
+      },
+      "result": "pass",
+      "judgement": "tester"
+    }
+  ],
+  "evidence": "sha256:b1339b472dbc132f"
+}

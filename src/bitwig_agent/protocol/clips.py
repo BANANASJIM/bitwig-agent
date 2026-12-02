@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal, NamedTuple, Self
 from pydantic import Discriminator, Field, Tag, field_validator, model_validator
 
 from bitwig_agent.protocol.annotations import EDIT, RETRIGGER, STEER
+from bitwig_agent.protocol.arranger import TimeRange
 from bitwig_agent.protocol.base import (
     ENGINE,
     MAX_BEAT,
@@ -22,7 +23,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SLOT_REF, TRACK_REF
+from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
 from bitwig_agent.protocol.limits import (
     BEAT_GRID,
     DURATION_RESOLUTION,
@@ -30,7 +31,16 @@ from bitwig_agent.protocol.limits import (
     LONG_DEFAULT_TIMEOUT_MS,
     MAX_CLIP_BEATS,
 )
-from bitwig_agent.protocol.refs import ArrangerClipRef, Beats, ClipRef, LauncherClipRef, SlotRef, TrackRef
+from bitwig_agent.protocol.refs import (
+    ArrangerClipRef,
+    Beats,
+    ClipRef,
+    LauncherClipRef,
+    SceneRef,
+    SlotRef,
+    TrackRef,
+    tag,
+)
 from bitwig_agent.protocol.values import Expect
 
 MAX_ARRANGER_CLIP_BEATS = 65536
@@ -516,23 +526,79 @@ class ClipDeleteArgs(StatusArgs):
     target: ClipRef
 
 
+class ArrangerRange(StrictModel):
+    range: TimeRange
+
+
+class TimelineStart(StrictModel):
+    start: Beats = Field(description="Where each clip lands on its own track's arranger timeline (beats).")
+
+
+def _source_tag(value: Any) -> str:
+    return tag(value) or "range"
+
+
+def _copy_destination_tag(value: Any) -> str:
+    kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    if kind:
+        return str(kind)
+    has_track = "track" in value if isinstance(value, dict) else getattr(value, "track", None) is not None
+    return "arranger" if has_track else "timeline"
+
+
+CopySource = Annotated[
+    Annotated[LauncherClipRef, Tag(LauncherClipRef.TAG)]
+    | Annotated[ArrangerClipRef, Tag(ArrangerClipRef.TAG)]
+    | Annotated[SceneRef, Tag(SceneRef.TAG)]
+    | Annotated[ArrangerRange, Tag("range")],
+    Discriminator(_source_tag),
+]
+CopyDestination = Annotated[
+    Annotated[SlotRef, Tag("slot")]
+    | Annotated[ArrangerDestination, Tag("arranger")]
+    | Annotated[SceneRef, Tag("scene")]
+    | Annotated[TimelineStart, Tag("timeline")],
+    Discriminator(_copy_destination_tag),
+]
+
+
 class ClipCopyArgs(StatusArgs):
-    from_: ClipRef = Field(alias="from", description="A launcher clip (slot ref) or an arranger clip (lane ref).")
-    to: Destination
+    from_: CopySource = Field(
+        alias="from",
+        description="A launcher clip (slot ref), an arranger clip (lane ref), a scene (scene ref: its clips onto "
+        "the arranger) or {range: {tracks, start, end}} (that part of the arranger into one scene).",
+    )
+    to: CopyDestination = Field(
+        description="A slot ref or {track, start} for a clip; {start} for a scene; a scene ref for a range."
+    )
     alias: bool = omitted(
-        description="Arranger clip only: true makes the copy an alias (same pattern; editing one edits both)."
+        description="Arranger clip onto a timeline only: true makes the copy an alias (same pattern; editing one edits "
+        "both)."
     )
 
     @model_validator(mode="after")
     def validate_route(self) -> Self:
-        if isinstance(self.from_, ArrangerClipRef):
-            if isinstance(self.to, SlotRef):
-                raise ReasonError(
-                    "unsupported_scope",
-                    "an arranger clip copies onto a track's timeline (to {track, start}); not into a launcher slot",
-                )
-        elif self.alias is not None:
-            raise ReasonError("unsupported_scope", "alias takes an arranger clip (from: lane ref)")
+        clip = isinstance(self.from_, LauncherClipRef | ArrangerClipRef)
+        if clip == isinstance(self.to, SceneRef | TimelineStart) or (
+            not clip and isinstance(self.from_, SceneRef) != isinstance(self.to, TimelineStart)
+        ):
+            raise ValueError("a clip copies to a slot or {track, start}, a scene to {start}, a range to a scene ref")
+        slot = isinstance(self.to, SlotRef)
+        if (
+            isinstance(self.from_, ArrangerClipRef)
+            and isinstance(self.to, SlotRef)
+            and self.from_.track.id != self.to.track.id
+        ):
+            raise ReasonError(
+                "unsupported_scope",
+                "An arranger clip copies into a slot of its own track in this version; copy it onto the other "
+                "track's timeline first (to {track, start}), then into a slot there.",
+            )
+        if self.alias is not None and (slot or not isinstance(self.from_, ArrangerClipRef)):
+            raise ReasonError(
+                "unsupported_scope",
+                "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})",
+            )
         return self
 
 
@@ -816,7 +882,21 @@ CLIPS_COPY_DESCRIPTION = (
     "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
     "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
     "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
-    "source's pattern (aliasOf in the result). " + ARRANGER_STRUCTURE
+    "source's pattern (aliasOf in the result). An arranger clip copies into an empty slot of its own track (to: a "
+    "slot ref; another track, a taken slot or a scene the project does not have is refused before anything changes), "
+    "in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, "
+    "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
+    "unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. A scene (from: scene "
+    "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
+    "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
+    "on any track is refused; an empty scene is target_not_found), one Undo "
+    "step, read back natively per track (clips[]: ref and values). A part of the arranger (from {range: {tracks, "
+    "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
+    'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
+    "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
+    "scene must be empty and at least one track must have a clip in "
+    "range, else nothing is written; one Undo step, read back natively; an unknown outcome holds those slots. No "
+    "scene is ever added. " + ARRANGER_STRUCTURE
 )
 CLIPS_MOVE_DESCRIPTION = (
     "Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with "
@@ -1058,8 +1138,11 @@ SPECS: dict[str, ToolSpec] = {
             {"from": CLIP_REF, "to": SLOT_REF},
             {"from": CLIP_REF, "to": {"track": TRACK_REF, "start": 0}},
             {"from": ARRANGER_CLIP_REF, "to": {"track": TRACK_REF, "start": 80}, "alias": True},
+            {"from": ARRANGER_CLIP_REF, "to": SLOT_REF},
+            {"from": SCENE_REF, "to": {"start": 64}},
+            {"from": {"range": {"tracks": [TRACK_REF], "start": 64, "end": 72}}, "to": SCENE_REF},
         ),
-        summary="Copy a launcher clip (from) to an empty slot or onto its track's timeline, or an arranger clip onto any track's timeline at a beat (to {track, start}; alias:true shares its pattern). Returns the new clip's ref; arranger copies are read back natively.",
+        summary="Copy a launcher clip to an empty slot or its track's timeline; an arranger clip onto any track's timeline (to {track, start}; alias:true shares its pattern) or into an empty slot of its track; a scene onto the arranger ({start}); a beat range of tracks into a scene. Returns the new refs.",
         requires=NOT_RECORDING,
     ),
     "clips.move": ToolSpec(

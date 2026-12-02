@@ -41,6 +41,7 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipSlicer;
+import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.LauncherState;
@@ -199,6 +200,16 @@ public final class TestServices {
             }
 
             @Override
+            public AutomationModule.Inserted insert(
+                    Object proxy,
+                    String trackId,
+                    AutomationModule.Target target,
+                    Runnable check,
+                    Runnable beforeWrite) {
+                throw new UnsupportedOperationException("a listing only reads");
+            }
+
+            @Override
             public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
                 throw new UnsupportedOperationException("a listing reads only the time signature lane");
             }
@@ -318,10 +329,7 @@ public final class TestServices {
         return clips(settings, arranger, notes, commands, edits, copies, null);
     }
 
-    /**
-     * {@code copies} and {@code slices} null: the arranger copy and clip slice bindings are tried on the test host,
-     * which fails closed.
-     */
+    /** {@code launcherCopies} null: the arranger to launcher copy bindings are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -329,8 +337,22 @@ public final class TestServices {
             ClipCommands.Access commands,
             ArrangerEdits.Access edits,
             ArrangerCopies.Access copies,
+            LauncherCopies.Access launcherCopies) {
+        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, null);
+    }
+
+    /** {@code slices} null: the clip slice bindings are tried on the test host, which fails closed. */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits,
+            ArrangerCopies.Access copies,
+            LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices) {
         ArrangerModule lanes = arranger(arranger);
+        ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
         return new ClipModule(
                 launcherState(),
                 trackRefs,
@@ -353,7 +375,9 @@ public final class TestServices {
                         port(commands, natives.clipCommands()),
                         port(notes, natives.noteWrites()),
                         transport),
-                new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies())),
+                arrangerCopies,
+                new LauncherCopies(
+                        launcherState(), trackRefs, arrangerCopies, port(launcherCopies, natives.launcherCopies())),
                 new ClipSlicer(
                         launcherState(),
                         trackRefs,
