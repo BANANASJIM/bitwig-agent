@@ -23,7 +23,15 @@ from bitwig_agent.protocol.base import (
     validate_local_path,
 )
 from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, REMOTE_PAGE_SLOTS
-from bitwig_agent.protocol.refs import DeviceRef, GridParameterRef, RemotePageRef, RemoteSlotParameterRef
+from bitwig_agent.protocol.refs import (
+    DeviceRef,
+    GridParameterRef,
+    OwnerDeviceRef,
+    RemotePageRef,
+    RemoteSlotParameterRef,
+    TrackControlsRef,
+    TrackParameterRef,
+)
 
 DEVICE = {"kind": "device", "track": {"kind": "track", "id": TRACK, "name": "G"}, "index": 0, "name": "Grid"}
 TARGET = {"target": DEVICE}
@@ -553,7 +561,9 @@ class RemoteSlot(StrictModel):
 
 
 class RemoteDefineArgs(StatusArgs):
-    target: DeviceRef = Field(description="The root device: a device ref from devices.list.")
+    target: OwnerDeviceRef = Field(
+        description="The root device (a device ref from devices.list), or a track's Track Controls for a track (master: project) Remote Controls page."
+    )
     name: str = Field(
         min_length=1,
         max_length=256,
@@ -565,10 +575,12 @@ class RemoteDefineArgs(StatusArgs):
 
     @model_validator(mode="after")
     def validate_distinct(self) -> Self:
+        parameters = [s.parameter for s in self.slots if s is not None]
+        if not isinstance(self.target, TrackControlsRef) and any(isinstance(p, TrackParameterRef) for p in parameters):
+            raise ValueError("a track's volume or pan goes only on a Track Controls page")
         pairs = [
-            (s.parameter.owner.id.lower() if isinstance(s.parameter, GridParameterRef) else "", s.parameter.id)
-            for s in self.slots
-            if s is not None
+            (p.owner.id.lower() if isinstance(p, GridParameterRef) else p.owner.model_dump_json(), p.id)
+            for p in parameters
         ]
         if len(pairs) != len(set(pairs)):
             raise ValueError("slots must not repeat a parameter")
@@ -588,7 +600,7 @@ VALUE_SAFE = "Needs recording and automation write off (a playing transport is f
 REMOTE_DEFINE_DESCRIPTION = (
     "Set one named user Remote Controls page on a root device (e.g. a Macros page of a synth's own parameters, or of Value modules on a Grid device): the page of that name is changed to these slots, or created when there is none. slots: up to "
     + str(REMOTE_PAGE_SLOTS)
-    + " entries, slot k = entry k, each {parameter: a parameter ref of the target device (parameters.list) or of one of its Grid modules (grid.export refs, scalar parameters only), label?: knob label} or null for an empty slot. A label left out is Bitwig's default for a new mapping and keeps an existing label. Slots left out are cleared. Defining a page that already holds exactly these slots is already_matched; changing a slot is applied. Pages go in the device's preset-page list, the one the UI's Add New Page uses (stored with the device and its preset; device pages cannot hold Grid module parameters); a same-named device, module or plugin page is target_exists. Each native step (create page, name, map/clear slot) is its own undo step, ungrouped; the result carries the page's ref and reads back every slot. Needs recording and automation write off (a playing transport is fine) and a licensed device. Inspect an unknown outcome with devices.remote.get; never retry it. Version-gated (status detail full, grid.remotePages)."
+    + " entries, slot k = entry k, each {parameter: a parameter ref of the target device (parameters.list) or of one of its Grid modules (grid.export refs, scalar parameters only), label?: knob label} or null for an empty slot. A label left out is Bitwig's default for a new mapping and keeps an existing label. Slots left out are cleared. Defining a page that already holds exactly these slots is already_matched; changing a slot is applied. Pages go in the device's preset-page list, the one the UI's Add New Page uses (stored with the device and its preset; device pages cannot hold Grid module parameters); a same-named device, module or plugin page is target_exists. target may be a track's Track Controls ({kind device, track, role controls}; on the master track a project page): its slots take any parameter Bitwig's own page accepts there (a device parameter on the track or a track's volume/pan; one it refuses on a new page leaves the page created empty: unknown, with the page's ref), and the ref's index counts the Track Controls' own pages only. Each native step (create page, name, map/clear slot) is its own undo step, ungrouped; the result carries the page's ref and reads back every slot. Needs recording and automation write off (a playing transport is fine) and a licensed device. Inspect an unknown outcome with devices.remote.get; never retry it. Version-gated (status detail full, grid.remotePages)."
 )
 REMOTE_DELETE_DESCRIPTION = "Delete one preset Remote Controls page by its ref (one devices.remote.define made, or one added by hand with Add New Page). Device, module and plugin pages are refused (unsupported_scope); a page that is gone is target_not_found, another page at that index target_changed. One native undo step; the result verifies the page is gone and lists the remaining page names. Same safety and version gate as devices.remote.define."
 UNK = "Never retry an unknown outcome: inspect with grid.export. A native setter/callback failure, or an insertion whose later graph check disagreed, holds topology edits on that one device only (other devices and project.save keep working): its writes are refused unresolved until you inspect with grid.export and ack its id grid:<device> (status holds list it; ack re-checks the graph first); no Bitwig restart."

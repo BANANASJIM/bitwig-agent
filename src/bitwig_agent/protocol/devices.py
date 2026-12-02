@@ -21,7 +21,7 @@ from bitwig_agent.protocol.base import (
 )
 from bitwig_agent.protocol.parameters import InitialParams, check_host_value
 from bitwig_agent.protocol.positions import DeviceParent, DevicePosition
-from bitwig_agent.protocol.refs import ChainRef, DeviceRef
+from bitwig_agent.protocol.refs import ChainRef, DeviceRef, OwnerDeviceRef
 from bitwig_agent.protocol.values import Expect, Normalized
 
 REMOTE_PAGE_INDEX_MAX = 4095
@@ -158,7 +158,8 @@ class DeviceReplaceArgs(DeviceTargetArgs):
     )
 
 
-class RemoteGetArgs(DeviceTargetArgs):
+class RemoteGetArgs(StatusArgs):
+    target: OwnerDeviceRef
     page: int = omitted(
         ge=0, le=REMOTE_PAGE_INDEX_MAX, description="Remote Controls page index; default the extension's current page."
     )
@@ -201,7 +202,7 @@ DEVICES_DELETE_DESCRIPTION = "Delete one device (Device.deleteObject): target is
 DEVICES_MOVE_DESCRIPTION = "Move one device within its chain: target is a device ref, position start|end|{before: deviceRef}|{after: deviceRef} (required); to, when given, is the device's own track or chain ref (moving to another parent is not supported yet). A device already at that position is already_matched. Verified by the arrangement of the whole chain: observed names/types in a track's chain, where devices with identical name and type cannot prove a move (outcome unknown, readback_mismatch); device objects in a chain inside a device. Same safety and no-retry rules as devices.delete."
 DEVICES_DUPLICATE_DESCRIPTION = "Duplicate one device of a track's chain right after itself (InsertionPoint.copyDevices: its settings, preset and inner chains): target is a root device ref from devices.list. Devices inside a chain are not supported yet (unsupported_scope). Verified like devices.insert by the observed chain (api_readback): the count grew by one, the devices up to the source are unchanged, a device with the source's name and type is right after it and the rest shifted; returns ref of the copy. Needs recording/automation write off and the whole chain inside the 16-device window. One Undo step; never retry unknown: read devices.list."
 DEVICES_REPLACE_DESCRIPTION = "Replace one device of a track's chain in place with a preset, device or plug-in (Bitwig's own replace, Device.replaceDeviceInsertionPoint). The target is a root device ref from devices.list; insert {kind, id|path} is the insert object of a presets.search or devices.catalog row (a .bwpreset loads that preset in the device's place; an audio file loads a fresh Sampler holding it, which is how a Sampler gets another sample: its settings are reset). Devices inside a chain are not supported yet (unsupported_scope). Verified by the observed chain (api_readback): the count is unchanged, every other device is unchanged and the device at the target's index shows the request: another type, other Remote Controls page names, or another name (for a .bwpreset or .bwdevice, the file's name without extension, which Bitwig shows for a loaded preset); a replacement that changes none of these is not observable (outcome unknown, not_observed: check the sound or devices.list, never retry). A Sampler replaced by an audio file stays a Sampler with the same pages, and the API does not expose the loaded sample, so that case is always unknown (not_observed): confirm by ear or audio.capture. Returns ref of the new device, replaced (what was there) and requestedIdentifierVerified false. Needs recording/automation write off and the whole chain inside the 16-device window. One Undo step. Loading can start plug-ins or change the sound."
-DEVICES_REMOTE_GET_DESCRIPTION = "Read one root device's Remote Controls: the page list (remotePage refs) and the controls of one page, each with the parameter ref, name and bare value. page is the page index; omitted reads the extension's own current page, not the GUI's; a page past the page count is target_not_found. Pass a control's ref to parameters.set; a control remapped to another name is stale."
+DEVICES_REMOTE_GET_DESCRIPTION = "Read one root device's Remote Controls: the page list (remotePage refs) and the controls of one page, each with the parameter ref, name and bare value. page is the page index; omitted reads the extension's own current page, not the GUI's; a page past the page count is target_not_found. Pass a control's ref to parameters.set; a control remapped to another name is stale. target may be a track's Track Controls ({kind device, track, role controls}; master: project): its own pages only (not its modulators' pages), read natively, page default 0; their controls cannot be written by ref (write the parameter one maps)."
 
 
 SPECS: dict[str, ToolSpec] = {

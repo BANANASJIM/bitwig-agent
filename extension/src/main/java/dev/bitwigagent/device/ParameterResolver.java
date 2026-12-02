@@ -92,13 +92,18 @@ public final class ParameterResolver {
                         ? new Nested(devices.device(NativeChains.rootDevice(owner), false))
                         : direct(ref, devices.device(owner, false), id);
             case ParameterRefs.REMOTE_PAGE:
+                if (DeviceSources.controls(owner.getAsJsonObject("device")))
+                    throw Errors.notApplied(
+                            Reason.UNSUPPORTED_SCOPE,
+                            "A control of a Track Controls page is not written by ref; write the parameter it maps.",
+                            "devices.remote.get");
                 return remote(ref, devices.device(owner.getAsJsonObject("device"), false));
             case ParameterRefs.TRACK:
                 int slot = tracks.locate(owner);
                 require(ref, Refs.parameter(tracks.ref(slot), id, null));
                 return new TrackParameter(slot, id);
             default:
-                return new ModuleParameter(ref, devices.device(owner.getAsJsonObject("device"), false));
+                return new ModuleParameter(ref, devices.owner(owner.getAsJsonObject("device")));
         }
     }
 
@@ -238,16 +243,16 @@ public final class ParameterResolver {
     }
 
     /**
-     * A modulator or Grid module parameter. Its device is resolved here; {@link #bind} finds the owner by UUID and the
-     * parameter by key on the document thread.
+     * A modulator or Grid module parameter. Its device (a root device, or Track Controls for a modulator) is resolved
+     * here; {@link #bind} finds the owner by UUID and the parameter by key on the document thread.
      */
     public static final class ModuleParameter extends Resolved {
         public final String owner, id;
         public final UUID ownerId;
-        public final DeviceSources.Source device;
+        public final DeviceSources.Owner device;
         private final JsonObject ref, deviceRef;
 
-        ModuleParameter(JsonObject ref, DeviceSources.Source device) {
+        ModuleParameter(JsonObject ref, DeviceSources.Owner device) {
             this.ref = ref;
             this.owner = ParameterRefs.owner(ref);
             this.ownerId = ParameterRefs.ownerId(ref);
@@ -258,12 +263,13 @@ public final class ParameterResolver {
 
         @Override
         public RequestSnapshot snapshot() {
-            return RequestSnapshot.of(device);
+            return device.snapshot();
         }
 
+        /** The root device, or null for a Track Controls modulator. */
         @Override
         public DeviceSources.Source device() {
-            return device;
+            return device instanceof DeviceSources.Source ? (DeviceSources.Source) device : null;
         }
 
         /** On the document thread: the owner and parameter now, refused as stale when either is gone or changed. */

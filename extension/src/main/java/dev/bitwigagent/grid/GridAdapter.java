@@ -1,6 +1,7 @@
 package dev.bitwigagent.grid;
 
 import com.google.gson.JsonObject;
+import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -29,9 +30,12 @@ public interface GridAdapter {
             DeviceSources.Source source, GridVoicingWriter.Request request, Runnable check, Runnable dispatch);
 
     JsonObject defineRemotePage(
-            DeviceSources.Source source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch);
+            DeviceSources.Owner source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch);
 
-    JsonObject deleteRemotePage(DeviceSources.Source source, JsonObject page, Runnable check, Runnable dispatch);
+    JsonObject deleteRemotePage(DeviceSources.Owner source, JsonObject page, Runnable check, Runnable dispatch);
+
+    /** devices.remote.get of a track's Track Controls, read natively. */
+    JsonObject readRemotePages(DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check);
 
     JsonObject setParameter(
             DeviceSources.Source source,

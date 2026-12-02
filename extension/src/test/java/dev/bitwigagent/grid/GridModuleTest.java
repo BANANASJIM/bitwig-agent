@@ -13,6 +13,8 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.device.ReachedRefs;
+import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.nativehost.NativeGridAdapter;
 import dev.bitwigagent.nativehost.NativeHost;
@@ -1549,6 +1551,36 @@ public final class GridModuleTest {
         assertTrue(f.adapter.reads == 1 && f.adapter.remoteCalls == 2, "each call reached its adapter method");
     }
 
+    @Test
+    void trackControlsPagesAreReadAndEditedHereAndDevicesRemoteGetSendsThemOn() {
+        Fixture f = new Fixture();
+        JsonObject track = Refs.track(HostFixture.A, "Track"), controls = Refs.controls(track);
+        RemoteModule remotes = f.host.services.remote();
+        remotes.trackControls = f.module;
+        JsonObject get = new JsonObject();
+        get.add("target", controls);
+        get.addProperty("page", 2);
+        HostOperation read = f.host.submit(remotes, "devices.remote.get", get);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        assertEquals(2, read.result.join().get("page").getAsInt());
+        assertEquals(
+                Refs.controls(HostFixture.track(HostFixture.A)),
+                read.result.join().get("target"));
+        assertInstanceOf(DeviceSources.Controls.class, f.adapter.lastOwner);
+        assertFalse(read.dispatched());
+        JsonObject define = HostFixture.json(
+                "{\"name\": \"Perform\", \"slots\": [{\"parameter\": " + Refs.parameter(track, "volume", null) + "}]}");
+        define.add("target", controls);
+        HostOperation op = f.host.submit(f.module, "devices.remote.define", define);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        assertTrue(op.result.join().has("target") && op.dispatched());
+        assertEquals(2, f.adapter.remoteCalls);
+    }
+
     private static JsonObject target() {
         JsonObject result = new JsonObject();
         result.add("target", Refs.device(Refs.track(HostFixture.A, "Track"), 0, "Poly Grid"));
@@ -1597,6 +1629,7 @@ public final class GridModuleTest {
     private static final class FakeAdapter implements GridAdapter {
         final Deque<Runnable> tasks = new ArrayDeque<>();
         int reads, remoteCalls;
+        DeviceSources.Owner lastOwner;
         boolean fail;
         JsonObject last;
         final GridSnapshotReaderTest.WriterFixture writer = new GridSnapshotReaderTest.WriterFixture();
@@ -1674,7 +1707,7 @@ public final class GridModuleTest {
 
         @Override
         public JsonObject defineRemotePage(
-                DeviceSources.Source source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch) {
+                DeviceSources.Owner source, GridRemotePageWriter.Request request, Runnable check, Runnable dispatch) {
             check.run();
             dispatch.run();
             remoteCalls++;
@@ -1683,11 +1716,22 @@ public final class GridModuleTest {
 
         @Override
         public JsonObject deleteRemotePage(
-                DeviceSources.Source source, JsonObject page, Runnable check, Runnable dispatch) {
+                DeviceSources.Owner source, JsonObject page, Runnable check, Runnable dispatch) {
             check.run();
             dispatch.run();
             remoteCalls++;
             return new JsonObject();
+        }
+
+        @Override
+        public JsonObject readRemotePages(
+                DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
+            check.run();
+            remoteCalls++;
+            lastOwner = source;
+            JsonObject out = new JsonObject();
+            out.addProperty("page", page);
+            return out;
         }
 
         @Override

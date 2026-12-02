@@ -279,7 +279,11 @@ public final class TestServices {
     }
 
     public MixModule mix() {
-        return new MixModule(host, scheduler, window, trackRefs, selection);
+        return new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+    }
+
+    public MixModule mix(AutomationModule.Access lanes) {
+        return new MixModule(host, scheduler, window, trackRefs, selection, port(lanes, natives.automation()));
     }
 
     public TrackLifecycleModule trackLifecycle(MixModule mix, TrackLifecycleModule.GroupAccess access) {

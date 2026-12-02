@@ -833,6 +833,26 @@ def test_remote_page_define_is_an_upsert_by_name_and_delete_takes_the_page_ref()
     assert "pageName" not in fields
 
 
+def test_a_track_controls_page_takes_any_device_parameter_and_a_tracks_volume_or_pan():
+    track = DEVICE["track"]
+    controls = {"kind": "device", "track": track, "role": "controls"}
+    volume = {"kind": "parameter", "owner": track, "id": "volume"}
+    elsewhere = {**OWN, "owner": {**DEVICE, "index": 3, "name": "Filter"}}
+    args = {
+        "target": controls,
+        "name": "Perform",
+        "slots": [{"parameter": volume}, {"parameter": OWN}, {"parameter": elsewhere}],
+    }
+    assert validate_call("devices.remote.define", args)[0] == args
+    page = {"kind": "remotePage", "device": controls, "index": 0, "name": "Perform"}
+    assert validate_call("devices.remote.delete", {"target": page})[0] == {"target": page}
+    assert validate_call("devices.remote.get", {"target": controls})[0] == {"target": controls}
+    with pytest.raises(ValidationError, match="Track Controls page"):
+        validate_call("devices.remote.define", {**TARGET, "name": "Mix", "slots": [{"parameter": volume}]})
+    with pytest.raises(ValidationError, match="repeat"):
+        validate_call("devices.remote.define", {**args, "slots": [{"parameter": volume}, {"parameter": volume}]})
+
+
 @pytest.mark.parametrize(
     "changes",
     [

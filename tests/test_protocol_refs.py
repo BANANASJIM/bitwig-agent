@@ -26,6 +26,7 @@ SCENE = {"kind": "scene", "index": 33, "name": "Drop"}
 PAGE = {"kind": "remotePage", "device": DEVICE, "index": 0, "name": "Main"}
 MODULE = {"kind": "gridModule", "device": DEVICE, "id": UUID, "name": "F: lp"}
 MODULATOR = {"kind": "modulator", "device": DEVICE, "id": UUID, "name": "LFO"}
+CONTROLS = {"kind": "device", "track": TRACK, "role": "controls"}
 OWNERS = {"device": DEVICE, "remotePage": PAGE, "modulator": MODULATOR, "gridModule": MODULE, "track": TRACK}
 EXAMPLES = [
     TRACK,
@@ -37,12 +38,18 @@ EXAMPLES = [
     DEVICE,
     CHAIN,
     {"kind": "device", "chain": CHAIN, "index": 0, "name": "Polysynth"},
+    CONTROLS,
     PAGE,
+    {"kind": "remotePage", "device": CONTROLS, "index": 0, "name": "Perform"},
     {"kind": "parameter", "owner": DEVICE, "id": "CONTENTS/GAIN", "name": "Gain"},
     {"kind": "parameter", "owner": PAGE, "id": "2", "name": "Gain 1"},
     {"kind": "parameter", "owner": MODULATOR, "id": "RATE"},
     {"kind": "parameter", "owner": MODULE, "id": "CUTOFF"},
     {"kind": "parameter", "owner": TRACK, "id": "volume"},
+    {"kind": "parameter", "owner": TRACK, "id": "midi/16/cc/119"},
+    {"kind": "parameter", "owner": TRACK, "id": "midi/1/pitchBend"},
+    {"kind": "parameter", "owner": TRACK, "id": "midi/10/pressure"},
+    {"kind": "parameter", "owner": {**MODULATOR, "device": CONTROLS}, "id": "RATE"},
     {"kind": "send", "track": TRACK, "index": 0, "name": "Reverb"},
     {"kind": "sidechain", "device": DEVICE, "index": 0, "id": "component", "modulatorId": UUID},
     MODULATOR,
@@ -64,8 +71,8 @@ VARIANTS = members(AnyRef)
 OWNER_MATRIX: dict[Any, tuple[set[str], dict[str, str]]] = {
     SetParameterRef: ({"device", "remotePage", "modulator"}, {"gridModule": "grid.apply", "track": "tracks.set"}),
     AutomationParameterRef: ({"track", "gridModule", "device"}, {"remotePage": "parameters.list"}),
-    MappingParameterRef: ({"gridModule", "modulator", "device"}, {}),
-    RemoteSlotParameterRef: ({"gridModule", "device"}, {}),
+    MappingParameterRef: ({"gridModule", "modulator", "device", "track"}, {}),
+    RemoteSlotParameterRef: ({"gridModule", "device", "track"}, {}),
 }
 
 
@@ -97,6 +104,14 @@ def test_the_roles_of_a_kind_are_exactly_the_fields_of_its_variants():
         {"kind": "parameter", "owner": PAGE, "id": "8", "name": "Slot 8"},
         {"kind": "parameter", "owner": PAGE, "id": "2"},
         {"kind": "parameter", "owner": TRACK, "id": "mute"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/0/cc/1"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/17/cc/1"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/1/cc/120"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/1/cc/01"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/1/nrpn/1"},
+        {"kind": "parameter", "owner": TRACK, "id": "midi/1/pitchBend/0"},
+        {"kind": "device", "track": TRACK, "role": "mixer"},
+        {"kind": "device", "track": TRACK, "role": "controls", "index": 0, "name": "Track Controls"},
         {"kind": "scene", "index": 0},
     ],
 )
@@ -107,7 +122,10 @@ def test_malformed_refs_are_rejected(ref):
 
 def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
     for alias, (accepted, next) in OWNER_MATRIX.items():
-        assert {key for key, model in PARAMETER_VARIANTS.items() if model in members(alias)} == accepted
+        accepts = {
+            key for key, model in PARAMETER_VARIANTS.items() if any(issubclass(m, model) for m in members(alias))
+        }
+        assert accepts == accepted
         adapter: TypeAdapter[Any] = TypeAdapter(alias)
         for owner in PARAMETER_VARIANTS:
             ref = {"kind": "parameter", "owner": OWNERS[owner], "id": "0", "name": "x"}
@@ -120,7 +138,16 @@ def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
                 adapter.validate_python(ref)
             assert invalid_params_reason(rejected.value) == ("unsupported_scope", next.get(owner))
     schema = TypeAdapter(RemoteSlotParameterRef).json_schema()
-    assert [branch["$ref"] for branch in schema["oneOf"]] == ["#/$defs/GridParameterRef", "#/$defs/DeviceParameterRef"]
+    assert [branch["$ref"] for branch in schema["oneOf"]] == [
+        "#/$defs/GridParameterRef",
+        "#/$defs/DeviceParameterRef",
+        "#/$defs/MixerParameterRef",
+    ]
+    for alias in (MappingParameterRef, RemoteSlotParameterRef):
+        adapter = TypeAdapter(alias)
+        assert adapter.validate_python({"kind": "parameter", "owner": TRACK, "id": "pan"}).id == "pan"
+        with pytest.raises(ValidationError):
+            adapter.validate_python({"kind": "parameter", "owner": TRACK, "id": "midi/1/cc/7"})
     with pytest.raises(ValidationError) as malformed:
         TypeAdapter(SetParameterRef).validate_python({"kind": "parameter", "owner": DEVICE})
     assert invalid_params_reason(malformed.value) == ("invalid_params", None), "only an owner refusal is a scope error"
@@ -140,9 +167,17 @@ def test_an_owner_refusal_reaches_the_caller_as_unsupported_scope_with_next():
 
 def test_the_bundle_carries_every_kinds_roles_and_the_ref_schema():
     refs = export_bundle()["refs"]
-    assert refs["roles"]["device"] == {"locate": ["track", "chain", "index"], "compared": ["name"], "targetOnly": []}
+    assert refs["roles"]["device"] == {
+        "locate": ["track", "chain", "index", "role"],
+        "compared": ["name"],
+        "targetOnly": [],
+    }
     assert set(refs["roles"]) == set(ROLES)
     assert "discriminator" not in str(refs["schema"]), "the Java schema validator has no discriminator keyword"
+
+
+def test_track_controls_refs_come_from_tracks_get():
+    assert READS["device:controls"] == "tracks.get"
 
 
 def test_every_variant_names_the_read_that_returns_it():

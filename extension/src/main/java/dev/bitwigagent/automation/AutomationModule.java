@@ -30,7 +30,10 @@ import java.util.function.Function;
 public final class AutomationModule implements HostModule {
     static final Set<String> METHODS = Set.of("automation.points.get", "automation.points.set");
 
-    /** Which parameter's lane: a track's volume or pan, a Grid module parameter, or a device's direct parameter. */
+    /**
+     * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, or a device's direct
+     * parameter.
+     */
     public static final class Target {
         public final Kind kind;
         /** The root device the parameter is on or below; null for a track's own parameter. */
@@ -41,6 +44,7 @@ public final class AutomationModule implements HostModule {
         public enum Kind {
             VOLUME,
             PAN,
+            MIDI,
             GRID,
             DEVICE
         }
@@ -57,6 +61,10 @@ public final class AutomationModule implements HostModule {
 
         public String parameterId() {
             return ref.get("id").getAsString();
+        }
+
+        public MidiLane midi() {
+            return MidiLane.parse(parameterId());
         }
     }
 
@@ -79,6 +87,9 @@ public final class AutomationModule implements HostModule {
                 Function<Observed, AutomationPlan.Write> plan,
                 Runnable check,
                 Runnable beforeWrite);
+
+        /** The ref ids of the track's MIDI automation lanes, in Bitwig's order (a group's are on its own channel). */
+        List<String> midiLanes(Object trackProxy, String trackId, Runnable check);
     }
 
     /** What an edit saw: the lane before, the plan's write, and the lane after it (the same lane when nothing was written). */
@@ -185,14 +196,16 @@ public final class AutomationModule implements HostModule {
     }
 
     /**
-     * Which lane a parameter ref names, by its owner kind: a track's volume or pan, a Grid module parameter or a
+     * Which lane a parameter ref names, by its owner kind: a track's volume, pan or MIDI lane, a Grid module parameter or a
      * device's direct parameter. A Remote Control maps a device parameter and a modulator parameter has no lane here:
      * both are unsupported_scope before anything is resolved.
      */
     static Target.Kind kind(JsonObject ref) {
         switch (Refs.kind(ref.getAsJsonObject("owner"))) {
             case "track":
-                return ref.get("id").getAsString().equals("volume") ? Target.Kind.VOLUME : Target.Kind.PAN;
+                String id = ref.get("id").getAsString();
+                if (MidiLane.names(id)) return Target.Kind.MIDI;
+                return id.equals("volume") ? Target.Kind.VOLUME : Target.Kind.PAN;
             case "gridModule":
                 return Target.Kind.GRID;
             case "device":

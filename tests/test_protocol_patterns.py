@@ -46,4 +46,5 @@ SAMPLES = (
     "C:dorian",
     "${name}",
     "7",
+    "midi/16/cc/119",
 )
