@@ -138,7 +138,7 @@ final class PluginCatalog {
 
     /** A file Bitwig could not scan: listed with its error, never with an insert. */
     private static JsonObject failed(String kind, String path, String error) {
-        String file = Path.of(path).getFileName().toString();
+        String file = path.substring(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
         int dot = file.lastIndexOf('.');
         JsonObject row = new JsonObject();
         row.addProperty("name", dot > 0 ? file.substring(0, dot) : file);

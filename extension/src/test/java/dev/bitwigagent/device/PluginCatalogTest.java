@@ -127,6 +127,25 @@ public final class PluginCatalogTest {
     }
 
     @Test
+    void aFailedRecordsNameComesFromThePathTextWhateverItHolds() throws IOException {
+        Path settings = Files.createTempDirectory("plugsearch");
+        Files.createDirectories(settings.resolve("cache"));
+        for (String[] pathAndName :
+                new String[][] {{"/opt/a\u0000b/Odd.clap", "Odd"}, {"/", ""}, {"C:\\clap\\Win.clap", "Win"}}) {
+            Files.write(settings.resolve("cache/clap-metadata-13"), failedRecord(pathAndName[0], "error"));
+            JsonObject result = read(settings);
+            assertFalse(result.has("pluginCacheUnreadable"), pathAndName[0]);
+            assertEquals(
+                    pathAndName[1],
+                    result.getAsJsonArray("devices")
+                            .get(0)
+                            .getAsJsonObject()
+                            .get("name")
+                            .getAsString());
+        }
+    }
+
+    @Test
     void anUnexpectedVersionMetaEntryOrFieldTypeMakesTheFileUnreadable() throws IOException {
         Path settings = Files.createTempDirectory("plugsearch");
         Path cache = Files.createDirectories(settings.resolve("cache"));
