@@ -160,7 +160,7 @@ public final class ClipModule implements HostModule {
 
     /**
      * A clip copies to a slot or a timeline, a scene onto the arranger ({start}), a range into a scene; an arranger
-     * clip copies into a slot of its own track; alias takes an arranger clip copied onto a timeline.
+     * clip copies into a slot of its own track; alias takes an arranger clip copied onto its own track's timeline.
      */
     private static void validateCopy(JsonObject p) {
         JsonObject from = p.getAsJsonObject("from"), to = p.getAsJsonObject("to");
@@ -175,6 +175,15 @@ public final class ClipModule implements HostModule {
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "alias takes an arranger clip (from: lane ref) copied onto a timeline (to {track, start})");
+        if (p.has("alias") && p.get("alias").getAsBoolean() && !trackId(from).equals(trackId(to)))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "alias:true copies onto the source clip's own track only; Bitwig does not share a pattern across"
+                            + " tracks. Copy without alias onto the other track.");
+    }
+
+    private static String trackId(JsonObject ref) {
+        return ref.getAsJsonObject("track").get("id").getAsString();
     }
 
     private static boolean isSlot(JsonObject destination) {

@@ -150,6 +150,17 @@ final class ArrangerCopiesTest {
     }
 
     @Test
+    void anAliasOntoAnotherTrackIsRefusedBeforeAnyWrite() {
+        assertRpcError(
+                "unsupported_scope",
+                start("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(B, 16), "alias", true)));
+        assertEquals(0, lanes.writes);
+        assertTrue(f.services.holds.list().isEmpty());
+        JsonObject plain = call("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(B, 16), "alias", false));
+        assertEquals("applied", plain.get("outcome").getAsString(), "alias:false is a plain copy");
+    }
+
+    @Test
     void everyTargetIsCheckedBeforeTheCopy() {
         lanes.add(B, 14, 4, "Bass");
         assertRpcError("overlap", start("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(B, 16))));
