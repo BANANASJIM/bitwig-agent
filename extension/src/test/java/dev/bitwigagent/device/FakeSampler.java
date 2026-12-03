@@ -30,16 +30,26 @@ final class FakeSampler implements SamplerModule.Access {
     /** One sample resource: a sliced sample's slices, a multisample's zones or a single sample. */
     static final class Resource {
         final SamplerModule.Kind kind;
-        SamplerModule.Mode mode = SamplerModule.Mode.DIVISIONS;
+        SlicingSettings settings =
+                new SlicingSettings(SlicingSettings.Mode.DIVISIONS, 8, SlicingSettings.Beat.SIXTEENTH, 1, 0.7);
         /** The sliced part of the sample, in seconds; the whole two-second sample by default. */
         double rangeStart, rangeEnd = 2;
 
         final List<Slice> slices = new ArrayList<>();
-        final List<SamplerModule.Zone> zones = new ArrayList<>();
+        final List<Zone> zones = new ArrayList<>();
         SamplerModule.Sample sample;
 
         Resource(SamplerModule.Kind kind) {
             this.kind = kind;
+        }
+    }
+
+    /** One multisample zone, edited in place as the host's zone is. */
+    static final class Zone {
+        SamplerModule.Zone now;
+
+        Zone(SamplerModule.Zone now) {
+            this.now = now;
         }
     }
 
@@ -50,7 +60,9 @@ final class FakeSampler implements SamplerModule.Access {
 
     final Map<FakeChains.Node, Sampler> samplers = new IdentityHashMap<>();
     boolean misreport;
-    int edits;
+    int edits, transactions;
+    /** The files the fake host opens as audio, by path. */
+    final java.util.Set<String> audioFiles = new java.util.HashSet<>();
 
     /** Makes {@code device} a Sampler playing a sliced sample with these slice starts, each a second long. */
     Resource sliced(FakeChains.Node device, double... starts) {
@@ -82,7 +94,7 @@ final class FakeSampler implements SamplerModule.Access {
     @Override
     public SamplerModule.Slicing slicing(Object sliced) {
         Resource r = (Resource) sliced;
-        return new SamplerModule.Slicing(r.mode, 8, 1, r.rangeStart, r.rangeEnd);
+        return new SamplerModule.Slicing(r.settings, r.rangeStart, r.rangeEnd);
     }
 
     @Override
@@ -108,7 +120,7 @@ final class FakeSampler implements SamplerModule.Access {
 
     @Override
     public SamplerModule.Zone zone(Object zone) {
-        return (SamplerModule.Zone) zone;
+        return ((Zone) zone).now;
     }
 
     @Override
@@ -139,6 +151,55 @@ final class FakeSampler implements SamplerModule.Access {
         if (misreport) return;
         if (add) resource.slices.add(slice);
         resource.slices.sort(Comparator.comparingDouble(s -> s.start));
+    }
+
+    @Override
+    public void transaction(Object device, String label, Runnable work) {
+        transactions++;
+        work.run();
+    }
+
+    @Override
+    public void requireSlicing() {}
+
+    @Override
+    public void slicing(Object sliced, SlicingSettings from, SlicingSettings to) {
+        edits++;
+        if (misreport) return;
+        Resource r = (Resource) sliced;
+        r.settings = to;
+        r.slices.removeIf(s -> !s.manual);
+        if (to.mode == SlicingSettings.Mode.DIVISIONS)
+            for (int i = 0; i < to.divisions; i++) {
+                double length = (r.rangeEnd - r.rangeStart) / to.divisions;
+                r.slices.add(new Slice(r.rangeStart + i * length, r.rangeStart + (i + 1) * length, false));
+            }
+        r.slices.sort(Comparator.comparingDouble(s -> s.start));
+    }
+
+    @Override
+    public Object file(String path) {
+        if (!audioFiles.contains(path))
+            throw dev.bitwigagent.core.Errors.notApplied(dev.bitwigagent.core.Reason.INVALID_TARGET, "No file.");
+        return path;
+    }
+
+    @Override
+    public void load(Object sampler, Object file, boolean keyTracking) {
+        edits++;
+        if (misreport) return;
+        Resource single = new Resource(SamplerModule.Kind.SAMPLE);
+        single.sample = new SamplerModule.Sample(dev.bitwigagent.core.Params.stem((String) file), 60, 0, 2);
+        ((Sampler) sampler).resource = single;
+    }
+
+    @Override
+    public void requireZoneEdits() {}
+
+    @Override
+    public void zone(Object zone, SamplerModule.Zone from, SamplerModule.Zone to) {
+        edits++;
+        if (!misreport) ((Zone) zone).now = to;
     }
 
     @Override

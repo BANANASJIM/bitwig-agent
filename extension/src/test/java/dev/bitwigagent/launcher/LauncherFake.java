@@ -21,6 +21,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.ProjectState;
 import java.util.*;
 import java.util.function.Consumer;
@@ -969,6 +970,10 @@ public final class LauncherFake {
      * the note clip the plan makes from its slices (6.1.7 native probe).
      */
     public final class SlicesAccess implements ClipSlicer.Access {
+        /** A new sliced Sampler's slicing (6.1.10 native read): Divisions 8, the other modes at their defaults. */
+        static final SlicingSettings DEFAULT_SLICING =
+                new SlicingSettings(SlicingSettings.Mode.DIVISIONS, 8, SlicingSettings.Beat.SIXTEENTH, 1, 0.7);
+
         /**
          * Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}), and whether
          * that clip reads back ({@link #readable}).
@@ -988,6 +993,15 @@ public final class LauncherFake {
         public boolean dropNote;
         /** The notes the last sliced Sampler planned. */
         public List<Note> planned;
+        /** The slicing the last sliced Sampler was asked for. */
+        public SlicingSettings sliced;
+        /** The slices a non-Divisions mode finds in the fake source. */
+        public int onsets = 5;
+        /**
+         * The sliced Sampler's slicing reads back as Bitwig's default instead of as asked, which only exercises that
+         * branch (the harness cannot stage it).
+         */
+        public boolean misslice;
         /**
          * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
          * returns null, which only exercises that branch (the harness cannot stage it).
@@ -1013,20 +1027,29 @@ public final class LauncherFake {
                 AudioClipWrite.Clip clip,
                 Runnable check,
                 ClipSlicer.Shape admit,
+                com.google.gson.JsonObject slicing,
                 java.util.function.BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
             Runnable noteClip = noteClip(clip, check);
             admit.admit(audio, events, linear);
             dispatched++;
             List<String> before = trackIds();
             trackCount++;
+            SlicingSettings asked = slicing == null ? DEFAULT_SLICING : DEFAULT_SLICING.with(slicing);
+            sliced = asked;
+            int count = asked.mode == SlicingSettings.Mode.DIVISIONS ? asked.divisions : onsets;
             List<SamplerNotes.Slice> slices = new ArrayList<>();
-            for (int i = 0; i < 8; i++) slices.add(new SamplerNotes.Slice(i * .25, (i + 1) * .25, 36 + i));
+            for (int i = 0; i < count; i++)
+                slices.add(new SamplerNotes.Slice(i * 2.0 / count, (i + 1) * 2.0 / count, 36 + i));
             planned = plan.apply(new SamplerNotes.Event(0, 4, 0, 2), slices);
             noteClip.run();
             notes = planned.size() - (dropNote ? 1 : 0);
             made = "track-" + (trackCount - 1);
             return new ClipSlicer.Sampled(
-                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()), "Sampler", slices.size());
+                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()),
+                    "Sampler",
+                    slices.size(),
+                    asked,
+                    misslice ? DEFAULT_SLICING : asked);
         }
 
         /** Locates the clip; what makes its note clip seen on the new track (the launcher slot's content). */

@@ -42,6 +42,7 @@ from bitwig_agent.protocol.refs import (
     TrackRef,
     tag,
 )
+from bitwig_agent.protocol.sampler import DIVISIONS_MAX as SAMPLER_DIVISIONS
 from bitwig_agent.protocol.values import Expect
 
 MAX_ARRANGER_CLIP_BEATS = 65536
@@ -790,19 +791,29 @@ class ClipSliceArgs(StatusArgs):
     target: ClipRef = Field(description="An audio clip: launcher (slot ref) or arranger (lane ref); inPlace: arranger.")
     to: Literal["drumMachine", "multisample", "slicedSampler", "inPlace"]
     by: SliceBy = omitted(
-        description="drumMachine/multisample/inPlace: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
+        description="Cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); drumMachine/multisample/inPlace default 1/8. slicedSampler: the Sampler's Onsets mode, or Beats of that length (bar: a whole note) on the sample's own detected tempo; default Divisions 8."
     )
     sensitivity: Unit = omitted(description="With by onset: 0..1, higher finds more transients; default 1.")
     maxSlices: int = omitted(
         ge=1, le=MAX_SLICES, description=f"drumMachine/multisample: keep the first slices only; default {MAX_SLICES}."
     )
+    divisions: int = omitted(
+        ge=1,
+        le=SAMPLER_DIVISIONS,
+        description="slicedSampler only: the Sampler's Divisions mode, this many equal slices.",
+    )
 
     @model_validator(mode="after")
     def validate_slice(self) -> Self:
-        if self.to == "slicedSampler" and (
-            self.by is not None or self.sensitivity is not None or self.maxSlices is not None
-        ):
-            raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
+        if self.to == "slicedSampler":
+            if self.maxSlices is not None:
+                raise ValueError(
+                    "slicedSampler takes no maxSlices: the Sampler has no slice limit (use divisions or by)"
+                )
+        elif self.divisions is not None:
+            raise ValueError("divisions goes with slicedSampler")
+        if self.divisions is not None and self.by is not None:
+            raise ValueError("divisions goes without by")
         if self.to == "inPlace":
             if not isinstance(self.target, ArrangerClipRef):
                 raise ReasonError("unsupported_scope", "inPlace takes an arranger clip")
@@ -1168,9 +1179,12 @@ CLIPS_SLICE_DESCRIPTION = (
     "an empty name), slices the note clip's note count. One Bitwig Undo step. Arranger clips need a stopped "
     "transport. A full track window is refused (outside_window). Bitwig versions in status supportedBitwig only. "
     "to:slicedSampler makes the track with a Sampler holding the clip's audio, sliced as Bitwig's Slice to sliced "
-    "Sampler slices it (Divisions 8, keys from C1; no by, sensitivity or maxSlices), and the note clip, one note per "
-    "slice on its key at the slice's start, without Bitwig's bounce; device is the Sampler's ref and slices its slice "
-    "count, read back with the note clip's notes. It takes a clip with one audio event that is not warped (a warp "
+    "Sampler slices it (Divisions 8, keys from C1) or in the Sampler slicing mode asked for: by onset is its Onsets "
+    "mode (sensitivity), by bar or 1/2 .. 1/32 its Beats mode at that length (bar: a whole note) on the sample's own "
+    "detected tempo, divisions its Divisions mode (1..64 equal slices); no maxSlices. With it comes the note clip, one "
+    "note per slice on its key at the slice's start, without Bitwig's bounce; device is the Sampler's ref, slicing "
+    "its slicing settings (as devices.sampler.get reads them) and slices its slice count, read back with the note "
+    "clip's notes. Change the slicing later with devices.sampler.slicing.set. It takes a clip with one audio event that is not warped (a warp "
     "map with beat markers between its ends is refused, unsupported_scope). drumMachine, multisample and "
     "slicedSampler are track factories: while one or another track creation runs, "
     "tracks.insert, tracks.group, tracks.duplicate and these slices are refused (busy); while one is unattributed, "

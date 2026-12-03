@@ -1,5 +1,7 @@
 package dev.bitwigagent.nativehost;
 
+import com.google.gson.JsonObject;
+import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.launcher.AudioClipWrite;
 import dev.bitwigagent.launcher.ClipSlicer;
@@ -30,7 +32,9 @@ import java.util.function.BiFunction;
  * new Sampler's own root key), appends an instrument track to the root group ({@code track.root.create}, {@code
  * track.groupNode.add}), inserts the Sampler first in its devices ({@code device.list.insert}) and then slices it
  * ({@code sampler.factory.slice}: the single sample becomes a sliced one in Bitwig's default slicing, Divisions 8 from
- * key C1, which needs the device in the project). Here the Sampler is made from the audio event's own file and the
+ * key C1, which needs the device in the project); a requested slicing mode and setting are then set with the Sampler's
+ * own slicing setters ({@link NativeSamplerAccess#slicing}), whose transactions merge into this one. Here the Sampler
+ * is made from the audio event's own file and the
  * seconds it plays, so nothing is bounced. The note clip is the slice destination's: a new note clip spanning the slice
  * source ({@code slice.source.start}, {@code slice.source.end}) with a note per slice on the key the Sampler plays it
  * with ({@code sample.sliced.sliceKey}), placed by the source on the new track ({@code slice.source.place}: the
@@ -161,6 +165,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
             AudioClipWrite.Clip target,
             Runnable check,
             ClipSlicer.Shape admit,
+            JsonObject slicing,
             BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
         Sampling b = sampling();
         NativeAudioClip.Located at = clips.locate(target, check);
@@ -177,12 +182,18 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
                 (Double) a.invoke(b.start, event), (Double) a.invoke(b.length, event), sampleStart, sampleEnd);
         Object[] device = new Object[1];
         int[] slices = new int[1];
+        SlicingSettings[] asked = new SlicingSettings[1];
+        if (slicing != null) b.samplers.requireSlicing();
         b.notes.transaction(at.project, Sampling.LABEL, () -> {
             device[0] = a.invoke(b.sampler, null, a.invoke(b.file, event), sampleStart, sampleEnd, false);
             Object track = a.invoke(b.track, tracks.root(at.project), b.instrument);
             a.invoke(b.add, tracks.root(at.project), track);
             a.invoke(b.insert, a.invoke(b.devices, track), device[0], 0, false, null);
             a.invoke(b.slice, null, device[0]);
+            Object sliced = b.samplers.resource(b.samplers.sampler(device[0]));
+            SlicingSettings initial = b.samplers.slicing(sliced).settings;
+            asked[0] = slicing == null ? initial : initial.with(slicing);
+            b.samplers.slicing(sliced, initial, asked[0]);
             List<SamplerNotes.Slice> made = b.slices(device[0]);
             slices[0] = made.size();
             double from = (Double) a.invoke(b.from, source);
@@ -191,6 +202,10 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
             a.invoke(b.place, source, clip, track);
         });
         return new ClipSlicer.Sampled(
-                TrackFactories.added(before, tracks.ids(at.project)), (String) a.invoke(b.name, device[0]), slices[0]);
+                TrackFactories.added(before, tracks.ids(at.project)),
+                (String) a.invoke(b.name, device[0]),
+                slices[0],
+                asked[0],
+                b.samplers.slicing(b.samplers.resource(b.samplers.sampler(device[0]))).settings);
     }
 }

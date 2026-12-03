@@ -14,6 +14,7 @@ import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackRefs;
 import java.util.List;
@@ -24,8 +25,9 @@ import java.util.function.Consumer;
 /**
  * Bitwig's Slice to Drum Machine and Slice to Multisample on one audio clip, launcher or arranger, without the dialog,
  * a selection or keyboard focus: the clip is cut into slices and a new instrument track is made with them and a note
- * clip that plays them. A slice to a sliced Sampler makes the track with a Sampler holding the clip's audio event in
- * Bitwig's default slicing and a note clip that plays its slices ({@link SamplerNotes}). The native task names the new
+ * clip that plays them. A slice to a sliced Sampler makes the track with a Sampler holding the clip's audio event,
+ * sliced in Bitwig's default slicing or in the Sampler slicing mode the request maps to ({@link #samplerSlicing}), and a
+ * note clip that plays its slices ({@link SamplerNotes}). The native task names the new
  * track by its id; the result waits for that track in the window and reads its note clip back natively. A slice is a
  * track factory: it holds {@link TrackFactories#SLICE} until its track is attributed.
  */
@@ -39,13 +41,16 @@ public final class ClipSlicer {
         String slice(AudioClipWrite.Clip clip, Slice slice, Runnable check, AudioClipWrite.Admit admit);
 
         /**
-         * Makes a Sampler holding the clip's audio event, sliced, and the instrument track with it and the note clip
-         * {@code notes} plans from the event and the Sampler's slices, in one Undo step; what it made.
+         * Makes a Sampler holding the clip's audio event, sliced in Bitwig's default slicing and then, unless {@code
+         * slicing} is null, in the slicing mode and setting it names ({@link SlicingSettings#with}), and the
+         * instrument track with it and the note clip {@code notes} plans from the event and the Sampler's slices, in
+         * one Undo step; what it made.
          */
         Sampled sampler(
                 AudioClipWrite.Clip clip,
                 Runnable check,
                 Shape admit,
+                JsonObject slicing,
                 BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> notes);
     }
 
@@ -63,11 +68,15 @@ public final class ClipSlicer {
         final String device;
         /** The slices the Sampler holds. */
         final int slices;
+        /** The slicing asked for and the slicing read back after the slices were made. */
+        final SlicingSettings asked, slicing;
 
-        public Sampled(String track, String device, int slices) {
+        public Sampled(String track, String device, int slices, SlicingSettings asked, SlicingSettings slicing) {
             this.track = track;
             this.device = device;
             this.slices = slices;
+            this.asked = asked;
+            this.slicing = slicing;
         }
     }
 
@@ -154,6 +163,27 @@ public final class ClipSlicer {
         return p.has("by") ? p.get("by").getAsString() : DEFAULT_BY;
     }
 
+    /**
+     * The Sampler slicing a slice to a sliced Sampler asks for, as devices.sampler.slicing.set takes it, or null for
+     * Bitwig's default (Divisions 8): by onset is Onsets (with the request's sensitivity), a note value is Beats of
+     * that length and bar a whole note, both on the sample's own detected tempo; divisions is Divisions.
+     */
+    static JsonObject samplerSlicing(JsonObject p) {
+        JsonObject out = new JsonObject();
+        if (p.has("divisions")) {
+            out.addProperty("mode", "divisions");
+            out.add("divisions", p.get("divisions"));
+        } else if (!p.has("by")) return null;
+        else if (by(p).equals("onset")) {
+            out.addProperty("mode", "onsets");
+            if (p.has("sensitivity")) out.add("sensitivity", p.get("sensitivity"));
+        } else {
+            out.addProperty("mode", "beats");
+            out.addProperty("beat", by(p).equals("bar") ? "1/1" : by(p));
+        }
+        return out;
+    }
+
     /** The request's onset sensitivity, or the default. */
     static double sensitivity(JsonObject p) {
         return p.has("sensitivity") ? p.get("sensitivity").getAsDouble() : DEFAULT_SENSITIVITY;
@@ -172,6 +202,7 @@ public final class ClipSlicer {
                             admitSampler(audio, events, linear);
                             dispatch.run();
                         },
+                        samplerSlicing(p),
                         SamplerNotes::notes);
                 return new Made(made.track, (w, track, clip, notes) -> sampled(w, track, clip, notes, made));
             };
@@ -224,19 +255,23 @@ public final class ClipSlicer {
     }
 
     /**
-     * The sliced Sampler's result once its note clip is read back: applied when it holds one note per slice of the
-     * Sampler; otherwise unknown, with the clip's hold kept.
+     * The sliced Sampler's result once its note clip is read back: applied when the Sampler's slicing reads back as
+     * asked and the clip holds one note per slice of the Sampler; otherwise unknown, with the clip's hold kept.
      */
     private static JsonObject sampled(
             AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes, Sampled made) {
-        if (notes != made.slices)
+        if (notes != made.slices || !made.slicing.equals(made.asked))
             return write.unresolved(
                     Reason.READBACK_MISMATCH,
-                    "The sliced Sampler track was made but read back with " + made.slices + " slices and " + notes
-                            + " notes; inspect devices.sampler.get and notes.get before anything else.");
+                    "The sliced Sampler track was made but read back with " + made.slices + " slices, " + notes
+                            + " notes and other slicing than asked; inspect devices.sampler.get and notes.get before "
+                            + "anything else.");
         write.settle();
         JsonObject out = applied(track, clip, notes);
         out.add("device", Refs.device(track, 0, made.device));
+        JsonObject slicing = new JsonObject();
+        made.slicing.write(slicing);
+        out.add("slicing", slicing);
         return out;
     }
 

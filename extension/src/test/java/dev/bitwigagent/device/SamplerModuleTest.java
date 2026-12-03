@@ -92,7 +92,7 @@ public final class SamplerModuleTest {
         assertFalse(result.has("slices"));
 
         FakeSampler.Resource multi = new FakeSampler.Resource(SamplerModule.Kind.MULTISAMPLE);
-        multi.zones.add(new SamplerModule.Zone(0, 47, 1, 127, kick));
+        multi.zones.add(new FakeSampler.Zone(new SamplerModule.Zone(0, 47, 1, 127, kick)));
         fake.sampler(root).resource = multi;
         JsonObject zone =
                 f.finish(run(SamplerModule.GET)).getAsJsonArray("zones").get(0).getAsJsonObject();

@@ -19,15 +19,20 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * devices.sampler.get and the slice edits: what a Sampler plays, read natively from its sample resource, and the
- * slices of a sliced sample inserted, moved and deleted through the Sampler's own slice operations (Bitwig 6.1: "in
- * every mode slices can be adjusted, created and deleted by hand"), each one Undo step of Bitwig's own.
+ * devices.sampler.get and the Sampler edits: what a Sampler plays, read natively from its sample resource; the slices
+ * of a sliced sample inserted, moved and deleted through the Sampler's own slice operations (Bitwig 6.1: "in every mode
+ * slices can be adjusted, created and deleted by hand"), each one Undo step of Bitwig's own; the slicing mode and its
+ * setting ({@link SlicingSettings}); an audio file loaded in place of what the Sampler plays; and a multisample zone's
+ * key and velocity ranges, root key and played region. Every edit is one Undo step and is read back natively.
  */
 public final class SamplerModule implements HostModule {
     static final String GET = "devices.sampler.get";
     static final String INSERT = "devices.sampler.slices.insert";
     static final String MOVE = "devices.sampler.slices.move";
     static final String DELETE = "devices.sampler.slices.delete";
+    static final String SLICING = "devices.sampler.slicing.set";
+    static final String LOAD = "devices.sampler.load";
+    static final String ZONE = "devices.sampler.zones.set";
     private static final Map<String, SliceEdit.Op> OPS =
             Map.of(INSERT, SliceEdit.Op.INSERT, MOVE, SliceEdit.Op.MOVE, DELETE, SliceEdit.Op.DELETE);
 
@@ -42,25 +47,13 @@ public final class SamplerModule implements HostModule {
         }
     }
 
-    /** The slicing modes of a sliced sample, as the Sampler's Slicing menu names them. */
-    public enum Mode {
-        DIVISIONS,
-        BEATS,
-        ONSETS,
-        PITCH,
-        MANUAL
-    }
-
     /** A sliced sample's slicing settings as read now; the range is the part of the sample that is sliced. */
     public static final class Slicing {
-        final Mode mode;
-        final int divisions;
-        final double onsetSensitivity, start, end;
+        public final SlicingSettings settings;
+        final double start, end;
 
-        public Slicing(Mode mode, int divisions, double onsetSensitivity, double start, double end) {
-            this.mode = mode;
-            this.divisions = divisions;
-            this.onsetSensitivity = onsetSensitivity;
+        public Slicing(SlicingSettings settings, double start, double end) {
+            this.settings = settings;
             this.start = start;
             this.end = end;
         }
@@ -80,9 +73,9 @@ public final class SamplerModule implements HostModule {
 
     /** One sample as read now: its name, root key and played region. */
     public static final class Sample {
-        final String name;
-        final int rootKey;
-        final double start, end;
+        public final String name;
+        public final int rootKey;
+        public final double start, end;
 
         public Sample(String name, int rootKey, double start, double end) {
             this.name = name;
@@ -94,8 +87,8 @@ public final class SamplerModule implements HostModule {
 
     /** One multisample zone as read now: its key and velocity ranges and its sample. */
     public static final class Zone {
-        final int lowKey, highKey, lowVelocity, highVelocity;
-        final Sample sample;
+        public final int lowKey, highKey, lowVelocity, highVelocity;
+        public final Sample sample;
 
         public Zone(int lowKey, int highKey, int lowVelocity, int highVelocity, Sample sample) {
             this.lowKey = lowKey;
@@ -144,6 +137,30 @@ public final class SamplerModule implements HostModule {
         /** Bitwig's remove manual slice; one Undo step. */
         void delete(Object sliced, Object slice);
 
+        /**
+         * Runs {@code work} in one Undo step named {@code label} of the device's document; the Sampler's own edits
+         * inside it merge into it.
+         */
+        void transaction(Object device, String label, Runnable work);
+
+        /** Binds the slicing setters before anything is written; native_unavailable when the host lacks them. */
+        void requireSlicing();
+
+        /** Sets the slicing mode, then that mode's setting, where {@code to} differs from {@code from}. */
+        void slicing(Object sliced, SlicingSettings from, SlicingSettings to);
+
+        /** Opens an audio file; invalid_target when it is not one the host reads. */
+        Object file(String path);
+
+        /** Bitwig's Load Sample: the Sampler now plays the whole file as a single sample; one Undo step. */
+        void load(Object sampler, Object file, boolean keyTracking);
+
+        /** Binds the zone setters before anything is written; native_unavailable when the host lacks them. */
+        void requireZoneEdits();
+
+        /** Sets the zone's ranges, its sample's root key and played region where {@code to} differs from {@code from}. */
+        void zone(Object zone, Zone from, Zone to);
+
         void provenance(JsonObject out);
     }
 
@@ -159,12 +176,12 @@ public final class SamplerModule implements HostModule {
 
     @Override
     public Set<String> methods() {
-        return Set.of(GET, INSERT, MOVE, DELETE);
+        return Set.of(GET, INSERT, MOVE, DELETE, SLICING, LOAD, ZONE);
     }
 
     @Override
     public void validate(String method, JsonObject params) {
-        if (!params.has("index")) return;
+        if (!OPS.containsKey(method) || !params.has("index")) return;
         int slices = params.getAsJsonObject("expect").getAsJsonArray("starts").size();
         if (params.get("index").getAsInt() >= slices) throw Errors.invalid("index must name one of expect.starts.");
     }
@@ -183,6 +200,18 @@ public final class SamplerModule implements HostModule {
             });
             return;
         }
+        if (method.equals(SLICING)) {
+            setSlicing(op, bridge, target, params);
+            return;
+        }
+        if (method.equals(LOAD)) {
+            load(op, bridge, target, params);
+            return;
+        }
+        if (method.equals(ZONE)) {
+            new ZoneEdit(params).run(op, chains, bridge, target);
+            return;
+        }
         SliceEdit edit = new SliceEdit(
                 OPS.get(method),
                 params.has("index") ? params.get("index").getAsInt() : -1,
@@ -191,9 +220,7 @@ public final class SamplerModule implements HostModule {
         for (JsonElement start : params.getAsJsonObject("expect").getAsJsonArray("starts"))
             expected.add(start.getAsDouble());
         chains.run(op, target, walk -> {
-            Object sliced = bridge.resource(sampler(bridge, walk.owner(target)));
-            if (sliced == null || bridge.kind(sliced) != Kind.SLICED)
-                throw Errors.notApplied(Reason.INVALID_TARGET, "The Sampler does not play a sliced sample.");
+            Object sliced = sliced(bridge, walk.owner(target));
             List<Object> slices = bridge.slices(sliced);
             List<Double> before = starts(bridge, slices);
             if (!before.equals(expected)) {
@@ -230,13 +257,71 @@ public final class SamplerModule implements HostModule {
         });
     }
 
-    private static Object sampler(Access bridge, Object device) {
+    /** Sets the slicing mode and its setting in one Undo step and reads them back with the slices. */
+    private void setSlicing(HostOperation op, Access bridge, JsonObject target, JsonObject params) {
+        chains.run(op, target, walk -> {
+            Object device = walk.owner(target);
+            Object sliced = sliced(bridge, device);
+            SlicingSettings before = bridge.slicing(sliced).settings, after = before.with(params);
+            JsonObject result;
+            if (after.equals(before)) result = Results.alreadyMatched();
+            else {
+                bridge.requireSlicing();
+                walk.dispatch();
+                bridge.transaction(device, "Set Slicing", () -> bridge.slicing(sliced, before, after));
+                result = bridge.slicing(sliced).settings.equals(after)
+                        ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
+                        : Errors.unknownResult(Errors.unknown(
+                                Reason.READBACK_MISMATCH, "The slicing settings read back differ from the edit."));
+            }
+            result.add("ref", target);
+            JsonObject settings = new JsonObject();
+            bridge.slicing(sliced).settings.write(settings);
+            result.add("slicing", settings);
+            result.add("slices", rows(bridge, bridge.slices(sliced)));
+            bridge.provenance(result);
+            return result;
+        });
+    }
+
+    /** Loads an audio file into the Sampler and reads back the single sample it plays. */
+    private void load(HostOperation op, Access bridge, JsonObject target, JsonObject params) {
+        String path = params.get("file").getAsString();
+        boolean keyTracking =
+                !params.has("keyTracking") || params.get("keyTracking").getAsBoolean();
+        chains.run(op, target, walk -> {
+            Object sampler = sampler(bridge, walk.owner(target));
+            Object file = bridge.file(path);
+            walk.dispatch();
+            bridge.load(sampler, file, keyTracking);
+            Object resource = bridge.resource(sampler);
+            boolean loaded = resource != null && bridge.kind(resource) == Kind.SAMPLE;
+            JsonObject result = loaded
+                    ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
+                    : Errors.unknownResult(Errors.unknown(
+                            Reason.READBACK_MISMATCH, "The Sampler does not play a single sample after the load."));
+            result.add("ref", target);
+            result.add("resource", read(bridge, resource));
+            bridge.provenance(result);
+            return result;
+        });
+    }
+
+    /** The sliced resource the Sampler of {@code device} plays; invalid_target when it plays no sliced sample. */
+    private static Object sliced(Access bridge, Object device) {
+        Object sliced = bridge.resource(sampler(bridge, device));
+        if (sliced == null || bridge.kind(sliced) != Kind.SLICED)
+            throw Errors.notApplied(Reason.INVALID_TARGET, "The Sampler does not play a sliced sample.");
+        return sliced;
+    }
+
+    static Object sampler(Access bridge, Object device) {
         Object sampler = bridge.sampler(device);
         if (sampler == null) throw Errors.notApplied(Reason.INVALID_TARGET, "The device is not a Sampler.");
         return sampler;
     }
 
-    private static JsonObject read(Access bridge, Object resource) {
+    static JsonObject read(Access bridge, Object resource) {
         JsonObject out = new JsonObject();
         if (resource == null) {
             out.addProperty("kind", "empty");
@@ -247,9 +332,7 @@ public final class SamplerModule implements HostModule {
         if (kind == Kind.SLICED) {
             Slicing slicing = bridge.slicing(resource);
             JsonObject settings = new JsonObject();
-            settings.addProperty("mode", slicing.mode.name().toLowerCase(Locale.ROOT));
-            settings.addProperty("divisions", slicing.divisions);
-            settings.addProperty("onsetSensitivity", slicing.onsetSensitivity);
+            slicing.settings.write(settings);
             settings.addProperty("start", slicing.start);
             settings.addProperty("end", slicing.end);
             out.add("slicing", settings);
@@ -258,20 +341,21 @@ public final class SamplerModule implements HostModule {
         else {
             JsonArray zones = new JsonArray();
             List<Object> all = bridge.zones(resource);
-            for (int i = 0; i < all.size(); i++) {
-                Zone zone = bridge.zone(all.get(i));
-                JsonObject row = new JsonObject();
-                row.addProperty("index", i);
-                row.addProperty("lowKey", zone.lowKey);
-                row.addProperty("highKey", zone.highKey);
-                row.addProperty("lowVelocity", zone.lowVelocity);
-                row.addProperty("highVelocity", zone.highVelocity);
-                row.add("sample", sample(zone.sample));
-                zones.add(row);
-            }
+            for (int i = 0; i < all.size(); i++) zones.add(zone(i, bridge.zone(all.get(i))));
             out.add("zones", zones);
         }
         return out;
+    }
+
+    static JsonObject zone(int index, Zone zone) {
+        JsonObject row = new JsonObject();
+        row.addProperty("index", index);
+        row.addProperty("lowKey", zone.lowKey);
+        row.addProperty("highKey", zone.highKey);
+        row.addProperty("lowVelocity", zone.lowVelocity);
+        row.addProperty("highVelocity", zone.highVelocity);
+        row.add("sample", sample(zone.sample));
+        return row;
     }
 
     private static JsonObject sample(Sample sample) {
