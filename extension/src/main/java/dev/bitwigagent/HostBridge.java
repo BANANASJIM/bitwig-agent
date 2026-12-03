@@ -3,6 +3,7 @@ package dev.bitwigagent;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.actions.ActionModule;
+import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
@@ -31,6 +32,7 @@ import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.SelectionLease;
@@ -76,6 +78,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
     private final Scheduler scheduler;
     private final TransportSafety transportSafety;
     private final ProjectState projectState;
+    private final Dialogs dialogs;
     private final Map<String, HostModule> modules = new HashMap<>();
     private final List<HostModule> domains = new ArrayList<>();
 
@@ -96,6 +99,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         TrackRefs trackRefs = new TrackRefs(window);
         DeviceSources sources = new DeviceSources(window, trackRefs);
         NativePorts natives = new NativePorts(host, scheduler);
+        dialogs = new Dialogs(scheduler, natives.dialogs());
         NativeChains chains = new NativeChains(scheduler, sources, natives.chains());
         SelectionLease selection = new SelectionLease();
         Holds holds = new Holds();
@@ -111,18 +115,21 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(remotes);
         ProjectModule projectModule =
                 new ProjectModule(scheduler, application, project, projectState, natives.saveAs(), holds);
-        register(new DiscoveryModule(host, application, transport, window, projectState, specs, holds, domains));
+        register(new DiscoveryModule(
+                host, application, transport, window, projectState, dialogs, specs, holds, domains));
         register(new DeviceListModule(window, trackRefs, chains));
         register(new DeviceChainModule(scheduler, window, trackRefs, sources, chains, transportSafety, remotes));
         register(new ChainModule(scheduler, chains, transportSafety));
         register(new ActionModule(scheduler, application, projectState, selection));
+        register(new DialogModule(scheduler, application, dialogs, holds));
         register(projectModule);
         register(new MidiExportModule(scheduler, project, natives.midiExport()));
         register(new KeySignatureModule(scheduler, project, transportSafety, natives.keySignature(), holds));
         TransportModule transportModule =
                 new TransportModule(transport, application, scheduler, transportSafety, projectState);
         register(transportModule);
-        MixModule mix = new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+        MixModule mix = new MixModule(
+                host, scheduler, window, trackRefs, selection, natives.automation(), natives.trackSelection());
         register(mix);
         register(new TrackListModule(window, trackRefs, mix));
         register(new TrackLifecycleModule(
@@ -137,7 +144,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 mix));
         register(new TrackReshapeModule(
                 scheduler, window, trackRefs, transportSafety, selection, natives.trackReshape(), mix));
-        register(new DeviceModule(scheduler, sources, chains, selection));
+        register(new DeviceModule(scheduler, sources, chains, selection, natives.deviceSelection()));
         register(new PresetSaveModule(scheduler, chains, natives.presetSave()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
@@ -251,12 +258,15 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         try {
             JsonObject copy = validate(method, params);
             HostModule module = modules.get(method);
+            MethodSpecs.Spec spec = specs.get(method);
             operation.safetyAtEnqueue = transportSafety.observation();
+            if (!spec.readOnly) operation.witness = dialogs::annotate;
             scheduler.schedule(
                     operation,
                     () -> {
                         preflight(method, operation);
-                        module.dispatch(operation, method, copy);
+                        if (spec.projectWrite) dialogs.admit(operation, () -> module.dispatch(operation, method, copy));
+                        else module.dispatch(operation, method, copy);
                     },
                     0);
         } catch (RuntimeException | Error error) {

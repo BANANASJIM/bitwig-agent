@@ -8,5 +8,5 @@ explicit_package_bases = true
 mypy_path = ["src", "scripts", "tests"]
 
 [[tool.mypy.overrides]]
-module = ["numpy", "numpy.*", "scipy", "scipy.*", "soundfile"]
+module = ["mido", "numpy", "numpy.*", "scipy", "scipy.*", "soundfile"]
 ignore_missing_imports = true

@@ -84,8 +84,6 @@ public final class NativeChains {
         /** Replaces the device at {@code index} of {@code chain} with the insertion, as Bitwig's replace does. */
         void replace(Object chain, int index, Object insertion);
 
-        void select(Object device);
-
         /** The result's nativeVersion and nativeJarSha256. */
         void provenance(JsonObject out);
 

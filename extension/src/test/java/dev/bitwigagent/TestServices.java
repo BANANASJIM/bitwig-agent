@@ -2,6 +2,7 @@ package dev.bitwigagent;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
@@ -33,6 +34,7 @@ import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.SelectionLease;
@@ -93,6 +95,11 @@ public final class TestServices {
 
     public final NativeChains chains;
     public final SelectionLease selection;
+    /** The simulated device selection devices.select reads back, or null for the unbound native port. */
+    public DeviceModule.Selection deviceSelection;
+    /** The simulated native track selection tracks.select reads back, or null for the unbound native port. */
+    public MixModule.Selection trackSelection;
+
     public final Holds holds = new Holds();
     final LauncherStructureLock lock;
     private LauncherTargets launcherTargets;
@@ -116,6 +123,7 @@ public final class TestServices {
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
         chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
     }
@@ -242,7 +250,8 @@ public final class TestServices {
     }
 
     public DeviceModule device() {
-        return new DeviceModule(scheduler, sources, chains, selection);
+        return new DeviceModule(
+                scheduler, sources, chains, selection, port(deviceSelection, natives.deviceSelection()));
     }
 
     public DeviceListModule deviceList() {
@@ -444,11 +453,18 @@ public final class TestServices {
     }
 
     public MixModule mix() {
-        return new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+        return mix(null);
     }
 
     public MixModule mix(AutomationModule.Access lanes) {
-        return new MixModule(host, scheduler, window, trackRefs, selection, port(lanes, natives.automation()));
+        return new MixModule(
+                host,
+                scheduler,
+                window,
+                trackRefs,
+                selection,
+                port(lanes, natives.automation()),
+                port(trackSelection, natives.trackSelection()));
     }
 
     public TrackLifecycleModule trackLifecycle(MixModule mix, TrackLifecycleModule.GroupAccess access) {
@@ -535,6 +551,15 @@ public final class TestServices {
     /** A test's fake port, or with none the production handle, which fails closed on the simulated host. */
     private static <P> PortHandle<P> port(P fake, PortHandle<P> handle) {
         return fake == null ? handle : PortHandle.of(fake);
+    }
+
+    /** {@code access} null: the production port, which a simulated host cannot bind. */
+    public Dialogs dialogs(Dialogs.Access access) {
+        return new Dialogs(scheduler, port(access, natives.dialogs()));
+    }
+
+    public DialogModule dialogModule(Dialogs.Access access) {
+        return new DialogModule(scheduler, application, dialogs(access), holds);
     }
 
     public TransportModule transportModule() {

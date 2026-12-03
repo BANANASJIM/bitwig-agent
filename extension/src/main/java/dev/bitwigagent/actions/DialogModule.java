@@ -1,0 +1,98 @@
+package dev.bitwigagent.actions;
+
+import com.bitwig.extension.controller.api.Application;
+import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostModule;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.Params;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.host.Dialogs;
+import java.util.Map;
+import java.util.Set;
+
+/** dialog.answer: one button of the open modal dialog, pressed through Bitwig's own dialog actions. */
+public final class DialogModule implements HostModule {
+    static final String METHOD = "dialog.answer";
+    static final String HOLD = "dialog";
+    /** Bitwig's actions that press a dialog's buttons, by button name. */
+    static final Map<String, String> ACTIONS =
+            Map.of("yes", "Dialog: Yes", "no", "Dialog: No", "ok", "Dialog: OK", "cancel", "Cancel Dialog");
+
+    private final Scheduler scheduler;
+    private final Application application;
+    private final Dialogs dialogs;
+    private final Holds holds;
+
+    public DialogModule(Scheduler scheduler, Application application, Dialogs dialogs, Holds holds) {
+        this.scheduler = scheduler;
+        this.application = application;
+        this.dialogs = dialogs;
+        this.holds = holds;
+    }
+
+    @Override
+    public Set<String> methods() {
+        return Set.of(METHOD);
+    }
+
+    @Override
+    public void validate(String method, JsonObject params) {
+        Params.fields(params, Set.of("button"), Set.of("expect"));
+        Params.string(params, "button");
+        if (params.has("expect")) Params.fields(params.getAsJsonObject("expect"), Set.of("title"), Set.of());
+    }
+
+    @Override
+    public void dispatch(HostOperation op, String method, JsonObject params) {
+        if (holds.held(HOLD))
+            throw holds.blocked(HOLD, "An earlier dialog.answer has an unknown outcome.", "Inspect status.dialog");
+        String button = params.get("button").getAsString();
+        dialogs.read(op, seen -> {
+            if (!seen.observed)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "This host's dialogs cannot be read natively.");
+            Dialogs.Dialog dialog = seen.dialog;
+            if (dialog == null) throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "No modal dialog is open.", "status");
+            if (params.has("expect")) expect(dialog, params.getAsJsonObject("expect"));
+            if (!dialog.buttons.contains(button))
+                throw Errors.invalid("The dialog \"" + dialog.title + "\" shows the buttons " + dialog.buttons + ".");
+            op.markDispatched();
+            holds.place(HOLD, "dialog.answer " + button + " on \"" + dialog.title + "\" was not observed to close it.");
+            application.getAction(ACTIONS.get(button)).invoke();
+            awaitClosed(op, dialog, button, scheduler.observeUntil(op));
+        });
+    }
+
+    private static void expect(Dialogs.Dialog dialog, JsonObject expect) {
+        if (dialog.title.equals(expect.get("title").getAsString())) return;
+        JsonObject observed = new JsonObject();
+        observed.addProperty("title", dialog.title);
+        throw Errors.expectMismatch("The open dialog is another one: \"" + dialog.title + "\".", observed);
+    }
+
+    /** Reads the open dialog every poll until {@code dialog} is no longer it, or until {@code until}. */
+    private void awaitClosed(HostOperation op, Dialogs.Dialog dialog, String button, long until) {
+        dialogs.read(op, seen -> {
+            if (seen.dialog == null || seen.dialog.identity != dialog.identity) {
+                holds.release(HOLD);
+                JsonObject out = new JsonObject();
+                Results.stamp(out, Outcome.APPLIED, Verification.NATIVE_READBACK);
+                out.addProperty("button", button);
+                out.add("answered", dialog.json());
+                if (seen.dialog != null) out.add("dialog", seen.dialog.json());
+                op.result.complete(out);
+            } else if (scheduler.now() >= until) {
+                throw Errors.unknown(
+                        Reason.NOT_OBSERVED,
+                        "Bitwig's \"" + ACTIONS.get(button) + "\" was invoked once, but the dialog \"" + dialog.title
+                                + "\" was not observed closed.",
+                        "Inspect status.dialog, then ack " + HOLD + "; never answer again blindly.");
+            } else scheduler.schedule(op, () -> awaitClosed(op, dialog, button, until), Scheduler.POLL_MS);
+        });
+    }
+}

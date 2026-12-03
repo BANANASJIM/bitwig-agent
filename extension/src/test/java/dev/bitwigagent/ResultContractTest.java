@@ -54,45 +54,55 @@ final class ResultContractTest {
 
     private static final Function<TestServices, HostModule> LIFECYCLE = s -> s.trackLifecycle(s.sharedMix(), null);
 
-    private static final Map<String, Example> EXAMPLES = Map.of(
-            "transport.set", new Example(TestServices::transportModule, "{\"tempo\":133}"),
-            "project.key.set",
-                    new Example(s -> s.keySignature(new FakeKeySignature()), "{\"root\":\"D\",\"scale\":\"Minor\"}"),
-            "tracks.set", new Example(TestServices::mix, "{" + TRACK_B + ",\"name\":\"Renamed\",\"mute\":true}"),
-            "tracks.sends.set",
+    private static final Map<String, Example> EXAMPLES = Map.ofEntries(
+            Map.entry("transport.set", new Example(TestServices::transportModule, "{\"tempo\":133}")),
+            Map.entry(
+                    "project.key.set",
+                    new Example(s -> s.keySignature(new FakeKeySignature()), "{\"root\":\"D\",\"scale\":\"Minor\"}")),
+            Map.entry(
+                    "tracks.set",
+                    new Example(TestServices::mix, "{" + TRACK_B + ",\"name\":\"Renamed\",\"mute\":true}")),
+            Map.entry("tracks.select", new Example(TestServices::mix, "{" + TRACK_B + "}")),
+            Map.entry(
+                    "tracks.sends.set",
                     new Example(
                             TestServices::mix,
                             ResultContractTest::sendable,
                             "{\"target\":" + Refs.send(HostFixture.track(HostFixture.A), 0, "Reverb")
-                                    + ",\"enabled\":false,\"mode\":\"PRE\"}"),
-            "tracks.insert",
+                                    + ",\"enabled\":false,\"mode\":\"PRE\"}")),
+            Map.entry(
+                    "tracks.insert",
                     new Example(
                             LIFECYCLE,
                             f -> f.create = factory -> f.addTrack(2, HostFixture.C, "Audio"),
-                            "{\"type\":\"audio\",\"name\":\"Created\"}"),
-            "tracks.delete",
+                            "{\"type\":\"audio\",\"name\":\"Created\"}")),
+            Map.entry(
+                    "tracks.delete",
                     new Example(
                             LIFECYCLE,
                             f -> f.delete = slot -> f.removeTrack(slot, 1),
-                            "{\"target\":" + HostFixture.track(HostFixture.B) + "}"),
-            "tracks.duplicate",
+                            "{\"target\":" + HostFixture.track(HostFixture.B) + "}")),
+            Map.entry(
+                    "tracks.duplicate",
                     new Example(
                             LIFECYCLE,
                             ResultContractTest::duplicable,
-                            "{\"target\":" + HostFixture.track(HostFixture.B) + "}"),
-            "tracks.routing.set",
+                            "{\"target\":" + HostFixture.track(HostFixture.B) + "}")),
+            Map.entry(
+                    "tracks.routing.set",
                     new Example(
                             s -> s.routing(HostFixture.SPECS, routing(false)),
                             "{\"target\":" + HostFixture.track(HostFixture.A) + ",\"input\":"
-                                    + FakeRoutingPort.BUS.json() + "}"),
-            "devices.sidechain.set",
+                                    + FakeRoutingPort.BUS.json() + "}")),
+            Map.entry(
+                    "devices.sidechain.set",
                     new Example(
                             s -> s.routing(HostFixture.SPECS, routing(true)),
                             ResultContractTest::compressor,
                             "{\"target\":{\"kind\":\"sidechain\",\"device\":"
                                     + Refs.device(HostFixture.track(HostFixture.A), 0, "Compressor")
                                     + ",\"index\":0,\"id\":\"SIDECHAIN\"},\"source\":{\"kind\":\"pre_fader\",\"track\":"
-                                    + HostFixture.track(HostFixture.B) + "}}"));
+                                    + HostFixture.track(HostFixture.B) + "}}")));
 
     /** The routing fake, running its native work at once; with the sidechain component when asked. */
     private static FakeRoutingPort routing(boolean component) {
@@ -122,7 +132,8 @@ final class ResultContractTest {
             "presets.save", PresetSaveModuleTest::example,
             "tracks.convert", TrackReshapeModuleTest::convertExample,
             "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
-            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example);
+            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example,
+            "dialog.answer", dev.bitwigagent.actions.DialogModuleTest::example);
 
     /**
      * Host writes with no fixture example here yet, to fill: each is still held to the leaf rule wherever a module
@@ -192,10 +203,6 @@ final class ResultContractTest {
                     f -> HostFixture.json("{\"to\":" + f.slot(0) + ",\"loop\":{\"length\":4},\"name\":\"Riff\","
                             + "\"notes\":[{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1}]}"));
 
-    /** Host writes whose fixture example answers {@code sent}: nothing is read back, so nothing to verify. */
-    private static final Map<String, Example> SENT =
-            Map.of("tracks.select", new Example(TestServices::mix, "{" + TRACK_B + "}"));
-
     /** Track B duplicates into a new audio track C right after it. */
     private static void duplicable(HostFixture f) {
         f.tracks[1].on("duplicate", args -> {
@@ -237,12 +244,16 @@ final class ResultContractTest {
                         f.commands.kind = ClipCommands.Kind.AUDIO;
                         f.onAction = id -> f.trackCount = 2;
                         return "{\"target\":" + f.clip(0) + ",\"to\":\"slicedSampler\"}";
+                    },
+            "clips.gain",
+                    f -> {
+                        f.commands.kind = ClipCommands.Kind.AUDIO;
+                        return "{\"target\":" + f.clip(0) + ",\"deltaDb\":-2}";
                     });
 
     /** Bitwig clip commands with nothing to read back on the launcher fixture's audio clip: each answers sent. */
-    private static final Map<String, Function<LauncherFake, String>> CLIP_SENT = Map.of(
-            "clips.stretch", f -> "{\"target\":" + f.clip(0) + ",\"tempo\":\"detected\"}",
-            "clips.gain", f -> "{\"target\":" + f.clip(0) + ",\"deltaDb\":-2}");
+    private static final Map<String, Function<LauncherFake, String>> CLIP_SENT =
+            Map.of("clips.stretch", f -> "{\"target\":" + f.clip(0) + ",\"tempo\":\"detected\"}");
 
     private static JsonObject run(String method, Example example) {
         HostFixture f = new HostFixture();
@@ -273,7 +284,6 @@ final class ResultContractTest {
         for (String method : HostFixture.SPECS.methods())
             if (!HostFixture.SPECS.get(method).readOnly) writes.add(method);
         Set<String> listed = new TreeSet<>(EXAMPLES.keySet());
-        listed.addAll(SENT.keySet());
         listed.addAll(LAUNCHER.keySet());
         listed.addAll(DOMAIN_EXAMPLES.keySet());
         listed.addAll(CLIP_EXAMPLES.keySet());
@@ -282,7 +292,6 @@ final class ResultContractTest {
         assertEquals(writes, listed);
         assertEquals(
                 EXAMPLES.size()
-                        + SENT.size()
                         + LAUNCHER.size()
                         + CLIP_EXAMPLES.size()
                         + CLIP_SENT.size()
@@ -313,11 +322,6 @@ final class ResultContractTest {
             JsonObject result = example.getValue().get();
             assertTrue(applies(result), example.getKey() + " example does not apply: " + result);
             assertTrue(Results.leafRuleHolds(result), example.getKey() + ": " + result);
-        }
-        for (Map.Entry<String, Example> sent : SENT.entrySet()) {
-            JsonObject result = run(sent.getKey(), sent.getValue());
-            assertEquals("sent", result.get("outcome").getAsString(), sent.getKey());
-            assertFalse(result.has("verification"), sent.getKey());
         }
     }
 
