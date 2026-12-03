@@ -13,6 +13,7 @@ from collections import defaultdict
 from typing import Any
 
 import mido
+from mido.midifiles.meta import KeySignatureError
 
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.limits import MAX_CLIP_BEATS
@@ -79,7 +80,7 @@ class Song:
 def read(path: str) -> Song:
     try:
         song = mido.MidiFile(path)
-    except (OSError, EOFError, ValueError) as exc:
+    except (OSError, EOFError, ValueError, KeySignatureError) as exc:
         raise bridge_error("invalid_file", f"Not a readable Standard MIDI File: {exc}") from exc
     tempos: list[tuple[int, float]] = []
     meters: list[tuple[int, tuple[int, int]]] = []

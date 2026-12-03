@@ -163,7 +163,11 @@ def test_notes_follow_the_note_rules(tmp_path):
     assert result["file"]["name"] == "rules"
 
 
-@pytest.mark.parametrize("content", [b"", b"not midi at all", b"MThd\x00\x00\x00\x06\x00\x01"])
+# the last: a key signature meta event with an invalid key, which mido refuses with its own KeySignatureError
+BAD_KEY = bytes.fromhex("4d546864000000060001000101e04d54726b0000000c00ff590209ff00ff2f00")
+
+
+@pytest.mark.parametrize("content", [b"", b"not midi at all", b"MThd\x00\x00\x00\x06\x00\x01", BAD_KEY])
 def test_an_unreadable_file_is_refused(tmp_path, content):
     path = tmp_path / "bad.mid"
     path.write_bytes(content)

@@ -15,6 +15,9 @@ public final class FakeDialogs implements Dialogs.Access {
 
     public Dialogs.Dialog shown;
     public RuntimeException failure;
+    /** Thrown by execute: the document thread cannot be reached. */
+    public RuntimeException unreachable;
+
     public int reads;
 
     public static RuntimeException unavailable() {
@@ -23,6 +26,7 @@ public final class FakeDialogs implements Dialogs.Access {
 
     @Override
     public void execute(Runnable work) {
+        if (unreachable != null) throw unreachable;
         work.run();
     }
 

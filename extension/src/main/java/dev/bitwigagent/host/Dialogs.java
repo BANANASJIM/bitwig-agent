@@ -77,8 +77,15 @@ public final class Dialogs {
     /** Reads the open dialog on the document thread; {@code then} runs on the controller thread. */
     public void read(HostOperation op, Consumer<Seen> then) {
         Access port = port(op);
-        if (port == null) then.accept(UNOBSERVED);
-        else scheduler.afterNative(op, port::execute, () -> seen(port), then);
+        if (port == null) {
+            then.accept(UNOBSERVED);
+            return;
+        }
+        try {
+            scheduler.afterNative(op, port::execute, () -> seen(port), then);
+        } catch (RuntimeException notScheduled) {
+            then.accept(UNOBSERVED);
+        }
     }
 
     /** Runs {@code then} unless a dialog is observed open: that refuses the write, which would wait behind it. */
@@ -96,11 +103,15 @@ public final class Dialogs {
             deliver.run();
             return;
         }
-        port.execute(() -> {
-            Seen seen = seen(port);
-            if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
+        try {
+            port.execute(() -> {
+                Seen seen = seen(port);
+                if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
+                deliver.run();
+            });
+        } catch (RuntimeException notScheduled) {
             deliver.run();
-        });
+        }
     }
 
     static RpcException refusal(Dialog dialog) {
@@ -112,25 +123,21 @@ public final class Dialogs {
                         + dialog.title + "\"}}, or ask the user to, then retry.");
     }
 
+    /** The port, or null: a binding that fails for any reason leaves the dialog unobservable, so nothing is refused. */
     private Access port(HostOperation op) {
         try {
             return access.get(op);
-        } catch (RpcException error) {
-            if (unobservable(error)) return null;
-            throw error;
+        } catch (RuntimeException unbound) {
+            return null;
         }
     }
 
+    /** Any failure of the private read is unobservable: status and public writes never depend on it. */
     private static Seen seen(Access port) {
         try {
             return new Seen(true, port.open());
-        } catch (RpcException error) {
-            if (unobservable(error)) return UNOBSERVED;
-            throw error;
+        } catch (RuntimeException failed) {
+            return UNOBSERVED;
         }
-    }
-
-    private static boolean unobservable(RpcException error) {
-        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
     }
 }

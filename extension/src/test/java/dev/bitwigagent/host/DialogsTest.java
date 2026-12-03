@@ -65,11 +65,53 @@ public final class DialogsTest {
     }
 
     @Test
-    void anyOtherReadFailureFailsTheWrite() {
-        fake.failure = Errors.notApplied(Reason.INTERNAL, "boom");
+    void anyFailureOfThePrivateReadAdmitsTheWrite() {
+        RuntimeException internal = Errors.notApplied(Reason.INTERNAL, "boom");
         boolean[] ran = {false};
-        assertRpcError("internal", admit(dialogs, ran));
-        assertFalse(ran[0]);
+        fake.failure = internal;
+        admit(dialogs, ran);
+        assertTrue(ran[0], "a failing read is unobservable, never the write's failure");
+        fake.failure = new IllegalStateException("host widget torn down");
+        ran[0] = false;
+        admit(dialogs, ran);
+        assertTrue(ran[0]);
+        fake.failure = null;
+        fake.unreachable = internal;
+        ran[0] = false;
+        admit(dialogs, ran);
+        assertTrue(ran[0], "an unreachable document thread is unobservable too");
+        ran[0] = false;
+        admit(
+                new Dialogs(f.services.scheduler, op -> {
+                    throw new IllegalStateException("binding broke");
+                }),
+                ran);
+        assertTrue(ran[0], "a port that fails to bind for any reason is unobservable");
+    }
+
+    @Test
+    void statusSeesAFailingReadAsUnobserved() {
+        fake.failure = Errors.notApplied(Reason.INTERNAL, "boom");
+        List<Dialogs.Seen> seen = new ArrayList<>();
+        dialogs.read(new HostOperation(f.tasks.after(5000)), seen::add);
+        f.drain();
+        assertFalse(seen.get(0).observed);
+    }
+
+    @Test
+    void anUnknownResultIsAlwaysDelivered() {
+        for (RuntimeException failure :
+                List.<RuntimeException>of(Errors.notApplied(Reason.INTERNAL, "boom"), new IllegalStateException())) {
+            for (boolean unreachable : new boolean[] {false, true}) {
+                fake.failure = unreachable ? null : failure;
+                fake.unreachable = unreachable ? failure : null;
+                JsonObject unknown = new JsonObject();
+                boolean[] delivered = {false};
+                dialogs.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> delivered[0] = true);
+                assertTrue(delivered[0], "the held unknown result reaches the caller: " + failure);
+                assertEquals(new JsonObject(), unknown);
+            }
+        }
     }
 
     @Test
