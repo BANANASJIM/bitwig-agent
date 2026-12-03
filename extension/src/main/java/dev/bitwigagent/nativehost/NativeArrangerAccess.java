@@ -376,7 +376,6 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             created[0] = clip;
             a.invoke(insert, lane.timeline, clip, false, false, null);
             a.invoke(rename, clip, clipName);
-            features.requireExpressions(clip, notes);
             ArrangerNotes.write(noteHost, clip, notes);
         });
         lane.guard(check);
