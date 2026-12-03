@@ -287,6 +287,7 @@ public final class ArrangerCopies {
         Access access = port.get(op);
         NativeNotes.Access reader = notes.get(op);
         List<List<Note>> read = new ArrayList<>();
+        double[] range = new double[2];
         write(
                 op,
                 s,
@@ -294,14 +295,15 @@ public final class ArrangerCopies {
                 () -> {
                     Reversed reversed = access.reverse(s.track, ref, s.check, row -> {
                         if (kind(row).equals("instrument")) {
-                            read.add(sorted(reader.readArranger(s.track, ref, s.check).notes));
+                            System.arraycopy(mirrorRange(row), 0, range, 0, 2);
+                            read.add(plain(reader.readArranger(s.track, ref, s.check).notes));
                             if (read.get(0).isEmpty())
                                 throw Errors.notApplied(
                                         Reason.NO_NOTES, "The clip has no notes to reverse; nothing was sent.");
                         }
                         s.beforeWrite.run();
                     });
-                    if (!read.isEmpty()) read.add(sorted(reader.readArranger(s.track, ref, s.check).notes));
+                    if (!read.isEmpty()) read.add(plain(reader.readArranger(s.track, ref, s.check).notes));
                     return reversed;
                 },
                 reversed -> {
@@ -309,7 +311,7 @@ public final class ArrangerCopies {
                     JsonObject compared = new JsonObject();
                     boolean matched;
                     if (notes) {
-                        matched = !read.get(1).equals(read.get(0));
+                        matched = read.get(1).equals(mirrored(read.get(0), range[0] + range[1]));
                         compared.addProperty("notesBefore", read.get(0).size());
                         compared.addProperty("notesAfter", read.get(1).size());
                     } else {
@@ -334,8 +336,39 @@ public final class ArrangerCopies {
                 done);
     }
 
-    private static List<Note> sorted(List<Note> notes) {
-        List<Note> out = new ArrayList<>(notes);
+    /**
+     * The range Bitwig mirrors a clip's notes in (its clip reverse, 6.1.10 static analysis): the loop when the clip
+     * loops, else its play range; a note at b lasting d moves to start + end - b - d (natively on 6.1.10 and 6.1.7, a
+     * 4-beat clip mirrored 60@0, 64@1, 67@2.5 to 67@0.5, 64@2.5, 60@3.5).
+     */
+    static double[] mirrorRange(JsonObject row) {
+        if (row.get("loopEnabled").getAsBoolean()) {
+            JsonObject loop = row.getAsJsonObject("loop");
+            double start = loop.get("start").getAsDouble();
+            return new double[] {start, start + loop.get("length").getAsDouble()};
+        }
+        return new double[] {
+            row.get("playStart").getAsDouble(), row.get("playStop").getAsDouble()
+        };
+    }
+
+    /** {@code notes} mirrored in a range whose ends add up to {@code ends}, sorted. */
+    static List<Note> mirrored(List<Note> notes, double ends) {
+        List<Note> out = new ArrayList<>();
+        for (Note n : notes)
+            out.add(Note.canonical(
+                    n.channel, n.pitch, ends - n.beatValue() - n.durationValue(), n.durationValue(), n.velocity));
+        out.sort(Note.ORDER);
+        return out;
+    }
+
+    /**
+     * The notes without their operators and expressions, sorted: Reverse also reverses expression curves, so a note's
+     * start values may change.
+     */
+    private static List<Note> plain(List<Note> notes) {
+        List<Note> out = new ArrayList<>();
+        for (Note n : notes) out.add(Note.canonical(n.channel, n.pitch, n.beatValue(), n.durationValue(), n.velocity));
         out.sort(Note.ORDER);
         return out;
     }

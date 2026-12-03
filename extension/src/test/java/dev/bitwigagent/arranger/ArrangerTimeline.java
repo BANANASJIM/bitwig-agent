@@ -213,9 +213,9 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     }
 
     /**
-     * Bitwig's Reverse on the clip {@code ref} names, as the 6.1.10 native run observed it on clips that do not loop:
-     * each note mirrored inside the clip (a note at b lasting d moves to length - b - d), each audio event's sample
-     * start and end swapped. Runs {@code admit} with the clip's row first.
+     * Bitwig's Reverse on the clip {@code ref} names, as the 6.1.10 and 6.1.7 native runs observed it: each note
+     * mirrored in the clip's loop or play range (a note at b lasting d moves to start + end - b - d), each audio
+     * event's sample start and end swapped. Runs {@code admit} with the clip's row first.
      */
     public ArrangerCopies.Reversed reverse(
             JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
@@ -225,9 +225,10 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         admit.accept(row(clip));
         reverses++;
         if (applyReverse) {
-            long length = Note.ticks(clip.length);
-            clip.notes.replaceAll(n -> Note.canonical(
-                    n.channel, n.pitch, Note.beats(length - n.beat - n.duration), n.durationValue(), n.velocity));
+            double[] range = ArrangerCopies.mirrorRange(row(clip));
+            List<Note> mirrored = ArrangerCopies.mirrored(clip.notes, range[0] + range[1]);
+            clip.notes.clear();
+            clip.notes.addAll(mirrored);
             clip.ranges.replaceAll(r -> new double[] {r[1], r[0]});
         }
         return new ArrangerCopies.Reversed(before, ranges(clip));
@@ -309,11 +310,13 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         if (restoreThrows) throw new IllegalStateException("fixture restore failure");
         Object[] p = (Object[]) prior;
         @SuppressWarnings("unchecked")
-        List<Clip> before = (List<Clip>) p[0];
+        List<Clip> before = new ArrayList<>((List<Clip>) p[0]);
+        // As the native restore: a clip the step deleted is not put back, and then the selection is not as it was.
+        boolean whole = before.removeIf(clip -> !clips.contains(clip));
         select(before);
         timeFrom = (Double) p[1];
         timeTo = (Double) p[2];
-        return true;
+        return !whole;
     }
 
     @Override

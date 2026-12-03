@@ -182,13 +182,17 @@ public final class ClipModule implements HostModule {
         }
     }
 
-    /** Consolidate takes clips of one track (the schema says arranger clip refs, two or more). */
+    /** Consolidate takes distinct clips of one track (the schema says arranger clip refs, two or more). */
     private static void validateConsolidate(JsonArray targets) {
         Set<String> tracks = new HashSet<>();
-        for (JsonElement t : targets)
+        Set<JsonElement> clips = new HashSet<>();
+        for (JsonElement t : targets) {
             tracks.add(t.getAsJsonObject().getAsJsonObject("track").get("id").getAsString());
+            clips.add(t);
+        }
         if (tracks.size() > 1)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "consolidate clips of one track per call");
+        if (clips.size() < targets.size()) throw Errors.invalid("targets must be distinct");
     }
 
     /**

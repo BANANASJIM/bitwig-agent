@@ -238,11 +238,12 @@ def with_partner(key, value):
 
 
 def one_track(key):
-    """Clips a call takes on one track only: every item keeps the first item's track."""
+    """Distinct clips a call takes on one track only: every item keeps the first item's track, at its own start."""
 
     def fix(params, _):
-        for item in params.get(key, [])[1:]:
+        for i, item in enumerate(params.get(key, [])[1:], 1):
             item["track"] = params[key][0]["track"]
+            item["start"] = params[key][0]["start"] + i
 
     return fix
 

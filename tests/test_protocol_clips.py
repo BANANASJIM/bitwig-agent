@@ -745,6 +745,6 @@ def test_consolidate_takes_arranger_clips_of_one_track():
     assert validate_call("clips.consolidate", {"targets": [ARRANGER_CLIP_REF, later]})[0]["targets"][1] == later
     other = {**later, "track": {**TRACK_REF, "id": "87654321-4321-4321-4321-cba987654321"}}
     assert reason("clips.consolidate", {"targets": [ARRANGER_CLIP_REF, other]}) == "unsupported_scope"
-    for bad in ([ARRANGER_CLIP_REF], [CLIP_REF, ARRANGER_CLIP_REF]):
+    for bad in ([ARRANGER_CLIP_REF], [ARRANGER_CLIP_REF, ARRANGER_CLIP_REF], [CLIP_REF, ARRANGER_CLIP_REF]):
         with pytest.raises(ValidationError):
             validate_call("clips.consolidate", {"targets": bad})
