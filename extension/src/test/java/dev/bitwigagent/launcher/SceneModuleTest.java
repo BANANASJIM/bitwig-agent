@@ -312,11 +312,11 @@ public final class SceneModuleTest {
     }
 
     @Test
-    void aLaunchWhileRecordingIsRefusedBeforeDispatch() {
+    void aLaunchWhileRecordingIsSent() {
         LauncherFake f = new LauncherFake(true, true, false);
         f.scenes = 2;
-        assertRpcError("unsafe_state", f.startAndDrain("scenes.launch", params("target", f.scene(0))));
-        assertEquals(0, f.sceneLaunches);
+        f.call("scenes.launch", params("target", f.scene(0)));
+        assertEquals(1, f.sceneLaunches, "Global Record records the launch into the arranger");
     }
 
     // ---- duplicate ----

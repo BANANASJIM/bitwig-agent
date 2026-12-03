@@ -142,6 +142,16 @@ final class ArrangerCopiesTest {
     }
 
     @Test
+    void aCopyReportsTheAutomationClipsTheAdapterCarried() {
+        JsonObject carried = new JsonObject();
+        carried.add("from", com.google.gson.JsonParser.parseString("{\"start\":8,\"length\":4}"));
+        carried.add("to", com.google.gson.JsonParser.parseString("{\"start\":24,\"length\":4}"));
+        lanes.automationClips.add(carried);
+        JsonObject out = call("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(A, 24)));
+        assertEquals(lanes.automationClips, out.get("automationClips"), out.toString());
+    }
+
+    @Test
     void anAliasCopySharesTheSourcePattern() {
         JsonObject out = call("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(A, 24), "alias", true));
         assertEquals("applied", out.get("outcome").getAsString());

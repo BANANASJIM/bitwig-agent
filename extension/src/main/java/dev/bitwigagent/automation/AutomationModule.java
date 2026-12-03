@@ -30,8 +30,9 @@ import java.util.function.Predicate;
 
 /**
  * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
- * transport lane, with {@code scope.clip} the launcher automation clip under a launcher clip, or with {@code
- * scope.automationClip} an arranger automation clip on the lane; {@code automation.clips.insert} creates either.
+ * transport lane, with {@code scope.clip} a clip's own automation clip (the launcher automation clip under a launcher
+ * clip, the arranger automation clip at an arranger clip's place), or with {@code scope.automationClip} an arranger
+ * automation clip on the lane; {@code automation.clips.insert} creates either.
  */
 public final class AutomationModule implements HostModule {
     static final String GET = "automation.points.get",
@@ -42,7 +43,7 @@ public final class AutomationModule implements HostModule {
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
      * parameter or a transport lane; and where on it: the arranger, the launcher automation clip of {@link #clip}, or
-     * the arranger automation clip at {@link #automationClip}.
+     * the arranger automation clip at {@link #automationClip} (with {@link #arrangerClip}: at that clip's place).
      */
     public static final class Target {
         public final Kind kind;
@@ -54,10 +55,15 @@ public final class AutomationModule implements HostModule {
         public final Clip clip;
         /** The arranger automation clip meant, by its place on the lane; null otherwise. */
         public final AutomationLane.Span automationClip;
+        /** The arranger clip ref whose place {@link #automationClip} is; null otherwise. */
+        public final JsonObject arrangerClip;
+        /** The controller Send proxy whose level is the parameter; null for every other kind. */
+        public final Object send;
 
         public enum Kind {
             VOLUME,
             PAN,
+            SEND,
             MIDI,
             GRID,
             DEVICE,
@@ -79,15 +85,29 @@ public final class AutomationModule implements HostModule {
 
         /** The arranger lane of a transport parameter ref. */
         public static Target transport(JsonObject ref) {
-            return new Target(Kind.TRANSPORT, null, ref, null, null);
+            return new Target(Kind.TRANSPORT, null, ref, null, null, null, null);
         }
 
-        Target(Kind kind, DeviceSources.Source device, JsonObject ref, Clip clip, AutomationLane.Span automationClip) {
+        Target(
+                Kind kind,
+                DeviceSources.Source device,
+                JsonObject ref,
+                Clip clip,
+                AutomationLane.Span automationClip,
+                JsonObject arrangerClip,
+                Object send) {
             this.kind = kind;
             this.device = device;
             this.ref = ref;
             this.clip = clip;
             this.automationClip = automationClip;
+            this.arrangerClip = arrangerClip;
+            this.send = send;
+        }
+
+        /** This arranger clip target at the clip's place, as read on the lane. */
+        Target at(AutomationLane.Span place) {
+            return new Target(kind, device, ref, null, place, arrangerClip, send);
         }
 
         public UUID moduleId() {
@@ -104,11 +124,26 @@ public final class AutomationModule implements HostModule {
     }
 
     /**
+     * A send a send ref names: its track's window slot, its controller Send proxy, and the snapshot of what located it
+     * (track, send window offset, the slot's existence and name), so a send that moves or is replaced is target_changed.
+     */
+    public interface Send {
+        int trackSlot();
+
+        Object proxy();
+
+        RequestSnapshot snapshot();
+    }
+
+    /**
      * The native lane of one target; the adapter only reads and writes points, every rule is the caller's. {@code
      * proxy} is the track (and {@code trackId} its id), or the controller Project for a transport lane (id null).
      */
     public interface Access {
         void execute(Runnable work);
+
+        /** The place (start and length) of the clip an arranger clip ref names on the track's main lane. */
+        AutomationLane.Span place(Object trackProxy, String trackId, JsonObject clip, Runnable check);
 
         /** The lane now, with each of {@code displays} resolved on its parameter. */
         Observed read(Object proxy, String trackId, Target target, List<String> displays, Runnable check);
@@ -178,6 +213,7 @@ public final class AutomationModule implements HostModule {
     private final PortHandle<Access> access;
     private final Holds holds;
     private final TrackEpochs epochs;
+    private final Function<JsonObject, Send> sends;
     private static final String PENDING = "automation.pending", QUARANTINE = "automation.quarantine";
 
     public AutomationModule(
@@ -188,7 +224,8 @@ public final class AutomationModule implements HostModule {
             ParameterResolver resolver,
             TransportSafety transportSafety,
             PortHandle<Access> access,
-            Holds holds) {
+            Holds holds,
+            Function<JsonObject, Send> sends) {
         this.scheduler = scheduler;
         this.window = window;
         this.project = project;
@@ -198,6 +235,7 @@ public final class AutomationModule implements HostModule {
         this.access = access;
         this.holds = holds;
         this.epochs = new TrackEpochs(window);
+        this.sends = sends;
     }
 
     @Override
@@ -306,6 +344,8 @@ public final class AutomationModule implements HostModule {
                 return id.equals("volume") ? Target.Kind.VOLUME : Target.Kind.PAN;
             case "gridModule":
                 return Target.Kind.GRID;
+            case "send":
+                return Target.Kind.SEND;
             case "transport":
                 return Target.Kind.TRANSPORT;
             case "device":
@@ -453,13 +493,16 @@ public final class AutomationModule implements HostModule {
             run(op, p, method, Target.transport(ref), project, null, check, () -> {});
             return;
         }
-        ParameterResolver.Resolved resolved = resolver.resolve(ref);
-        int index = resolved.device() == null
-                ? ((ParameterResolver.TrackParameter) resolved).slot
-                : resolved.device().track.slot;
+        Send send = kind == Target.Kind.SEND ? sends.apply(ref.getAsJsonObject("owner")) : null;
+        ParameterResolver.Resolved resolved = send == null ? resolver.resolve(ref) : null;
+        DeviceSources.Source device = resolved == null ? null : resolved.device();
+        int index = send != null
+                ? send.trackSlot()
+                : device == null ? ((ParameterResolver.TrackParameter) resolved).slot : device.track.slot;
         Track track = window.at(index);
         String id = track.channelId().get();
-        RequestSnapshot snapshot = resolved.snapshot();
+        RequestSnapshot snapshot = send == null ? resolved.snapshot() : send.snapshot();
+        Object sendProxy = send == null ? null : send.proxy();
         long epoch = epochs.get(index);
         Runnable check = () -> {
             scheduler.check(op);
@@ -474,22 +517,35 @@ public final class AutomationModule implements HostModule {
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
         };
         if (clip == null) {
-            run(op, p, method, new Target(kind, resolved.device(), ref, null, automationClip), track, id, check, after);
+            run(
+                    op,
+                    p,
+                    method,
+                    new Target(kind, device, ref, null, automationClip, null, sendProxy),
+                    track,
+                    id,
+                    check,
+                    after);
             return;
         }
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
-            throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "scope.clip must be a launcher clip on the parameter's own track.");
+            throw Errors.notApplied(Reason.INVALID_TARGET, "scope.clip must be a clip on the parameter's own track.");
+        if (clip.has("lane")) {
+            run(op, p, method, new Target(kind, device, ref, null, null, clip, sendProxy), track, id, check, after);
+            return;
+        }
         launcher.targets.enterClip(op, clip, false, at -> {
             LauncherState.Target slot = launcher.target(at);
             LauncherState.ready(slot.slot);
             Runnable scene = launcher.nativeCheck(op, slot);
             Target target = new Target(
                     kind,
-                    resolved.device(),
+                    device,
                     ref,
                     new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene),
-                    null);
+                    null,
+                    null,
+                    sendProxy);
             run(
                     op,
                     p,
@@ -513,7 +569,7 @@ public final class AutomationModule implements HostModule {
             HostOperation op,
             JsonObject p,
             String method,
-            Target target,
+            Target scoped,
             Object proxy,
             String id,
             Runnable check,
@@ -532,6 +588,9 @@ public final class AutomationModule implements HostModule {
             bridge.execute(() -> {
                 try {
                     check.run();
+                    Target target = scoped.arrangerClip == null
+                            ? scoped
+                            : scoped.at(bridge.place(proxy, id, scoped.arrangerClip, check));
                     JsonObject result;
                     if (method.equals(INSERT))
                         result = inserted(

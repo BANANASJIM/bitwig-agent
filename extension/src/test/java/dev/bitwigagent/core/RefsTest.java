@@ -44,6 +44,7 @@ public final class RefsTest {
                 Refs.parameter(module, "CUTOFF", null),
                 Refs.parameter(track, "volume", null),
                 Refs.send(track, 0, "Reverb"),
+                Refs.parameter(Refs.send(track, 0, "Reverb"), "level", null),
                 Refs.sidechain(device, 0, "component", UUID, null),
                 Refs.sidechain(device, 1, "component", null, UUID),
                 modulator,
