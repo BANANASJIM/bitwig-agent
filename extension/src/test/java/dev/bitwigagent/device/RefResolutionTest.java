@@ -394,7 +394,7 @@ public final class RefResolutionTest {
 
     @Test
     void parameterOwnerKindsComeFromTheBundle() {
-        assertEquals(6, ParameterRefs.OWNERS.size());
+        assertEquals(7, ParameterRefs.OWNERS.size());
         assertThrows(IllegalStateException.class, () -> ParameterRefs.check(java.util.List.of("device")));
     }
 }
