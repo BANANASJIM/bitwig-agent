@@ -199,7 +199,15 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(arranger);
         register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
         register(new AutomationModule(
-                scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
+                scheduler,
+                window,
+                project,
+                launcher,
+                parameterResolver,
+                transportSafety,
+                natives.automation(),
+                holds,
+                mix::send));
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);

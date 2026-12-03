@@ -57,10 +57,13 @@ public final class AutomationModule implements HostModule {
         public final AutomationLane.Span automationClip;
         /** The arranger clip ref whose place {@link #automationClip} is; null otherwise. */
         public final JsonObject arrangerClip;
+        /** The controller Send proxy whose level is the parameter; null for every other kind. */
+        public Object send;
 
         public enum Kind {
             VOLUME,
             PAN,
+            SEND,
             MIDI,
             GRID,
             DEVICE,
@@ -102,7 +105,9 @@ public final class AutomationModule implements HostModule {
 
         /** This arranger clip target at the clip's place, as read on the lane. */
         Target at(AutomationLane.Span place) {
-            return new Target(kind, device, ref, null, place, arrangerClip);
+            Target out = new Target(kind, device, ref, null, place, arrangerClip);
+            out.send = send;
+            return out;
         }
 
         public UUID moduleId() {
@@ -116,6 +121,15 @@ public final class AutomationModule implements HostModule {
         public MidiLane midi() {
             return MidiLane.parse(parameterId());
         }
+    }
+
+    /** A send a send ref names: its track's window slot, its controller Send proxy and the name it shows now. */
+    public interface Send {
+        int trackSlot();
+
+        Object proxy();
+
+        String name();
     }
 
     /**
@@ -196,6 +210,7 @@ public final class AutomationModule implements HostModule {
     private final PortHandle<Access> access;
     private final Holds holds;
     private final TrackEpochs epochs;
+    private final Function<JsonObject, Send> sends;
     private static final String PENDING = "automation.pending", QUARANTINE = "automation.quarantine";
 
     public AutomationModule(
@@ -206,7 +221,8 @@ public final class AutomationModule implements HostModule {
             ParameterResolver resolver,
             TransportSafety transportSafety,
             PortHandle<Access> access,
-            Holds holds) {
+            Holds holds,
+            Function<JsonObject, Send> sends) {
         this.scheduler = scheduler;
         this.window = window;
         this.project = project;
@@ -216,6 +232,7 @@ public final class AutomationModule implements HostModule {
         this.access = access;
         this.holds = holds;
         this.epochs = new TrackEpochs(window);
+        this.sends = sends;
     }
 
     @Override
@@ -324,6 +341,8 @@ public final class AutomationModule implements HostModule {
                 return id.equals("volume") ? Target.Kind.VOLUME : Target.Kind.PAN;
             case "gridModule":
                 return Target.Kind.GRID;
+            case "send":
+                return Target.Kind.SEND;
             case "transport":
                 return Target.Kind.TRANSPORT;
             case "device":
@@ -471,13 +490,23 @@ public final class AutomationModule implements HostModule {
             run(op, p, method, Target.transport(ref), project, null, check, () -> {});
             return;
         }
-        ParameterResolver.Resolved resolved = resolver.resolve(ref);
-        int index = resolved.device() == null
-                ? ((ParameterResolver.TrackParameter) resolved).slot
-                : resolved.device().track.slot;
+        Send send = kind == Target.Kind.SEND ? sends.apply(ref.getAsJsonObject("owner")) : null;
+        ParameterResolver.Resolved resolved = send == null ? resolver.resolve(ref) : null;
+        DeviceSources.Source device = resolved == null ? null : resolved.device();
+        int index = send != null
+                ? send.trackSlot()
+                : device == null ? ((ParameterResolver.TrackParameter) resolved).slot : device.track.slot;
         Track track = window.at(index);
         String id = track.channelId().get();
-        RequestSnapshot snapshot = resolved.snapshot();
+        RequestSnapshot snapshot = send == null
+                ? resolved.snapshot()
+                : new RequestSnapshot()
+                        .with(() -> window.at(index).channelId().get())
+                        .with(send::name);
+        Function<Target, Target> sent = target -> {
+            if (send != null) target.send = send.proxy();
+            return target;
+        };
         long epoch = epochs.get(index);
         Runnable check = () -> {
             scheduler.check(op);
@@ -496,7 +525,7 @@ public final class AutomationModule implements HostModule {
                     op,
                     p,
                     method,
-                    new Target(kind, resolved.device(), ref, null, automationClip, null),
+                    sent.apply(new Target(kind, device, ref, null, automationClip, null)),
                     track,
                     id,
                     check,
@@ -506,7 +535,7 @@ public final class AutomationModule implements HostModule {
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
             throw Errors.notApplied(Reason.INVALID_TARGET, "scope.clip must be a clip on the parameter's own track.");
         if (clip.has("lane")) {
-            run(op, p, method, new Target(kind, resolved.device(), ref, null, null, clip), track, id, check, after);
+            run(op, p, method, sent.apply(new Target(kind, device, ref, null, null, clip)), track, id, check, after);
             return;
         }
         launcher.targets.enterClip(op, clip, false, at -> {
@@ -515,7 +544,7 @@ public final class AutomationModule implements HostModule {
             Runnable scene = launcher.nativeCheck(op, slot);
             Target target = new Target(
                     kind,
-                    resolved.device(),
+                    device,
                     ref,
                     new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene),
                     null,
@@ -524,7 +553,7 @@ public final class AutomationModule implements HostModule {
                     op,
                     p,
                     method,
-                    target,
+                    sent.apply(target),
                     track,
                     id,
                     () -> {

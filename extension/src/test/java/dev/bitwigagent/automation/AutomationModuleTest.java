@@ -825,6 +825,46 @@ public final class AutomationModuleTest {
                 "pre-dispatch refusal holds nothing");
     }
 
+    @Test
+    void aSendLevelIsATargetOnTheSendsTrack() {
+        HostFixture host = new HostFixture();
+        host.tracks[0].child("channelId").emit(ID);
+        host.transport.child("isPlaying").emit(false);
+        Object proxy = new Object();
+        JsonObject[] asked = {null};
+        host.services.sends = ref -> {
+            asked[0] = ref;
+            return new AutomationModule.Send() {
+                @Override
+                public int trackSlot() {
+                    return 0;
+                }
+
+                @Override
+                public Object proxy() {
+                    return proxy;
+                }
+
+                @Override
+                public String name() {
+                    return "FX 1";
+                }
+            };
+        };
+        AutomationFake lane = new AutomationFake(host.tasks::add);
+        AutomationModule module = host.services.automation(lane);
+        JsonObject send = Refs.send(TRACK, 0, "FX 1"), p = new JsonObject();
+        p.add("target", Refs.parameter(send, "level", null));
+        HostOperation op = host.start(module, "automation.points.get", p);
+        host.drain();
+        assertTrue(
+                op.result.isDone() && !op.result.isCompletedExceptionally() && asked[0].equals(send),
+                "the send ref is located through the mixer");
+        assertTrue(
+                lane.lastTarget.kind == AutomationModule.Target.Kind.SEND && lane.lastTarget.send == proxy,
+                "the adapter gets the Send proxy");
+    }
+
     static JsonObject get(String kind) {
         JsonObject p = new JsonObject();
         p.add("target", Refs.parameter(TRACK, kind, null));

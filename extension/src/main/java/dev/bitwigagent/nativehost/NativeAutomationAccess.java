@@ -87,6 +87,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             new LazyBinding<>("Arranger automation clip creation bindings unavailable: ");
     private final LazyBinding<NativeArrangerAccess> arranger =
             new LazyBinding<>("Arranger clip bindings unavailable: ");
+    private final LazyBinding<Sends> sends = new LazyBinding<>("Send level bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -342,6 +343,32 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return placing.get(Placing::new);
     }
 
+    /**
+     * A send's level, bound on first use: the controller Send proxy's target is the native send, whose level is the
+     * parameter the proxy writes ({@code mixer.send.level}).
+     */
+    final class Sends {
+        final Method target, level;
+        final Class<?> send;
+
+        Sends() throws ReflectiveOperationException {
+            target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
+            send = a.type("mixer.send");
+            level = a.exactMethod("mixer.send.level", a.type("mixer.sendLevel"), false);
+        }
+
+        Object level(Object sendProxy) {
+            Object found = a.invoke(target, sendProxy);
+            if (!send.isInstance(found))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "The send is not attached to a native send.");
+            return a.invoke(level, found);
+        }
+    }
+
+    Sends sends() {
+        return sends.get(Sends::new);
+    }
+
     NativeArrangerAccess arranger() {
         return arranger.get(() -> new NativeArrangerAccess(a));
     }
@@ -581,6 +608,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     return grid.parameter;
                 case DEVICE:
                     return parameters.device(spec.ref, spec.device, check)[1];
+                case SEND:
+                    return sends().level(spec.send);
                 default:
                     return parameters.mixer(owner, spec.parameterId());
             }

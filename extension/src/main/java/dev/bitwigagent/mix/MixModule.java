@@ -443,28 +443,66 @@ public final class MixModule implements HostModule {
         await(op, target, changes, writes, info, infoKey);
     }
 
+    /** A send ref located in the observed send window: its track slot, send slot and Send proxy. */
+    private final class SendAt implements AutomationModule.Send {
+        final int trackSlot, slot, index;
+        final State state;
+        final String prefix, name;
+        final Send send;
+
+        SendAt(JsonObject ref) {
+            trackSlot = trackRefs.resolve(ref.getAsJsonObject("track"), false);
+            state = states[trackSlot];
+            JsonElement offset = state.meta("sendOffset");
+            if (offset.isJsonNull() || state.meta("sendCount").isJsonNull())
+                throw Errors.notApplied(Reason.NOT_READY, "Send window is not observed yet.");
+            index = ref.get("index").getAsInt();
+            slot = index - offset.getAsInt();
+            if (slot < 0 || slot >= HostLimits.SENDS)
+                throw Errors.notApplied(Reason.OUTSIDE_WINDOW, "The send is outside the observed send window.");
+            prefix = "send" + slot + ".";
+            JsonElement exists = state.meta(prefix + "exists"), observed = state.meta(prefix + "name");
+            if (exists.isJsonNull() || observed.isJsonNull())
+                throw Errors.notApplied(Reason.NOT_READY, "Send is not observed yet.");
+            if (!exists.getAsBoolean()) throw Errors.targetNotFound(ref, "No send exists at that index.");
+            name = observed.getAsString();
+            JsonObject current = Refs.send(trackRefs.ref(trackSlot), index, name);
+            if (!Refs.matches(ref, current, true))
+                throw Errors.targetChanged("Another send is at this index than the one read.", current);
+            send = (Send) state.track.sendBank().getItemAt(slot);
+        }
+
+        @Override
+        public int trackSlot() {
+            return trackSlot;
+        }
+
+        @Override
+        public Object proxy() {
+            return send;
+        }
+
+        @Override
+        public String name() {
+            return send.name().get();
+        }
+    }
+
+    /** The send a send ref names, for automation of its level. */
+    public AutomationModule.Send send(JsonObject ref) {
+        return new SendAt(ref);
+    }
+
     /** One send, addressed by its ref; levels are verified by observed readback. */
     private void sendSet(HostOperation op, JsonObject p) {
         JsonObject ref = p.getAsJsonObject("target");
-        int trackSlot = trackRefs.resolve(ref.getAsJsonObject("track"), false);
-        State state = states[trackSlot];
+        SendAt at = new SendAt(ref);
+        int trackSlot = at.trackSlot, slot = at.slot, index = at.index;
+        State state = at.state;
+        String prefix = at.prefix;
+        Send send = at.send;
         Target target = new Target(window.at(trackSlot).channelId().get(), state);
         guard(op, target);
-        JsonElement offset = state.meta("sendOffset");
-        if (offset.isJsonNull() || state.meta("sendCount").isJsonNull())
-            throw Errors.notApplied(Reason.NOT_READY, "Send window is not observed yet.");
-        int index = ref.get("index").getAsInt(), slot = index - offset.getAsInt();
-        if (slot < 0 || slot >= HostLimits.SENDS)
-            throw Errors.notApplied(Reason.OUTSIDE_WINDOW, "The send is outside the observed send window.");
-        String prefix = "send" + slot + ".";
-        JsonElement exists = state.meta(prefix + "exists"), name = state.meta(prefix + "name");
-        if (exists.isJsonNull() || name.isJsonNull())
-            throw Errors.notApplied(Reason.NOT_READY, "Send is not observed yet.");
-        if (!exists.getAsBoolean()) throw Errors.targetNotFound(ref, "No send exists at that index.");
-        JsonObject current = Refs.send(trackRefs.ref(trackSlot), index, name.getAsString());
-        if (!Refs.matches(ref, current, true))
-            throw Errors.targetChanged("Another send is at this index than the one read.", current);
-        Send send = (Send) state.track.sendBank().getItemAt(slot);
         if (p.has("expect")) {
             JsonObject expect = p.getAsJsonObject("expect");
             if (expect.has("mode"))
@@ -492,7 +530,7 @@ public final class MixModule implements HostModule {
                 solve.parse();
             }
         }
-        new SendWrite(op, target, trackSlot, slot, index, name.getAsString(), send, p, solve).start();
+        new SendWrite(op, target, trackSlot, slot, index, at.name, send, p, solve).start();
     }
 
     private void requireExpectedSend(State state, String prefix, JsonObject expect) {

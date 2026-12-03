@@ -28,6 +28,7 @@ MODULE = {"kind": "gridModule", "device": DEVICE, "id": UUID, "name": "F: lp"}
 MODULATOR = {"kind": "modulator", "device": DEVICE, "id": UUID, "name": "LFO"}
 CONTROLS = {"kind": "device", "track": TRACK, "role": "controls"}
 TRANSPORT = {"kind": "transport"}
+SEND = {"kind": "send", "track": TRACK, "index": 0, "name": "Reverb"}
 OWNERS = {
     "device": DEVICE,
     "remotePage": PAGE,
@@ -35,6 +36,7 @@ OWNERS = {
     "gridModule": MODULE,
     "track": TRACK,
     "transport": TRANSPORT,
+    "send": SEND,
 }
 EXAMPLES = [
     TRACK,
@@ -65,6 +67,7 @@ EXAMPLES = [
     {"kind": "marker", "index": 2, "name": "Verse", "beat": 16},
     TRANSPORT,
     {"kind": "parameter", "owner": TRANSPORT, "id": "tempo"},
+    {"kind": "parameter", "owner": SEND, "id": "level"},
 ]
 
 
@@ -81,9 +84,12 @@ VARIANTS = members(AnyRef)
 OWNER_MATRIX: dict[Any, tuple[set[str], dict[str, str]]] = {
     SetParameterRef: (
         {"device", "remotePage", "modulator"},
-        {"gridModule": "grid.apply", "track": "tracks.set", "transport": "transport.set"},
+        {"gridModule": "grid.apply", "track": "tracks.set", "transport": "transport.set", "send": "tracks.sends.set"},
     ),
-    AutomationParameterRef: ({"track", "gridModule", "device", "transport"}, {"remotePage": "parameters.list"}),
+    AutomationParameterRef: (
+        {"track", "gridModule", "device", "transport", "send"},
+        {"remotePage": "parameters.list"},
+    ),
     MappingParameterRef: ({"gridModule", "modulator", "device", "remotePage", "track"}, {}),
     RemoteSlotParameterRef: ({"gridModule", "device", "track"}, {}),
 }
@@ -146,6 +152,8 @@ def test_each_method_takes_only_its_owners_and_names_where_the_others_go():
                 ref = {"kind": "parameter", "owner": TRACK, "id": "volume"}
             if owner == "transport":
                 ref = {"kind": "parameter", "owner": TRANSPORT, "id": "tempo"}
+            if owner == "send":
+                ref = {"kind": "parameter", "owner": SEND, "id": "level"}
             if owner in accepted:
                 assert adapter.validate_python(ref).owner.kind == owner
                 continue

@@ -253,8 +253,14 @@ public final class TestServices {
                 parameterResolver(parameters(remotes), remotes),
                 transportSafety,
                 port(access, natives.automation()),
-                holds);
+                holds,
+                sends);
     }
+
+    /** The sends an automation module locates by send ref. */
+    public java.util.function.Function<JsonObject, AutomationModule.Send> sends = ref -> {
+        throw dev.bitwigagent.core.Errors.targetNotFound(ref, "No send exists at that index.");
+    };
 
     public DeviceModule device() {
         return new DeviceModule(
