@@ -180,6 +180,23 @@ public final class LaunchClockTest {
         assertUnknown("readback_mismatch", run(f, "clips.launch", at(params("target", f.clip(0)), 8)));
     }
 
+    /** Natively (6.1.10) a playing clip launched again with at reads queued until its beat, then playing. */
+    @Test
+    void aPlayingClipLaunchedAgainIsConfirmedByItsQueueNotByStillPlaying() {
+        LauncherFake f = playing(0);
+        f.slots[0].playing = true;
+        startsAtTheBeat(f);
+        JsonObject out = run(f, "clips.launch", at(params("target", f.clip(0)), 8))
+                .result
+                .join();
+        assertEquals("applied", out.get("outcome").getAsString());
+
+        LauncherFake late = playing(0);
+        late.slots[0].playing = true;
+        assertUnknown("readback_mismatch", run(late, "clips.launch", at(params("target", late.clip(0)), 8)));
+    }
+
+    /** Natively (6.1.10) a scheduled stop of a stopped track is never queued and returns sent. */
     @Test
     void aStopOfAStoppedTrackIsNeverSeenQueuedSoItIsSent() {
         LauncherFake f = playing(0);
