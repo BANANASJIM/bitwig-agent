@@ -76,6 +76,13 @@ The maintainer builds the Python wheel, Python sdist and Java extension from one
 
 ## Release procedure
 
+Prepare the version in its own pull request, after the last change for the release has merged:
+
+1. Choose `X.Y.Z` by [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is `0.y.z`, a `Breaking changes` or `Added` entry under `Unreleased` bumps the minor version; fixes alone bump the patch version.
+2. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (the release date, ISO 8601) and add an empty `## [Unreleased]` above it. At the bottom, point `[Unreleased]` at `compare/vX.Y.Z...HEAD` and add the `[X.Y.Z]` release link, newest first ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)).
+3. Set `version` in `pyproject.toml` and `pkgver` in `packaging/aur/PKGBUILD`; `.SRCINFO` and the recipe hashes follow once the assets exist (below).
+4. Update the release-scoped support statements, which name the version: `git grep -nF` the previous version (for example `0.5.0`) finds them in the README (warning, badge, supported-versions table), INSTALL, USAGE, VERIFICATION, the docs index, the architecture guide, this guide, the skill's version reference and the bug-report form.
+
 Releases are built locally against a maintainer's licensed Bitwig JAR; public CI does not have that dependency. The commands are instructions, not evidence that any check ran. Follow [Build once, promote the same artifacts](#build-once-promote-the-same-artifacts), with these specifics:
 
 ```sh

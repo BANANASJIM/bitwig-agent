@@ -6,9 +6,17 @@ Use GitHub's [private vulnerability reporting](https://github.com/BANANASJIM/bit
 
 Do not post unpatched exploit details or credentials in a public issue. Do not test reports against another person's Bitwig session or system.
 
-## Trust boundary and support
+## Supported versions
 
-This project is experimental. Security fixes target the current `main` branch; older revisions do not have a separate support commitment.
+This project is experimental. Security fixes land on `main` and ship in the next release; released versions are not patched separately.
+
+| Version | Security fixes |
+|---|---|
+| `main` | Yes |
+| Latest release | Fixed in the next release; upgrade to it |
+| Older releases | No |
+
+## Trust boundary
 
 The extension accepts unauthenticated requests on `127.0.0.1:61172`. It trusts local processes that can reach that endpoint and is not a multi-user or network service. Do not expose it through port forwarding, reverse proxies or a public interface. Context tokens and target guards prevent some stale operations; they are not authentication credentials or an authorization boundary.
 

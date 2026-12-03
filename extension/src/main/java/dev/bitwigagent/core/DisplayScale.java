@@ -19,7 +19,7 @@ public final class DisplayScale {
     /** A displayed number with its unit, in the unit's base scale: "1.2 kHz" is 1200 Hz, "-6 dB" is -6 dB. */
     public static final class Quantity {
         public final double value;
-        /** The base unit, lower case: hz, s, db, %, st, ... */
+        /** The base unit, lower case: hz, s, db, %, st, ...; empty for a plain number ("0.00" semitones on Polymer's Pitch). */
         final String unit;
         /** Half of the last displayed digit, in the base unit: what the host's own text can tell apart. */
         final double resolution;
@@ -32,7 +32,7 @@ public final class DisplayScale {
     }
 
     private static final Pattern QUANTITY =
-            Pattern.compile("^\\s*([+\\-−]?)\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*([a-z%°µ]+)\\s*$");
+            Pattern.compile("^\\s*([+\\-−]?)\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*([a-z%°µ]*)\\s*$");
     /** "1:2.00", "4:1": two plain numbers around a colon. */
     private static final Pattern RATIO =
             Pattern.compile("^\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*:\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*$");
@@ -43,7 +43,7 @@ public final class DisplayScale {
 
     private DisplayScale() {}
 
-    /** A number followed by a unit ("800 Hz", "-6 dB", "1.5 kHz", "-inf dB"), or null for any other text. */
+    /** A number with or without a unit ("800 Hz", "-6 dB", "1.5 kHz", "-inf dB", "-4.00"), or null for any other text. */
     public static Quantity quantity(String text) {
         if (text == null) return null;
         String t = text.trim().toLowerCase(java.util.Locale.ROOT);
@@ -88,12 +88,10 @@ public final class DisplayScale {
         return new Quantity(big / small, RATIO_UNIT, tolerance(leftBig ? left : right) / small);
     }
 
-    private static final Pattern BARE = Pattern.compile("^\\s*[+\\-−]?\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*$");
-
     /** Whether two display texts are numbers in different units ("800 Hz" and "-6 dB"); false when either has none. */
     public static boolean otherUnit(String a, String b) {
         Quantity x = quantity(a), y = quantity(b);
-        return x != null && y != null && !x.unit.equals(y.unit);
+        return x != null && y != null && !x.unit.isEmpty() && !y.unit.isEmpty() && !x.unit.equals(y.unit);
     }
 
     /**
@@ -103,12 +101,11 @@ public final class DisplayScale {
      */
     public static boolean reads(String requested, String shown) {
         Quantity x = quantity(requested), y = quantity(shown);
-        if (x != null && y != null)
-            return x.unit.equals(y.unit) && Math.abs(x.value - y.value) <= Math.max(x.resolution, y.resolution);
-        if (BARE.matcher(requested).matches()
-                && (y != null ? y.value > MINUS_INF : BARE.matcher(shown).matches()))
-            return Math.abs(number(requested) - number(shown)) <= Math.max(tolerance(requested), tolerance(shown));
-        return requested.trim().equalsIgnoreCase(shown.trim());
+        if (x == null || y == null) return requested.trim().equalsIgnoreCase(shown.trim());
+        if (x.unit.isEmpty())
+            return y.value > MINUS_INF
+                    && Math.abs(number(requested) - number(shown)) <= Math.max(tolerance(requested), tolerance(shown));
+        return x.unit.equals(y.unit) && Math.abs(x.value - y.value) <= Math.max(x.resolution, y.resolution);
     }
 
     private static double number(String bare) {

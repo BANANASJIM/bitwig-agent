@@ -139,7 +139,7 @@ Private features need a name table for each platform's and version's `bitwig.jar
 
 ## Contributing
 
-Issues and pull requests are welcome. Report bugs, missing workflows or Bitwig versions you need in [Issues](https://github.com/BANANASJIM/bitwig-agent/issues); see [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md) for checks to run before opening a PR. Changes per version are in the [changelog](https://github.com/BANANASJIM/bitwig-agent/blob/main/CHANGELOG.md).
+Issues and pull requests are welcome. Report bugs, missing workflows or Bitwig versions you need in [Issues](https://github.com/BANANASJIM/bitwig-agent/issues); see [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md) for checks to run before opening a PR. [Getting help](https://github.com/BANANASJIM/bitwig-agent/blob/main/SUPPORT.md) says where questions go. Changes per version are in the [changelog](https://github.com/BANANASJIM/bitwig-agent/blob/main/CHANGELOG.md).
 
 ## License
 
