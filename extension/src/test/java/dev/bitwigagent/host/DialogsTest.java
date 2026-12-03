@@ -47,6 +47,13 @@ public final class DialogsTest {
     }
 
     @Test
+    void aDialogWithoutAMessageIsNamedByItsTitleAndButtons() {
+        fake.shown = new Dialogs.Dialog(new Object(), "Export Audio", null, List.of("ok", "cancel"));
+        RpcException refusal = assertRpcError("dialog_open", admit(dialogs, new boolean[] {false}));
+        assertTrue(refusal.getMessage().contains("\"Export Audio\" (buttons ok, cancel)"), refusal.getMessage());
+    }
+
+    @Test
     void aHostThatCannotTellAdmitsTheWrite() {
         boolean[] ran = {false};
         admit(f.services.dialogs(null), ran);

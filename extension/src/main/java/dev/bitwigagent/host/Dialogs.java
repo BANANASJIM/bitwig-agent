@@ -48,7 +48,8 @@ public final class Dialogs {
         }
 
         String describe() {
-            return "\"" + title + "\" (" + message + "; buttons " + String.join(", ", buttons) + ")";
+            String text = message == null ? "" : message + "; ";
+            return "\"" + title + "\" (" + text + "buttons " + String.join(", ", buttons) + ")";
         }
     }
 
