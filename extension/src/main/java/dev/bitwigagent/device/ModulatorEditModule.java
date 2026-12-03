@@ -172,7 +172,8 @@ public final class ModulatorEditModule implements HostModule {
             TrackParameters.Place place = TrackParameters.Place.of(sources, request.target.ref);
             return request.reached(place.root, place.track);
         }
-        if (ParameterRefs.TRACK.equals(kind) || sources.device(targetOwner.getAsJsonObject("device"), false) != device)
+        if (ParameterRefs.TRACK.equals(kind)
+                || !Refs.matches(targetOwner.getAsJsonObject("device"), device.ref(), false))
             throw Errors.invalid("The target control is not on the source modulator's device.");
         return request;
     }

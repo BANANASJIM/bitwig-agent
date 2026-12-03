@@ -471,6 +471,27 @@ public final class GridRemotePageWriterTest {
     }
 
     @Test
+    void aRemoteControlSlotIsFoundByItsPagesIndexAndShownName() {
+        RemoteFixture f = new RemoteFixture();
+        f.model.device.values.remove(GRAPH);
+        Node cutoff = new Node(FLOAT);
+        f.direct.put("CONTENTS/CUTOFF", cutoff);
+        defineOwn(f, "CONTENTS/CUTOFF");
+        JsonObject device = f.model.source.ref();
+        assertSame(cutoff, f.writer.slotTarget(f.model.source, Refs.remotePage(device, 0, "Macros"), 0, () -> {}));
+        assertRpcError(
+                "target_not_found",
+                () -> f.writer.slotTarget(f.model.source, Refs.remotePage(device, 0, "Macros"), 1, () -> {}));
+        assertRpcError(
+                "target_not_found",
+                () -> f.writer.slotTarget(f.model.source, Refs.remotePage(device, 4, "Macros"), 0, () -> {}));
+        RpcException moved = assertRpcError(
+                "target_changed",
+                () -> f.writer.slotTarget(f.model.source, Refs.remotePage(device, 0, "Perform"), 0, () -> {}));
+        assertEquals(Refs.remotePage(device, 0, "Macros"), moved.current);
+    }
+
+    @Test
     void aListedOwnParameterWithNoNativeObjectIsTargetNotFound() {
         RemoteFixture f = new RemoteFixture();
         f.direct.put("CONTENTS/CUTOFF", null);

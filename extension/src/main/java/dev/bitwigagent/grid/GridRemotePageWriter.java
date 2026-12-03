@@ -427,6 +427,30 @@ public final class GridRemotePageWriter {
     }
 
     /**
+     * The parameter slot {@code slot} of a remotePage ref's page maps: the page found by its index among the device's
+     * pages, compared by the name it shows, for a modulation mapping onto what a Remote Control drives.
+     */
+    public Object slotTarget(DeviceSources.Owner source, JsonObject page, int slot, Runnable check) {
+        Owner target = bind(source, page.getAsJsonObject("device"), check);
+        Host host = host(target);
+        List<Object> pages = host.shown();
+        int index = page.get("index").getAsInt();
+        if (index >= pages.size())
+            throw Errors.targetNotFound(page, "The device has " + pages.size() + " Remote Controls page(s).");
+        Object found = pages.get(index);
+        String name = displayName(host, found, kind(host, found));
+        if (!page.get("name").getAsString().equals(name))
+            throw Errors.targetChanged(
+                    "Another page is at this index than the one read.", Refs.remotePage(target.ref, index, name));
+        Object mapped = nativeAccess.slot(found, slot);
+        Object parameter = mapped == null ? null : nativeAccess.slotTarget(mapped);
+        if (parameter == null)
+            throw Errors.targetNotFound(page, "Remote Controls slot " + slot + " of this page maps no parameter.");
+        target.guard();
+        return parameter;
+    }
+
+    /**
      * A slot's parameter as a ref, when it is the device's own parameter, a window track's volume or pan or a window
      * root device's parameter.
      */

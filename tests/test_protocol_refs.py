@@ -84,7 +84,7 @@ OWNER_MATRIX: dict[Any, tuple[set[str], dict[str, str]]] = {
         {"gridModule": "grid.apply", "track": "tracks.set", "transport": "transport.set"},
     ),
     AutomationParameterRef: ({"track", "gridModule", "device", "transport"}, {"remotePage": "parameters.list"}),
-    MappingParameterRef: ({"gridModule", "modulator", "device", "track"}, {}),
+    MappingParameterRef: ({"gridModule", "modulator", "device", "remotePage", "track"}, {}),
     RemoteSlotParameterRef: ({"gridModule", "device", "track"}, {}),
 }
 

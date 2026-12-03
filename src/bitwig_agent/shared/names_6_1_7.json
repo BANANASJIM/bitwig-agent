@@ -495,6 +495,7 @@
   "device.base.name": {"owner": "device.base", "name": "nhI", "desc": "()Lcom/bitwig/ramona/core/Vyh;"},
   "device.base.parameter": {"owner": "device.base", "name": "Gef", "desc": "(Ljava/lang/String;)LWrh;"},
   "device.base.parameterIds": {"owner": "device.base", "name": "iqe", "desc": "()[Ljava/lang/String;"},
+  "device.base.presetName": {"owner": "device.base", "name": "mYH", "desc": "()Lcom/bitwig/ramona/core/Vyh;"},
   "device.base.type": {"owner": "device.base", "name": "XzC", "desc": "()Lcom/bitwig/ramona/core/B3U;"},
   "device.chain.devices": {"owner": "device.chain", "name": "ZRB", "desc": "()Ljava/util/List;"},
   "device.chainContainer.addChain": {"owner": "device.chainContainer", "name": "BCC", "desc": "()V"},

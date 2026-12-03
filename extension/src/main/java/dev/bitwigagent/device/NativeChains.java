@@ -49,6 +49,9 @@ public final class NativeChains {
 
         String deviceName(Object device);
 
+        /** The name of the preset loaded in the device, as the device's preset name shows it. */
+        String presetName(Object device);
+
         /** The type as the controller API names it: instrument, audio-effect, note-effect or note-detector. */
         String deviceType(Object device);
 

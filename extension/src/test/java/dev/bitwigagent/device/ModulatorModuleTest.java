@@ -462,6 +462,31 @@ public final class ModulatorModuleTest {
     }
 
     @Test
+    void aRemoteControlTargetMapsTheParameterItsSlotDrives() {
+        Fixture f = new Fixture();
+        JsonObject page = Refs.remotePage(f.ref, 0, "Perform");
+        JsonObject p = new JsonObject();
+        p.add("source", f.random);
+        p.add("target", Refs.parameter(page, "0", "Cutoff"));
+        p.addProperty("amount", 0.5);
+        JsonObject mapped =
+                f.finish(f.start(f.edits, "modulators.map", p)).result.join();
+        assertEquals(Refs.parameter(page, "0", "Cutoff"), mapped.get("ref"), mapped.toString());
+        assertEquals(0.5, mapped.getAsJsonObject("mapping").get("amount").getAsDouble());
+        p.add("target", Refs.parameter(page, "1", "Drive"));
+        assertRpcError("target_not_found", f.finish(f.start(f.edits, "modulators.map", p)));
+        f.addRack();
+        p.add(
+                "target",
+                Refs.parameter(
+                        Refs.remotePage(
+                                Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"), 0, "Main"),
+                        "0",
+                        "Gain"));
+        assertRpcError("invalid_params", f.finish(f.start(f.edits, "modulators.map", p)));
+    }
+
+    @Test
     void mapAndUnmapRefuseAnotherDeviceAndRenamedRefs() {
         Fixture f = new Fixture();
         f.addRack();

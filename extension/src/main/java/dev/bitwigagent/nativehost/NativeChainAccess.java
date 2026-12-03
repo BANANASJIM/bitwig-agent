@@ -56,6 +56,7 @@ public final class NativeChainAccess implements NativeChains.Access {
     private final Constructor<?> point, replacing, filePayload, file;
     private final Object copy, noModifiers, copyModifier;
     private final LazyBinding<Layers> layers = new LazyBinding<>("Native layer binding unavailable: ");
+    private final LazyBinding<Method> presetName = new LazyBinding<>("Native preset name binding unavailable: ");
 
     public NativeChainAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -188,6 +189,14 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public String deviceName(Object device) {
         return (String) a.invoke(value, a.invoke(deviceName, device));
+    }
+
+    /** DeviceProxy's presetName (6.1.4 and 6.1.7), added after both entries shipped: resolved on first use. */
+    @Override
+    public String presetName(Object device) {
+        Method name =
+                presetName.get(() -> a.exactMethod("device.base.presetName", a.type("model.objectProperty"), false));
+        return (String) a.invoke(value, a.invoke(name, device));
     }
 
     @Override

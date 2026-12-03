@@ -557,6 +557,31 @@ public final class DeviceChainModuleTest {
         assertEquals(Refs.device(rack.chainRef(0), 1, "Wide Delay"), result.getAsJsonObject("ref"));
         assertFalse(result.get("requestedIdentifierVerified").getAsBoolean());
 
+        f.natives.presets.put("Dark Delay", "Delay");
+        FakeChains.Node delay = rack.chains.get(0).devices.get(0);
+        JsonObject loaded = finish(
+                f,
+                f.chains(),
+                "devices.replace",
+                params(
+                        "target",
+                        rack.deviceRef(0, 0),
+                        "insert",
+                        params("kind", "file", "path", TestPaths.absolute("/presets/Dark Delay.bwpreset"))));
+        assertEquals("applied", loaded.get("outcome").getAsString(), loaded.toString());
+        assertSame(delay, rack.chains.get(0).devices.get(0), "a preset of the device loads into the same device");
+        assertEquals("Dark Delay", delay.preset);
+        JsonObject again = f.finish(f.submit(
+                f.chains(),
+                "devices.replace",
+                params(
+                        "target",
+                        rack.deviceRef(0, 0),
+                        "insert",
+                        params("kind", "file", "path", TestPaths.absolute("/presets/Dark Delay.bwpreset"))),
+                f.host.tasks.after(5000)));
+        assertEquals("not_observed", again.get("reason").getAsString(), "the same preset again shows nothing new");
+
         f.natives.ignoreEdits = true;
         JsonObject never = f.finish(
                 f.submit(f.chains(), "devices.replace", replace(rack.deviceRef(0, 0)), f.host.tasks.after(5000)));

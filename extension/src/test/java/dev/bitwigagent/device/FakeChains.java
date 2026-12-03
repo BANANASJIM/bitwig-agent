@@ -11,7 +11,7 @@ import java.util.function.DoubleFunction;
  */
 public final class FakeChains implements NativeChains.Access {
     static final class Node {
-        String name, type;
+        String name, type, preset = "";
         List<Chain> chains;
         final Map<String, Param> params = new LinkedHashMap<>();
         final Param enabled = new Param("On/Off", 1);
@@ -100,6 +100,11 @@ public final class FakeChains implements NativeChains.Access {
     }
 
     final Map<String, Node> roots = new HashMap<>();
+    /**
+     * Preset files by name and the device each is a preset of: replacing that device with it loads it into the same
+     * device object, which then shows the preset's name (observed on 6.1.7).
+     */
+    final Map<String, String> presets = new HashMap<>();
     /** Polls before an insertion appears; zero shows it right after the call. */
     int insertDelay;
 
@@ -292,8 +297,15 @@ public final class FakeChains implements NativeChains.Access {
     @Override
     public void replace(Object chain, int index, Object insertion) {
         if (ignoreEdits) return;
-        ((Chain) chain).devices.set(index, inserted(insertion));
+        Node replaced = ((Chain) chain).devices.get(index), node = inserted(insertion);
+        if (replaced.name.equals(presets.get(node.name))) replaced.preset = node.name;
+        else ((Chain) chain).devices.set(index, node);
         onEdit.run();
+    }
+
+    @Override
+    public String presetName(Object device) {
+        return ((Node) device).preset;
     }
 
     @Override

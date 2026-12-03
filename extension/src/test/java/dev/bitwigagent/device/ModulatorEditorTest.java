@@ -415,6 +415,13 @@ public final class ModulatorEditorTest {
         }
 
         @Override
+        public Object remoteSlot(DeviceSources.Owner owner, JsonObject page, int slot, Runnable check) {
+            check.run();
+            if (slot != 0) throw Errors.targetNotFound(page, "empty slot");
+            return elsewhere;
+        }
+
+        @Override
         public TrackParameters reach() {
             return new TrackParameters() {
                 @Override

@@ -495,6 +495,7 @@
   "device.base.name": {"owner": "device.base", "name": "Z1C", "desc": "()Lcom/bitwig/ramona/core/ESe;"},
   "device.base.parameter": {"owner": "device.base", "name": "MRY", "desc": "(Ljava/lang/String;)Lv3U;"},
   "device.base.parameterIds": {"owner": "device.base", "name": "qm", "desc": "()[Ljava/lang/String;"},
+  "device.base.presetName": {"owner": "device.base", "name": "emh", "desc": "()Lcom/bitwig/ramona/core/ESe;"},
   "device.base.type": {"owner": "device.base", "name": "ifN", "desc": "()Lcom/bitwig/ramona/core/sQv;"},
   "device.chain.devices": {"owner": "device.chain", "name": "qoU", "desc": "()Ljava/util/List;"},
   "device.chainContainer.addChain": {"owner": "device.chainContainer", "name": "Ucl", "desc": "()V"},

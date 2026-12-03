@@ -4,6 +4,7 @@ import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Positions;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -136,13 +137,21 @@ final class NativeChainEdits {
         });
     }
 
-    /** devices.replace of a device inside a chain: Bitwig's replace at the device's index. */
+    /**
+     * devices.replace of a device inside a chain: Bitwig's replace at the device's index. A preset of the device itself
+     * loads into the same device object (observed on 6.1.7), which then shows the preset's name.
+     */
     void replace(HostOperation op, JsonObject p, Runnable safety) {
         JsonObject target = p.getAsJsonObject("target");
         JsonObject insert = p.getAsJsonObject("insert");
+        String path = insert.has("path") ? insert.get("path").getAsString() : null;
         place(op, target, null, safety, walk -> {
             NativeChains.Device device = walk.device(target, true);
             Placement at = new Placement(device.chain, device.index, insertion(walk, insert), device.device);
+            if (path != null && Params.namesItsDevice(path)) {
+                at.preset = Params.stem(path);
+                at.presetBefore = walk.a.presetName(device.device);
+            }
             at.extra.add(
                     "replaced", DeviceChainEdit.summary(device.index, device.name, walk.a.deviceType(device.device)));
             at.extra.addProperty("requestedIdentifierVerified", false);
@@ -167,6 +176,8 @@ final class NativeChainEdits {
         final int index;
         final Object insertion, replaced;
         final JsonObject extra = new JsonObject();
+        /** A replacement's expected preset name (the file's name without extension) and the one before it, or null. */
+        String preset, presetBefore;
 
         Placement(NativeChains.Chain chain, int index, Object insertion, Object replaced) {
             this.chain = chain;
@@ -200,6 +211,8 @@ final class NativeChainEdits {
                 public JsonObject done(NativeChains.Walk now) {
                     NativeChains.Chain found = now.chain(chainRef, false);
                     List<Object> after = now.now(found);
+                    if (sameOrder(after, before) && reloaded(now.a, at))
+                        return placed(now, found, at, listed, after, true, true);
                     if (sameOrder(after, before)) return null;
                     Object placed = at.index < after.size() ? after.get(at.index) : null;
                     boolean ok = after.size() == kept.size() + 1
@@ -216,6 +229,11 @@ final class NativeChainEdits {
                 }
             };
         });
+    }
+
+    /** The replaced device itself shows the requested preset now, which it did not show before. */
+    private static boolean reloaded(NativeChains.Access a, Placement at) {
+        return at.preset != null && !at.preset.equals(at.presetBefore) && at.preset.equals(a.presetName(at.replaced));
     }
 
     private static JsonObject placed(
