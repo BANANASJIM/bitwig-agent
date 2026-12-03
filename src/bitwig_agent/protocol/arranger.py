@@ -98,21 +98,27 @@ class ArrangerSelectionSetArgs(StatusArgs):
         return self
 
 
-SELECTION = (
-    "The arranger clip selection and time selection, the selections Bitwig's arranger commands and the Inspector "
-    "work on, over the main clip lanes of the window's audio/instrument/hybrid tracks: clips (each {ref, start, "
-    "length, end, ...} as arranger.list reads it) and time ({tracks, start, end}, or null when there is none); "
-    "selectedElsewhere counts selected objects outside those lanes (automation, take lanes). Read natively; "
-    "selection is not part of the project or its Undo history. The launcher is not covered: its public API selects "
-    "one slot at a time (the clip commands do so) and its selection is not read here."
+MODEL_SELECTION = (
+    "This is the arranger editor's model selection over the main clip lanes of the window's "
+    "audio/instrument/hybrid tracks. Bitwig's selection-based commands (menu functions, shortcuts, actions.invoke) run "
+    "on the selection of the panel that has keyboard focus and do not use it, and the Inspector need not show it "
+    "(6.1.10 native probe). Selection is not part of the project or its Undo history. The launcher is not covered: "
+    "its public API selects one slot at a time and its selection is not read."
 )
-ARRANGER_SELECTION_GET_DESCRIPTION = "Read " + SELECTION[4:]
+ARRANGER_SELECTION_GET_DESCRIPTION = (
+    "Read the arranger clip selection and time selection, including what the user selected with the mouse: clips "
+    "(each as arranger.list reads it, with its ref) and time ({tracks, start, end}, or null when no lane has one; "
+    "lanesElsewhere counts time-selected lanes that are not main clip lanes, such as automation or take lanes); "
+    "selectedElsewhere counts selected clips outside the main lanes. Read natively. " + MODEL_SELECTION
+)
 ARRANGER_SELECTION_SET_DESCRIPTION = (
     "Set the arranger clip selection (clips, replacing it; the time selection is emptied first, because Bitwig does "
-    "not take a clip selection under a time selection) or the time selection (time {tracks, start, end}), then read "
-    "both back: applied when it reads back as set, else unknown/readback_mismatch with nothing held (selection is not "
-    "project state; inspect with arranger.selection.get). Use it to show a user what you mean or to read what they "
-    "selected with arranger.selection.get; the edit methods never need it. " + SELECTION[4:]
+    "not take a clip selection under a time selection) or the time selection (time {tracks, start, end}; Bitwig then "
+    "empties the clip selection), then read both back as arranger.selection.get does: applied when the set selection "
+    "reads back, else unknown/readback_mismatch with nothing held; inspect with arranger.selection.get. Do not combine "
+    "it with a selection-based Bitwig command or actions.invoke: they act on the focused panel's selection, not this "
+    "one. To edit clips use the selection-free methods (clips.transform, clips.pitch, clips.consolidate, clips.split, "
+    "...), which take refs. " + MODEL_SELECTION
 )
 
 SPECS: dict[str, ToolSpec] = {
@@ -121,7 +127,7 @@ SPECS: dict[str, ToolSpec] = {
         ARRANGER_SELECTION_GET_DESCRIPTION,
         True,
         examples=({},),
-        summary="Read the arranger clip selection and time selection (what the user selected): clips as arranger.list rows, time {tracks, start, end} or null.",
+        summary="Read the arranger clip and time selection, also a mouse selection: clips as arranger.list rows, time {tracks, start, end} or null. The model selection; Bitwig commands follow the focused panel instead.",
     ),
     "arranger.selection.set": ToolSpec(
         ArrangerSelectionSetArgs,
@@ -132,7 +138,7 @@ SPECS: dict[str, ToolSpec] = {
             {"time": {"tracks": [TRACK_REF], "start": 16, "end": 32}},
         ),
         annotations=STEER,
-        summary="Select arranger clips (replacing the selection) or set a time selection over tracks, read back natively. Not project state; edit methods do not need it.",
+        summary="Set the arranger model clip selection or time selection, read back natively. Bitwig commands and actions.invoke do not use it; edit with the selection-free clip methods.",
     ),
     "arranger.list": ToolSpec(
         ArrangerListArgs,

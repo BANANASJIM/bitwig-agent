@@ -15,9 +15,10 @@ import dev.bitwigagent.core.Verification;
 import java.util.*;
 
 /**
- * arranger.selection.get and arranger.selection.set: the arranger's clip selection and time selection, the selections
- * Bitwig's arranger commands and the Inspector work on, read and set natively. Selection is not part of the project or
- * its Undo history.
+ * arranger.selection.get and arranger.selection.set: the arranger editor's model clip selection and time selection,
+ * read and set natively. Bitwig's selection-based commands run on the selection of the panel that has keyboard focus,
+ * not on this one, and the Inspector need not show a selection set here (6.1.10 native probe); the clip edits take refs
+ * and never need it. Selection is not part of the project or its Undo history.
  */
 public final class ArrangerSelection implements HostModule {
     static final Set<String> METHODS = Set.of("arranger.selection.get", "arranger.selection.set");
@@ -46,14 +47,15 @@ public final class ArrangerSelection implements HostModule {
 
     /**
      * What is selected: each selected clip as {track index, its arranger.list row}, in track then time order, and the
-     * time selection's range and track indexes (no tracks: none). Selected objects outside these lanes are counted.
+     * time selection's range and the indexes of its main lanes; selected clips and time-selection lanes outside these
+     * main lanes (automation, take lanes) are counted.
      */
     public static final class Selected {
         final List<Integer> clipTracks;
         final List<JsonObject> clipRows;
         final List<Integer> timeTracks;
         final double start, end;
-        final int elsewhere;
+        final int elsewhere, timeElsewhere;
 
         public Selected(
                 List<Integer> clipTracks,
@@ -61,13 +63,15 @@ public final class ArrangerSelection implements HostModule {
                 List<Integer> timeTracks,
                 double start,
                 double end,
-                int elsewhere) {
+                int elsewhere,
+                int timeElsewhere) {
             this.clipTracks = clipTracks;
             this.clipRows = clipRows;
             this.timeTracks = timeTracks;
             this.start = start;
             this.end = end;
             this.elsewhere = elsewhere;
+            this.timeElsewhere = timeElsewhere;
         }
     }
 
@@ -159,7 +163,7 @@ public final class ArrangerSelection implements HostModule {
         for (int i = 0; i < selected.clipRows.size(); i++)
             clips.add(s.row(selected.clipTracks.get(i), selected.clipRows.get(i)));
         out.add("clips", clips);
-        if (selected.timeTracks.isEmpty()) out.add("time", null);
+        if (selected.timeTracks.isEmpty() && selected.timeElsewhere == 0) out.add("time", null);
         else {
             JsonObject time = new JsonObject();
             JsonArray tracks = new JsonArray();
@@ -167,6 +171,7 @@ public final class ArrangerSelection implements HostModule {
             time.add("tracks", tracks);
             time.addProperty("start", selected.start);
             time.addProperty("end", selected.end);
+            if (selected.timeElsewhere > 0) time.addProperty("lanesElsewhere", selected.timeElsewhere);
             out.add("time", time);
         }
         if (selected.elsewhere > 0) out.addProperty("selectedElsewhere", selected.elsewhere);

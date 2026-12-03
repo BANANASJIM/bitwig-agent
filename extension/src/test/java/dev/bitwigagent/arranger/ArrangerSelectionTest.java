@@ -69,6 +69,12 @@ public final class ArrangerSelectionTest {
         JsonObject time = call("arranger.selection.get", new JsonObject()).getAsJsonObject("time");
         assertEquals(array(HostFixture.track(B)), time.get("tracks"));
         assertEquals(2, time.get("start").getAsDouble());
+        assertFalse(time.has("lanesElsewhere"));
+        lanes.timeTracks.clear();
+        lanes.timeElsewhere = 1;
+        time = call("arranger.selection.get", new JsonObject()).getAsJsonObject("time");
+        assertEquals(array(), time.get("tracks"), "a time selection on an automation lane only is not null");
+        assertEquals(1, time.get("lanesElsewhere").getAsInt());
     }
 
     @Test
@@ -84,6 +90,7 @@ public final class ArrangerSelectionTest {
                 params("time", params("tracks", array(HostFixture.track(B)), "start", 4, "end", 8)));
         assertEquals("applied", out.get("outcome").getAsString());
         assertEquals(8, out.getAsJsonObject("time").get("end").getAsDouble());
+        assertEquals(0, out.getAsJsonArray("clips").size(), "a time selection empties the clip selection");
         assertTrue(f.services.holds.list().isEmpty());
     }
 

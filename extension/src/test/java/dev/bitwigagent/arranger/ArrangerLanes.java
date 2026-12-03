@@ -94,8 +94,10 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access,
 
     // ---- selection ----
 
-    /** The time selection: its lanes by track id and its range. */
+    /** The time selection: its lanes by track id, lanes elsewhere (automation, takes) and its range. */
     final List<String> timeTracks = new ArrayList<>();
+
+    int timeElsewhere;
 
     double timeStart, timeEnd;
     /** Whether a selection write lands. */
@@ -116,7 +118,8 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access,
                 }
             if (timeTracks.contains(ids.get(i))) time.add(i);
         }
-        return new ArrangerSelection.Selected(clipTracks, rows, time, timeStart, timeEnd, selected.size() - found);
+        return new ArrangerSelection.Selected(
+                clipTracks, rows, time, timeStart, timeEnd, selected.size() - found, timeElsewhere);
     }
 
     @Override
@@ -135,6 +138,8 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access,
                 selected = new ArrayList<>();
                 for (com.google.gson.JsonElement ref : clipRefs) selected.add(find(ref.getAsJsonObject()));
             } else {
+                // Natively (6.1.10 and 6.1.7) setting the time selection empties the clip selection.
+                selected = new ArrayList<>();
                 timeTracks.clear();
                 for (int track : tracks) timeTracks.add(ids.get(track));
                 timeStart = start;

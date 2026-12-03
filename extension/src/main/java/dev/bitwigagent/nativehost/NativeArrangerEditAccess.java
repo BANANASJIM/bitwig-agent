@@ -5,7 +5,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerNotes;
-import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
@@ -29,7 +28,7 @@ import java.util.*;
  * selection.base.setClipCursor(null)}, which the cursor setter accepts), so the API cursor clip is observed empty before
  * it is observed on the target.
  */
-public final class NativeArrangerEditAccess implements ArrangerEdits.Access, ArrangerSelection.Access {
+public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     static final String SPLIT_LABEL = "Split";
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
@@ -46,18 +45,19 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access, Arr
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         lanes = new NativeArrangerAccess(a);
-        selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
-        arranger = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
-        objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
-        time = a.exactMethod("selection.panel.time", a.type("selection.time"), false);
-        items = a.exactMethod("selection.base.items", List.class, false);
-        set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
+        NativeArrangerSelections bound = new NativeArrangerSelections(a);
+        selections = bound.selections;
+        arranger = bound.arranger;
+        objects = bound.objects;
+        time = bound.time;
+        items = bound.items;
+        set = bound.set;
+        setRange = bound.setRange;
+        from = bound.from;
+        to = bound.to;
         clipCursor = a.exactMethod("selection.base.clipCursor", a.type("clip.event"), false);
         setClipCursor = a.exactMethod("selection.base.setClipCursor", void.class, false, a.type("clip.event"));
-        setRange = a.exactMethod("selection.timeBase.setRange", void.class, false, double.class, double.class);
         split = a.exactMethod("selection.timeBase.split", void.class, false);
-        from = a.exactMethod("selection.timeBase.from", double.class, false);
-        to = a.exactMethod("selection.timeBase.to", double.class, false);
         start = a.exactMethod("event.timed.start", double.class, false);
         length = a.exactMethod("event.enduring.length", double.class, false);
     }
@@ -505,10 +505,10 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access, Arr
         lane.guard(check);
         List<Object> after = lane.clips();
         List<Object> made = new ArrayList<>(after), gone = new ArrayList<>(before);
-        made.removeIf(clip -> contains(before, clip));
-        gone.removeIf(clip -> contains(after, clip));
+        made.removeIf(clip -> NativeArrangerAccess.contains(before, clip));
+        gone.removeIf(clip -> NativeArrangerAccess.contains(after, clip));
         if (made.size() != 1
-                || !targets.stream().allMatch(clip -> contains(gone, clip))
+                || !targets.stream().allMatch(clip -> NativeArrangerAccess.contains(gone, clip))
                 || Math.abs((Double) a.invoke(start, made.get(0)) - from) > ArrangerNotes.EPS
                 || Math.abs((Double) a.invoke(start, made.get(0)) + (Double) a.invoke(length, made.get(0)) - to)
                         > ArrangerNotes.EPS)
@@ -520,83 +520,6 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access, Arr
         out.add("replaced", replaced);
         a.provenance(out);
         return out;
-    }
-
-    /** The main lanes of the tracks behind {@code proxies}, all in one project. */
-    private List<NativeArrangerAccess.Lane> lanes(List<Object> proxies, List<String> ids, Runnable check) {
-        List<NativeArrangerAccess.Lane> out = new ArrayList<>();
-        for (int i = 0; i < proxies.size(); i++) out.add(lanes.lane(proxies.get(i), ids.get(i), check));
-        return out;
-    }
-
-    /**
-     * The arranger clip selection ({@code selection.panel.objects}, its items) and time selection ({@code
-     * selection.panel.time}: its items are clip lanes, its range {@code selection.timeBase.from/to}), mapped onto the
-     * lanes by identity.
-     */
-    private ArrangerSelection.Selected read(List<NativeArrangerAccess.Lane> all) {
-        Selections now = new Selections(all.get(0).project);
-        List<Object> objects = now.selected(now.objects), timeLanes = now.selected(now.time);
-        List<Integer> clipTracks = new ArrayList<>(), timeTracks = new ArrayList<>();
-        List<JsonObject> rows = new ArrayList<>();
-        int found = 0;
-        for (int i = 0; i < all.size(); i++) {
-            List<Object> clips = all.get(i).clips();
-            for (int j = 0; j < clips.size(); j++)
-                if (contains(objects, clips.get(j))) {
-                    clipTracks.add(i);
-                    rows.add(lanes.describe(clips.get(j), j));
-                    found++;
-                }
-            if (contains(timeLanes, all.get(i).lane)) timeTracks.add(i);
-        }
-        return new ArrangerSelection.Selected(
-                clipTracks,
-                rows,
-                timeTracks,
-                (Double) a.invoke(from, now.time),
-                (Double) a.invoke(to, now.time),
-                objects.size() - found);
-    }
-
-    @Override
-    public ArrangerSelection.Selected selection(List<Object> proxies, List<String> ids, Runnable check) {
-        return read(lanes(proxies, ids, check));
-    }
-
-    @Override
-    public ArrangerSelection.Selected select(
-            List<Object> proxies,
-            List<String> ids,
-            JsonArray clipRefs,
-            int[] timeTracks,
-            double start,
-            double end,
-            Runnable check) {
-        List<NativeArrangerAccess.Lane> all = lanes(proxies, ids, check);
-        Selections now = new Selections(all.get(0).project);
-        if (clipRefs != null) {
-            List<Object> clips = new ArrayList<>();
-            for (JsonElement ref : clipRefs) {
-                JsonObject clip = ref.getAsJsonObject();
-                int track = ids.indexOf(clip.getAsJsonObject("track").get("id").getAsString());
-                clips.add(lanes.locate(proxies.get(track), clip, check).clip);
-            }
-            a.invoke(set, now.time, new ArrayList<>());
-            a.invoke(setRange, now.time, 0.0, 0.0);
-            a.invoke(set, now.objects, clips);
-        } else {
-            List<Object> chosen = new ArrayList<>();
-            for (int track : timeTracks) chosen.add(all.get(track).lane);
-            a.invoke(set, now.time, chosen);
-            a.invoke(setRange, now.time, start, end);
-        }
-        return read(all);
-    }
-
-    private static boolean contains(List<?> list, Object item) {
-        for (Object o : list) if (o == item) return true;
-        return false;
     }
 
     /** Whether the two lists hold the same objects, by identity. */

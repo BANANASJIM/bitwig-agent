@@ -444,11 +444,12 @@ public final class TestServices {
                 new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
     }
 
-    /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
+    /** arranger.selection.get and .set over {@code access}. */
     public ArrangerSelection arrangerSelection(ArrangerSelection.Access access) {
         return new ArrangerSelection(scheduler, arranger(null), port(access, natives.arrangerSelection()));
     }
 
+    /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
     public ArrangerTime arrangerTime(ArrangerModule.Access lanes, ArrangerTime.Access access) {
         return new ArrangerTime(scheduler, arranger(lanes), port(access, natives.arrangerTime()), transport);
     }

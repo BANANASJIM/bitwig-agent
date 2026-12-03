@@ -98,7 +98,7 @@ public final class NativePorts {
     private final PortHandle<ArrangerEdits.Access> arrangerEdits =
             port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
     private final PortHandle<ArrangerSelection.Access> arrangerSelection =
-            port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
+            port("Exact arranger selection bindings unavailable: ", NativeArrangerSelectionAccess::new);
     private final PortHandle<ArrangerCopies.Access> arrangerCopies =
             port("Exact arranger clip copy bindings unavailable: ", NativeArrangerCopyAccess::new);
     private final PortHandle<LauncherCopies.Access> launcherCopies =
