@@ -122,7 +122,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         TransportModule transportModule =
                 new TransportModule(transport, application, scheduler, transportSafety, projectState);
         register(transportModule);
-        MixModule mix = new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+        MixModule mix = new MixModule(
+                host, scheduler, window, trackRefs, selection, natives.automation(), natives.trackSelection());
         register(mix);
         register(new TrackListModule(window, trackRefs, mix));
         register(new TrackLifecycleModule(

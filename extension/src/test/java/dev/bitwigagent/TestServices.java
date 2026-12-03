@@ -93,6 +93,9 @@ public final class TestServices {
 
     public final NativeChains chains;
     public final SelectionLease selection;
+    /** The simulated native track selection tracks.select reads back, or null for the unbound native port. */
+    public MixModule.Selection trackSelection;
+
     public final Holds holds = new Holds();
     final LauncherStructureLock lock;
     private LauncherTargets launcherTargets;
@@ -444,11 +447,18 @@ public final class TestServices {
     }
 
     public MixModule mix() {
-        return new MixModule(host, scheduler, window, trackRefs, selection, natives.automation());
+        return mix(null);
     }
 
     public MixModule mix(AutomationModule.Access lanes) {
-        return new MixModule(host, scheduler, window, trackRefs, selection, port(lanes, natives.automation()));
+        return new MixModule(
+                host,
+                scheduler,
+                window,
+                trackRefs,
+                selection,
+                port(lanes, natives.automation()),
+                port(trackSelection, natives.trackSelection()));
     }
 
     public TrackLifecycleModule trackLifecycle(MixModule mix, TrackLifecycleModule.GroupAccess access) {

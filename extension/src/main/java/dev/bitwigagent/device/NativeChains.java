@@ -77,6 +77,9 @@ public final class NativeChains {
 
         void select(Object device);
 
+        /** Whether the device is the one its track's device selection holds. */
+        boolean selected(Object device);
+
         /** The result's nativeVersion and nativeJarSha256. */
         void provenance(JsonObject out);
 

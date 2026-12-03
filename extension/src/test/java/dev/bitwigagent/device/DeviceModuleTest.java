@@ -186,10 +186,15 @@ public final class DeviceModuleTest {
         assertEquals(0, f.devices[0].child("isEnabled").writes, "the same-name device at index zero is untouched");
         assertEquals(1, f.devices[1].child("isEnabled").writes);
 
-        result = f.call(module, "devices.select", target(f.twin(1)));
-        assertEquals(1, f.top.selected, "selection targets the ref's device, not the first matching name");
-        assertEquals("sent", result.get("outcome").getAsString(), "selection never fabricates completion");
+        result = f.finish(f.submit(module, "devices.select", target(f.twin(1))));
+        assertSame(
+                f.natives.roots.get("0:1"),
+                f.natives.selected,
+                "selection targets the ref's device, not the first matching name");
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
         assertEquals(f.twin(1), result.getAsJsonObject("ref"));
+        assertEquals(-1, f.top.selected, "the root device is selected natively, not through the API proxy");
 
         RpcException renamed =
                 assertRpcError("target_changed", f.run(module, "devices.set", enable(f.device(1, "Wrong"), true)));
@@ -235,13 +240,20 @@ public final class DeviceModuleTest {
         JsonObject stuck = f.finish(f.submit(module, "devices.set", enable(rack.deviceRef(0, 1), true)));
         assertEquals("unknown", stuck.get("outcome").getAsString());
         assertEquals("readback_mismatch", stuck.get("reason").getAsString());
-        assertEquals(
-                "sent",
-                f.finish(f.submit(module, "devices.select", target(rack.deviceRef(0, 2))))
-                        .get("outcome")
-                        .getAsString());
+        JsonObject selected = f.finish(f.submit(module, "devices.select", target(rack.deviceRef(0, 2))));
+        assertEquals("applied", selected.get("outcome").getAsString());
+        assertEquals("native_readback", selected.get("verification").getAsString());
+        assertEquals(rack.deviceRef(0, 2), selected.getAsJsonObject("ref"));
         assertSame(rack.chains.get(0).devices.get(2), f.natives.selected, "the third device, beyond any window");
         assertEquals(-1, f.top.selected);
+        JsonObject reselected = f.finish(f.submit(module, "devices.select", target(rack.deviceRef(0, 2))));
+        assertEquals("already_matched", reselected.get("outcome").getAsString());
+        assertEquals(1, f.natives.selections, "a device the selection already holds is not selected again");
+        f.natives.selectionTakes = false;
+        JsonObject lost = f.finish(f.submit(module, "devices.select", target(rack.deviceRef(0, 1))));
+        assertEquals("unknown", lost.get("outcome").getAsString());
+        assertEquals("not_observed", lost.get("reason").getAsString());
+        assertEquals(rack.deviceRef(0, 1), lost.getAsJsonObject("ref"));
         RpcException renamed = assertRpcError(
                 "target_changed", f.run(module, "devices.get", target(Refs.device(rack.chainRef(0), 1, "Gone"))));
         assertEquals(rack.deviceRef(0, 1), renamed.current);

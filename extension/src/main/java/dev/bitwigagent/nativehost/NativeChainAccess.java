@@ -49,6 +49,7 @@ public final class NativeChainAccess implements NativeChains.Access {
     private final Method read, write, writable, display;
     private final NativeDirectParameters direct;
     private final Method document, begin, delete, end, ancestor, deviceSelection, selection, select;
+    private final LazyBinding<Method> selectedDevice = new LazyBinding<>("Device selection readback unavailable: ");
     private final Method insertAt, payloadOf, devicesPayload, applicationResource, application;
     private final Method vst2, vst3, clap, vst2Plugins, vst3Plugins, clapPlugins, pluginFile;
     private final Constructor<?> point, filePayload, file;
@@ -297,10 +298,25 @@ public final class NativeChainAccess implements NativeChains.Access {
 
     @Override
     public void select(Object device) {
+        a.invoke(select, deviceSelection(device), device);
+    }
+
+    @Override
+    public boolean selected(Object device) {
+        return a.invoke(selectedDevice(), deviceSelection(device)) == device;
+    }
+
+    /** The device selection of the track that owns {@code device}. */
+    private Object deviceSelection(Object device) {
         Object owner = a.invoke(ancestor, device, aliasedOwner);
         if (owner == null)
             throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The device has no track whose selection can change.");
-        a.invoke(select, a.invoke(selection, a.invoke(deviceSelection, owner)), device);
+        return a.invoke(selection, a.invoke(deviceSelection, owner));
+    }
+
+    /** The device a track's device selection holds; added after both entries shipped, so bound on first use. */
+    Method selectedDevice() {
+        return selectedDevice.get(() -> a.exactMethod("device.selection.device", a.type("device.base"), false));
     }
 
     @Override

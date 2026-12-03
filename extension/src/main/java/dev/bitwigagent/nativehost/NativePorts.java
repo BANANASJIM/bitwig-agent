@@ -23,6 +23,7 @@ import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.NativeNotes;
+import dev.bitwigagent.mix.MixModule;
 import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.project.KeySignatureModule;
@@ -55,6 +56,8 @@ public final class NativePorts {
             port("Exact track group descriptors unavailable: ", NativeTrackGroupAccess::new);
     private final PortHandle<TrackReshapeModule.Access> trackReshape =
             port("Exact track command descriptors unavailable: ", NativeTrackReshapeAccess::new);
+    private final PortHandle<MixModule.Selection> trackSelection =
+            port("Exact track selection descriptors unavailable: ", NativeTrackSelectionAccess::new);
     private final PortHandle<NativeChains.Access> chains =
             port("Native chain binding unavailable: ", NativeChainAccess::new);
     private final PortHandle<GridRemotePageWriter.Access> remotePages =
@@ -131,6 +134,10 @@ public final class NativePorts {
 
     public PortHandle<TrackReshapeModule.Access> trackReshape() {
         return trackReshape;
+    }
+
+    public PortHandle<MixModule.Selection> trackSelection() {
+        return trackSelection;
     }
 
     public PortHandle<NativeChains.Access> chains() {
@@ -217,6 +224,7 @@ public final class NativePorts {
                 launcherSettings,
                 trackGroup,
                 trackReshape,
+                trackSelection,
                 chains,
                 remotePages,
                 noteWrites,

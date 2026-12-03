@@ -26,6 +26,7 @@ import dev.bitwigagent.host.SelectionLease;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 
 /** Ref-addressed mix operations over the single shared, bounded track bank. */
 public final class MixModule implements HostModule {
@@ -51,21 +52,35 @@ public final class MixModule implements HostModule {
     private final TrackRefs trackRefs;
     private final SelectionLease selection;
     private final PortHandle<AutomationModule.Access> lanes;
+    private final PortHandle<Selection> selected;
     private final State[] states = new State[HostLimits.TRACKS];
 
-    /** {@code lanes}: the native automation lanes, whose MIDI lanes tracks.get lists. */
+    /** The editor's native track selection, which tracks.select reads back. */
+    public interface Selection {
+        void execute(Runnable work);
+
+        /** Whether the track behind the bank proxy (its trackId checked) is the only selected track. */
+        boolean only(Object trackProxy, String trackId, Runnable check);
+    }
+
+    /**
+     * {@code lanes}: the native automation lanes, whose MIDI lanes tracks.get lists; {@code selected}: the native
+     * track selection.
+     */
     public MixModule(
             ControllerHost host,
             Scheduler scheduler,
             TrackWindow window,
             TrackRefs trackRefs,
             SelectionLease selection,
-            PortHandle<AutomationModule.Access> lanes) {
+            PortHandle<AutomationModule.Access> lanes,
+            PortHandle<Selection> selected) {
         this.scheduler = scheduler;
         this.window = window;
         this.trackRefs = trackRefs;
         this.selection = selection;
         this.lanes = lanes;
+        this.selected = selected;
         for (int i = 0; i < states.length; i++) {
             Track track = window.at(i);
             State state = new State(track, host);
@@ -153,14 +168,7 @@ public final class MixModule implements HostModule {
             return;
         }
         if (method.equals("tracks.select")) {
-            guard(op, target);
-            selection.requireFree();
-            op.markDispatched();
-            target.state.track.selectInEditor();
-            guard(op, target);
-            JsonObject result = Results.sent();
-            result.add("ref", ref(target));
-            op.result.complete(result);
+            select(op, target);
             return;
         }
         JsonObject changes = new JsonObject();
@@ -731,6 +739,49 @@ public final class MixModule implements HostModule {
     /** The observed metadata of a bank slot (type, index), or JSON null while unobserved. */
     JsonElement meta(int slot, String key) {
         return states[slot].meta(key);
+    }
+
+    /**
+     * Selects the track in the editor through its proxy and reads the native track selection back until it holds only
+     * that track: already_matched with nothing dispatched when it already does.
+     */
+    private void select(HostOperation op, Target target) {
+        guard(op, target);
+        selection.requireFree();
+        Selection access = selected.get(op);
+        BooleanSupplier only = () -> access.only(target.state.track, target.id, () -> scheduler.check(op));
+        scheduler.afterNative(op, access::execute, only::getAsBoolean, already -> {
+            guard(op, target);
+            if (already) {
+                selected(op, target, Outcome.ALREADY_MATCHED);
+                return;
+            }
+            selection.requireFree();
+            op.markDispatched();
+            target.state.track.selectInEditor();
+            awaitSelected(op, target, access, only, scheduler.observeUntil(op));
+        });
+    }
+
+    private void awaitSelected(HostOperation op, Target target, Selection access, BooleanSupplier only, long until) {
+        scheduler.afterNative(op, access::execute, only::getAsBoolean, now -> {
+            guard(op, target);
+            if (now) selected(op, target, Outcome.APPLIED);
+            else if (scheduler.now() < until)
+                scheduler.schedule(op, () -> awaitSelected(op, target, access, only, until), Scheduler.POLL_MS);
+            else {
+                JsonObject result = Results.unknown();
+                result.addProperty("reason", Reason.NOT_OBSERVED.wire());
+                result.add("ref", ref(target));
+                op.result.complete(result);
+            }
+        });
+    }
+
+    private void selected(HostOperation op, Target target, Outcome outcome) {
+        JsonObject result = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        result.add("ref", ref(target));
+        op.result.complete(result);
     }
 
     private JsonObject ref(Target target) {

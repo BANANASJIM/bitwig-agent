@@ -9,8 +9,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 0 |
-| ◔ Available, not yet verified | 87 |
-| ◑ Partial | 28 |
+| ◔ Available, not yet verified | 88 |
+| ◑ Partial | 27 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 0 | 9 | 6 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 0 | 11 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 0 | 3 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 0 | 17 | 10 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 0 | 18 | 9 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 0 | 4 | 2 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 0 | 1 | 2 | 0 | `◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
@@ -116,8 +116,8 @@ Tasks marked † are less common and not counted above.
 | Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, not yet verified: On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Duplicate a launcher clip, also as an alias † | ◑ Partial, not yet verified: A plain duplicate is read back; an alias duplicate is sent and its link is not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
-| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ Partial, not yet verified: Reverse and legato are read back; normalize, auto-fade and gain are sent and not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Duplicate a launcher clip, also as an alias † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ Partial, not yet verified: Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not; auto-fade, reset fades and merge duplicate patterns are sent and not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Mix view
 
@@ -133,7 +133,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Enable or bypass a device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.set`](../PROTOCOL.md#domain-controls) |
-| List a device chain, read device state, select a device | ◑ Partial, not yet verified: Selecting a device is sent; the selection is not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
+| List a device chain, read device state, select a device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Duplicate or copy a device | ◑ Partial, not yet verified: Top-level devices only, duplicated in place; not devices inside chains, not to another track. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set device parameters, including mix knobs | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |

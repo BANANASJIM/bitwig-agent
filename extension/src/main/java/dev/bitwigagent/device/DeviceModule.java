@@ -87,13 +87,7 @@ public final class DeviceModule implements HostModule {
             throw Errors.notApplied(Reason.BUSY, "Another device change is awaiting observations.");
         mutation = op;
         if (method.equals("devices.select")) {
-            scheduler.check(op);
-            selection.requireFree();
-            op.markDispatched();
-            device.device.selectInEditor();
-            JsonObject result = Results.sent();
-            result.add("ref", device.ref());
-            op.result.complete(result);
+            select(op, target);
             return;
         }
         setEnabled(op, device, p.get("enabled").getAsBoolean());
@@ -120,15 +114,7 @@ public final class DeviceModule implements HostModule {
             throw Errors.notApplied(Reason.BUSY, "Another device change is awaiting observations.");
         mutation = op;
         if (method.equals("devices.select")) {
-            selection.requireFree();
-            chains.run(op, target, walk -> {
-                NativeChains.Device device = walk.device(target, true);
-                walk.dispatch(selection::requireFree);
-                walk.a.select(device.device);
-                JsonObject result = Results.sent();
-                result.add("ref", device.ref);
-                return result;
-            });
+            select(op, target);
             return;
         }
         boolean wanted = p.get("enabled").getAsBoolean();
@@ -153,6 +139,44 @@ public final class DeviceModule implements HostModule {
                             Reason.READBACK_MISMATCH,
                             Verification.NATIVE_READBACK);
         });
+    }
+
+    /**
+     * Selects a root device or a device inside a chain natively, as the API's selectInEditor does, and reads the
+     * track's device selection back: already_matched when it already holds the device, nothing dispatched.
+     */
+    private void select(HostOperation op, JsonObject target) {
+        selection.requireFree();
+        chains.edit(op, target, walk -> {
+            Object device = NativeChains.nested(target) ? walk.device(target, true).device : walk.owner(target);
+            boolean matched = walk.a.selected(device);
+            if (!matched) {
+                walk.dispatch(selection::requireFree);
+                walk.a.select(device);
+            }
+            return new NativeChains.Verify() {
+                @Override
+                public JsonObject done(NativeChains.Walk now) {
+                    return now.a.selected(device)
+                            ? selected(target, matched ? Outcome.ALREADY_MATCHED : Outcome.APPLIED)
+                            : null;
+                }
+
+                @Override
+                public JsonObject timeout(NativeChains.Walk now) {
+                    JsonObject result = Results.unknown();
+                    result.addProperty("reason", Reason.NOT_OBSERVED.wire());
+                    result.add("ref", target);
+                    return result;
+                }
+            };
+        });
+    }
+
+    private static JsonObject selected(JsonObject ref, Outcome outcome) {
+        JsonObject result = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        result.add("ref", ref);
+        return result;
     }
 
     /** Whether a device inside a chain is on: its On/Off parameter at its upper half. */
