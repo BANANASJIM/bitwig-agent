@@ -420,7 +420,7 @@ PARTIAL = {
     "devices.track-remote-pages": Partial("scope", "Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots."),
     "automation.clips": Partial("scope", "Create launcher and arranger automation clips and write inside them; not wrap or flatten."),
     "automation.midi-lanes": Partial("scope", "CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN."),
-    "automation.in-clips": Partial("scope", "Launcher and timeline clips; the automation is copied with a clip between launcher and arranger and inside the launcher, but stays behind when a timeline clip is moved, copied or deleted on the arranger."),
+    "automation.in-clips": Partial("scope", "Bitwig 6 keeps a clip's automation in an automation clip paired with it: under a launcher clip, at a timeline clip's place. Copies between launcher and arranger and inside the launcher carry it; moving, copying or deleting a clip on the arranger does not carry it yet."),
     "launcher.clip-commands": Partial("fields", "Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not (an already normalized clip and one Bitwig did not normalize read back the same); auto-fade, reset fades and merge duplicate patterns are sent and not read back."),
     "devices.list-select": Partial("scope", "Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back."),
     "grid.modulator-out": Partial("fields", "The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable."),
