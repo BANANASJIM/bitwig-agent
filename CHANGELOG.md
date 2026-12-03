@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `transport.set` lists the armed tracks in `armedTracks`, with a warning, when the call leaves the transport playing with Global Record on: an armed track records an empty clip wherever it plays nothing, also during a recorded launcher performance (native run 6.1.10). Nothing is disarmed. The help, USAGE.md and the Skill's performance recipe say to disarm first.
+
 ### Fixed
 
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
