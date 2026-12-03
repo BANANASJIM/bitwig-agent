@@ -9,7 +9,7 @@ import java.util.function.DoubleFunction;
  * A simulated native document of chains: root devices by track and device slot, their chains and devices as plain
  * objects, edits that change those lists in place. The document thread is the caller's thread.
  */
-public final class FakeChains implements NativeChains.Access {
+public final class FakeChains implements NativeChains.Access, DeviceModule.Selection {
     static final class Node {
         String name, type;
         List<Chain> chains;
@@ -122,6 +122,10 @@ public final class FakeChains implements NativeChains.Access {
     int newChains;
 
     Node selected;
+    /** Whether a selection request reaches the track's device selection. */
+    boolean selectionTakes = true;
+
+    int selections;
     int executions;
     private final List<Runnable> pending = new ArrayList<>();
     private int pendingPolls;
@@ -290,7 +294,13 @@ public final class FakeChains implements NativeChains.Access {
 
     @Override
     public void select(Object device) {
-        selected = (Node) device;
+        selections++;
+        if (selectionTakes) selected = (Node) device;
+    }
+
+    @Override
+    public boolean selected(Object device) {
+        return selected == device;
     }
 
     private void layers() {

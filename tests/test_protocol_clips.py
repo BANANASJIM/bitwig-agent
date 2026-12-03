@@ -363,7 +363,7 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     bundled = export_bundle()["clipOps"]
     assert bundled["reverse"] == {
         "action": "reverse",
-        "verifiedBy": {"notes": "notes", "audio": "none"},
+        "verifiedBy": {"notes": "notes", "audio": "reversed"},
         "arranger": True,
         "arrangerNative": False,
     }
@@ -372,7 +372,7 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     assert set(bundled) == set(CLIP_OPS)
     for clip_op in CLIP_OPS.values():
         assert set(clip_op.verified_by) <= {"notes", "audio"}
-        assert set(clip_op.verified_by.values()) <= {"notes", "clips", "none"}
+        assert set(clip_op.verified_by.values()) <= {"notes", "reversed", "normalized", "unique", "none"}
 
 
 def test_clip_commands():

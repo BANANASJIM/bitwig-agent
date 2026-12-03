@@ -7,8 +7,10 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.DeviceSources;
@@ -31,6 +33,7 @@ public final class DeviceModule implements HostModule {
     private final DeviceSources deviceSources;
     private final NativeChains chains;
     private final SelectionLease selection;
+    private final PortHandle<Selection> selected;
     private final Map<DeviceSources.Source, Enabled> enabled = new IdentityHashMap<>();
     private HostOperation mutation;
     private final JsonObject deviceCatalog = catalog();
@@ -41,12 +44,26 @@ public final class DeviceModule implements HostModule {
         long sequence;
     }
 
+    /** A track's device selection in the native model: what the API's selectInEditor sets. */
+    public interface Selection {
+        void select(Object device);
+
+        /** Whether the device is the one its track's device selection holds. */
+        boolean selected(Object device);
+    }
+
+    /** {@code selected}: the native device selection, which devices.select reads back where the host has it. */
     public DeviceModule(
-            Scheduler scheduler, DeviceSources deviceSources, NativeChains chains, SelectionLease selection) {
+            Scheduler scheduler,
+            DeviceSources deviceSources,
+            NativeChains chains,
+            SelectionLease selection,
+            PortHandle<Selection> selected) {
         this.scheduler = scheduler;
         this.deviceSources = deviceSources;
         this.chains = chains;
         this.selection = selection;
+        this.selected = selected;
         for (DeviceSources.Source source : deviceSources.all) {
             Enabled state = new Enabled();
             enabled.put(source, state);
@@ -87,13 +104,9 @@ public final class DeviceModule implements HostModule {
             throw Errors.notApplied(Reason.BUSY, "Another device change is awaiting observations.");
         mutation = op;
         if (method.equals("devices.select")) {
-            scheduler.check(op);
-            selection.requireFree();
-            op.markDispatched();
-            device.device.selectInEditor();
-            JsonObject result = Results.sent();
-            result.add("ref", device.ref());
-            op.result.complete(result);
+            Selection editor = nativeSelection(op);
+            if (editor != null) select(op, target, editor);
+            else selectPublicly(op, device);
             return;
         }
         setEnabled(op, device, p.get("enabled").getAsBoolean());
@@ -120,15 +133,7 @@ public final class DeviceModule implements HostModule {
             throw Errors.notApplied(Reason.BUSY, "Another device change is awaiting observations.");
         mutation = op;
         if (method.equals("devices.select")) {
-            selection.requireFree();
-            chains.run(op, target, walk -> {
-                NativeChains.Device device = walk.device(target, true);
-                walk.dispatch(selection::requireFree);
-                walk.a.select(device.device);
-                JsonObject result = Results.sent();
-                result.add("ref", device.ref);
-                return result;
-            });
+            select(op, target, selected.get(op));
             return;
         }
         boolean wanted = p.get("enabled").getAsBoolean();
@@ -153,6 +158,65 @@ public final class DeviceModule implements HostModule {
                             Reason.READBACK_MISMATCH,
                             Verification.NATIVE_READBACK);
         });
+    }
+
+    /**
+     * Selects a root device or a device inside a chain natively, as the API's selectInEditor does, and reads the
+     * track's device selection back: already_matched when it already holds the device, nothing dispatched.
+     */
+    private void select(HostOperation op, JsonObject target, Selection editor) {
+        selection.requireFree();
+        chains.edit(op, target, walk -> {
+            Object device = NativeChains.nested(target) ? walk.device(target, true).device : walk.owner(target);
+            boolean matched = editor.selected(device);
+            if (!matched) {
+                walk.dispatch(selection::requireFree);
+                editor.select(device);
+            }
+            return new NativeChains.Verify() {
+                @Override
+                public JsonObject done(NativeChains.Walk now) {
+                    return editor.selected(device)
+                            ? selected(target, matched ? Outcome.ALREADY_MATCHED : Outcome.APPLIED)
+                            : null;
+                }
+
+                @Override
+                public JsonObject timeout(NativeChains.Walk now) {
+                    JsonObject result = Results.unknown();
+                    result.addProperty("reason", Reason.NOT_OBSERVED.wire());
+                    result.add("ref", target);
+                    return result;
+                }
+            };
+        });
+    }
+
+    /** The native device selection, or null when this host has no binding for it (a root device then uses the API). */
+    private Selection nativeSelection(HostOperation op) {
+        try {
+            return selected.get(op);
+        } catch (RpcException error) {
+            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            return null;
+        }
+    }
+
+    /** Selects a root device through the API where the native selection is not bound: sent, not read back. */
+    private void selectPublicly(HostOperation op, DeviceSources.Source device) {
+        scheduler.check(op);
+        selection.requireFree();
+        op.markDispatched();
+        device.device.selectInEditor();
+        JsonObject result = Results.sent();
+        result.add("ref", device.ref());
+        op.result.complete(result);
+    }
+
+    private static JsonObject selected(JsonObject ref, Outcome outcome) {
+        JsonObject result = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        result.add("ref", ref);
+        return result;
     }
 
     /** Whether a device inside a chain is on: its On/Off parameter at its upper half. */

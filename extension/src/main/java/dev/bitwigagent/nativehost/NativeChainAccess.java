@@ -43,12 +43,12 @@ public final class NativeChainAccess implements NativeChains.Access {
 
     private final NativeHost.Access a;
     private final DeviceSources.Native roots;
-    private final Class<?> container, aliasedOwner, parameterType, displayed;
+    private final Class<?> container, parameterType, displayed;
     private final Method chainsOf, listed, chainList, chainDevices, chainId, chainName, chainIndex, value;
     private final Method deviceName, deviceType, enumId, enabled;
     private final Method read, write, writable, display;
     private final NativeDirectParameters direct;
-    private final Method document, begin, delete, end, ancestor, deviceSelection, selection, select;
+    private final Method document, begin, delete, end;
     private final Method insertAt, payloadOf, devicesPayload, applicationResource, application;
     private final Method vst2, vst3, clap, vst2Plugins, vst3Plugins, clapPlugins, pluginFile;
     private final Constructor<?> point, filePayload, file;
@@ -92,14 +92,6 @@ public final class NativeChainAccess implements NativeChains.Access {
         begin = a.exactMethod("document.begin", void.class, false, String.class, boolean.class);
         delete = a.exactMethod("document.delete", void.class, false, Collection.class);
         end = a.exactMethod("document.end", void.class, false, boolean.class);
-        // Select: DeviceProxy.selectInEditor, on the track's device selection.
-        Class<?> model = a.type("model.selectable");
-        aliasedOwner = a.type("track.alias");
-        ancestor = a.exactMethod("device.base.ancestor", Object.class, false, Class.class);
-        Class<?> selections = a.type("track.selections"), deviceSelectionType = a.type("device.selection");
-        deviceSelection = a.exactMethod("track.alias.selections", selections, false);
-        selection = a.exactMethod("track.selections.device", deviceSelectionType, false);
-        select = a.exactMethod("device.selection.select", void.class, false, model);
         // Insert and move: GRZ.doInsert on an insertion.deviceChain, as the public insertion points do.
         Class<?> faU = a.type("insertion.list"), handle = a.type("insertion.anchor");
         Class<?> payload = a.type("insertion.payload"), modifiers = a.type("insertion.modifiers");
@@ -293,14 +285,6 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public void provenance(JsonObject out) {
         a.provenance(out);
-    }
-
-    @Override
-    public void select(Object device) {
-        Object owner = a.invoke(ancestor, device, aliasedOwner);
-        if (owner == null)
-            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The device has no track whose selection can change.");
-        a.invoke(select, a.invoke(selection, a.invoke(deviceSelection, owner)), device);
     }
 
     @Override

@@ -192,7 +192,11 @@ CHAINS_INSERT_DESCRIPTION = "Add one empty chain: to is an Instrument Layer, FX 
 CHAINS_INSERT_FILL = " insert {kind, id|path} fills the new chain in the same call: devices.insert {to: the new chain, insert} runs right after it (an audio file gives the pad a Sampler holding it), a second Undo step; entries has one step each. A chain that already existed (already_matched) is not filled: put devices into it with devices.insert {to: ref}. Once the chain applied the result keeps its ref and, if the fill did not apply, next: finish with devices.insert on that ref, never repeat chains.insert (an unknown fill: inspect with devices.list first)."
 DEVICES_SET_DESCRIPTION = "Enable or bypass one device: target is a device ref, enabled true or false. Result outcome applied or already_matched with the device ref."
 DEVICES_SELECT_DESCRIPTION = (
-    "Select this device in the host UI. Unlike reads, this intentionally changes selection. Result outcome sent."
+    "Select this device (a root device or one inside a chain) in the host UI; unlike reads, this intentionally changes "
+    "selection. Where the host has a name table it is selected natively on its track's device selection, as "
+    "Bitwig's own selectInEditor does, and read back: applied (native_readback) once the selection holds the device, "
+    "already_matched with nothing sent when it already did, unknown/not_observed otherwise (inspect, never retry "
+    "blindly). Without one, a root device is selected through the API: outcome sent, not read back."
 )
 DEVICES_CATALOG_DESCRIPTION = "List installed Bitwig factory device files (about 150: name, category, description; insert {kind: file, path} from the host's installationRoot, texts from Bitwig's own resources) and the VST2, VST3 and CLAP plug-ins of Bitwig's last scan (name, vendor, category, format; insert {kind: vst2|vst3|clap, id}), read from Bitwig's plug-in caches in its user settings directory on every call. query (substring of name, vendor or category) and category (exact) narrow the list. Pass a row's insert to devices.insert unchanged. A plug-in file whose scan failed is listed with scanError and path and has no insert. The list is Bitwig's last scan, not a rescan; a cache that cannot be read is named in pluginCacheUnreadable. kind=bitwig UUIDs are not discoverable here (bitwigIdAvailable=false). A listed row is not proof it loads or sounds."
 INSERT_CAUTION = "Insertion can load plug-ins or produce audio; observe before retrying."

@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "de00fae2",
+    "build": "de00fae2+cadda35dadf4"
+  },
+  "checks": [
+    {
+      "capability": "launcher.clip-commands",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a",
+        "clips.gain": "sha256:6a3323b0831593f7e8424b627f3c15e64c8484c124d1204ace65e86a8d8428a3"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:016014eb877096f7"
+}

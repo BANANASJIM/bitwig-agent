@@ -11,6 +11,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.DeviceModule;
 import dev.bitwigagent.device.ModulatorAdapter;
 import dev.bitwigagent.device.ModulatorEditor;
 import dev.bitwigagent.device.NativeChains;
@@ -24,6 +25,7 @@ import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.NativeNotes;
+import dev.bitwigagent.mix.MixModule;
 import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.project.KeySignatureModule;
@@ -56,6 +58,10 @@ public final class NativePorts {
             port("Exact track group descriptors unavailable: ", NativeTrackGroupAccess::new);
     private final PortHandle<TrackReshapeModule.Access> trackReshape =
             port("Exact track command descriptors unavailable: ", NativeTrackReshapeAccess::new);
+    private final PortHandle<MixModule.Selection> trackSelection =
+            port("Exact track selection descriptors unavailable: ", NativeTrackSelectionAccess::new);
+    private final PortHandle<DeviceModule.Selection> deviceSelection =
+            port("Exact device selection descriptors unavailable: ", NativeDeviceSelectionAccess::new);
     private final PortHandle<NativeChains.Access> chains =
             port("Native chain binding unavailable: ", NativeChainAccess::new);
     private final PortHandle<GridRemotePageWriter.Access> remotePages =
@@ -134,6 +140,14 @@ public final class NativePorts {
 
     public PortHandle<TrackReshapeModule.Access> trackReshape() {
         return trackReshape;
+    }
+
+    public PortHandle<MixModule.Selection> trackSelection() {
+        return trackSelection;
+    }
+
+    public PortHandle<DeviceModule.Selection> deviceSelection() {
+        return deviceSelection;
     }
 
     public PortHandle<Dialogs.Access> dialogs() {
@@ -224,6 +238,8 @@ public final class NativePorts {
                 launcherSettings,
                 trackGroup,
                 trackReshape,
+                trackSelection,
+                deviceSelection,
                 chains,
                 remotePages,
                 noteWrites,
