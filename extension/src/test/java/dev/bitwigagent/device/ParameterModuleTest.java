@@ -380,6 +380,8 @@ public final class ParameterModuleTest {
         assertEquals("-3.00 dB", solvedDisplay(result));
         assertEquals("-3.00 dB", f.ratio.display.apply(f.ratio.value), "the text belongs to the value now held");
         assertEquals(0, f.compParameters.writes);
+        f = new Fixture();
+        f.plugin();
         f.compParameters.displays.clear();
         f.refused("not_ready", "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"2 dB\"}"));
         assertNull(f.compParameters.observed, "the observation is released when the request fails");

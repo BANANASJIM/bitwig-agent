@@ -297,14 +297,18 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                         return new JsonPrimitive(shown.display);
                                     }
 
+                                    /** Counts the texts that followed this solve's writes. */
+                                    private long followed;
+
                                     @Override
                                     public long displaySeq() {
-                                        return shown.displaySequence;
+                                        return followed;
                                     }
 
                                     @Override
                                     void written() {
-                                        scheduler.schedule(op, () -> reobserve(source, shown), 0);
+                                        scheduler.schedule(
+                                                op, () -> awaitPluginDisplay(op, source, shown, () -> followed++), 0);
                                     }
                                 });
                 return;
@@ -343,22 +347,30 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             op.result.complete(result);
             return;
         }
-        long mark = shown.displaySequence;
-        reobserve(source, shown);
+        awaitPluginDisplay(op, source, shown, () -> {
+            if (reported) observed(result).addProperty("display", shown.display);
+            op.result.complete(result);
+        });
+    }
+
+    /**
+     * Waits for the display text that follows a native write to a plug-in. The API pushes none while the parameter is
+     * observed, and a fresh observation right after the write may still report the text before it (6.1.10), so the
+     * parameter is observed afresh on each poll until its text changes; a write whose text does not change keeps it
+     * once the wait ends.
+     */
+    private void awaitPluginDisplay(HostOperation op, ParameterSource source, ParameterState shown, Runnable then) {
+        String before = shown.display;
         scheduler.poll(
                 op,
                 Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
-                () -> shown.displaySequence > mark,
-                fresh -> {
-                    if (fresh) observed(result).addProperty("display", shown.display);
-                    op.result.complete(result);
-                });
-    }
-
-    /** Asks the host afresh for one parameter's display text, which it reports for the value it holds now. */
-    private static void reobserve(ParameterSource source, ParameterState parameter) {
-        source.displays.setObservedParameterIds(null);
-        source.displays.setObservedParameterIds(new String[] {parameter.id});
+                () -> {
+                    if (!Objects.equals(shown.display, before)) return true;
+                    source.displays.setObservedParameterIds(null);
+                    source.displays.setObservedParameterIds(new String[] {shown.id});
+                    return false;
+                },
+                changed -> then.run());
     }
 
     /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */
