@@ -858,7 +858,7 @@ public final class HostBridgeTest {
     }
 
     @Test
-    void newIdsDoNotInheritValuesAndReplacementClearsParameterData() {
+    void newIdsDoNotInheritValuesAndCallbacksWithoutADeviceAreNotTaken() {
         Fake host = new Fake();
         HostBridge bridge = host.bridge();
         host.emitIds(0, new String[] {"gain", "tone"});
@@ -872,23 +872,23 @@ public final class HostBridgeTest {
                         .isJsonNull(),
                 "new IDs cannot inherit another parameter's value");
         reject(host, bridge, "not_ready", "parameters.set", set(changed, .75, 1));
+        double before = parameterValue(changed);
         host.deviceNodes[0].child("exists").emit(false);
         host.emitIds(0);
         host.emitValue(0, .9);
         host.deviceNodes[0].child("exists").emit(true);
-        CompletableFuture<JsonObject> pending = bridge.handle("parameters.list", list(root(0)), host.deadline());
-        host.next();
-        assertTrue(!pending.isDone(), "observable proxy replacement clears old parameter data");
+        JsonObject replaced = call(host, bridge, "parameters.list", list(root(0)));
+        assertEquals(2, replaced.getAsJsonArray("parameters").size(), "ids reported without a device are not taken");
+        assertEquals(before, parameterValue(replaced), "nonexistent-source callbacks cannot change the cache");
+        // The host reports only what differs from what it reported last.
         host.emitIds(0);
         host.emitValue(0, .35);
-        host.next();
-        JsonObject current = pending.join();
-        assertEquals(
-                .35, parameterValue(current), "nonexistent-source callbacks cannot repopulate a replacement cache");
+        JsonObject current = call(host, bridge, "parameters.list", list(root(0)));
+        assertEquals(.35, parameterValue(current));
         host.trackNodes[0].child("channelId").emit("replacement-track");
         host.trackNodes[0].child("channelId").emit(Fake.TRACK_ID);
-        reject(host, bridge, "not_ready", "parameters.set", set(current, .75));
-        assertEquals(0, host.writes, "observable track replacement leaves the device unobserved until new callbacks");
+        assertEquals("applied", outcome(call(host, bridge, "parameters.set", set(current, .75))));
+        assertEquals(1, host.writes, "a device back in the slot with its parameters is written without new callbacks");
     }
 
     @Test

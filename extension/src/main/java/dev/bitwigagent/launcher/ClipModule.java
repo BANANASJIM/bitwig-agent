@@ -650,10 +650,12 @@ public final class ClipModule implements HostModule {
             op.markDispatched();
             state.beginMutation(target, "clips.import");
             insertion.insertFile(path.toString());
+            // Bitwig reads the whole file before the slot shows it, longer for a longer file (a 10 s wav took longer
+            // than 750 ms, native 6.1.7), so the import is observed until the request deadline, not one window.
             state.awaitGuarded(
                     op,
                     () -> state.guard(op, target),
-                    state.until(op),
+                    state.scheduler.deadlineUntil(op),
                     () -> target.slot.contentVersion > before
                             && target.slot.observedContent
                             && target.slot.api.hasContent().get(),

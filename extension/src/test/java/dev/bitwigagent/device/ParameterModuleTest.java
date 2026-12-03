@@ -322,6 +322,27 @@ public final class ParameterModuleTest {
         assertEquals(.25, f.eqParameters.values.get("gain"), 1e-4);
     }
 
+    /**
+     * A track inserted above shifts another track into the observed slot; when its device has the same parameter ids,
+     * names and values, the host reports none of them again (native 6.1.7 and 6.1.10: two Poly Grids).
+     */
+    @Test
+    void aDeviceShiftedIntoTheSlotWithTheSameParametersIsListedAndWritten() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.host.tracks[0].child("channelId").emit(HostFixture.C);
+        JsonObject shifted = Refs.device(Refs.track(HostFixture.C, "Track 0"), 0, "EQ+");
+        HostOperation listing = f.host.submit(f.parameters, "parameters.list", list(shifted), f.host.tasks.after(5000));
+        f.finish(listing);
+        JsonObject rows = listing.result.join();
+        assertEquals(shifted, rows.get("target"));
+        JsonObject gain = rows.getAsJsonArray("parameters").get(0).getAsJsonObject();
+        assertEquals(Refs.parameter(shifted, "gain", "Gain"), gain.get("ref"));
+        assertEquals(.5, gain.getAsJsonObject("value").get("value").getAsDouble());
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(shifted, "gain", "Gain"), "0.25"));
+        assertEquals("applied", result.get("outcome").getAsString());
+    }
+
     @Test
     void aWriteThatTheHostDoesNotShowIsUnknownWithItsReason() {
         Fixture f = new Fixture();

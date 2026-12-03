@@ -434,6 +434,18 @@ public final class ClipModuleTest {
         assertEquals(1, g.imports, "a post-dispatch source change stays unknown without retry");
     }
 
+    /** A 10 s wav took Bitwig longer than 750 ms to show in the slot (native 6.1.7); the import waits for its deadline. */
+    @Test
+    void aSlowImportIsObservedUntilTheRequestDeadline(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        HostOperation op = f.start(new HostOperation(f.tasks.after(5000)), "clips.import", importParams(f, 0, file));
+        f.tasks.schedule(() -> f.observeContent(0, true), 3000);
+        f.drain(op);
+        assertEquals("applied", op.result.join().get("outcome").getAsString());
+        assertEquals(1, f.imports);
+    }
+
     @Test
     void anImportExpiredAtItsMutationBoundaryLeavesNoHold(@TempDir Path dir) throws Exception {
         Path file = file(dir);

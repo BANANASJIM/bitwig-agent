@@ -28,7 +28,8 @@ import java.util.function.Consumer;
 
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
- * observed through its proxy; those of a device inside a chain are read and written natively through
+ * observed through its proxy, whose last reported ids, names and values stay its current ones when another device moves
+ * into the slot: the host reports only what differs; those of a device inside a chain are read and written natively through
  * {@link NativeChains} on each request, and so are a root plug-in's values and writes, whose new value the proxy never
  * reports. A Remote Control and a modulator control are written by their own modules.
  */
@@ -67,13 +68,6 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         for (DeviceSources.Source identity : sources.all) {
             ParameterSource source = new ParameterSource(identity);
             parameterSources.put(identity, source);
-            identity.listeners.add((structural, name) -> {
-                if (structural) {
-                    source.parameters = null;
-                    source.parameterIds = Collections.emptySet();
-                    source.idsObserved = false;
-                }
-            });
             identity.device.addDirectParameterIdObserver(ids -> onParameterIds(source, (String[]) ids));
             identity.device.addDirectParameterNameObserver(256, (id, name) -> {
                 if (acceptParameterObservation(source)) source.parameter(id).name = name;
