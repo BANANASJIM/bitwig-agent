@@ -35,7 +35,7 @@ class Capability:
     tier: Literal["high", "medium", "low"] = "high"
     """How often producers use it; only high-tier capabilities count in the headline."""
     weight: int = 1
-    """Its weight in the weighted task list: how many common tasks it merges (148 in all)."""
+    """Its weight in the weighted task list: how many common tasks it merges (149 in all)."""
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,7 @@ class Partial:
 
 TAXONOMY = (
     Capability("concepts.transport", "Set tempo, time signature, position, metronome, pre-roll and record buttons"),
+    Capability("concepts.groove", "Set the global groove: shuffle and accent"),
     Capability("concepts.undo", "Undo and redo"),
     Capability("concepts.actions", "Run any Bitwig command", tier="medium"),
     Capability("arrange.tracks.list", "List tracks and the track tree, read track state"),
@@ -101,6 +102,7 @@ TAXONOMY = (
     Capability("launcher.arranger-copy", "Copy between arranger and launcher both ways, whole scenes too"),
     Capability("launcher.double-content", "Double a launcher clip's content", tier="medium"),
     Capability("launcher.clip-timing", "Set a launcher clip's loop timing and Next Action", tier="medium"),
+    Capability("launcher.clip-groove", "Set a launcher clip's Shuffle and Accent", tier="medium"),
     Capability("launcher.duplicate", "Duplicate a launcher clip, also as an alias", tier="medium"),
     Capability(
         "launcher.clip-commands", "Reverse, legato, normalize, auto-fade or gain a launcher clip", tier="medium"
@@ -236,9 +238,10 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "tracks.routing.set": ("arrange.tracks.routing", "mix.track-io-hardware"),
     "devices.sidechain.get": ("devices.sidechain",),
     "devices.sidechain.set": ("devices.sidechain",),
-    "transport.get": ("concepts.transport",),
+    "transport.get": ("concepts.transport", "concepts.groove"),
     "transport.set": (
         "concepts.transport",
+        "concepts.groove",
         "arrange.loop-punch",
         "arranger-clips.record",
         "automation.write-mode",
@@ -333,6 +336,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "arranger-clips.loop",
         "launcher.clip-name-color",
         "launcher.clip-timing",
+        "launcher.clip-groove",
     ),
     "clips.delete": ("arranger-clips.delete-rename",),
     "clips.copy": ("launcher.to-arranger", "launcher.arranger-copy", "arranger-clips.copy", "arranger-clips.alias"),

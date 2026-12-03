@@ -133,6 +133,8 @@ public final class LauncherState implements RenderModule.LauncherContent {
         clip.exists().addValueObserver((BooleanValueChangedCallback) value -> clipExistsReady = true);
         clip.getLoopLength().addValueObserver((DoubleValueChangedCallback) value -> lengthReady = true);
         clip.color().markInterested();
+        clip.getShuffle().markInterested();
+        clip.getAccent().markInterested();
         clip.launchQuantization().markInterested();
         clip.launchMode().markInterested();
         clip.useLoopStartAsQuantizationReference().markInterested();

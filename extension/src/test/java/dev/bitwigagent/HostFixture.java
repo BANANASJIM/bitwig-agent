@@ -51,6 +51,7 @@ public final class HostFixture {
     public final ScheduledTasks tasks = new ScheduledTasks();
     public final FakeHost host = new FakeHost("host");
     public final FakeHost transport = host.child("createTransport");
+    public final FakeHost groove = host.child("createGroove");
     public final FakeHost application = host.child("createApplication");
     public final FakeHost bank = host.child("createTrackBank");
     public final FakeHost project = host.child("getProject");
@@ -222,6 +223,7 @@ public final class HostFixture {
         transport.child("tempo").child("hasAutomation").data = false;
         transport.child("metronomeVolume").data = .5;
         transport.child("metronomeVolume").child("displayedValue").data = "-12 dB";
+        grooveParameters();
         transport.child("isPunchInEnabled").data = false;
         transport.child("isPunchOutEnabled").data = false;
         transport.child("isArrangerOverdubEnabled").data = false;
@@ -292,6 +294,27 @@ public final class HostFixture {
         });
     }
 
+    /**
+     * A new project's Groove as observed on 6.1.10: a parameter at 0 (Enabled off, Accent Rate 1/4) reports no value
+     * callback, only its display.
+     */
+    private void grooveParameters() {
+        Object[][] initial = {
+            {"getEnabled", 0.0, "Off"},
+            {"getShuffleAmount", 0.5, "50.0 %"},
+            {"getShuffleRate", 1.0, "1/16"},
+            {"getAccentAmount", 1.0, "100 %"},
+            {"getAccentRate", 0.0, "1/4"},
+            {"getAccentPhase", 0.5, "0.00 %"}
+        };
+        for (Object[] parameter : initial) {
+            FakeHost value = groove.child((String) parameter[0]).child("value");
+            value.data = parameter[1];
+            value.notifyInitial = (Double) parameter[1] != 0;
+            value.child("displayedValue").data = parameter[2];
+        }
+    }
+
     private static void launcherCursorClip(FakeHost clip) {
         clip.on("addNoteStepObserver", args -> null);
         clip.on("scrollToKey", args -> null);
@@ -301,6 +324,8 @@ public final class HostFixture {
             clip.child(beats).data = 0.0;
         clip.child("isLoopEnabled").data = false;
         clip.child("useLoopStartAsQuantizationReference").data = false;
+        clip.child("getShuffle").data = true;
+        clip.child("getAccent").data = 0.5;
         clip.child("launchMode").data = "from_group";
         clip.child("launchQuantization").data = "default";
         FakeHost track = clip.child("getTrack");

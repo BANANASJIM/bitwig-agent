@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import PurePath
-from typing import Annotated, Any, Literal, NamedTuple, Self
+from typing import Annotated, Any, Literal, NamedTuple, Self, get_args
 
 from pydantic import Discriminator, Field, Tag, field_validator, model_validator
 
@@ -498,13 +498,40 @@ class LoopExpect(StrictModel):
     length: float
 
 
+NextActionName = Literal[
+    "stop",
+    "return_to_arrangement",
+    "return_to_previous_clip",
+    "play_next",
+    "play_previous",
+    "play_first",
+    "play_last",
+    "play_random",
+    "play_other",
+    "round_robin",
+    "play_first_in_block",
+    "play_last_in_block",
+    "play_random_in_block",
+    "play_other_in_block",
+    "round_robin_in_block",
+    "play_first_in_previous_block",
+    "play_random_in_previous_block",
+    "play_first_in_next_block",
+    "play_random_in_next_block",
+    "play_first_in_other_block",
+    "play_random_in_other_block",
+]
+"""Bitwig's Next Action functions (Inspector: Next Action), by the host's own wire names."""
+NEXT_ACTION_NAMES: tuple[str, ...] = get_args(NextActionName)
+
+
 class ClipExpect(Expect):
     """The current values readable without selecting the clip: color and the launch fields are not."""
 
     name: str = omitted()
     length: float = omitted()
     loop: LoopExpect = omitted()
-    nextAction: Literal["play_next", "stop"] = omitted()
+    nextAction: NextActionName = omitted()
     nextActionEnabled: bool = omitted()
     nextActionLinkToLoop: bool = omitted()
     nextActionLoopCount: int = omitted()
@@ -519,7 +546,8 @@ NEXT_ACTION = (
     "nextActionDelay",
 )
 LAUNCH = ("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference")
-LAUNCHER_ONLY = ("color", *NEXT_ACTION, *LAUNCH)
+GROOVE = ("shuffle", "accent")
+LAUNCHER_ONLY = ("color", *GROOVE, *NEXT_ACTION, *LAUNCH)
 ARRANGER_ONLY = ("length", "loopEnabled")
 SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
@@ -535,7 +563,15 @@ class ClipSetArgs(StatusArgs):
     )
     loop: SetLoop = omitted(description="Launcher clip: {length}. Arranger clip: {start?, length?}.")
     loopEnabled: bool = omitted(description="Arranger clip only: loop on or off.")
-    nextAction: Literal["play_next", "stop"] = omitted()
+    shuffle: bool = omitted(
+        description="Launcher clip: the clip follows the project groove's shuffle. Selects the clip."
+    )
+    accent: Unit = omitted(
+        description="Launcher clip: the clip's accent amount, normalized 0..1 as the API reports it (a new clip reads 0.5). Selects the clip."
+    )
+    nextAction: NextActionName = omitted(
+        description="Bitwig's Next Action function: stop, return_to_arrangement, return_to_previous_clip (Return to Last Clip), play_next/previous/first/last/random/other, round_robin, and the clip block ones (play_first/last/random/other_in_block, round_robin_in_block, play_first/random_in_previous/next/other_block)."
+    )
     nextActionEnabled: bool = omitted()
     nextActionLinkToLoop: bool = omitted()
     nextActionLoopCount: Annotated[int, Field(ge=1, le=64)] = omitted()
@@ -1049,9 +1085,12 @@ CLIPS_SET_DESCRIPTION = (
     "current values first (stale/target_changed with observed). Launcher clip: name, color (#rrggbb; Bitwig may store it "
     "one 8-bit step off per channel, which is applied and reports the stored color; a larger snap is "
     "unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields "
-    "(nextAction play_next|stop, nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay; "
-    "native, no selection) and launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
-    "options lists the host's own values; clips.get does not report them, the per-field outcomes are the evidence). Arranger clip: name, length (the start stays; overlap is refused), "
+    "(nextAction: any of Bitwig's 21 Next Action functions, e.g. play_next, play_random, return_to_arrangement, round_robin_in_block; "
+    "nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay (the Next Action Time when not linked to the loop); "
+    "native, no selection), launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
+    "options lists the host's own values) and shuffle, accent (the clip's groove: select the clip); clips.get does not report "
+    "the launch and groove fields, the per-field outcomes are the evidence. Release actions and the ALT launch settings are "
+    "not available. Arranger clip: name, length (the start stays; overlap is refused), "
     "and loop {start, length} and loopEnabled (arranger.list reads them) through the arranger cursor clip (play start "
     "and stop are not written: Bitwig's cursor-clip setters do not set them in clip time): "
     + ARRANGER_CURSOR

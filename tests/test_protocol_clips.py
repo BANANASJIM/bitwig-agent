@@ -1,6 +1,6 @@
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
@@ -17,6 +17,7 @@ from bitwig_agent.protocol.clips import (
     MAX_TRANSFORM_TARGETS,
     MIN_EVENT_TEMPO,
     TRANSFORM_OPS,
+    NextActionName,
 )
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
 
@@ -196,6 +197,7 @@ def test_set_arranger_clip_takes_name_length_loop_and_play_fields():
     assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {"start": 1}})
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "color": "#ff8800"}) == "unsupported_scope"
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "nextAction": "stop"}) == "unsupported_scope"
+    assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "accent": 0.5}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "length": 8}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "loopEnabled": True}) == "unsupported_scope"
     # The X9a native run showed Bitwig's cursor-clip play start/stop setters do not set clip-time values: not taken.
@@ -232,7 +234,10 @@ def test_set_refuses_expect_keys_the_clip_kind_cannot_have():
         {"loop": {"length": 1 / 256}},
         {"loop": {}},
         {"nextAction": "random"},
+        {"nextAction": "play_next_in_block"},
         {"nextActionEnabled": 1},
+        {"shuffle": "on"},
+        {"accent": 1.5},
         {"nextActionLoopCount": 0},
         {"nextActionLoopCount": 65},
         {"nextActionLoopCount": 1.0},
@@ -253,6 +258,13 @@ def test_set_refuses_expect_keys_the_clip_kind_cannot_have():
 def test_set_rejects_empty_unknown_or_malformed_fields(changes):
     with pytest.raises(ValidationError):
         validate_call("clips.set", {"target": CLIP_REF, **changes})
+
+
+def test_set_takes_every_next_action_and_the_clip_groove():
+    for action in get_args(NextActionName):
+        assert validate_call("clips.set", {"target": CLIP_REF, "nextAction": action})
+    args = {"target": CLIP_REF, "shuffle": False, "accent": 0.25}
+    assert validate_call("clips.set", args)[0] == args
 
 
 def test_set_requires_a_clip_ref():

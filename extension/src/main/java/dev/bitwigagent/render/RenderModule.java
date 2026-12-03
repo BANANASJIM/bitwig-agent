@@ -696,15 +696,15 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     }
 
     /**
-     * To a new track: the source lane unchanged, and the track right after the source new and holding exactly one audio
-     * clip at [start, end].
+     * To a new track: the source lane unchanged, and the track right after the source (after a group's own tracks,
+     * where Bitwig puts it: observed on 6.1.10) new and holding exactly one audio clip at [start, end].
      */
     private static Diff newTrack(
             Job current, Layout now, String id, Clips before, Clips after, Access bridge, Runnable check) {
         if (!same(before, after)) return new Diff(true, "source_lane_changed");
         boolean changed = !now.ids.equals(current.layout);
-        int at = now.ids.indexOf(id) + 1;
-        if (at == 0 || at >= now.ids.size() || current.layout.contains(now.ids.get(at)))
+        int at = now.after(id);
+        if (at < 0 || at >= now.ids.size() || current.layout.contains(now.ids.get(at)))
             return new Diff(changed, changed ? "no_new_track_after_source" : "track_list_unchanged");
         Clips lane = bridge.clips(now.proxies.get(at), now.ids.get(at), check);
         JsonObject clip = lane.rows.size() == 1 ? lane.rows.get(0).getAsJsonObject() : null;
@@ -747,6 +747,29 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         final List<Object> proxies = new ArrayList<>();
         final List<JsonObject> refs = new ArrayList<>();
         final List<String> types = new ArrayList<>();
+        /** Each track's parent channel id, null when unobserved. */
+        final List<String> parents = new ArrayList<>();
+
+        /** The slot right after a track and the tracks inside it; -1 when the track is not listed. */
+        int after(String id) {
+            int at = ids.indexOf(id);
+            if (at < 0) return -1;
+            int next = at + 1;
+            while (next < ids.size() && inside(next, id)) next++;
+            return next;
+        }
+
+        private boolean inside(int slot, String group) {
+            int at = slot;
+            for (String parent = parents.get(at); parent != null; parent = parents.get(at)) {
+                if (parent.equals(group)) return true;
+                int up = ids.indexOf(parent);
+                // A parent is listed above its tracks; the master and a group may report themselves as parent.
+                if (up < 0 || up >= at) return false;
+                at = up;
+            }
+            return false;
+        }
 
         /** A source's proxy where it is now: the new tracks before it have moved it down the list. */
         Object proxy(String id) {
@@ -768,6 +791,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             out.proxies.add(window.bank().getItemAt(slot));
             out.refs.add(trackRefs.ref(slot));
             out.types.add(window.at(slot).trackType().get());
+            Track parent = window.parent(slot);
+            out.parents.add(parent.exists().get() ? parent.channelId().get() : null);
         }
         return out;
     }

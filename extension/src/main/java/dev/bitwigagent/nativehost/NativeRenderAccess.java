@@ -303,7 +303,12 @@ public final class NativeRenderAccess implements RenderModule.Access {
         preflight(project);
         List<Object> channels = new ArrayList<>();
         for (int i = 0; i < tracks.size(); i++) {
-            channels.add(channel(project, tracks.get(i), ids.get(i), NativeTrackResolver.Kind.CHANNEL));
+            channels.add(channel(
+                    project,
+                    tracks.get(i),
+                    ids.get(i),
+                    NativeTrackResolver.Kind.CHANNEL,
+                    NativeTrackResolver.Kind.GROUP));
         }
         if (inPlace) {
             beforeDispatch.run();

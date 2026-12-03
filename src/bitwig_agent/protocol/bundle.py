@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Any
 
 from bitwig_agent.protocol.base import vocabulary
-from bitwig_agent.protocol.clips import bundle_clip_ops
+from bitwig_agent.protocol.clips import NEXT_ACTION_NAMES, bundle_clip_ops
 from bitwig_agent.protocol.limits import bundle_limits
 from bitwig_agent.protocol.refs import bundle_refs
 from bitwig_agent.protocol.registry import TOOLS
@@ -15,6 +15,7 @@ def export_bundle() -> dict[str, Any]:
         "limits": bundle_limits(),
         "refs": bundle_refs(),
         "clipOps": bundle_clip_ops(),
+        "nextActions": list(NEXT_ACTION_NAMES),
         "methods": {
             name: {
                 "host": spec.host,

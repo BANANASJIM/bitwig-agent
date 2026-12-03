@@ -2,6 +2,7 @@ package dev.bitwigagent.nativehost;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
@@ -12,6 +13,7 @@ import java.util.*;
 
 /** Exact bindings for a source-bound launcher slot; no cursor or GUI selection. */
 public final class NativeLauncherSettingsAccess implements LauncherSettingsModule.Access {
+    private static final List<String> NEXT_ACTIONS = MethodSpecs.load().nextActions();
     private final NativeHost.Access a;
     private final NativeLauncherClip launcher;
     private final Method actionString;
@@ -39,8 +41,8 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
                 double.class);
         actionString = a.exactMethod("clip.followAction.wireName", String.class, false);
         for (Object value : action.getEnumConstants()) actions.put((String) a.invoke(actionString, value), value);
-        if (!actions.containsKey("play_next") || !actions.containsKey("stop"))
-            throw new NoSuchMethodException("Required follow-action enum values absent");
+        if (!actions.keySet().containsAll(NEXT_ACTIONS))
+            throw new NoSuchMethodException("Follow-action enum lacks a nextAction value clips.set takes");
     }
 
     private void bind(String field, String get, String set, Class<?> type) throws ReflectiveOperationException {
@@ -86,7 +88,6 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
                     else if (key.equals("nextActionLoopCount")) input = Integer.valueOf(requested.getAsInt());
                     else if (key.equals("nextActionDelay")) input = Double.valueOf(requested.getAsDouble());
                     else input = Boolean.valueOf(requested.getAsBoolean());
-                    if (input == null) throw Errors.notApplied(Reason.INVALID_PARAMS, "Unsupported native nextAction");
                     a.invoke(setters.get(key), value, input);
                 }
             }

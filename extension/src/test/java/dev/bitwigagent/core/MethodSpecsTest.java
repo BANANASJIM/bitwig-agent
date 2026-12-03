@@ -52,7 +52,7 @@ public final class MethodSpecsTest {
         root.add("methods", methods);
         JsonObject full = bundle();
         for (String key : new String[] {
-            "limits", "protocol", "outcomes", "errorCodes", "verifications", "reasons", "refs", "clipOps"
+            "limits", "protocol", "outcomes", "errorCodes", "verifications", "reasons", "refs", "clipOps", "nextActions"
         }) root.add(key, full.get(key));
         return root;
     }
@@ -158,6 +158,13 @@ public final class MethodSpecsTest {
         MethodSpecs.ClipOp legato = MethodSpecs.load().clipOps().get("legato");
         assertEquals("legato", legato.action);
         assertEquals(java.util.Map.of("notes", "notes"), legato.verifiedBy);
+    }
+
+    @Test
+    void nextActionsComeFromTheBundle() {
+        java.util.List<String> actions = MethodSpecs.load().nextActions();
+        assertEquals(21, actions.size());
+        assertTrue(actions.containsAll(java.util.List.of("stop", "play_next", "play_random_in_other_block")));
     }
 
     @Test

@@ -4,6 +4,7 @@ import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostBridge;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.TestPaths;
@@ -733,6 +734,36 @@ public final class RenderModuleTest {
                         && job.get("reason").getAsString().equals("job_failed")
                         && slow.holds().isEmpty(),
                 "jobs.get decides it: nothing changed");
+    }
+
+    @Test
+    void aGroupBouncedToANewTrackGetsItAfterTheTracksInsideTheGroup() throws IOException {
+        Sim sim = new Sim();
+        sim.fixture.tracks[0].child("trackType").emit("Group");
+        parent(sim, 0, A);
+        parent(sim, 1, A);
+        sim.newTracks = List.of(C);
+        sim.shift = 1;
+        HostOperation op = sim.start("tracks.bounce", newTrack(A), 5000);
+        sim.drainUntil(op);
+        JsonObject track =
+                assertOutcome("applied", op).getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertEquals(Refs.track(C, "^Track 0"), track.get("newTrack"), "the track after the group's own tracks");
+
+        // The new track below a track that reports itself as its own parent, as the master and groups do natively.
+        Sim self = new Sim();
+        parent(self, 1, B);
+        parent(self, 2, B);
+        self.newTracks = List.of(C);
+        op = self.start("tracks.bounce", newTrack(A), 5000);
+        self.drainUntil(op);
+        assertOutcome("applied", op);
+    }
+
+    private static void parent(Sim sim, int slot, String id) {
+        FakeHost parent = sim.fixture.tracks[slot].child("createParentTrack");
+        parent.child("exists").data = true;
+        parent.child("channelId").data = id;
     }
 
     @Test

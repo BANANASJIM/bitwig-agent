@@ -123,6 +123,7 @@ public final class ClipEditTest {
                         params("target", arranger, "name", "X", "expect", obj("{\"loop\":{\"length\":4}}"))));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "color", "#ff8800")));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "nextAction", "stop")));
+        assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "shuffle", false)));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "launchMode", "gate")));
         assertRpcError(
                 "unsupported_scope",
@@ -223,6 +224,22 @@ public final class ClipEditTest {
         f.applyStop = false;
         r = assertUnknown("readback_mismatch", f.startAndDrain("clips.set", set(f, "loop", loop(8))));
         assertEquals("unknown", outcomeOf(r, "loop"));
+    }
+
+    @Test
+    void shuffleAndAccentAreWrittenOnTheCursorClipAndReadBack() {
+        LauncherFake f = riff();
+        f.selected = 5;
+        JsonObject r = f.call("clips.set", set(f, "shuffle", false, "accent", 0.25));
+        assertEquals("applied", r.get("outcome").getAsString());
+        assertEquals("applied", outcomeOf(r, "shuffle"));
+        assertEquals("applied", outcomeOf(r, "accent"));
+        assertEquals(0, f.selected, "the clip was selected on the cursor");
+        assertEquals(false, f.shuffle.data);
+        assertEquals(0.25, f.accent.data);
+        r = f.call("clips.set", set(f, "shuffle", false, "accent", 0.25));
+        assertEquals("already_matched", r.get("outcome").getAsString());
+        assertEquals(2, f.shuffle.writes + f.accent.writes, "matching values are not rewritten");
     }
 
     @Test
