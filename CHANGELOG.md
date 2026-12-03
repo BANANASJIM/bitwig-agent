@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `clips.import` takes `stretch` for an audio file: `sync` (Sync to Project), `neutral` (Original speed [neutral]) or `raw` (Original speed [Raw]), the Stretch behaviors a drop with a modifier key picks in Bitwig. Without it Bitwig's Dashboard setting applies, Sync to Project by default, which stretches the file from the tempo Bitwig detects in it (a 13.3 s crash came in as 14 beats). Where the native readback binds, the result adds `audio {events: [{stretchMode, beats, seconds, tempo}]}`, what the new clip's audio events became; the arranger form passes `stretch` to its slot import and reports the same `audio`.
+
 ## [0.6.0] - 2026-12-03
 
 ### Breaking changes

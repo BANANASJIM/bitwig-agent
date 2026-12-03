@@ -61,6 +61,9 @@ public final class LauncherFake {
     public final TempoAccess tempo = new TempoAccess();
     public final FadeAccess fades = new FadeAccess();
     public final PitchAccess pitch = new PitchAccess();
+    public final ImportAccess importAccess = new ImportAccess();
+    /** Whether the native import port binds; false is a host without the name table entries. */
+    public boolean importsBound;
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -499,7 +502,12 @@ public final class LauncherFake {
                 slices,
                 tempo,
                 fades,
-                pitch);
+                pitch,
+                op -> {
+                    if (!importsBound)
+                        throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Fixture: no native import binding.");
+                    return importAccess;
+                });
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -1228,6 +1236,40 @@ public final class LauncherFake {
                     patch.length != null ? Note.beats(Note.ticks(patch.length)) : state.length,
                     patch.shape != null ? patch.shape : state.shape,
                     patch.level != null ? patch.level : state.level);
+        }
+    }
+
+    /**
+     * The native import: a drop records the stretch asked and fills the slot only when a test observes its content;
+     * the readback is {@link #events} (6.1.10: Sync to Project read a STRETCH event warped from the tempo Bitwig
+     * detected, Raw a RAW event at the file's own length).
+     */
+    public final class ImportAccess implements ClipImport.Access {
+        public int inserted, read;
+        public ClipImport.Stretch stretch;
+        public String path;
+        public List<ClipImport.Event> events = List.of(new ClipImport.Event("RAW", 26.61, 13.305, 120.0));
+        public boolean audio = true;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public void insert(Object slot, String trackId, String path, ClipImport.Stretch stretch, Runnable check) {
+            check.run();
+            inserted++;
+            this.path = path;
+            this.stretch = stretch;
+            if (failImport) throw Errors.notApplied(Reason.HOST_REFUSED, "Fixture native insertion failure");
+        }
+
+        @Override
+        public List<ClipImport.Event> events(Object slot, String trackId, String name, Runnable check) {
+            check.run();
+            read++;
+            return audio ? events : null;
         }
     }
 

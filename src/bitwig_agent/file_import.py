@@ -165,7 +165,8 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     file = describe(args["path"])
     slot = await empty_slot(client, to["track"], timeout_ms)
     # an error from the import changed nothing: it stays the call's error
-    imported: dict[str, Any] = await client.call("clips.import", {"to": slot, "path": args["path"]}, timeout_ms)
+    wire = {"to": slot, "path": args["path"]} | ({"stretch": args["stretch"]} if "stretch" in args else {})
+    imported: dict[str, Any] = await client.call("clips.import", wire, timeout_ms)
     entries = [{"step": "import", **imported}]
     if Outcome(imported["outcome"]) is Outcome.APPLIED:
         clip = imported["ref"]
@@ -195,4 +196,6 @@ def report(
         failed = [e for e in entries if Outcome(e["outcome"]) not in SUCCEEDED]
         result["reason"] = next((e for e in failed if e["reason"] != "not_reached"), failed[0])["reason"]
         result["next"] = finish(entries, imported.get("ref"), track)
+    if "audio" in imported:
+        result["audio"] = imported["audio"]
     return result | {"file": file, "entries": entries}

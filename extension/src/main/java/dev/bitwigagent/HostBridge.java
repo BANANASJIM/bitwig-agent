@@ -197,7 +197,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 new ClipSlicer(launcher, trackRefs, arranger, natives.clipSlices(), natives.noteWrites()),
                 new ClipTempo(launcher, arranger, natives.clipTempo(), transport),
                 new ClipFades(launcher, arranger, natives.clipFades()),
-                new ClipPitch(launcher, arranger, natives.clipPitch())));
+                new ClipPitch(launcher, arranger, natives.clipPitch()),
+                natives.clipImports()));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project, launchClock));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));

@@ -15,6 +15,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Params;
+import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
@@ -90,6 +91,7 @@ public final class ClipModule implements HostModule {
     private final ClipTempo tempo;
     private final ClipFades fades;
     private final ClipPitch pitch;
+    private final PortHandle<ClipImport.Access> imports;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -105,7 +107,8 @@ public final class ClipModule implements HostModule {
             ClipSlicer slicer,
             ClipTempo tempo,
             ClipFades fades,
-            ClipPitch pitch) {
+            ClipPitch pitch,
+            PortHandle<ClipImport.Access> imports) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -121,6 +124,7 @@ public final class ClipModule implements HostModule {
         this.tempo = tempo;
         this.fades = fades;
         this.pitch = pitch;
+        this.imports = imports;
         this.launcherCopies = launcherCopies;
     }
 
@@ -675,6 +679,8 @@ public final class ClipModule implements HostModule {
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "Bitwig's own MIDI file import adds a track per MIDI track and asks about tempo in a modal dialog; the client's clips.import reads MIDI files and writes their notes instead.");
+        ClipImport.Stretch stretch =
+                p.has("stretch") ? ClipImport.Stretch.of(p.get("stretch").getAsString()) : null;
         state.targets.enterSlot(op, p.getAsJsonObject("to"), false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
@@ -682,6 +688,8 @@ public final class ClipModule implements HostModule {
             state.requireResolved(target.id(), target.scene());
             if (target.slot.api.hasContent().get())
                 throw Errors.notApplied(Reason.TARGET_EXISTS, "Import only accepts an observed empty slot.");
+            // A stretch asked needs the native drop; without one the native readback is reported where it binds.
+            ClipImport.Access access = stretch != null ? imports.get(op) : readback(op);
             InsertionPoint insertion = target.slot.api.replaceInsertionPoint();
             // Resolve everything first, then recheck the target, safety and deadline at the mutation boundary.
             state.guard(op, target);
@@ -691,30 +699,74 @@ public final class ClipModule implements HostModule {
             long before = target.slot.contentVersion;
             op.markDispatched();
             state.beginMutation(target, "clips.import");
-            insertion.insertFile(path.toString());
-            // Bitwig reads the whole file before the slot shows it, longer for a longer file (a 10 s wav took longer
-            // than 750 ms, native 6.1.7), so the import is observed until the request deadline, not one window.
-            state.awaitGuarded(
-                    op,
-                    () -> state.guard(op, target),
-                    state.scheduler.deadlineUntil(op),
-                    () -> target.slot.contentVersion > before
-                            && target.slot.observedContent
-                            && target.slot.api.hasContent().get(),
-                    () -> {
-                        JsonObject out = LauncherState.written(Outcome.APPLIED, Verification.API_READBACK);
-                        out.add("ref", state.clipRef(target));
-                        out.addProperty("requestedFileVerified", false);
-                        out.add("slot", state.slotJson(target));
+            Runnable observe = () -> observeImport(op, target, before, access);
+            if (stretch == null) {
+                insertion.insertFile(path.toString());
+                observe.run();
+            } else {
+                Runnable check = state.nativeCheck(op, target);
+                state.scheduler.afterNative(
+                        op,
+                        access::execute,
+                        () -> {
+                            access.insert(target.slot.api, target.id(), path.toString(), stretch, check);
+                            return null;
+                        },
+                        ignored -> observe.run());
+            }
+        });
+    }
+
+    /** The native import port when it binds on this host, else null: the import then reports no audio readback. */
+    private ClipImport.Access readback(HostOperation op) {
+        try {
+            return imports.get(op);
+        } catch (RpcException unavailable) {
+            if (unavailable.is(Reason.NATIVE_UNAVAILABLE) || unavailable.is(Reason.HOST_MISMATCH)) return null;
+            throw unavailable;
+        }
+    }
+
+    /**
+     * Awaits the slot's content transition until the request deadline (Bitwig reads the whole file before the slot
+     * shows it, longer for a longer file: a 10 s wav took longer than 750 ms, native 6.1.7), then reads the new clip's
+     * audio events natively when {@code access} is bound.
+     */
+    private void observeImport(HostOperation op, LauncherState.Target target, long before, ClipImport.Access access) {
+        state.awaitGuarded(
+                op,
+                () -> state.guard(op, target),
+                state.scheduler.deadlineUntil(op),
+                () -> target.slot.contentVersion > before
+                        && target.slot.observedContent
+                        && target.slot.api.hasContent().get(),
+                () -> {
+                    JsonObject out = LauncherState.written(Outcome.APPLIED, Verification.API_READBACK);
+                    out.add("ref", state.clipRef(target));
+                    out.addProperty("requestedFileVerified", false);
+                    out.add("slot", state.slotJson(target));
+                    if (access == null) {
                         state.finishMutation();
                         op.result.complete(out);
-                    },
-                    () -> {
-                        throw Errors.unknown(
-                                Reason.NOT_OBSERVED,
-                                "File insertion was dispatched, but a fresh slot content transition was not observed; writes on this slot are held until acked after inspection.");
-                    });
-        });
+                        return;
+                    }
+                    String name = target.slot.api.name().get();
+                    Runnable check = state.nativeCheck(op, target);
+                    state.scheduler.afterNative(
+                            op,
+                            access::execute,
+                            () -> access.events(target.slot.api, target.id(), name, check),
+                            events -> {
+                                if (events != null) out.add("audio", ClipImport.audio(events));
+                                state.finishMutation();
+                                op.result.complete(out);
+                            });
+                },
+                () -> {
+                    throw Errors.unknown(
+                            Reason.NOT_OBSERVED,
+                            "File insertion was dispatched, but a fresh slot content transition was not observed; writes on this slot are held until acked after inspection.");
+                });
     }
 
     // ---- launch ----
