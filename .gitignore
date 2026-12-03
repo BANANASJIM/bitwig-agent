@@ -39,3 +39,6 @@ native-hosts.local.toml
 *.jar
 *.class
 *.so
+
+# Java property-test (jqwik) run database written by the Java tests.
+/.jqwik-database
