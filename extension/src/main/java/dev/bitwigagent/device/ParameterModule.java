@@ -29,10 +29,12 @@ import java.util.function.Function;
 
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
- * listed through its proxy, those of a device inside a chain natively through {@link NativeChains}, and so are a root
- * plug-in's values, whose new value the proxy never reports. Every device parameter is written and read back natively
- * where the host has native access; elsewhere a root built-in device's parameter is written through its proxy.
- * A Remote Control and a modulator control are written by their own modules.
+ * observed through its proxy and every callback is taken, also while the slot has no device: the host reports to the
+ * proxy only what differs from what it reported last, so the last reported ids, names and values are the current ones
+ * of whatever device is in the slot. Those of a device inside a chain are listed natively through {@link NativeChains},
+ * and so are a root plug-in's values, whose new value the proxy never reports. Every device parameter is written and
+ * read back natively where the host has native access; elsewhere a root built-in device's parameter is written through
+ * its proxy. A Remote Control and a modulator control are written by their own modules.
  */
 public final class ParameterModule implements HostModule, ParameterResolver.DirectParameters {
     static final Set<String> METHODS = Set.of("parameters.list", "parameters.set");
@@ -69,26 +71,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         for (DeviceSources.Source identity : sources.all) {
             ParameterSource source = new ParameterSource(identity);
             parameterSources.put(identity, source);
-            identity.listeners.add((structural, name) -> {
-                if (structural) {
-                    source.parameters = null;
-                    source.parameterIds = Collections.emptySet();
-                    source.idsObserved = false;
-                }
-            });
             identity.device.addDirectParameterIdObserver(ids -> onParameterIds(source, (String[]) ids));
             identity.device.addDirectParameterNameObserver(256, (id, name) -> {
-                if (acceptParameterObservation(source)) source.parameter(id).name = name;
+                source.identity.directObserved();
+                source.parameter(id).name = name;
             });
             identity.device.addDirectParameterNormalizedValueObserver((id, value) -> {
-                if (!acceptParameterObservation(source)) return;
+                source.identity.directObserved();
                 ParameterState parameter = source.parameter(id);
                 parameter.value = Double.isFinite(value) ? value : null;
                 parameter.sequence = ++valueSequence;
             });
             // Observes no parameter until a request asks for one, so it costs nothing while idle.
             source.displays = identity.device.addDirectParameterValueDisplayObserver(DISPLAY_CHARS, (id, text) -> {
-                if (!acceptParameterObservation(source)) return;
+                source.identity.directObserved();
                 ParameterState parameter = source.parameter(id);
                 parameter.display = text;
                 parameter.displaySequence = ++displaySequence;
@@ -729,17 +725,12 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     // ---------------------------------------------------------------- observations
 
     private void onParameterIds(ParameterSource source, String[] ids) {
-        if (!acceptParameterObservation(source)) return;
+        source.identity.directObserved();
         Set<String> next = ids.length == 0 ? Collections.emptySet() : new LinkedHashSet<>(Arrays.asList(ids));
         source.parameterIds = next;
         if (source.parameters != null) source.parameters.keySet().retainAll(next);
         for (String id : next) source.parameter(id);
         source.idsObserved = true;
-    }
-
-    private boolean acceptParameterObservation(ParameterSource source) {
-        // Registration identifies a fixed proxy, not the originating physical device.
-        return source.identity.acceptDirectObservation();
     }
 
     private static final class ParameterSource {

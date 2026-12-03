@@ -387,6 +387,73 @@ public final class ParameterModuleTest {
         assertNull(f.compParameters.observed, "the observation is released when the request fails");
     }
 
+    /**
+     * A track inserted above shifts another track into the observed slot; when its device has the same parameter ids,
+     * names and values, the host reports none of them again (native 6.1.7 and 6.1.10: two Poly Grids).
+     */
+    @Test
+    void aDeviceShiftedIntoTheSlotWithTheSameParametersIsListedAndWritten() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.host.tracks[0].child("channelId").emit(HostFixture.C);
+        JsonObject shifted = Refs.device(Refs.track(HostFixture.C, "Track 0"), 0, "EQ+");
+        HostOperation listing = f.host.submit(f.parameters, "parameters.list", list(shifted), f.host.tasks.after(5000));
+        f.finish(listing);
+        JsonObject rows = listing.result.join();
+        assertEquals(shifted, rows.get("target"));
+        JsonObject gain = rows.getAsJsonArray("parameters").get(0).getAsJsonObject();
+        assertEquals(Refs.parameter(shifted, "gain", "Gain"), gain.get("ref"));
+        assertEquals(.5, gain.getAsJsonObject("value").get("value").getAsDouble());
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(shifted, "gain", "Gain"), "0.25"));
+        assertEquals("applied", result.get("outcome").getAsString());
+    }
+
+    /** Another device in the slot: what the host reports while the slot is empty is the new device's. */
+    @Test
+    void aDeviceSwappedThroughAnEmptySlotIsListedWithWhatTheHostReported() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.eqNode.child("exists").emit(false);
+        f.eqParameters.idCallback.valueChanged(new String[] {"drive"});
+        f.eqParameters.nameCallback.directParameterNameChanged("drive", "Drive");
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("drive", .8);
+        f.eqNode.child("exists").emit(true);
+        f.eqNode.child("name").emit("Saturator");
+        JsonObject saturator = Refs.device(track, 0, "Saturator");
+        JsonArray rows = f.run("parameters.list", list(saturator)).getAsJsonArray("parameters");
+        assertEquals(1, rows.size());
+        assertEquals(
+                Refs.parameter(saturator, "drive", "Drive"),
+                rows.get(0).getAsJsonObject().get("ref"));
+        assertEquals(
+                .8,
+                rows.get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("value")
+                        .get("value")
+                        .getAsDouble());
+    }
+
+    /** The same parameters with another value: an expect of the old value is stale and nothing is written. */
+    @Test
+    void aValueReportedWhileTheSlotIsEmptyIsTheOneExpectComparesWith() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.eqNode.child("exists").emit(false);
+        f.eqParameters.values.put("gain", .9);
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
+        f.eqNode.child("exists").emit(true);
+        JsonObject gain = f.run("parameters.list", list(eq))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
+        JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
+        p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
+        f.refused("target_changed", "parameters.set", p);
+        assertEquals(0, f.eqParameters.writes, "a stale expectation writes nothing");
+    }
+
     @Test
     void aPluginWriteWhoseTextDoesNotChangeSaysItsDisplayMayBeTheOneBefore() {
         Fixture f = new Fixture();
