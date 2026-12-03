@@ -351,6 +351,11 @@ public final class ChainModuleTest {
         assertEquals("already_matched", again.get("outcome").getAsString());
         assertEquals(created.get("ref"), again.get("ref"));
         assertEquals(1, x.f.natives.newChains);
+        JsonArray rows = x.list().getAsJsonArray("chains");
+        JsonObject pad = rows.get(rows.size() - 1).getAsJsonObject();
+        assertEquals(created.get("ref"), pad.get("ref"));
+        assertEquals(36, pad.get("pad").getAsInt(), "a pad chain is listed with its pad's MIDI pitch");
+        assertFalse(rows.get(0).getAsJsonObject().has("pad"), "a chain that is no pad's has none");
     }
 
     @Test

@@ -485,16 +485,83 @@ public final class DeviceChainModuleTest {
     }
 
     @Test
-    void aDeviceInsideAChainIsNeitherDuplicatedNorReplaced() {
+    void aDeviceInsideAChainIsCopiedNativelyInPlaceIntoAnotherChainButNotOntoATrack() {
         DeviceFixture.Rack[] out = new DeviceFixture.Rack[1];
-        DeviceFixture f = racks(out, "Delay");
-        for (String method : List.of("devices.duplicate", "devices.replace")) {
-            JsonObject p = method.equals("devices.duplicate")
-                    ? delete(out[0].deviceRef(0, 0))
-                    : replace(out[0].deviceRef(0, 0));
-            assertRpcError("unsupported_scope", f.run(f.chains(), method, p));
-        }
-        assertEquals(List.of("Delay"), out[0].names(0));
+        DeviceFixture f = racks(out, "Delay", "Reverb");
+        DeviceFixture.Rack rack = out[0];
+        JsonObject copied = finish(f, f.chains(), "devices.duplicate", delete(rack.deviceRef(0, 0)));
+        assertEquals("applied", copied.get("outcome").getAsString(), copied.toString());
+        assertEquals("native_readback", copied.get("verification").getAsString());
+        assertEquals(List.of("Delay", "Delay", "Reverb"), rack.names(0), "the copy lands right after its source");
+        assertNotSame(
+                rack.chains.get(0).devices.get(0), rack.chains.get(0).devices.get(1), "a new device object");
+        assertEquals(Refs.device(rack.chainRef(0), 1, "Delay"), copied.getAsJsonObject("ref"));
+        assertEquals("Delay", copied.getAsJsonObject("source").get("name").getAsString());
+
+        JsonObject across = finish(
+                f,
+                f.chains(),
+                "devices.duplicate",
+                params("target", rack.deviceRef(0, 2), "to", rack.chainRef(1), "position", "start"));
+        assertEquals(List.of("Reverb", "Chorus"), rack.names(1));
+        assertEquals(Refs.device(rack.chainRef(1), 0, "Reverb"), across.getAsJsonObject("ref"));
+        assertEquals(rack.chainRef(1), across.getAsJsonObject("parent"));
+
+        JsonObject root = finish(
+                f, f.chains(), "devices.duplicate", params("target", f.device(0, "Comp"), "to", rack.chainRef(1)));
+        assertEquals(List.of("Reverb", "Chorus", "Comp"), rack.names(1), "a root device copied to a chain's end");
+        assertEquals(List.of("Comp", "Rack"), f.top.names(), "the root chain is untouched");
+        assertEquals("native_readback", root.get("verification").getAsString());
+
+        assertRpcError(
+                "unsupported_scope",
+                f.run(f.chains(), "devices.duplicate", params("target", rack.deviceRef(0, 0), "to", f.trackRef)));
+        f.natives.insertDelay = Integer.MAX_VALUE;
+        JsonObject never = f.finish(
+                f.submit(f.chains(), "devices.duplicate", delete(rack.deviceRef(1, 0)), f.host.tasks.after(5000)));
+        assertEquals("not_observed", never.get("reason").getAsString(), never.toString());
+        assertTrue(never.get("inserted").isJsonNull());
+    }
+
+    @Test
+    void aRootDeviceIsCopiedToAPositionOfATracksChain() {
+        DeviceFixture f = abc();
+        JsonObject result = f.call(
+                f.chains(),
+                "devices.duplicate",
+                params("target", f.device(1, "B"), "to", f.trackRef, "position", "start"));
+        assertEquals(List.of("start:-1:copyDevices"), f.top.points);
+        assertEquals(List.of("B", "A", "B", "C"), f.top.names());
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(f.device(0, "B"), result.getAsJsonObject("ref"));
+    }
+
+    @Test
+    void aDeviceInsideAChainIsReplacedNativelyByANewDeviceObject() {
+        DeviceFixture.Rack[] out = new DeviceFixture.Rack[1];
+        DeviceFixture f = racks(out, "Delay", "Reverb");
+        DeviceFixture.Rack rack = out[0];
+        JsonObject result = finish(
+                f,
+                f.chains(),
+                "devices.replace",
+                params(
+                        "target",
+                        rack.deviceRef(0, 1),
+                        "insert",
+                        params("kind", "file", "path", TestPaths.absolute("/presets/Wide Delay.bwpreset"))));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(List.of("Delay", "Wide Delay"), rack.names(0));
+        assertEquals("Reverb", result.getAsJsonObject("replaced").get("name").getAsString());
+        assertEquals(Refs.device(rack.chainRef(0), 1, "Wide Delay"), result.getAsJsonObject("ref"));
+        assertFalse(result.get("requestedIdentifierVerified").getAsBoolean());
+
+        f.natives.ignoreEdits = true;
+        JsonObject never = f.finish(
+                f.submit(f.chains(), "devices.replace", replace(rack.deviceRef(0, 0)), f.host.tasks.after(5000)));
+        assertEquals("not_observed", never.get("reason").getAsString(), never.toString());
+        assertEquals(List.of("Delay", "Wide Delay"), rack.names(0), "an unobserved replacement is never retried");
     }
 
     @Test

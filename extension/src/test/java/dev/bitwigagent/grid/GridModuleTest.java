@@ -1556,7 +1556,7 @@ public final class GridModuleTest {
         Fixture f = new Fixture();
         JsonObject track = Refs.track(HostFixture.A, "Track"), controls = Refs.controls(track);
         RemoteModule remotes = f.host.services.remote();
-        remotes.trackControls = f.module;
+        remotes.nativePages = f.module;
         JsonObject get = new JsonObject();
         get.add("target", controls);
         get.addProperty("page", 2);
@@ -1725,7 +1725,7 @@ public final class GridModuleTest {
 
         @Override
         public JsonObject readRemotePages(
-                DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
+                DeviceSources.Owner source, JsonObject device, Integer page, ReachedRefs reached, Runnable check) {
             check.run();
             remoteCalls++;
             lastOwner = source;

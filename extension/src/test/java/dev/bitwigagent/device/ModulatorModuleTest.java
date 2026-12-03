@@ -436,7 +436,7 @@ public final class ModulatorModuleTest {
     }
 
     @Test
-    void aMappingToADeviceParameterNamesTheDeviceItself() {
+    void aMappingReachesAParameterOfItsOwnDeviceAnotherDeviceOrADeviceInsideAChain() {
         Fixture f = new Fixture();
         JsonObject p = new JsonObject();
         p.add("source", f.random);
@@ -446,10 +446,18 @@ public final class ModulatorModuleTest {
         assertEquals(
                 Refs.parameter(f.ref, "CONTENTS/CUTOFF", "Cutoff"),
                 map.result.join().get("ref"));
-        f.addRack();
-        p.add(
-                "target",
-                Refs.parameter(Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"), "X", null));
+        f.addChain();
+        for (JsonObject owner : List.of(
+                Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"),
+                Refs.device(f.chain, 0, "Delay"))) {
+            JsonObject elsewhere = Refs.parameter(owner, "X", null);
+            p.add("target", elsewhere);
+            JsonObject reached =
+                    f.finish(f.start(f.edits, "modulators.map", p)).result.join();
+            assertEquals(elsewhere, reached.get("ref"), "found below its own root device: " + reached);
+            assertEquals(0.5, reached.getAsJsonObject("mapping").get("amount").getAsDouble());
+        }
+        p.add("target", Refs.parameter(Refs.track(HostFixture.A, "Track 0"), "volume", null));
         assertRpcError("invalid_params", f.finish(f.start(f.edits, "modulators.map", p)));
     }
 

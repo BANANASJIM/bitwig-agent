@@ -201,7 +201,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new ContextModule(scheduler, window, projectState, transportSafety, transportModule, mix, launcher));
         GridModule grid = new GridModule(scheduler, sources, transportSafety, natives.grid());
         register(grid);
-        remotes.trackControls = grid;
+        remotes.nativePages = grid;
         register(new ModulatorModule(scheduler, sources, natives.modulators(), modulatorEdits));
         register(modulatorEdits);
         register(new AckModule(holds, grid));

@@ -186,16 +186,23 @@ def test_map_is_an_upsert_whose_omitted_fields_stay_omitted():
     assert validate_call("modulators.unmap", base)[0] == base
 
 
-def test_map_targets_take_device_grid_and_modulator_parameters_on_the_source_device():
+def test_map_targets_take_any_device_parameter_and_grid_and_modulator_controls_of_the_source_device():
     base = {"source": SOURCE, "amount": 0.5}
     device_parameter = {"kind": "parameter", "owner": PARENT, "id": "CONTENTS/GAIN"}
     assert validate_call("modulators.map", {**base, "target": device_parameter})[0]["target"] == device_parameter
-    other_device = {**device_parameter, "owner": {**PARENT, "index": 1}}
-    with pytest.raises(ValueError, match="same device"):
-        validate_call("modulators.map", {**base, "target": other_device})
+    chain = {"kind": "chain", "device": {**PARENT, "index": 1}, "id": MOD, "name": "Pad"}
+    for owner in ({**PARENT, "index": 1}, {"kind": "device", "chain": chain, "index": 0, "name": "Filter"}):
+        target = {**device_parameter, "owner": owner}
+        assert validate_call("modulators.map", {**base, "target": target})[0]["target"] == target
+    other_module = {
+        "kind": "parameter",
+        "owner": {"kind": "gridModule", "device": {**PARENT, "index": 1}, "id": MOD, "name": "M"},
+        "id": "X",
+    }
     track_parameter = {"kind": "parameter", "owner": TRACK_REF, "id": "volume"}
-    with pytest.raises(ValueError, match="same device"):
-        validate_call("modulators.map", {**base, "target": track_parameter})
+    for target in (other_module, track_parameter):
+        with pytest.raises(ValueError, match="source's device"):
+            validate_call("modulators.map", {**base, "target": target})
 
 
 def test_a_track_controls_modulator_maps_anything_bitwig_lets_it_reach():

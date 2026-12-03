@@ -243,10 +243,43 @@ public final class FakeChains implements NativeChains.Access {
                 : device("Inserted");
     }
 
+    /** A device named for insertion: inserting it adds a copy, as Copy and Paste does. */
+    static final class Copied {
+        final Node source;
+
+        Copied(Node source) {
+            this.source = source;
+        }
+    }
+
+    @Override
+    public Object payload(Object device) {
+        return new Copied((Node) device);
+    }
+
+    /** A new device with the source's name, type and, copied the same way, its chains. */
+    private static Node copy(Node source) {
+        Node copy = new Node(source.name, source.type);
+        copy.container = source.container;
+        if (source.chains != null) {
+            copy.chains = new ArrayList<>();
+            for (Chain chain : source.chains) {
+                Chain inner = new Chain(UUID.randomUUID(), chain.name, chain.index);
+                for (Node device : chain.devices) inner.devices.add(copy(device));
+                copy.chains.add(inner);
+            }
+        }
+        return copy;
+    }
+
+    private static Node inserted(Object insertion) {
+        return insertion instanceof Copied ? copy(((Copied) insertion).source) : (Node) insertion;
+    }
+
     @Override
     public void insert(Object chain, int index, Object insertion) {
         Runnable add = () -> {
-            ((Chain) chain).devices.add(index, (Node) insertion);
+            ((Chain) chain).devices.add(index, inserted(insertion));
             onEdit.run();
         };
         if (insertDelay == 0) add.run();
@@ -254,6 +287,13 @@ public final class FakeChains implements NativeChains.Access {
             pending.add(add);
             pendingPolls = insertDelay;
         }
+    }
+
+    @Override
+    public void replace(Object chain, int index, Object insertion) {
+        if (ignoreEdits) return;
+        ((Chain) chain).devices.set(index, inserted(insertion));
+        onEdit.run();
     }
 
     @Override

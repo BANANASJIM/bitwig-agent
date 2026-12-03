@@ -418,6 +418,11 @@ public final class ModulatorEditorTest {
         public TrackParameters reach() {
             return new TrackParameters() {
                 @Override
+                public Object owner(JsonObject deviceRef, DeviceSources.Source root, Runnable check) {
+                    throw new AssertionError("no device inside a chain is bound here");
+                }
+
+                @Override
                 public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
                     check.run();
                     return new Object[] {other, elsewhere};

@@ -9,8 +9,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 0 |
-| ◔ Available, not yet verified | 87 |
-| ◑ Partial | 28 |
+| ◔ Available, not yet verified | 89 |
+| ◑ Partial | 26 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 0 | 9 | 6 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 0 | 11 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
 | [Mix view](#mix-view) | 4 | 0 | 3 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 0 | 17 | 10 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 0 | 19 | 8 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 0 | 4 | 2 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 0 | 1 | 2 | 0 | `◔◔◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 0 | 7 | 1 | 0 | `◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◔◑◑` |
@@ -135,9 +135,9 @@ Tasks marked † are less common and not counted above.
 | Enable or bypass a device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.set`](../PROTOCOL.md#domain-controls) |
 | List a device chain, read device state, select a device | ◑ Partial, not yet verified: Selecting a device is sent; the selection is not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Duplicate or copy a device | ◑ Partial, not yet verified: Top-level devices only, duplicated in place; not devices inside chains, not to another track. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Duplicate or copy a device | ◑ Partial, not yet verified: A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set device parameters, including mix knobs | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Load a preset onto a new or existing device | ◑ Partial, not yet verified: Top-level devices only, not devices inside a chain. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Load a preset onto a new or existing device | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Save a device as a preset † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`presets.save`](../PROTOCOL.md#domain-controls) |
 | Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◑ Partial, not yet verified: Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Use Drum Machine pads mapped to notes | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
@@ -153,9 +153,9 @@ Tasks marked † are less common and not counted above.
 | Add and delete modulators, on Grid devices too | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
 | Set modulator parameters | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Map a modulator to a Grid control or another modulator | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a device parameter | ◑ Partial, not yet verified: The device's own parameters only; targets on other devices or inside chains are refused. | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Map a modulator to a device parameter | ◔ Available, not yet verified | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Read and set Remote Controls pages | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Create a Remote Controls page and assign its controls | ◑ Partial, not yet verified: Pages on top-level devices only, not devices inside chains. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
+| Create a Remote Controls page and assign its controls | ◑ Partial, not yet verified: A Grid device inside a chain takes only its own parameters, not its modules' parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Track and project Remote Controls pages † | ◑ Partial, not yet verified: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |

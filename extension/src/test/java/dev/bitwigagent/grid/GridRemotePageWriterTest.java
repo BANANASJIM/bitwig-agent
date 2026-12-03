@@ -82,6 +82,8 @@ public final class GridRemotePageWriterTest {
         final Node volume = new Node(FLOAT), resonance = new Node(FLOAT);
         Object createdOwner = host;
         String mixerTrack;
+        /** The native device a ref inside a chain finds now: the model's device unless a test swaps it. */
+        Supplier<Object> nestedDevice = () -> model.device;
 
         RemoteFixture() {
             context.values.put(GridParameterContext.Field.LOCK_OWNER, context.dt);
@@ -107,6 +109,7 @@ public final class GridRemotePageWriterTest {
         /** Requests are written as pageName and {moduleId|moduleName, parameterId} slots; this makes them parameter refs. */
         GridRemotePageWriter.Request request(String json) {
             JsonObject given = HostFixture.json(json), out = new JsonObject();
+            out.add("target", model.source.ref());
             out.addProperty("name", given.get("pageName").getAsString());
             JsonArray slots = new JsonArray();
             for (JsonElement element : given.getAsJsonArray("slots")) {
@@ -211,6 +214,12 @@ public final class GridRemotePageWriterTest {
                 @Override
                 public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
                     return new Object[] {new Object(), resonance};
+                }
+
+                @Override
+                public Object owner(JsonObject deviceRef, DeviceSources.Source root, Runnable check) {
+                    assertSame(model.source, root, "found below its root device");
+                    return nestedDevice.get();
                 }
 
                 @Override
@@ -383,7 +392,13 @@ public final class GridRemotePageWriterTest {
 
     /** A define request whose slot k is the parameter ref k. */
     private static JsonObject defineSlots(RemoteFixture f, JsonObject... refs) {
+        return defineOn(f, f.model.source.ref(), refs);
+    }
+
+    /** A define request on the device {@code target} names (below the model's root device). */
+    private static JsonObject defineOn(RemoteFixture f, JsonObject target, JsonObject... refs) {
         JsonObject p = new JsonObject();
+        p.add("target", target);
         p.addProperty("name", "Macros");
         JsonArray slots = new JsonArray();
         for (JsonObject ref : refs) {
@@ -412,6 +427,47 @@ public final class GridRemotePageWriterTest {
         JsonObject result = defineSlots(f, named);
         assertEquals(
                 named, result.getAsJsonArray("slots").get(0).getAsJsonObject().get("parameter"));
+    }
+
+    @Test
+    void aDeviceInsideAChainHasItsOwnPagesDefinedReadAndDeleted() {
+        RemoteFixture f = new RemoteFixture();
+        f.model.device.values.remove(GRAPH);
+        Node cutoff = new Node(FLOAT);
+        f.direct.put("CONTENTS/CUTOFF", cutoff);
+        f.names.put(cutoff, "Cutoff");
+        JsonObject nested = Refs.device(
+                Refs.chain(f.model.source.ref(), "00000000-0000-4000-8000-0000000000aa", "Pad"), 0, "Filter");
+        JsonObject slot = Refs.parameter(nested, "CONTENTS/CUTOFF", null);
+        JsonObject defined = defineOn(f, nested, slot);
+        assertEquals("applied", defined.get("outcome").getAsString());
+        assertEquals(Refs.remotePage(nested, 0, "Macros"), defined.get("ref"));
+        assertSame(cutoff, f.pages.get(0).slots.get(0).target);
+
+        HostFixture h = new HostFixture();
+        JsonObject read = f.writer.read(f.model.source, nested, null, new ReachedRefs(h.services.sources), () -> {});
+        assertEquals("nested_device_pages", read.get("scope").getAsString());
+        JsonObject control = read.getAsJsonArray("controls").get(0).getAsJsonObject();
+        assertEquals(
+                Refs.parameter(nested, "CONTENTS/CUTOFF", "Cutoff"), control.get("parameter"), "its own parameter");
+        assertRpcError(
+                "target_not_found",
+                () -> f.writer.read(f.model.source, nested, 3, new ReachedRefs(h.services.sources), () -> {}));
+        assertRpcError(
+                "unsupported_scope",
+                () -> defineOn(
+                        f, nested, Refs.parameter(Refs.gridModule(nested, FIRST.toString(), "module"), "VALUE", null)));
+        assertRpcError(
+                "unsupported_scope",
+                () -> defineOn(f, nested, Refs.parameter(f.model.source.ref(), "CONTENTS/CUTOFF", null)));
+
+        Object[] found = {f.model.device};
+        f.nestedDevice = () -> found[0];
+        f.afterCall = () -> found[0] = new Object();
+        RpcException moved = assertThrows(
+                RpcException.class,
+                () -> f.writer.deletePage(f.model.source, Refs.remotePage(nested, 0, "Macros"), () -> {}, () -> {}));
+        assertTrue(moved.unknown, "a device that changes after the delete is an unknown outcome");
     }
 
     @Test
@@ -488,6 +544,7 @@ public final class GridRemotePageWriterTest {
         f.names.put(f.volume, "Volume");
         f.others.add(new Page("LFO", new Object(), new Object()));
         JsonObject p = HostFixture.json("{\"name\": \"Perform\"}");
+        p.add("target", ref);
         JsonArray slots = new JsonArray();
         slots.add(HostFixture.json("{\"parameter\": " + Refs.parameter(track, "volume", null) + "}"));
         slots.add(HostFixture.json("{\"label\": \"Res\", \"parameter\": "
@@ -503,7 +560,7 @@ public final class GridRemotePageWriterTest {
         assertSame(f.resonance, f.pages.get(0).slots.get(1).target);
         assertEquals(
                 HostFixture.A, f.mixerTrack, "the slot's track is the one its ref names, not the slot's live track");
-        JsonObject read = f.writer.read(controls, null, new ReachedRefs(h.services.sources), () -> {});
+        JsonObject read = f.writer.read(controls, ref, null, new ReachedRefs(h.services.sources), () -> {});
         assertEquals(1, read.get("pageCount").getAsInt());
         JsonObject volume = read.getAsJsonArray("controls").get(0).getAsJsonObject();
         assertEquals("Volume", volume.get("name").getAsString());
@@ -527,10 +584,11 @@ public final class GridRemotePageWriterTest {
                 .get("exists")
                 .getAsBoolean());
         assertRpcError(
-                "target_not_found", () -> f.writer.read(controls, 1, new ReachedRefs(h.services.sources), () -> {}));
+                "target_not_found",
+                () -> f.writer.read(controls, ref, 1, new ReachedRefs(h.services.sources), () -> {}));
         JsonObject deleted = f.writer.deletePage(controls, Refs.remotePage(ref, 0, "Perform"), () -> {}, () -> {});
         assertEquals("applied", deleted.get("outcome").getAsString());
-        JsonObject empty = f.writer.read(controls, null, new ReachedRefs(h.services.sources), () -> {});
+        JsonObject empty = f.writer.read(controls, ref, null, new ReachedRefs(h.services.sources), () -> {});
         assertTrue(empty.get("page").isJsonNull()
                 && empty.getAsJsonArray("controls").isEmpty());
         f.ineligible.add(f.volume);

@@ -79,8 +79,7 @@ public final class ModulatorEditModule implements HostModule {
         METHODS.stream().sorted().forEach(methods::add);
         section.add("editMethods", methods);
         section.addProperty(
-                "mappingTargets",
-                "device_parameters_grid_module_controls_and_other_modulator_controls_on_the_same_device");
+                "mappingTargets", "own_device_controls_and_other_devices_parameters_including_inside_chains");
         section.addProperty("structuralWritesRequireStoppedTransport", true);
         section.addProperty("nativeVerification", "not_established_by_binding");
         out.add("modulators", section);
@@ -103,8 +102,7 @@ public final class ModulatorEditModule implements HostModule {
                 : UUID.fromString(modulatorRef.get("id").getAsString());
         final ModulatorEditor.MapRequest request =
                 mapping ? place(ModulatorEditor.MapRequest.parse(p, method.equals("modulators.unmap")), device) : null;
-        final ReachedRefs reached =
-                mapping && device instanceof DeviceSources.Controls ? new ReachedRefs(sources) : null;
+        final ReachedRefs reached = mapping ? new ReachedRefs(sources) : null;
         final UUID typeId = p.has("typeId") ? UUID.fromString(p.get("typeId").getAsString()) : null;
         final String typeName = p.has("typeName") ? p.get("typeName").getAsString() : null;
         sources.guard(target);
@@ -155,24 +153,27 @@ public final class ModulatorEditModule implements HostModule {
     }
 
     /**
-     * Where a mapping's target control is. From a root device's modulator: on that same device. From Track Controls: a
-     * device parameter anywhere (below its root device), a track's volume or pan, or a control of one of its own
-     * modulators; Bitwig's own acceptance then decides what the modulator reaches.
+     * Where a mapping's target control is. From a root device's modulator: a control of that same device (its own
+     * parameter, a Grid module's or a modulator's), or a device parameter of another device, a root device or one
+     * inside a chain (below its root device). From Track Controls: a device parameter anywhere, a track's volume or
+     * pan, or a control of one of its own modulators. Bitwig's own acceptance then decides what the modulator reaches.
      */
     private ModulatorEditor.MapRequest place(ModulatorEditor.MapRequest request, DeviceSources.Owner device) {
         JsonObject targetOwner = request.target.ref.getAsJsonObject("owner");
         String kind = Refs.kind(targetOwner);
-        if (device instanceof DeviceSources.Controls) {
+        boolean controls = device instanceof DeviceSources.Controls;
+        if (ParameterRefs.DEVICE.equals(kind) && !controls) {
+            if (!NativeChains.nested(targetOwner) && sources.device(targetOwner, false) == device) return request;
+            return request.reached(TrackParameters.Place.of(sources, request.target.ref).root, null);
+        }
+        if (controls) {
             if (ParameterRefs.MODULATOR.equals(kind)
                     && Refs.matches(targetOwner.getAsJsonObject("device"), device.ref(), false)) return request;
             TrackParameters.Place place = TrackParameters.Place.of(sources, request.target.ref);
             return request.reached(place.root, place.track);
         }
-        if (ParameterRefs.TRACK.equals(kind)
-                || sources.device(
-                                ParameterRefs.DEVICE.equals(kind) ? targetOwner : targetOwner.getAsJsonObject("device"),
-                                false)
-                        != device) throw Errors.invalid("The target control is not on the source modulator's device.");
+        if (ParameterRefs.TRACK.equals(kind) || sources.device(targetOwner.getAsJsonObject("device"), false) != device)
+            throw Errors.invalid("The target control is not on the source modulator's device.");
         return request;
     }
 
