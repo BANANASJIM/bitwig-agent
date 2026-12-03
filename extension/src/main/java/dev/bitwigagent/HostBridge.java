@@ -7,6 +7,7 @@ import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationModule;
@@ -43,8 +44,10 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
+import dev.bitwigagent.launcher.LaunchClock;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
@@ -151,8 +154,9 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new SamplerModule(scheduler, chains, natives.sampler()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
-        LauncherState launcher =
-                new LauncherState(host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets);
+        LaunchClock launchClock = new LaunchClock(transportModule, scheduler, transportSafety);
+        LauncherState launcher = new LauncherState(
+                host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets, launchClock);
         register(new LauncherModule(launcher, trackRefs, application, transport));
         RenderModule render = new RenderModule(
                 scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher);
@@ -170,7 +174,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 project,
                 natives.automation());
         NoteModule notes = new NoteModule(launcher, new NativeNotes(natives.noteWrites()), arranger);
-        ArrangerCopies copies = new ArrangerCopies(scheduler, arranger, natives.arrangerCopies());
+        ArrangerCopies copies = new ArrangerCopies(scheduler, arranger, natives.arrangerCopies(), natives.noteWrites());
         register(notes);
         register(new ClipModule(
                 launcher,
@@ -192,14 +196,24 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 new LauncherCopies(launcher, trackRefs, copies, natives.launcherCopies()),
                 new ClipSlicer(launcher, trackRefs, arranger, natives.clipSlices(), natives.noteWrites()),
                 new ClipTempo(launcher, arranger, natives.clipTempo(), transport),
-                new ClipFades(launcher, arranger, natives.clipFades())));
-        register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
+                new ClipFades(launcher, arranger, natives.clipFades()),
+                new ClipPitch(launcher, arranger, natives.clipPitch())));
+        register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project, launchClock));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);
         register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
+        register(new ArrangerSelection(scheduler, arranger, natives.arrangerSelection()));
         register(new AutomationModule(
-                scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
+                scheduler,
+                window,
+                project,
+                launcher,
+                parameterResolver,
+                transportSafety,
+                natives.automation(),
+                holds,
+                mix::send));
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);

@@ -125,6 +125,17 @@ final class AutomationFake implements AutomationModule.Access {
         executor.accept(work);
     }
 
+    /** The places of the track's arranger clips, by start. */
+    final Map<Double, AutomationLane.Span> arrangerClips = new HashMap<>();
+
+    @Override
+    public AutomationLane.Span place(Object track, String id, JsonObject clip, Runnable check) {
+        check.run();
+        AutomationLane.Span place = arrangerClips.get(clip.get("start").getAsDouble());
+        if (place == null) throw Errors.targetNotFound(clip, "No arranger clip starts there on this track.");
+        return place;
+    }
+
     @Override
     public Observed read(
             Object track, String id, AutomationModule.Target target, List<String> displays, Runnable check) {

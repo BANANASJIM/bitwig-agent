@@ -60,12 +60,16 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
     assert f"**Verified on Bitwig {VERSION} (Linux): 0 of {common} common tasks (0%).**" in text
     rows = dict(re.findall(r"^\| ([^|]+) \| (\d+) \|$", text, re.MULTILINE))
     assert (
-        sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
+        sum(int(rows.get(label, 0)) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported"))
+        == common
     )
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
-    assert "| Make a time selection or clip selection | ○ Not supported | — |" in text
+    assert (
+        f"| Make a time selection or clip selection | ◑ Partial, not yet verified: {PARTIAL['arrange.time-selection'].missing} |"
+        in text
+    )
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
-    for internal in ("sha256", "evidence", "145", "audit", "records"):
+    for internal in ("sha256", "evidence", "148", "audit", "records"):
         assert internal not in text.lower()
 
 

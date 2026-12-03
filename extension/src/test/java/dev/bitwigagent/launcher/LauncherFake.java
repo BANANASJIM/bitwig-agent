@@ -24,6 +24,7 @@ import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -58,6 +59,7 @@ public final class LauncherFake {
     public final SlicesAccess slices = new SlicesAccess();
     public final TempoAccess tempo = new TempoAccess();
     public final FadeAccess fades = new FadeAccess();
+    public final PitchAccess pitch = new PitchAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -224,15 +226,18 @@ public final class LauncherFake {
                     if (applyDelete && trackIndex == 0) observeContent(bankOffset + position, false);
                     return null;
                 });
-                slot.on("launch", a -> {
+                Function<Object[], Object> launch = a -> {
                     playbackDispatches++;
+                    launchedWith(a);
                     if (emitPlaybackState) {
                         data(position).playing = launchPlaying;
                         data(position).queued = !launchPlaying;
                         stopped = false;
                     }
                     return null;
-                });
+                };
+                slot.on("launch", launch);
+                slot.on("launchWithOptions", launch);
                 FakeHost insertion = FakeHost.of(InsertionPoint.class, "insertion");
                 insertion.on("copySlotsOrScenes", a -> {
                     copies++;
@@ -492,7 +497,8 @@ public final class LauncherFake {
                 launcherCopies,
                 slices,
                 tempo,
-                fades);
+                fades,
+                pitch);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -527,15 +533,18 @@ public final class LauncherFake {
                 }
                 return null;
             });
-            scene.on("launch", a -> {
+            Function<Object[], Object> launch = a -> {
                 sceneLaunches++;
+                launchedWith(a);
                 SlotData data = data(position);
                 if (data.content && applySceneLaunch) {
                     data.playing = launchPlaying;
                     data.queued = !launchPlaying;
                 }
                 return null;
-            });
+            };
+            scene.on("launch", launch);
+            scene.on("launchWithOptions", launch);
             scene.on("duplicateObject", a -> {
                 sceneDuplicates++;
                 if (applyDuplicate) {
@@ -1186,6 +1195,43 @@ public final class LauncherFake {
         }
     }
 
+    /**
+     * An audio clip's Pitch expression as the 6.1.10 native run read it: an imported clip has one event in stretch mode
+     * STRETCH without Pitch points; a shift gives an event without points one at the shift and moves every point by
+     * it. The clip is audio when {@link #audio}; the shift takes effect when {@link #apply}.
+     */
+    public final class PitchAccess implements ClipPitch.Access {
+        public boolean audio = true, apply = true;
+        public List<ClipPitch.Event> events = new ArrayList<>(List.of(new ClipPitch.Event("STRETCH", new double[0])));
+        public int dispatched;
+        /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
+        public Runnable afterWrite = () -> {};
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public ClipPitch.Shifted shift(
+                AudioClipWrite.Clip clip, double semitones, Runnable check, ClipPitch.Admit admit) {
+            check.run();
+            List<ClipPitch.Event> before = audio ? List.copyOf(events) : null;
+            admit.admit(before);
+            dispatched++;
+            if (apply)
+                events.replaceAll(e -> new ClipPitch.Event(
+                        e.stretchMode,
+                        e.pitch.length == 0
+                                ? new double[] {semitones}
+                                : java.util.Arrays.stream(e.pitch)
+                                        .map(v -> v + semitones)
+                                        .toArray()));
+            afterWrite.run();
+            return new ClipPitch.Shifted(before, List.copyOf(events));
+        }
+    }
+
     /** A lane of arranger clips, in memory. */
     final class LaneAccess implements ArrangerModule.Access {
         final List<double[]> clips = new ArrayList<>();
@@ -1405,7 +1451,8 @@ public final class LauncherFake {
 
         @Override
         public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
-            throw unavailable();
+            check.run();
+            return arranger.row(arranger.find(ref));
         }
 
         @Override
@@ -1424,6 +1471,12 @@ public final class LauncherFake {
         @Override
         public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
             throw unavailable();
+        }
+
+        @Override
+        public ArrangerCopies.Reversed reverse(
+                Object trackProxy, JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
+            return arranger.reverse(ref, check, admit);
         }
 
         private RuntimeException unavailable() {
@@ -1690,6 +1743,40 @@ public final class LauncherFake {
         n.on("setIsOccurrenceEnabled", a -> (Boolean) a[0] ? null : found.set(b -> b.occurrence = null));
         n.on("setOccurrence", a -> found.set(b -> b.occurrence = (NoteOccurrence) a[0]));
         n.on("setIsMuted", a -> found.set(b -> b.muted = (Boolean) a[0]));
+    }
+
+    /**
+     * Starts the transport at {@code beat}: while it plays the play position follows the virtual clock at the fixture
+     * tempo and is reported once per {@link #BLOCK_MS} audio block, as the host does.
+     */
+    public void play(double beat) {
+        long from = tasks.now();
+        double bpm = (Double) base.transport.child("tempo").child("value").data;
+        transportPlaying = true;
+        playFrom = beat;
+        base.transport.child("playPosition").reading(() -> playFrom + (tasks.now() - from) * bpm / 60e9);
+        base.transport.child("isPlaying").emit(true);
+        reportPosition();
+    }
+
+    static final long BLOCK_MS = 10;
+    /** Where the virtual playback started; a test moves it to model a loop or a relocation. */
+    public double playFrom;
+
+    private void reportPosition() {
+        if (!transportPlaying) return;
+        FakeHost position = base.transport.child("playPosition");
+        position.emit(position.proxy(BeatTimeValue.class).get());
+        tasks.schedule(this::reportPosition, BLOCK_MS);
+    }
+
+    /** The play position at each dispatched launch, with the quantization it was sent with (null for a plain launch). */
+    public final List<Object[]> launches = new ArrayList<>();
+
+    private void launchedWith(Object[] args) {
+        Object position =
+                base.transport.child("playPosition").proxy(BeatTimeValue.class).get();
+        launches.add(new Object[] {position, args.length == 0 ? null : args[0]});
     }
 
     /** What HostBridge does for a request: schema, the module's own rules, then a queued dispatch. */

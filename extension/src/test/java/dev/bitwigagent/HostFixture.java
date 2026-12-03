@@ -75,14 +75,19 @@ public final class HostFixture {
 
     /** The host topology alone, for a caller that builds its own services on {@link #host}. */
     public static HostFixture withoutServices() {
-        return new HostFixture(true, false);
+        return new HostFixture(true, false, true);
+    }
+
+    /** A host without native access (no name table, as on Windows or macOS): public features use the API. */
+    public static HostFixture withoutNativeAccess() {
+        return new HostFixture(true, true, false);
     }
 
     public HostFixture(boolean observeSafetyInitially) {
-        this(observeSafetyInitially, true);
+        this(observeSafetyInitially, true, true);
     }
 
-    private HostFixture(boolean observeSafetyInitially, boolean createServices) {
+    private HostFixture(boolean observeSafetyInitially, boolean createServices, boolean nativeAccess) {
         host.guardWrites(this::mutation);
         project.child("isModified").data = false;
         application.child("projectName").data = "Fixture";
@@ -271,7 +276,11 @@ public final class HostFixture {
             tasks.schedule((Runnable) args[0], ((Number) args[1]).longValue());
             return null;
         });
-        services = createServices ? new TestServices(host.proxy(ControllerHost.class), tasks::now) : null;
+        services = !createServices
+                ? null
+                : nativeAccess
+                        ? new TestServices(host.proxy(ControllerHost.class), tasks::now)
+                        : new TestServices(host.proxy(ControllerHost.class), tasks::now, null);
         if (services != null) services.trackSelection = editorSelection;
     }
 

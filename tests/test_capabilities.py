@@ -27,9 +27,9 @@ def test_capability_ids_are_unique_well_formed_and_in_guide_chapter_order():
     assert set(chapters) == CHAPTERS.keys()
 
 
-def test_the_headline_counts_117_high_tier_capabilities_weighing_146_in_the_weighted_task_list():
-    assert len(HIGH) == 117
-    assert sum(capability.weight for capability in HIGH) == 146
+def test_the_headline_counts_120_high_tier_capabilities_weighing_149_in_the_weighted_task_list():
+    assert len(HIGH) == 120
+    assert sum(capability.weight for capability in HIGH) == 149
 
 
 def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer_task():
@@ -65,5 +65,9 @@ def test_tags_must_name_exposed_methods_and_known_capabilities():
         check_capabilities(TOOLS, {**CAPABILITIES, "tracks.select": ("arrange.tracks.fold",)}, PARTIAL)
     with pytest.raises(ValueError, match="not in TAXONOMY"):
         check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "arrange.tracks.fold": Partial("scope", "x")})
+    elsewhere = {
+        **CAPABILITIES,
+        **dict.fromkeys(("arranger.selection.get", "arranger.selection.set"), ("arrange.markers",)),
+    }
     with pytest.raises(ValueError, match="no method does"):
-        check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "arrange.time-selection": Partial("fields", "x")})
+        check_capabilities(TOOLS, elsewhere, {**PARTIAL, "arrange.time-selection": Partial("fields", "x")})

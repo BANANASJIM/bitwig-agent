@@ -6,6 +6,7 @@ import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationLane;
@@ -45,8 +46,10 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
+import dev.bitwigagent.launcher.LaunchClock;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
@@ -92,7 +95,7 @@ public final class TestServices {
     public final TrackRefs trackRefs;
     public final DeviceSources sources;
     final NativePorts natives;
-    /** The simulated native document behind {@link #chains}. */
+    /** The simulated native document behind {@link #chains}, or null for a host without native access. */
     public final FakeChains nativeChains;
 
     public final NativeChains chains;
@@ -106,6 +109,7 @@ public final class TestServices {
     final LauncherStructureLock lock;
     private LauncherTargets launcherTargets;
     private LauncherState launcherState;
+    private LaunchClock launchClock;
 
     public TestServices(ControllerHost host, LongSupplier clock) {
         this(host, clock, new FakeChains());
@@ -124,7 +128,7 @@ public final class TestServices {
         trackRefs = new TrackRefs(window);
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
-        chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
@@ -198,6 +202,11 @@ public final class TestServices {
             }
 
             @Override
+            public AutomationLane.Span place(Object proxy, String trackId, JsonObject clip, Runnable check) {
+                throw new UnsupportedOperationException("a listing reads no clip");
+            }
+
+            @Override
             public AutomationLane.Observed read(
                     Object proxy,
                     String trackId,
@@ -248,8 +257,14 @@ public final class TestServices {
                 parameterResolver(parameters(remotes), remotes),
                 transportSafety,
                 port(access, natives.automation()),
-                holds);
+                holds,
+                sends);
     }
+
+    /** The sends an automation module locates by send ref. */
+    public java.util.function.Function<JsonObject, AutomationModule.Send> sends = ref -> {
+        throw dev.bitwigagent.core.Errors.targetNotFound(ref, "No send exists at that index.");
+    };
 
     public DeviceModule device() {
         return new DeviceModule(
@@ -291,10 +306,15 @@ public final class TestServices {
         return launcherTargets;
     }
 
+    public LaunchClock launchClock() {
+        if (launchClock == null) launchClock = new LaunchClock(transportModule(), scheduler, transportSafety);
+        return launchClock;
+    }
+
     public LauncherState launcherState() {
         if (launcherState == null)
             launcherState = new LauncherState(
-                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets());
+                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets(), launchClock());
         return launcherState;
     }
 
@@ -388,10 +408,10 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo) {
-        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null);
+        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null, null);
     }
 
-    /** {@code fades} null: the clip fade bindings are tried on the test host, which fails closed. */
+    /** {@code fades} or {@code pitch} null: those bindings are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -402,9 +422,11 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo,
-            ClipFades.Access fades) {
+            ClipFades.Access fades,
+            ClipPitch.Access pitch) {
         ArrangerModule lanes = arranger(arranger);
-        ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
+        ArrangerCopies arrangerCopies = new ArrangerCopies(
+                scheduler, lanes, port(copies, natives.arrangerCopies()), port(notes, natives.noteWrites()));
         return new ClipModule(
                 launcherState(),
                 trackRefs,
@@ -436,7 +458,13 @@ public final class TestServices {
                         port(slices, natives.clipSlices()),
                         port(notes, natives.noteWrites())),
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
-                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())));
+                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
+                new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
+    }
+
+    /** arranger.selection.get and .set over {@code access}. */
+    public ArrangerSelection arrangerSelection(ArrangerSelection.Access access) {
+        return new ArrangerSelection(scheduler, arranger(null), port(access, natives.arrangerSelection()));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
@@ -566,7 +594,7 @@ public final class TestServices {
     }
 
     public SceneModule scene() {
-        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project);
+        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project, launchClock());
     }
 
     /** A test's fake port, or with none the production handle, which fails closed on the simulated host. */

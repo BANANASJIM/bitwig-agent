@@ -1,0 +1,77 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "2b34744c",
+    "build": "2b34744c+bd7725d10cbd"
+  },
+  "checks": [
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.points.get": "sha256:5def4153fa9454746cbdb1c1e934fd6509ff01f1ba8d426461b8344056ccd04e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.write",
+      "methods": {
+        "automation.points.set": "sha256:34a585f2cabcfb98f3daae73b0caf5549a11e57882cad5005aef285d622f5033"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.any-parameter",
+      "methods": {
+        "automation.points.set": "sha256:34a585f2cabcfb98f3daae73b0caf5549a11e57882cad5005aef285d622f5033"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.midi-lanes",
+      "methods": {
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c",
+        "automation.points.get": "sha256:5def4153fa9454746cbdb1c1e934fd6509ff01f1ba8d426461b8344056ccd04e",
+        "automation.points.set": "sha256:34a585f2cabcfb98f3daae73b0caf5549a11e57882cad5005aef285d622f5033"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.transport-lanes",
+      "methods": {
+        "automation.points.get": "sha256:5def4153fa9454746cbdb1c1e934fd6509ff01f1ba8d426461b8344056ccd04e",
+        "automation.points.set": "sha256:34a585f2cabcfb98f3daae73b0caf5549a11e57882cad5005aef285d622f5033"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.clips",
+      "methods": {
+        "automation.clips.insert": "sha256:9508f71b60ebeee844389c317fd5eba0af7aa16e10046c282face084cd391952"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.in-clips",
+      "methods": {
+        "automation.points.get": "sha256:5def4153fa9454746cbdb1c1e934fd6509ff01f1ba8d426461b8344056ccd04e",
+        "automation.points.set": "sha256:34a585f2cabcfb98f3daae73b0caf5549a11e57882cad5005aef285d622f5033",
+        "automation.clips.insert": "sha256:9508f71b60ebeee844389c317fd5eba0af7aa16e10046c282face084cd391952"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:2f097d916329d9f8"
+}

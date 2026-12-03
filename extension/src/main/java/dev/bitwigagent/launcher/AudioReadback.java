@@ -12,7 +12,7 @@ import java.util.List;
  * value is the cube root of the linear amplitude), clamped to 0..2 (+18.06 dB), after giving an empty curve one point
  * at 1 (0 dB).
  */
-final class AudioReadback {
+public final class AudioReadback {
     /** Bitwig's largest gain curve value. */
     static final double MAX_GAIN = 2;
 
@@ -25,7 +25,7 @@ final class AudioReadback {
     private AudioReadback() {}
 
     /** Whether every event of {@code now} has the sample range of the same event of {@code before}, swapped. */
-    static boolean reversed(List<double[]> before, List<double[]> now) {
+    public static boolean reversed(List<double[]> before, List<double[]> now) {
         if (before.size() != now.size()) return false;
         for (int i = 0; i < now.size(); i++)
             if (now.get(i)[0] != before.get(i)[1] || now.get(i)[1] != before.get(i)[0]) return false;

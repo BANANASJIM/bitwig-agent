@@ -1,8 +1,10 @@
 package dev.bitwigagent.nativehost;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerEdits;
+import dev.bitwigagent.arranger.ArrangerNotes;
 import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
@@ -38,22 +40,24 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
 
     private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
     private final LazyBinding<Quantizing> quantizing = new LazyBinding<>("Exact Quantize Audio bindings unavailable: ");
+    private final LazyBinding<Method> consolidating = new LazyBinding<>("Exact Consolidate bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         lanes = new NativeArrangerAccess(a);
-        selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
-        arranger = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
-        objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
-        time = a.exactMethod("selection.panel.time", a.type("selection.time"), false);
-        items = a.exactMethod("selection.base.items", List.class, false);
-        set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
+        NativeArrangerSelections bound = new NativeArrangerSelections(a);
+        selections = bound.selections;
+        arranger = bound.arranger;
+        objects = bound.objects;
+        time = bound.time;
+        items = bound.items;
+        set = bound.set;
+        setRange = bound.setRange;
+        from = bound.from;
+        to = bound.to;
         clipCursor = a.exactMethod("selection.base.clipCursor", a.type("clip.event"), false);
         setClipCursor = a.exactMethod("selection.base.setClipCursor", void.class, false, a.type("clip.event"));
-        setRange = a.exactMethod("selection.timeBase.setRange", void.class, false, double.class, double.class);
         split = a.exactMethod("selection.timeBase.split", void.class, false);
-        from = a.exactMethod("selection.timeBase.from", double.class, false);
-        to = a.exactMethod("selection.timeBase.to", double.class, false);
         start = a.exactMethod("event.timed.start", double.class, false);
         length = a.exactMethod("event.enduring.length", double.class, false);
     }
@@ -463,6 +467,59 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         } finally {
             bound.restore(live, saved, settings);
         }
+    }
+
+    /**
+     * Consolidate without a selection (6.1.10 static analysis): Bitwig's Consolidate runs the arranger clip
+     * functions' consolidate ({@code arranger.clipFunctions.consolidate(project, clips, editor)}) on the clip
+     * selection, which in its own "Consolidate" transaction groups the clips by lane and, per lane, builds one clip
+     * over the first clip's start to the last clip's end from the lane's content, clears that range and inserts the
+     * clip, then empties the editor's clip selection and selects the new clip. Here it runs on the clips the refs
+     * name, with the project's arranger editor; the caller puts the user's selection back.
+     */
+    @Override
+    public JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite) {
+        Method bound = consolidating.get(() -> a.exactMethod(
+                "arranger.clipFunctions.consolidate",
+                void.class,
+                true,
+                a.type("project"),
+                Collection.class,
+                a.type("selection.editor")));
+        List<NativeArrangerAccess.Located> located = new ArrayList<>();
+        for (JsonElement ref : refs) located.add(lanes.locate(trackProxy, ref.getAsJsonObject(), check));
+        NativeArrangerAccess.Lane lane = located.get(0).lane;
+        List<Object> targets = new ArrayList<>();
+        double from = Double.MAX_VALUE, to = -Double.MAX_VALUE;
+        for (NativeArrangerAccess.Located clip : located) {
+            double s = (Double) a.invoke(start, clip.clip);
+            from = Math.min(from, s);
+            to = Math.max(to, s + (Double) a.invoke(length, clip.clip));
+            targets.add(clip.clip);
+        }
+        List<Object> before = lane.clips();
+        Selections selections = new Selections(lane.project);
+        for (NativeArrangerAccess.Located clip : located) clip.guard();
+        beforeWrite.run();
+        a.invoke(bound, null, lane.project, targets, selections.editor);
+        lane.guard(check);
+        List<Object> after = lane.clips();
+        List<Object> made = new ArrayList<>(after), gone = new ArrayList<>(before);
+        made.removeIf(clip -> NativeArrangerAccess.contains(before, clip));
+        gone.removeIf(clip -> NativeArrangerAccess.contains(after, clip));
+        if (made.size() != 1
+                || !targets.stream().allMatch(clip -> NativeArrangerAccess.contains(gone, clip))
+                || Math.abs((Double) a.invoke(start, made.get(0)) - from) > ArrangerNotes.EPS
+                || Math.abs((Double) a.invoke(start, made.get(0)) + (Double) a.invoke(length, made.get(0)) - to)
+                        > ArrangerNotes.EPS)
+            throw NativeArrangerAccess.mismatch("the lane does not hold one clip over the consolidated span");
+        JsonArray replaced = new JsonArray();
+        for (Object clip : gone) replaced.add(lanes.describe(clip, before.indexOf(clip)));
+        JsonObject out = new JsonObject();
+        out.add("clip", lanes.describe(made.get(0), after.indexOf(made.get(0))));
+        out.add("replaced", replaced);
+        a.provenance(out);
+        return out;
     }
 
     /** Whether the two lists hold the same objects, by identity. */

@@ -537,6 +537,12 @@ public final class TransportModule implements HostModule {
             throw Errors.notApplied(Reason.NOT_READY, "Transport field not observed: " + key);
     }
 
+    /** The last observed value of a transport.get field ("position", "tempo", ...), or null before its first report. */
+    public JsonElement observed(String key) {
+        JsonElement value = values.get(key).value;
+        return value.isJsonNull() ? null : value;
+    }
+
     private String observedString(String key) {
         Sample sample = values.get(key);
         return sample != null && sample.value.isJsonPrimitive() ? sample.value.getAsString() : null;

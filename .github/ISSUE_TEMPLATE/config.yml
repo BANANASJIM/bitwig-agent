@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: Getting help
+    url: https://github.com/BANANASJIM/bitwig-agent/blob/main/SUPPORT.md
+    about: Where questions, bug reports and feature requests go.
   - name: Security vulnerability
     url: https://github.com/BANANASJIM/bitwig-agent/security/policy
     about: Report vulnerabilities privately as described in SECURITY.md, not in a public issue.

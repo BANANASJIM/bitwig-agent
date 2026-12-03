@@ -4,6 +4,7 @@ import com.bitwig.extension.controller.api.ControllerHost;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.Errors;
@@ -22,6 +23,7 @@ import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LauncherCopies;
@@ -95,6 +97,8 @@ public final class NativePorts {
             port("Exact clip command bindings unavailable: ", NativeClipCommandAccess::new);
     private final PortHandle<ArrangerEdits.Access> arrangerEdits =
             port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
+    private final PortHandle<ArrangerSelection.Access> arrangerSelection =
+            port("Exact arranger selection bindings unavailable: ", NativeArrangerSelectionAccess::new);
     private final PortHandle<ArrangerCopies.Access> arrangerCopies =
             port("Exact arranger clip copy bindings unavailable: ", NativeArrangerCopyAccess::new);
     private final PortHandle<LauncherCopies.Access> launcherCopies =
@@ -107,6 +111,8 @@ public final class NativePorts {
             port("Exact clip tempo bindings unavailable: ", NativeClipTempoAccess::new);
     private final PortHandle<ClipFades.Access> clipFades =
             port("Exact clip fade bindings unavailable: ", NativeClipFadeAccess::new);
+    private final PortHandle<ClipPitch.Access> clipPitch =
+            port("Exact audio pitch bindings unavailable: ", NativeClipPitchAccess::new);
     private final PortHandle<Dialogs.Access> dialogs =
             port("Exact dialog bindings unavailable: ", NativeDialogAccess::new);
 
@@ -244,6 +250,14 @@ public final class NativePorts {
         return clipFades;
     }
 
+    public PortHandle<ArrangerSelection.Access> arrangerSelection() {
+        return arrangerSelection;
+    }
+
+    public PortHandle<ClipPitch.Access> clipPitch() {
+        return clipPitch;
+    }
+
     /** Every port, for the check that each binds on each shipped entry's jar (compat layer §3.2). */
     List<PortHandle<?>> all() {
         return List.of(
@@ -269,12 +283,14 @@ public final class NativePorts {
                 automation,
                 clipCommands,
                 arrangerEdits,
+                arrangerSelection,
                 arrangerCopies,
                 launcherCopies,
                 arrangerTime,
                 clipSlices,
                 clipTempo,
                 clipFades,
+                clipPitch,
                 dialogs);
     }
 

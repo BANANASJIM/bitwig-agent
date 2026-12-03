@@ -15,7 +15,7 @@ import java.util.*;
  * the Time menu changes only the listed lanes, as {@link TimeEdit} expects, and moves the play position to the range
  * (6.1.4).
  */
-final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access {
+final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access, ArrangerSelection.Access {
     /** A pattern, shared by its alias clips. */
     static final class Pattern {}
 
@@ -92,6 +92,63 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
         work.run();
     }
 
+    // ---- selection ----
+
+    /** The time selection: its lanes by track id, lanes elsewhere (automation, takes) and its range. */
+    final List<String> timeTracks = new ArrayList<>();
+
+    int timeElsewhere;
+
+    double timeStart, timeEnd;
+    /** Whether a selection write lands. */
+    boolean selectable = true;
+
+    @Override
+    public ArrangerSelection.Selected selection(List<Object> proxies, List<String> ids, Runnable check) {
+        check.run();
+        List<Integer> clipTracks = new ArrayList<>(), time = new ArrayList<>();
+        List<JsonObject> rows = new ArrayList<>();
+        int found = 0;
+        for (int i = 0; i < ids.size(); i++) {
+            for (Clip clip : lane(ids.get(i)))
+                if (selected.contains(clip)) {
+                    clipTracks.add(i);
+                    rows.add(row(lane(ids.get(i)), clip));
+                    found++;
+                }
+            if (timeTracks.contains(ids.get(i))) time.add(i);
+        }
+        return new ArrangerSelection.Selected(
+                clipTracks, rows, time, timeStart, timeEnd, selected.size() - found, timeElsewhere);
+    }
+
+    @Override
+    public ArrangerSelection.Selected select(
+            List<Object> proxies,
+            List<String> ids,
+            JsonArray clipRefs,
+            int[] tracks,
+            double start,
+            double end,
+            Runnable check) {
+        check.run();
+        if (selectable) {
+            if (clipRefs != null) {
+                timeTracks.clear();
+                selected = new ArrayList<>();
+                for (com.google.gson.JsonElement ref : clipRefs) selected.add(find(ref.getAsJsonObject()));
+            } else {
+                // Natively (6.1.10 and 6.1.7) setting the time selection empties the clip selection.
+                selected = new ArrayList<>();
+                timeTracks.clear();
+                for (int track : tracks) timeTracks.add(ids.get(track));
+                timeStart = start;
+                timeEnd = end;
+            }
+        }
+        return selection(proxies, ids, check);
+    }
+
     // ---- copies ----
 
     @Override
@@ -132,7 +189,17 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
         JsonObject out = new JsonObject();
         out.add("clip", row(to, copy));
         out.addProperty("patternClips", users(copy.pattern));
+        out.add("automationClips", automationClips);
         return out;
+    }
+
+    /** What the adapter reads back of the automation clips that follow the source clip. */
+    com.google.gson.JsonArray automationClips = new com.google.gson.JsonArray();
+
+    @Override
+    public ArrangerCopies.Reversed reverse(
+            Object trackProxy, JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
+        throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: reverse is simulated by ArrangerTimeline");
     }
 
     @Override
