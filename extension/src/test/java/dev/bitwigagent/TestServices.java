@@ -93,6 +93,8 @@ public final class TestServices {
 
     public final NativeChains chains;
     public final SelectionLease selection;
+    /** The simulated device selection devices.select reads back, or null for the unbound native port. */
+    public DeviceModule.Selection deviceSelection;
     /** The simulated native track selection tracks.select reads back, or null for the unbound native port. */
     public MixModule.Selection trackSelection;
 
@@ -119,6 +121,7 @@ public final class TestServices {
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
         chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
     }
@@ -245,7 +248,8 @@ public final class TestServices {
     }
 
     public DeviceModule device() {
-        return new DeviceModule(scheduler, sources, chains, selection);
+        return new DeviceModule(
+                scheduler, sources, chains, selection, port(deviceSelection, natives.deviceSelection()));
     }
 
     public DeviceListModule deviceList() {

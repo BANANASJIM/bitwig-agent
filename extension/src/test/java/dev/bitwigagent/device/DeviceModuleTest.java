@@ -208,6 +208,20 @@ public final class DeviceModuleTest {
     }
 
     @Test
+    void aRootDeviceIsSelectedThroughTheApiWhereTheHostHasNoNativeSelection() {
+        DeviceFixture f = new DeviceFixture();
+        f.seedTwins(false, false);
+        f.start();
+        f.services.deviceSelection = null;
+        JsonObject result = f.finish(f.submit(f.device(), "devices.select", target(f.twin(1))));
+        assertEquals("sent", result.get("outcome").getAsString(), "the public path does not read the selection back");
+        assertFalse(result.has("verification"));
+        assertEquals(f.twin(1), result.getAsJsonObject("ref"));
+        assertEquals(1, f.top.selected, "selectInEditor on the ref's device proxy");
+        assertNull(f.natives.selected);
+    }
+
+    @Test
     void aDeviceInsideAChainIsReadAndWrittenByItsRef() {
         DeviceFixture f = new DeviceFixture();
         f.top.seed("Comp", "Rack");

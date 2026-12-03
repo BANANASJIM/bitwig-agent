@@ -520,6 +520,18 @@ public final class MixModuleTest {
     }
 
     @Test
+    void aHostWithoutTheNativeSelectionSelectsThroughTheApiAndSaysSent() {
+        HostFixture f = new HostFixture();
+        f.services.trackSelection = null;
+        MixModule module = f.services.mix();
+        JsonObject result = f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.B));
+        assertEquals("sent", result.get("outcome").getAsString());
+        assertFalse(result.has("verification"));
+        assertEquals(HostFixture.track(HostFixture.B), result.getAsJsonObject("ref"));
+        assertEquals(1, f.tracks[1].actions);
+    }
+
+    @Test
     void selectionThatDoesNotReadBackIsUnknown() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();

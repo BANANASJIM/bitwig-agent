@@ -11,6 +11,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.DeviceModule;
 import dev.bitwigagent.device.ModulatorAdapter;
 import dev.bitwigagent.device.ModulatorEditor;
 import dev.bitwigagent.device.NativeChains;
@@ -58,6 +59,8 @@ public final class NativePorts {
             port("Exact track command descriptors unavailable: ", NativeTrackReshapeAccess::new);
     private final PortHandle<MixModule.Selection> trackSelection =
             port("Exact track selection descriptors unavailable: ", NativeTrackSelectionAccess::new);
+    private final PortHandle<DeviceModule.Selection> deviceSelection =
+            port("Exact device selection descriptors unavailable: ", NativeDeviceSelectionAccess::new);
     private final PortHandle<NativeChains.Access> chains =
             port("Native chain binding unavailable: ", NativeChainAccess::new);
     private final PortHandle<GridRemotePageWriter.Access> remotePages =
@@ -138,6 +141,10 @@ public final class NativePorts {
 
     public PortHandle<MixModule.Selection> trackSelection() {
         return trackSelection;
+    }
+
+    public PortHandle<DeviceModule.Selection> deviceSelection() {
+        return deviceSelection;
     }
 
     public PortHandle<NativeChains.Access> chains() {
@@ -225,6 +232,7 @@ public final class NativePorts {
                 trackGroup,
                 trackReshape,
                 trackSelection,
+                deviceSelection,
                 chains,
                 remotePages,
                 noteWrites,

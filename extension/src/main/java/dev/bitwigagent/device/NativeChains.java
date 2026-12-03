@@ -75,11 +75,6 @@ public final class NativeChains {
         /** Moves {@code device} to before the device now at {@code index} of its own chain (the end when index is the count). */
         void move(Object device, Object chain, int index);
 
-        void select(Object device);
-
-        /** Whether the device is the one its track's device selection holds. */
-        boolean selected(Object device);
-
         /** The result's nativeVersion and nativeJarSha256. */
         void provenance(JsonObject out);
 

@@ -748,7 +748,11 @@ public final class MixModule implements HostModule {
     private void select(HostOperation op, Target target) {
         guard(op, target);
         selection.requireFree();
-        Selection access = selected.get(op);
+        Selection access = nativeSelection(op);
+        if (access == null) {
+            selectPublicly(op, target);
+            return;
+        }
         BooleanSupplier only = () -> access.only(target.state.track, target.id, () -> scheduler.check(op));
         scheduler.afterNative(op, access::execute, only::getAsBoolean, already -> {
             guard(op, target);
@@ -761,6 +765,26 @@ public final class MixModule implements HostModule {
             target.state.track.selectInEditor();
             awaitSelected(op, target, access, only, scheduler.observeUntil(op));
         });
+    }
+
+    /** The native track selection, or null when this host has no binding for it (the API path is used then). */
+    private Selection nativeSelection(HostOperation op) {
+        try {
+            return selected.get(op);
+        } catch (RpcException error) {
+            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            return null;
+        }
+    }
+
+    /** Selects through the API where the native selection is not bound: sent, not read back. */
+    private void selectPublicly(HostOperation op, Target target) {
+        op.markDispatched();
+        target.state.track.selectInEditor();
+        guard(op, target);
+        JsonObject result = Results.sent();
+        result.add("ref", ref(target));
+        op.result.complete(result);
     }
 
     private void awaitSelected(HostOperation op, Target target, Selection access, BooleanSupplier only, long until) {

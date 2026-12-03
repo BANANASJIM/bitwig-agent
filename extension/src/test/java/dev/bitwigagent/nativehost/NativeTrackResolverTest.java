@@ -80,8 +80,6 @@ public final class NativeTrackResolverTest {
                 "transport lanes, option and time signature ranges and launcher automation clips bind on first use");
         assertNotNull(((NativeChainAccess) ports.chains().get(op)).layers(), "layer bindings bind on first use");
         assertNotNull(
-                ((NativeChainAccess) ports.chains().get(op)).selectedDevice(), "device selection binds on first use");
-        assertNotNull(
                 ((NativeClipCommandAccess) ports.clipCommands().get(op)).readback(),
                 "audio event and pattern readback binds on first use");
         assertNotNull(((NativeRoutingAccess) ports.routing().get(op)).hardware(), "hardware inputs bind on first use");

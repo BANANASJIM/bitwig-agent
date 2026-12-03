@@ -9,7 +9,7 @@ import java.util.function.DoubleFunction;
  * A simulated native document of chains: root devices by track and device slot, their chains and devices as plain
  * objects, edits that change those lists in place. The document thread is the caller's thread.
  */
-public final class FakeChains implements NativeChains.Access {
+public final class FakeChains implements NativeChains.Access, DeviceModule.Selection {
     static final class Node {
         String name, type;
         List<Chain> chains;

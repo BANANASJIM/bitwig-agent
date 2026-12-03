@@ -138,7 +138,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 mix));
         register(new TrackReshapeModule(
                 scheduler, window, trackRefs, transportSafety, selection, natives.trackReshape(), mix));
-        register(new DeviceModule(scheduler, sources, chains, selection));
+        register(new DeviceModule(scheduler, sources, chains, selection, natives.deviceSelection()));
         register(new PresetSaveModule(scheduler, chains, natives.presetSave()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
