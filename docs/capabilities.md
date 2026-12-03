@@ -90,7 +90,7 @@ Tasks marked † are less common and not counted above.
 | Resize a timeline clip | ◑ Partial, verified on 6.1.10 Linux: Only the end edge moves. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Consolidate timeline clips into one † | ◔ Available, not yet verified | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
+| Consolidate timeline clips into one † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
 | Set a timeline clip's loop on/off, start and length | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ Partial, verified on 6.1.10 Linux: Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -184,7 +184,7 @@ Tasks marked † are less common and not counted above.
 | Detect an audio event's tempo, set it as the project tempo | ◑ Partial, verified on 6.1.10 Linux: Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, verified on 6.1.10 Linux: Audio clips on the timeline: a clip's fade in and fade out length, curve (linear or S-curve) and level are set and read back. Audio clips in the Clip Launcher: only auto-fade and reset fades, which are sent and not read back. Fades on the audio events inside a clip and crossfades are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
-| Reverse an audio event or change its pitch † | ◔ Available, not yet verified | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
+| Reverse an audio event or change its pitch † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
 
 ## Notes
 
