@@ -112,7 +112,7 @@ public final class NativeChainAccess implements NativeChains.Access {
             throw new NoSuchMethodException("Inspected device chain insertion point ancestry differs.");
         point = a.exactConstructor("insertion.deviceChain", faU, int.class, handle);
         // Device.replaceDeviceInsertionPoint: the same point at the device's index with replace set, the flag after it
-        // clear (DeviceProxy's replace insertion point, 6.1.4 and 6.1.7).
+        // clear (DeviceProxy's replace insertion point).
         replacing = a.exactConstructor("insertion.deviceChain", faU, int.class, boolean.class, boolean.class, handle);
         insertAt = a.exactMethod("insertion.point.insert", boolean.class, false, payload, modifiers, listener);
         noModifiers = a.exactConstant("insertion.modifiers.none", modifiers);
@@ -191,7 +191,7 @@ public final class NativeChainAccess implements NativeChains.Access {
         return (String) a.invoke(value, a.invoke(deviceName, device));
     }
 
-    /** DeviceProxy's presetName (6.1.4 and 6.1.7), added after both entries shipped: resolved on first use. */
+    /** DeviceProxy's presetName, added after the entries shipped: resolved on first use. */
     @Override
     public String presetName(Object device) {
         Method name =

@@ -495,6 +495,7 @@
   "device.base.name": {"owner": "device.base", "name": "KBl", "desc": "()Lcom/bitwig/ramona/core/vWa;"},
   "device.base.parameter": {"owner": "device.base", "name": "PDZ", "desc": "(Ljava/lang/String;)LopH;"},
   "device.base.parameterIds": {"owner": "device.base", "name": "OsS", "desc": "()[Ljava/lang/String;"},
+  "device.base.presetName": {"owner": "device.base", "name": "E1x", "desc": "()Lcom/bitwig/ramona/core/vWa;"},
   "device.base.type": {"owner": "device.base", "name": "DjA", "desc": "()Lcom/bitwig/ramona/core/evZ;"},
   "device.chain.devices": {"owner": "device.chain", "name": "Dmn", "desc": "()Ljava/util/List;"},
   "device.chainContainer.addChain": {"owner": "device.chainContainer", "name": "o1j", "desc": "()V"},
