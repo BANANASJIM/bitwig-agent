@@ -84,7 +84,7 @@ class SlicingSetArgs(StatusArgs):
 class SamplerLoadArgs(StatusArgs):
     target: DeviceRef = Field(description="A Sampler: a device ref from devices.list, at the root or inside a chain.")
     file: str = Field(
-        min_length=5, max_length=4096, description=f"Absolute path of an audio file ({', '.join(AUDIO_FILES)})."
+        min_length=6, max_length=4096, description=f"Absolute path of an audio file ({', '.join(AUDIO_FILES)})."
     )
     keyTracking: bool = omitted(
         description="true (default): the sample follows the keys from its root key C3 (60); false: every key plays it at its own pitch."

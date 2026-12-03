@@ -315,7 +315,8 @@ public final class SamplerModuleTest {
     }
 
     @Test
-    void refusesAMissingFileAndADeviceThatIsNotASampler() {
+    void refusesARelativeOrMissingFileAndADeviceThatIsNotASampler() {
+        assertRpcError("invalid_params", run(SamplerModule.LOAD, "file", "samples/vocal.wav"));
         assertRpcError("invalid_target", run(SamplerModule.LOAD, "file", VOCAL));
         fake.audioFiles.add(VOCAL);
         fake.samplers.clear();

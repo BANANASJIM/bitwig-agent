@@ -1,7 +1,9 @@
 package dev.bitwigagent.device;
 
 import com.google.gson.JsonObject;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -50,9 +52,14 @@ public final class SlicingSettings {
             this.wire = wire;
         }
 
+        private static final Map<String, Beat> BY_WIRE = new HashMap<>();
+
+        static {
+            for (Beat beat : values()) BY_WIRE.put(beat.wire, beat);
+        }
+
         static Beat of(String wire) {
-            for (Beat beat : values()) if (beat.wire.equals(wire)) return beat;
-            throw new IllegalArgumentException("Validated beat changed: " + wire);
+            return BY_WIRE.get(wire);
         }
     }
 
