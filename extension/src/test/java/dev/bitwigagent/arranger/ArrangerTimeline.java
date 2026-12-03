@@ -310,11 +310,13 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         if (restoreThrows) throw new IllegalStateException("fixture restore failure");
         Object[] p = (Object[]) prior;
         @SuppressWarnings("unchecked")
-        List<Clip> before = (List<Clip>) p[0];
+        List<Clip> before = new ArrayList<>((List<Clip>) p[0]);
+        // As the native restore: a clip the step deleted is not put back, and then the selection is not as it was.
+        boolean whole = before.removeIf(clip -> !clips.contains(clip));
         select(before);
         timeFrom = (Double) p[1];
         timeTo = (Double) p[2];
-        return true;
+        return !whole;
     }
 
     @Override

@@ -921,13 +921,15 @@ class NotesSetArgs(AnyClipTargetArgs):
 
 class ClipConsolidateArgs(StatusArgs):
     targets: Annotated[list[ArrangerClipRef], Field(min_length=2, max_length=MAX_TRANSFORM_TARGETS)] = Field(
-        description="Arranger clips (lane refs) of one track."
+        description="Distinct arranger clips (lane refs) of one track."
     )
 
     @model_validator(mode="after")
     def validate_targets(self) -> Self:
         if len({t.track.id for t in self.targets}) > 1:
             raise ReasonError("unsupported_scope", "consolidate clips of one track per call")
+        if len({(t.start, t.name) for t in self.targets}) < len(self.targets):
+            raise ValueError("targets must be distinct")
         return self
 
 

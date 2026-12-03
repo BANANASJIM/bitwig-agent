@@ -493,6 +493,23 @@ final class ArrangerEditsTest {
     }
 
     @Test
+    void aSelectionHoldingATargetIsReplacedAndAFailedRestoreLeavesTheOutcomeApplied() {
+        timeline.add(14, 4, "Chorus");
+        timeline.select(List.of(verse));
+        JsonObject out = f.call("clips.consolidate", params("targets", array(verse(), ref(14, "Chorus"))));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString(), "the selected target is gone");
+        assertEquals(List.of(), timeline.selection());
+        timeline.add(20, 2, "Bridge");
+        timeline.add(24, 2, "Outro");
+        timeline.restoreThrows = true;
+        out = f.call("clips.consolidate", params("targets", array(ref(20, "Bridge"), ref(24, "Outro"))));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("replaced", out.get("selectionSideEffect").getAsString());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
     void consolidateRefusesClipsOfTwoTracksAndHoldsWhenTheLaneDoesNotReadBack() {
         timeline.add(14, 4, "Chorus");
         JsonObject other = Refs.arrangerClip(dev.bitwigagent.HostFixture.track(dev.bitwigagent.HostFixture.B), 0, "X");
