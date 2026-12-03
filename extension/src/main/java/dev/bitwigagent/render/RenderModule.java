@@ -490,7 +490,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     /**
      * Warns, per requested track, when its render differs from the arranger content in range or is silent: it plays a
      * launcher clip (renders that), it was stopped from the launcher (silent), or it follows an arranger holding no clip in
-     * range while only the launcher has clips (silent).
+     * range (on none of a group's tracks) while only the launcher has clips (silent).
      */
     private void warnOverride(Job job, Access bridge, Runnable check, int i, int slot) {
         String id = job.ids.get(i);
@@ -498,7 +498,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 stopped = Boolean.TRUE.equals(launcher.stopped(slot)),
                 content = Boolean.TRUE.equals(launcher.hasContent(slot));
         if (!playing && !stopped && !content) return;
-        boolean empty = !overlaps(bridge.clips(job.proxies.get(i), id, check).rows, job.start, job.end);
+        boolean empty = !arranged(job, bridge, check, i);
         if (playing) {
             job.fixes.add("switch");
             if (empty) job.fixes.add("copy");
@@ -520,6 +520,19 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     + " follows the arranger, which holds no clip in the exported range, so it renders silent (launcher clips are rendered only while it plays one). Fix: "
                     + COPY_FIX + ", then export again");
         }
+    }
+
+    /**
+     * Whether the track or a track inside it (a group renders its tracks; its own lane holds no clip) has an arranger clip
+     * overlapping the range.
+     */
+    private boolean arranged(Job job, Access bridge, Runnable check, int i) {
+        Layout now = layout();
+        int at = now.ids.indexOf(job.ids.get(i));
+        for (int slot = at; slot < now.after(job.ids.get(i)); slot++)
+            if (overlaps(bridge.clips(now.proxies.get(slot), now.ids.get(slot), check).rows, job.start, job.end))
+                return true;
+        return false;
     }
 
     /** What to do after a warned export; the files are already written. */

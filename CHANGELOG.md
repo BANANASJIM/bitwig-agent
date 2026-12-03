@@ -15,6 +15,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `export.audio` no longer warns that a group track renders silent when only the tracks inside it hold arranger clips in the range: a group's own lane holds no clip, so the clips of the tracks inside it now count (the stem rendered as expected).
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
 - `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
 
