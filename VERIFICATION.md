@@ -10,7 +10,7 @@ The playback-stop regression failed against the old implementation after the fak
 
 ## Reproducible host-free checks
 
-Run from the repository root. Prerequisites are [pixi](https://pixi.sh/latest/installation/); building the extension also needs your own installed Bitwig 6.1.4 or 6.1.7 / API 25 JAR. Pixi supplies Python and JDK 25 (the loader superclass requires JDK 25 to read; generated extension classes target Java 11). The host JAR is not redistributed. The build downloads and verifies pinned Gson on first use, so that first build requires network access.
+Run from the repository root. Prerequisites are [pixi](https://pixi.sh/latest/installation/); building the extension also needs your own installed Bitwig 6.1.4, 6.1.7 or 6.1.10 / API 25 JAR. Pixi supplies Python and JDK 25 (the loader superclass requires JDK 25 to read; generated extension classes target Java 11). The host JAR is not redistributed. The build downloads and verifies pinned Gson on first use, so that first build requires network access.
 
 ```sh
 pixi install --locked

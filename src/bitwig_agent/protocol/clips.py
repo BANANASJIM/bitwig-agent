@@ -866,7 +866,7 @@ NOTE_RULES = (
     "nothing is written. "
 )
 NOTE_PATHS = (
-    "With the native note binding (Bitwig 6.1.4/6.1.7) the write is one Undo step (undo=one_step) and is read back "
+    "With the native note binding (a host status lists in supportedBitwig) the write is one Undo step (undo=one_step) and is read back "
     "natively without selecting anything (exact=true, verification=native_readback). Without it the public API "
     'writes note by note: onsets and range bounds on the 1/128-beat grid, a range inside the loop (not "all"), '
     "one onset per cell, one Undo step each (undo=per_note), the clip "
@@ -1022,7 +1022,7 @@ NATIVE_COMMAND = (
     "command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or "
     "launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip "
     "selection is replaced by the cursor clip alone. Bitwig "
-    "6.1.4/6.1.7 only. Each command is one Bitwig Undo step."
+    "versions status lists in supportedBitwig only. Each command is one Bitwig Undo step."
 )
 ARRANGER_COMMAND = (
     "An arranger note clip target runs the same way under arranger focus (arranger audio clips are refused: Bitwig "
@@ -1076,7 +1076,7 @@ CLIPS_SLICE_DESCRIPTION = (
     "the slices cut the clip's audio as recorded (Bitwig's slice-unwarped mode) on its beats. Verified by the new "
     "track, named by its id, and its note clip read back natively: track and clip are their refs (the note clip has "
     "an empty name), slices the note clip's note count. One Bitwig Undo step. Arranger clips need a stopped "
-    "transport. A full track window is refused (outside_window). Bitwig 6.1.4/6.1.7 only. to:slicedSampler "
+    "transport. A full track window is refused (outside_window). Bitwig versions in status supportedBitwig only. to:slicedSampler "
     "(launcher clips only) is Bitwig's Slice to sliced Sampler command: a new track (found by its id, after the last "
     "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
     "the ref can carry the pre-rename name. "
@@ -1127,14 +1127,14 @@ CLIPS_SPLIT_DESCRIPTION = (
 )
 ARRANGER_NOTES = (
     "Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; "
-    "Bitwig 6.1.4/6.1.7 only (else not_applied/native_unavailable). "
+    "Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable). "
 )
 NOTES_GET_DESCRIPTION = (
     "Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert "
     "take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the "
     "output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: "
     "read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact "
-    "and notes. exact=true: read natively (Bitwig 6.1.4/6.1.7), no selection, onsets "
+    "and notes. exact=true: read natively (Bitwig versions in status supportedBitwig), no selection, onsets "
     "exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one "
     "onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a "
     "read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. "

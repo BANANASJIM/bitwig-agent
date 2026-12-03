@@ -17,7 +17,8 @@ import capabilities as generator
 
 HASHES = contract_hashes()
 JARS = {entry["version"]: entry["jarSha256"] for entry in shared("host")}
-HEADLINE = "6.1.7 linux"
+HEADLINE = headline_host()
+VERSION = HEADLINE.split()[0]
 TITLES = {capability.title: capability.id for capability in TAXONOMY}
 
 
@@ -25,7 +26,7 @@ def tagged(capability):
     return [name for name, ids in CAPABILITIES.items() if capability in ids]
 
 
-def record(checks, *, version="6.1.7", platform="linux", jar=None, date="2026-11-27"):
+def record(checks, *, version=VERSION, platform="linux", jar=None, date="2026-11-27"):
     return Record.model_validate(
         {
             "format": 1,
@@ -56,7 +57,7 @@ def test_generated_map_is_current():
 def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out():
     text = render([])
     common = sum(c.tier == "high" for c in TAXONOMY)
-    assert f"**Verified on Bitwig 6.1.7 (Linux): 0 of {common} common tasks (0%).**" in text
+    assert f"**Verified on Bitwig {VERSION} (Linux): 0 of {common} common tasks (0%).**" in text
     rows = dict(re.findall(r"^\| ([^|]+) \| (\d+) \|$", text, re.MULTILINE))
     assert (
         sum(int(rows[label]) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported")) == common
@@ -132,7 +133,7 @@ def test_a_verdict_on_a_jar_no_longer_supported_or_another_platform_does_not_cou
         ]
     )
     standing = next(s for s in verdicts.standings() if s.capability.id == "project.save")
-    assert standing.verified_on == ("6.1.7 windows", "6.1.4 linux")
+    assert standing.verified_on == (f"{VERSION} windows", "6.1.4 linux")
     assert "project.save" in {g.capability.id for g in verdicts.gaps(HEADLINE)}
 
 
@@ -179,7 +180,7 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
     claimed = []
     for line in render(records).splitlines():
         cells = line.split(" | ")
-        if len(cells) == 3 and "erified on 6.1.7 Linux" in cells[1]:
+        if len(cells) == 3 and f"erified on {VERSION} Linux" in cells[1]:
             claimed.append(TITLES[cells[0].removeprefix("| ").removesuffix(" †")])
     assert not ({*NOT_VERIFIED_ON_HEADLINE, "arrange.markers"} & set(claimed))
     assert len(claimed) > 90
@@ -187,7 +188,7 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
         assert any(
             c.capability == capability
             and c.result == "pass"
-            and (r.host.version, r.host.platform) == ("6.1.7", "linux")
+            and (r.host.version, r.host.platform) == (VERSION, "linux")
             and JARS.get(r.host.version) == r.host.jarSha256
             and all(c.methods.get(name) == HASHES[name] for name in tagged(capability))
             for r in records
@@ -199,7 +200,7 @@ def test_rows_name_other_hosts_and_partial_rows_their_verification():
     text = render([record([check("project.save"), check("project.export-audio")], version="6.1.4")])
     assert "| Save the project | ◔ Available, not yet verified (also verified on 6.1.4 Linux) |" in text
     text = render([record([check("project.export-audio")])])
-    assert f"◑ Partial, verified on 6.1.7 Linux: {PARTIAL['project.export-audio'].missing} |" in text
+    assert f"◑ Partial, verified on {VERSION} Linux: {PARTIAL['project.export-audio'].missing} |" in text
 
 
 def test_protocol_anchors_skip_code_blocks_number_repeated_headings_and_rank_headings_rows_then_paragraphs():
@@ -264,7 +265,7 @@ def test_the_cli_prints_the_queue_and_the_maintainer_figures(monkeypatch, capsys
     generator.main()
     lines = capsys.readouterr().out.splitlines()
     assert json.loads(lines[0]) == queue["summary"]
-    assert lines[1] == f"To verify on 6.1.7 Linux: {len(queue['capabilities'])}"
+    assert lines[1] == f"To verify on {VERSION} Linux: {len(queue['capabilities'])}"
     assert len(lines) == 2 + len(queue["capabilities"])
 
 

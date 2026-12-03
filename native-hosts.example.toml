@@ -20,3 +20,7 @@ prefs_seed = "~/bitwig-hosts/seed/prefs-6.1.4"
 [hosts."6.1.7"]
 root = "~/bitwig-hosts/6.1.7/root/opt/bitwig-studio"
 prefs_seed = "~/bitwig-hosts/seed/prefs-6.1.7"
+
+[hosts."6.1.10"]
+root = "~/bitwig-hosts/6.1.10/root/opt/bitwig-studio"
+prefs_seed = "~/bitwig-hosts/seed/prefs-6.1.10"

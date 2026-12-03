@@ -4,7 +4,7 @@ Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md). Keep changes fo
 
 ## Source setup
 
-End users should use the [released wheel and extension](README.md#quickstart) when its host boundary fits. Current source requires a checkout, [pixi](https://pixi.sh/latest/installation/), and your own licensed **Bitwig 6.1.4 or 6.1.7 / API 25** installation. Pixi supplies Python, JDK 25 and PMD from conda-forge; the extension's loader superclass uses class-file version 69, so JDK 25 is needed to compile/run Java checks, while generated extension classes still target Java 11.
+End users should use the [released wheel and extension](README.md#quickstart) when its host boundary fits. Current source requires a checkout, [pixi](https://pixi.sh/latest/installation/), and your own licensed **Bitwig 6.1.4, 6.1.7 or 6.1.10 / API 25** installation. Pixi supplies Python, JDK 25 and PMD from conda-forge; the extension's loader superclass uses class-file version 69, so JDK 25 is needed to compile/run Java checks, while generated extension classes still target Java 11.
 
 From the repository root:
 
@@ -49,7 +49,7 @@ Native bindings use obfuscated host names that change with every Bitwig release 
 1. Generate the new table from the latest maintained one. New keys are found and natively checked on the latest version first and mapped back to the previous one the same way (swap the jars); a key that does not map back is decided by a person, as an explicit `null` for that version, never left out.
 
    ```sh
-   pixi run remap -- LATEST/bitwig.jar NEW/bitwig.jar --from-table src/bitwig_agent/shared/names_6_1_7.json \
+   pixi run remap -- LATEST/bitwig.jar NEW/bitwig.jar --from-table src/bitwig_agent/shared/names_6_1_10.json \
        --out src/bitwig_agent/shared/names_<new>.json --report build/remap-<new>.md
    ```
 
