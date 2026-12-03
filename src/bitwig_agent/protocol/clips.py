@@ -787,9 +787,7 @@ SliceBy = Literal["onset", "bar", "1/2", "1/4", "1/8", "1/16", "1/32"]
 
 
 class ClipSliceArgs(StatusArgs):
-    target: ClipRef = Field(
-        description="An audio clip: launcher (slot ref) or arranger (lane ref); slicedSampler: launcher; inPlace: arranger."
-    )
+    target: ClipRef = Field(description="An audio clip: launcher (slot ref) or arranger (lane ref); inPlace: arranger.")
     to: Literal["drumMachine", "multisample", "slicedSampler", "inPlace"]
     by: SliceBy = omitted(
         description="drumMachine/multisample/inPlace: cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); default 1/8."
@@ -801,11 +799,10 @@ class ClipSliceArgs(StatusArgs):
 
     @model_validator(mode="after")
     def validate_slice(self) -> Self:
-        if self.to == "slicedSampler":
-            if isinstance(self.target, ArrangerClipRef):
-                raise ReasonError("unsupported_scope", "slicedSampler takes a launcher clip")
-            if self.by is not None or self.sensitivity is not None or self.maxSlices is not None:
-                raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
+        if self.to == "slicedSampler" and (
+            self.by is not None or self.sensitivity is not None or self.maxSlices is not None
+        ):
+            raise ValueError("slicedSampler takes no by, sensitivity or maxSlices")
         if self.to == "inPlace":
             if not isinstance(self.target, ArrangerClipRef):
                 raise ReasonError("unsupported_scope", "inPlace takes an arranger clip")
@@ -1169,12 +1166,13 @@ CLIPS_SLICE_DESCRIPTION = (
     "the slices cut the clip's audio as recorded (Bitwig's slice-unwarped mode) on its beats. Verified by the new "
     "track, named by its id, and its note clip read back natively: track and clip are their refs (the note clip has "
     "an empty name), slices the note clip's note count. One Bitwig Undo step. Arranger clips need a stopped "
-    "transport. A full track window is refused (outside_window). Bitwig versions in status supportedBitwig only. to:slicedSampler "
-    "(launcher clips only) is Bitwig's Slice to sliced Sampler command: a new track (found by its id, after the last "
-    "main track) with a sliced Sampler and no clip; Bitwig renames that track after the sample asynchronously, so "
-    "the ref can carry the pre-rename name. "
-    + NATIVE_COMMAND
-    + " drumMachine, multisample and slicedSampler are track factories: while one or another track creation runs, "
+    "transport. A full track window is refused (outside_window). Bitwig versions in status supportedBitwig only. "
+    "to:slicedSampler makes the track with a Sampler holding the clip's audio, sliced as Bitwig's Slice to sliced "
+    "Sampler slices it (Divisions 8, keys from C1; no by, sensitivity or maxSlices), and the note clip, one note per "
+    "slice on its key at the slice's start, without Bitwig's bounce; device is the Sampler's ref and slices its slice "
+    "count, read back with the note clip's notes. It takes a clip with one audio event that is not warped (a warp "
+    "map with beat markers between its ends is refused, unsupported_scope). drumMachine, multisample and "
+    "slicedSampler are track factories: while one or another track creation runs, "
     "tracks.insert, tracks.group, tracks.duplicate and these slices are refused (busy); while one is unattributed, "
     "refused (unresolved). An unobserved one is unknown and holds the slot (arranger: arranger writes) and the track "
     "factories: inspect tracks.list; never retry."
@@ -1441,7 +1439,7 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: Bitwig's command, launcher clips only. inPlace: cut an arranger audio clip into clips on its lane.",
+        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: a sliced Sampler (Bitwig's default slicing) with a note clip playing its slices. inPlace: cut an arranger audio clip into clips on its lane.",
     ),
     "clips.stretch": ToolSpec(
         ClipStretchArgs,

@@ -386,7 +386,7 @@ PARTIAL = {
     "notes.quantize-to-key": Partial("scope", "The whole clip only, not a note selection."),
     "arranger-clips.quantize-audio": Partial("scope", "Arranger audio clips only; the other Quantize Audio settings stay at their defaults."),
     "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available."),
-    "notes-audio.slice-to-sampler": Partial("scope", "Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available."),
+    "notes-audio.slice-to-sampler": Partial("fields", "Launcher and timeline audio clips become a sliced Sampler track with a clip that plays the slices, but always in Bitwig's default slicing (8 equal slices); the slicing mode and count cannot be chosen, and clips with several audio events or warped audio are not taken."),
     "audio.event-tempo": Partial("fields", "Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported."),
     "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites."),
     "browser.sample-to-sampler": Partial("fields", "Makes a plain Sampler; the drop modifiers for other Sampler setups are not available."),

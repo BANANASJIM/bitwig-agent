@@ -5,9 +5,7 @@ import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
-import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
-import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import java.util.ArrayList;
 import java.util.List;
@@ -356,52 +354,6 @@ final class ClipCommandsTest {
     }
 
     @Test
-    void sliceIsVerifiedByTheNewTrackAfterTheSource() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.onAction = id -> f.trackCount = 2;
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("applied", out.get("outcome").getAsString());
-        assertEquals("api_readback", out.get("verification").getAsString());
-        assertEquals(Refs.track("track-1", "Track"), out.get("track"));
-        assertEquals(List.of("slice_to_sliced_sampler_track"), f.actions);
-    }
-
-    @Test
-    void aSliceIsFoundByItsNewTrackIdWhereverBitwigAppendsIt() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.trackCount = 3;
-        f.onAction = id -> f.trackCount = 4;
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("applied", out.get("outcome").getAsString());
-        assertEquals(Refs.track("track-3", "Track"), out.get("track"), "the source is track 0 of 3; the slice is 3");
-        assertTrue(f.services.holds.list().isEmpty(), "the factory hold is released once the track is attributed");
-    }
-
-    @Test
-    void aSlicedSamplerThatFailsAfterItsDispatchLeavesAnAckableFactoryHold() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.onAction = id -> {
-            throw new IllegalStateException("fixture action failure");
-        };
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("unknown", out.get("outcome").getAsString());
-        assertTrue(
-                f.services.holds.list().stream().anyMatch(h -> h.id.equals("clips.slice") && h.ackable),
-                "the slice's hold can be acked, not stuck in flight");
-        f.services.holds.ack("clips.slice");
-        assertTrue(f.services.holds.list().stream().noneMatch(h -> h.id.equals("clips.slice")));
-    }
-
-    @Test
-    void anUnobservedSlicedSamplerHoldsTheSlotAndTheTrackFactories() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("unknown", out.get("outcome").getAsString());
-        assertTrue(out.get("next").getAsString().contains("also ack clips.slice"));
-        assertRpcError("unresolved", f.startAndDrain("clips.slice", params("target", f.clip(0), "to", "drumMachine")));
-    }
-
-    @Test
     void stretchIsSentAndGainReadBackAsBitwigsCommands() {
         LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
         JsonObject out = f.call("clips.stretch", params("target", f.clip(0), "tempo", "project"));
@@ -522,20 +474,6 @@ final class ClipCommandsTest {
         assertEquals("replaced", out.get("selectionSideEffect").getAsString());
         assertEquals("gain", out.get("op").getAsString());
         assertEquals(1, f.selected);
-    }
-
-    @Test
-    void aSliceIntoAFullTrackWindowIsRefused() {
-        LauncherState.Target last =
-                new LauncherState.Target(new LauncherTargets.Loc(HostLimits.TRACKS - 1, 0, 0, null, null), null, null);
-        RpcException refused = assertThrows(
-                RpcException.class,
-                () -> ClipCommands.admit(ClipCommands.slice(), ClipCommands.Kind.AUDIO, last, true));
-        assertEquals("outside_window", refused.reason.wire());
-        assertEquals(
-                ClipCommands.Verify.TRACKS,
-                ClipCommands.admit(ClipCommands.slice(), ClipCommands.Kind.AUDIO, last, false),
-                "a source on the window's last track is fine: the new track is found by its id");
     }
 
     @Test

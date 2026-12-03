@@ -34,9 +34,6 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
             new LazyBinding<>("Exact arranger timeline focus bindings unavailable: ");
     /** The audio and pattern readbacks, bound on first use so commands that read neither never depend on them. */
     private final LazyBinding<Readback> readback = new LazyBinding<>("Exact clip readback bindings unavailable: ");
-    /** The project's top-level tracks, bound on first use so commands that make no track never depend on them. */
-    private final LazyBinding<NativeTrackList> tracks =
-            new LazyBinding<>("Exact top-level track list bindings unavailable: ");
 
     private final Method requestFocus, focusState, focusedWidget, isInside;
 
@@ -71,11 +68,6 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         return instrumentClip.isInstance(clip)
                 ? ClipCommands.Kind.NOTES
                 : audioClip.isInstance(clip) ? ClipCommands.Kind.AUDIO : null;
-    }
-
-    @Override
-    public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
-        return trackList().ids(launcher.clip(slot, trackId, expectedName, check).project);
     }
 
     /**
@@ -137,11 +129,6 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         Object source = patterns.of(launcher.clip(slot, trackId, expectedName, check).clip);
         Object made = patterns.of(launcher.clip(copy, trackId, expectedName, check).clip);
         return new ClipCommands.Copied(made == source, patterns.clips(made));
-    }
-
-    /** The top-level track list, bound on first use. */
-    NativeTrackList trackList() {
-        return tracks.get(() -> new NativeTrackList(a, launcher.resolver));
     }
 
     @Override

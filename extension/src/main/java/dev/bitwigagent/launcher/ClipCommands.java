@@ -14,8 +14,6 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
-import dev.bitwigagent.host.TrackFactories;
-import dev.bitwigagent.host.TrackRefs;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -39,14 +37,13 @@ public final class ClipCommands {
     }
 
     /**
-     * How a command's effect is read back: the clip's notes, a new clip on the track, a new track, the audio events'
-     * sample ranges swapped, their gain moved by the command's steps, their gain changed, the clip's pattern its own,
+     * How a command's effect is read back: the clip's notes, a new clip on the track, the audio events' sample ranges
+     * swapped, their gain moved by the command's steps, their gain changed, the clip's pattern its own,
      * or not at all.
      */
     public enum Verify {
         NOTES,
         CLIPS,
-        TRACKS,
         REVERSED,
         GAIN,
         NORMALIZED,
@@ -75,9 +72,6 @@ public final class ClipCommands {
 
         /** Moves keyboard focus back to {@code widget} (from {@link #focused}) and reads it back. */
         boolean refocus(Object widget, Runnable check);
-
-        /** The ids of the top-level tracks of the project the slot's clip (track UUID and name checked) is in. */
-        List<String> tracks(Object slot, String trackId, String expectedName, Runnable check);
 
         /** The slot's clip (track UUID and name checked) as the audio and pattern readbacks compare it. */
         Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check);
@@ -175,11 +169,6 @@ public final class ClipCommands {
                 "duplicate", List.of(alias ? "Duplicate Reference" : "Duplicate"), CLIPS_OF_ANY, false, false, alias);
     }
 
-    static Command slice() {
-        return new Command(
-                "slice", List.of("slice_to_sliced_sampler_track"), Map.of(Kind.AUDIO, Verify.TRACKS), false, false);
-    }
-
     static Command stretch(String tempo) {
         return new Command("stretch", List.of(STRETCH.get(tempo)), Map.of(Kind.AUDIO, Verify.NONE), false, false);
     }
@@ -194,7 +183,6 @@ public final class ClipCommands {
     }
 
     private final LauncherState state;
-    private final TrackRefs trackRefs;
     private final PortHandle<Access> port;
     private final PortHandle<NativeNotes.Access> notes;
     private final LauncherDispatch dispatch;
@@ -202,13 +190,11 @@ public final class ClipCommands {
 
     public ClipCommands(
             LauncherState state,
-            TrackRefs trackRefs,
             Application application,
             PortHandle<Access> port,
             PortHandle<NativeNotes.Access> notes,
             Map<String, MethodSpecs.ClipOp> ops) {
         this.state = state;
-        this.trackRefs = trackRefs;
         this.port = port;
         this.notes = notes;
         dispatch = new LauncherDispatch(state, application);
@@ -247,16 +233,15 @@ public final class ClipCommands {
     /**
      * How {@code command} verifies the target's clip of {@code kind}; refused when the command does not take the kind
      * or its effect would land outside the window it is read back in (a new clip below the last row of the scene
-     * window, a new track in a full track window).
+     * window).
      */
-    static Verify admit(Command command, Kind kind, LauncherState.Target target, boolean tracksFull) {
+    static Verify admit(Command command, Kind kind, LauncherState.Target target) {
         Verify verify = verify(command, kind);
-        if (verify == Verify.CLIPS && target.at.position() == HostLimits.SCENES - 1
-                || verify == Verify.TRACKS && tracksFull)
+        if (verify == Verify.CLIPS && target.at.position() == HostLimits.SCENES - 1)
             throw Errors.notApplied(
                     Reason.OUTSIDE_WINDOW,
                     command.name + " would put its result outside the window it is read back in (the clip is in the "
-                            + "last row of its scene window, or the track window is full); nothing was sent.");
+                            + "last row of its scene window); nothing was sent.");
         return verify;
     }
 
@@ -270,7 +255,7 @@ public final class ClipCommands {
                 access::execute,
                 () -> {
                     try {
-                        admit(command, access.kind(target.slot.api, id, name, check), target, state.window.full());
+                        admit(command, access.kind(target.slot.api, id, name, check), target);
                         return null;
                     } catch (RpcException refused) {
                         return refused;
@@ -330,17 +315,13 @@ public final class ClipCommands {
         NativeNotes.Access reader = command.verify.containsValue(Verify.NOTES) ? notes.get(op) : null;
         String id = target.id(), name = target.slot.api.name().get();
         Runnable check = state.nativeCheck(op, target);
-        boolean tracksFull = state.window.full();
-        if (command.verify.containsValue(Verify.TRACKS)) TrackFactories.claim(state.holds, op, method);
         state.scheduler.afterNative(
                 op,
                 access::execute,
                 () -> {
-                    Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target, tracksFull);
+                    Verify verify = admit(command, access.kind(target.slot.api, id, name, check), target);
                     List<Note> before =
                             verify == Verify.NOTES ? sorted(reader.read(target.slot.api, id, name, check)) : null;
-                    List<String> tracks =
-                            verify == Verify.TRACKS ? access.tracks(target.slot.api, id, name, check) : null;
                     Snapshot clip =
                             SNAPSHOTS.contains(verify) ? access.snapshot(target.slot.api, id, name, check) : null;
                     if (EVENTS.contains(verify) && clip.ranges.isEmpty())
@@ -349,7 +330,7 @@ public final class ClipCommands {
                                 command.name
                                         + " has nothing to change on a clip without audio events; nothing was sent.");
                     // A clip already in the state the command makes is left alone: nothing to select or send.
-                    if (matched(command, verify, clip)) return new Read(verify, null, null, clip);
+                    if (matched(command, verify, clip)) return new Read(verify, null, clip);
                     if (!restore.focusRead) {
                         restore.focus = access.focused(check);
                         restore.focusRead = true;
@@ -359,7 +340,7 @@ public final class ClipCommands {
                         refocus(access, restore, check);
                         throw LauncherDispatch.notFocused();
                     }
-                    return new Read(verify, before, tracks, clip);
+                    return new Read(verify, before, clip);
                 },
                 read -> {
                     if (matched(command, read.verify, read.clip)) done.accept(alreadyMatched(command, read, target));
@@ -504,19 +485,17 @@ public final class ClipCommands {
             EnumSet.of(Verify.REVERSED, Verify.GAIN, Verify.NORMALIZED, Verify.UNIQUE, Verify.CLIPS);
 
     /**
-     * The kind's verification and, for its check, the clip's notes, the project's tracks or the clip's snapshot before
+     * The kind's verification and, for its check, the clip's notes or the clip's snapshot before
      * the command.
      */
     private static final class Read {
         final Verify verify;
         final List<Note> notes;
-        final List<String> tracks;
         final Snapshot clip;
 
-        Read(Verify verify, List<Note> notes, List<String> tracks, Snapshot clip) {
+        Read(Verify verify, List<Note> notes, Snapshot clip) {
             this.verify = verify;
             this.notes = notes;
-            this.tracks = tracks;
             this.clip = clip;
         }
     }
@@ -549,7 +528,6 @@ public final class ClipCommands {
         final String name;
         final boolean[] occupied;
         Object hold;
-        JsonObject track;
 
         Effect(
                 HostOperation op,
@@ -582,7 +560,6 @@ public final class ClipCommands {
             // The put-back has its own deadline but must end inside op's, or a batch could not go on.
             long until = state.scheduler.deadlineUntil(op) - RESTORE_NANOS;
             if (read.verify == Verify.NOTES) awaitNotes(until);
-            else if (read.verify == Verify.TRACKS) awaitTrack(until);
             else if (read.verify == Verify.CLIPS)
                 state.scheduler.poll(op, until, () -> !createdRows().isEmpty(), this::awaitPattern, this::unobserved);
             else awaitSnapshot(until);
@@ -674,26 +651,6 @@ public final class ClipCommands {
                     });
         }
 
-        /**
-         * Reads the project's top-level tracks natively until exactly one is new since the command and the window
-         * shows it; Bitwig appends the slice's track after the last main track.
-         */
-        private void awaitTrack(long until) {
-            String id = target.id();
-            Runnable check = state.nativeCheck(op, target);
-            state.scheduler.afterNative(
-                    op, access::execute, () -> access.tracks(target.slot.api, id, name, check), now -> {
-                        String made = TrackFactories.added(read.tracks, now);
-                        int slot = made == null ? -1 : state.window.find(made);
-                        if (slot >= 0) {
-                            track = trackRefs.ref(slot);
-                            state.holds.release(TrackFactories.SLICE);
-                            observed();
-                        } else if (state.scheduler.now() >= until) unobserved();
-                        else state.scheduler.schedule(op, () -> awaitTrack(until), Scheduler.POLL_MS);
-                    });
-        }
-
         private void awaitNotes(long until) {
             String id = target.id();
             Runnable check = state.nativeCheck(op, target);
@@ -709,12 +666,6 @@ public final class ClipCommands {
                         } else if (state.scheduler.now() >= until) unobserved();
                         else state.scheduler.schedule(op, () -> awaitNotes(until), Scheduler.POLL_MS);
                     });
-        }
-
-        private void observed() {
-            JsonObject out = applied(Verification.API_READBACK);
-            out.add("track", track);
-            finish.accept(out);
         }
 
         private JsonObject applied(Verification how) {

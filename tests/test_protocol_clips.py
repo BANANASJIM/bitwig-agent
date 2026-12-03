@@ -381,6 +381,7 @@ def test_clip_commands():
         ("clips.duplicate", {"target": CLIP_REF}),
         ("clips.duplicate", {"target": CLIP_REF, "alias": True}),
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
@@ -398,6 +399,7 @@ def test_clip_commands():
     for method, bad in (
         ("clips.duplicate", {"target": ARRANGER_CLIP_REF}),
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler", "maxSlices": 4}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler", "by": "1/4"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/4", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
@@ -427,10 +429,6 @@ def test_set_project_tempo_takes_one_clip_launcher_or_arranger():
         )
     with pytest.raises(ValidationError):
         validate_call("clips.transform", {"targets": [CLIP_REF, CLIP_REF], "op": "setProjectTempo"})
-
-
-def test_a_sliced_sampler_takes_a_launcher_clip_only():
-    assert reason("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}) == "unsupported_scope"
 
 
 def test_quantize_audio_settings_take_an_arranger_clip():

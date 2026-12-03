@@ -207,7 +207,13 @@ final class ResultContractTest {
                     },
             "clips.insert",
                     f -> HostFixture.json("{\"to\":" + f.slot(0) + ",\"loop\":{\"length\":4},\"name\":\"Riff\","
-                            + "\"notes\":[{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1}]}"));
+                            + "\"notes\":[{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1}]}"),
+            "clips.slice",
+                    f -> {
+                        f.slots[0].content = true;
+                        f.slots[0].name = "Loop";
+                        return HostFixture.json("{\"target\":" + f.clip(0) + ",\"to\":\"slicedSampler\"}");
+                    });
 
     /** Track B duplicates into a new audio track C right after it. */
     private static void duplicable(HostFixture f) {
@@ -246,12 +252,6 @@ final class ResultContractTest {
                             f.observeContent(1, true);
                         };
                         return "{\"target\":" + f.clip(0) + "}";
-                    },
-            "clips.slice",
-                    f -> {
-                        f.commands.kind = ClipCommands.Kind.AUDIO;
-                        f.onAction = id -> f.trackCount = 2;
-                        return "{\"target\":" + f.clip(0) + ",\"to\":\"slicedSampler\"}";
                     },
             "clips.gain",
                     f -> {
