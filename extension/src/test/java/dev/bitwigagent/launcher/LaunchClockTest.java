@@ -38,38 +38,70 @@ public final class LaunchClockTest {
         assertEquals(quantization, f.launches.get(0)[1]);
     }
 
+    /** Bitwig starts the queued clip at beat 8, 4 s into the fixture's playback. */
+    private static void startsAtTheBeat(LauncherFake f) {
+        f.tasks.schedule(
+                () -> {
+                    f.slots[0].playing = true;
+                    f.slots[0].queued = false;
+                },
+                4000);
+    }
+
     @Test
-    void aScheduledClipLaunchIsSentHalfAStepAheadWithTheDefaultQuantization() {
+    void aScheduledClipLaunchIsSentHalfAStepAheadAndReadBackAtItsBeat() {
         LauncherFake f = playing(0);
+        startsAtTheBeat(f);
         JsonObject out = run(f, "clips.launch", at(params("target", f.clip(0)), 8))
                 .result
                 .join();
-        assertEquals("sent", out.get("outcome").getAsString(), "queued for the beat, not yet playing");
+        assertEquals("applied", out.get("outcome").getAsString(), "observed playing once the beat passed");
         assertSentHalfAStepAhead(f, "1");
+        assertTrue(f.tasks.now() >= 4_000_000_000L, "observed at or after beat 8");
+
+        LauncherFake late = playing(0);
+        out = run(late, "clips.launch", at(params("target", late.clip(0)), 8))
+                .result
+                .join();
+        assertEquals("sent", out.get("outcome").getAsString(), "still queued after the beat is not claimed playing");
     }
 
     @Test
     void aScheduledSceneLaunchUsesTheSameClock() {
         LauncherFake f = playing(0);
+        startsAtTheBeat(f);
         JsonObject out = run(f, "scenes.launch", at(params("target", f.scene(0)), 8))
                 .result
                 .join();
-        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
         assertSentHalfAStepAhead(f, "1");
+
+        LauncherFake late = playing(0);
+        out = run(late, "scenes.launch", at(params("target", late.scene(0)), 8))
+                .result
+                .join();
+        assertEquals("sent", out.get("outcome").getAsString());
     }
 
     @Test
-    void aScheduledStopIsSentHalfAStepAhead() {
+    void aScheduledStopIsSentHalfAStepAheadAndReadBackAtItsBeat() {
         LauncherFake f = playing(0);
         f.slots[0].playing = true;
         f.stopped = false;
         f.queueStop = true;
+        f.tasks.schedule(
+                () -> {
+                    f.slots[0].playing = false;
+                    f.stopped = true;
+                    f.stopQueued = false;
+                },
+                4000);
         JsonObject out = run(f, "launcher.stop", at(params("target", f.track()), 8))
                 .result
                 .join();
-        assertEquals("sent", out.get("outcome").getAsString(), "the stop is queued for the beat");
+        assertEquals("applied", out.get("outcome").getAsString(), "observed stopped at the beat");
         assertEquals(1, f.playbackDispatches);
-        assertTrue(f.tasks.now() >= 3_000_000_000L, "not sent before beat 6 (3 s at 120 BPM)");
+        assertTrue(f.tasks.now() >= 4_000_000_000L);
     }
 
     @Test

@@ -40,12 +40,14 @@ public final class LaunchClock {
     }
 
     /**
-     * Runs {@code send} now with null when the request has no {@code at}; otherwise checks the schedule before anything
-     * is sent, waits (running {@code guard} on every poll) and runs {@code send} with the quantization to launch with.
+     * Without {@code at} runs {@code send} with null, then {@code observe}. With it, checks the schedule before anything
+     * is sent, waits (running {@code guard} on every poll), runs {@code send} with the quantization to launch with, and
+     * runs {@code observe} once the play position reaches {@code at}, so the result reports the state at the beat.
      */
-    void hold(HostOperation op, JsonObject p, Runnable guard, Consumer<String> send) {
+    void hold(HostOperation op, JsonObject p, Runnable guard, Consumer<String> send, Runnable observe) {
         if (!p.has("at")) {
             send.accept(null);
+            observe.run();
             return;
         }
         double at = p.get("at").getAsDouble();
@@ -58,7 +60,7 @@ public final class LaunchClock {
                             + " beats from beat 0); nothing was sent.");
         double sendAt = at - step / 2, latest = at - step / 4;
         requireAhead(at, latest);
-        double wait = Math.max(0, sendAt - position());
+        double wait = Math.max(0, at - position());
         long waitNanos = (long)
                 (TimeUnit.MINUTES.toNanos(1) * wait / transport.tempo().value().getRaw());
         if (scheduler.now() + waitNanos + Scheduler.OBSERVE_WINDOW_NANOS > scheduler.deadlineUntil(op))
@@ -77,6 +79,7 @@ public final class LaunchClock {
                 () -> {
                     requireAhead(at, latest);
                     send.accept(with);
+                    scheduler.await(op, () -> position() >= at, observe);
                 });
     }
 

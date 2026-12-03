@@ -679,13 +679,17 @@ public final class ClipModule implements HostModule {
         state.targets.enterClip(op, p.getAsJsonObject("target"), false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
-            state.clock.hold(op, p, () -> state.guard(op, target), quantization -> {
-                LauncherState.requireContent(target.slot);
-                state.guard(op, target);
-                op.markDispatched();
-                LaunchClock.launch(target.slot.api, quantization);
-                state.awaitPlayback(op, target, target.slot, state.clipRef(target));
-            });
+            state.clock.hold(
+                    op,
+                    p,
+                    () -> state.guard(op, target),
+                    quantization -> {
+                        LauncherState.requireContent(target.slot);
+                        state.guard(op, target);
+                        op.markDispatched();
+                        LaunchClock.launch(target.slot.api, quantization);
+                    },
+                    () -> state.awaitPlayback(op, target, target.slot, state.clipRef(target), p.has("at")));
         });
     }
 

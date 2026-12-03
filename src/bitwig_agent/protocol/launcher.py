@@ -46,7 +46,7 @@ class ScheduledArgs(StatusArgs):
     timeoutMs: int = long_timeout()
 
 
-class LauncherStopArgs(LauncherTrackArgs, ScheduledArgs):
+class LauncherStopArgs(ScheduledArgs, LauncherTrackArgs):
     pass
 
 

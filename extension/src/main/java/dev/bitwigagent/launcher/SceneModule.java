@@ -246,18 +246,22 @@ public final class SceneModule implements HostModule {
                 });
     }
 
+    /** Launches the scene; past a scheduled beat ({@code at}) the clips are awaited playing, not just queued. */
     private void launch(HostOperation op, LauncherTargets.Loc at, JsonObject p) {
-        clock.hold(op, p, () -> requireShown(at), quantization -> {
-            requireShown(at);
-            dispatchLaunch(op, at, quantization);
-        });
+        clock.hold(
+                op,
+                p,
+                () -> requireShown(at),
+                quantization -> {
+                    requireShown(at);
+                    op.markDispatched();
+                    LaunchClock.launch(window.scene(at.position()), quantization);
+                },
+                () -> awaitLaunch(op, at, occupied(at.position()), p.has("at")));
     }
 
-    private void dispatchLaunch(HostOperation op, LauncherTargets.Loc at, String quantization) {
-        List<ClipLauncherSlot> clips = occupied(at.position());
-        scheduler.check(op);
-        op.markDispatched();
-        LaunchClock.launch(window.scene(at.position()), quantization);
+    private void awaitLaunch(
+            HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, boolean untilPlaying) {
         scheduler.poll(
                 op,
                 scheduler.observeUntil(op),
@@ -265,15 +269,19 @@ public final class SceneModule implements HostModule {
                     boolean playing = !clips.isEmpty();
                     for (ClipLauncherSlot slot : clips)
                         playing &= slot.isPlaying().get()
-                                || slot.isPlaybackQueued().get();
+                                || !untilPlaying && slot.isPlaybackQueued().get();
                     return playing;
                 },
                 done -> {
                     // A scene without clips has nothing to observe: sent, never claimed as playing.
-                    boolean playing = !clips.isEmpty();
-                    for (ClipLauncherSlot slot : clips)
+                    boolean playing = !clips.isEmpty(), started = true;
+                    for (ClipLauncherSlot slot : clips) {
                         playing &= slot.isPlaying().get();
-                    JsonObject out = clips.isEmpty() || done && !playing ? result(Outcome.SENT, null) : result(done);
+                        started &= slot.isPlaying().get()
+                                || slot.isPlaybackQueued().get();
+                    }
+                    JsonObject out =
+                            clips.isEmpty() || started && !playing ? result(Outcome.SENT, null) : result(playing);
                     out.add("ref", at.sceneRef);
                     out.addProperty("clipCount", clips.size());
                     op.result.complete(out);

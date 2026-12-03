@@ -73,11 +73,15 @@ public final class LauncherModule implements HostModule {
     private void all(HostOperation op, JsonObject p, boolean stop) {
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
         Runnable send = stop ? stopAll() : transport::returnToArrangement;
-        state.clock.hold(op, p, () -> scheduler.check(op), quantization -> {
-            op.markDispatched();
-            send.run();
-            await(op, () -> scheduler.check(op), -1, stop, null);
-        });
+        state.clock.hold(
+                op,
+                p,
+                () -> scheduler.check(op),
+                quantization -> {
+                    op.markDispatched();
+                    send.run();
+                },
+                () -> await(op, () -> scheduler.check(op), -1, stop, null));
     }
 
     private Runnable stopAll() {
@@ -96,13 +100,17 @@ public final class LauncherModule implements HostModule {
         JsonObject trackRef = trackRefs.ref(t);
         LauncherState.Target target =
                 new LauncherState.Target(new LauncherTargets.Loc(t, -1, -1, trackRef, null), track, null);
-        state.clock.hold(op, p, () -> state.guard(op, target), quantization -> {
-            state.guard(op, target);
-            op.markDispatched();
-            if (stop) track.clipLauncherSlotBank().stop();
-            else track.returnToArrangement();
-            await(op, () -> state.guard(op, target), t, stop, trackRef);
-        });
+        state.clock.hold(
+                op,
+                p,
+                () -> state.guard(op, target),
+                quantization -> {
+                    state.guard(op, target);
+                    op.markDispatched();
+                    if (stop) track.clipLauncherSlotBank().stop();
+                    else track.returnToArrangement();
+                },
+                () -> await(op, () -> state.guard(op, target), t, stop, trackRef));
     }
 
     /**
