@@ -47,6 +47,7 @@ import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
+import dev.bitwigagent.launcher.LaunchClock;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
@@ -106,6 +107,7 @@ public final class TestServices {
     final LauncherStructureLock lock;
     private LauncherTargets launcherTargets;
     private LauncherState launcherState;
+    private LaunchClock launchClock;
 
     public TestServices(ControllerHost host, LongSupplier clock) {
         this(host, clock, new FakeChains());
@@ -291,10 +293,15 @@ public final class TestServices {
         return launcherTargets;
     }
 
+    public LaunchClock launchClock() {
+        if (launchClock == null) launchClock = new LaunchClock(transportModule(), scheduler, transportSafety);
+        return launchClock;
+    }
+
     public LauncherState launcherState() {
         if (launcherState == null)
             launcherState = new LauncherState(
-                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets());
+                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets(), launchClock());
         return launcherState;
     }
 
@@ -566,7 +573,7 @@ public final class TestServices {
     }
 
     public SceneModule scene() {
-        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project);
+        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project, launchClock());
     }
 
     /** A test's fake port, or with none the production handle, which fails closed on the simulated host. */
