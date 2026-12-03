@@ -45,7 +45,9 @@ public final class ArrangerCopies {
         /**
          * Puts a copy of the clip {@code ref} names on the main lane of the track behind {@code toProxy} at {@code
          * start} (MOVE: and deletes the clip) in one Undo step, refusing an overlap there before anything changes, and
-         * reads both lanes back: {clip: the new clip's row, patternClips: how many clips use its pattern}.
+         * reads both lanes back: {clip: the new clip's row, patternClips: how many clips use its pattern,
+         * automationClips: the automation clips that follow the source clip, carried on its own track (as read back)
+         * or staying}.
          */
         JsonObject copy(
                 Object fromProxy,
@@ -181,6 +183,7 @@ public final class ArrangerCopies {
                     // The clip's record before the move, as the same-track move returns it.
                     if (mode == Mode.MOVE) out.add("previous", s.row(0, result.getAsJsonObject("previous")));
                     out.add("pattern", pattern(result));
+                    out.add("automationClips", result.get("automationClips"));
                     out.addProperty("op", mode == Mode.MOVE ? "move" : "copy");
                     undoStep(out, true);
                     return out;

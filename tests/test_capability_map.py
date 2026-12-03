@@ -65,7 +65,7 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
     assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
     assert "| Make a time selection or clip selection | ○ Not supported | — |" in text
     assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
-    for internal in ("sha256", "evidence", "147", "audit", "records"):
+    for internal in ("sha256", "evidence", "148", "audit", "records"):
         assert internal not in text.lower()
 
 

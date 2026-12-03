@@ -165,6 +165,16 @@ def test_clips_insert_names_a_parameter_and_the_launcher_clip():
 ARRANGED = {"automationClip": {"start": 32, "length": 16}}
 
 
+def test_a_clip_scope_takes_a_launcher_or_an_arranger_clip_and_nothing_else():
+    arranger = {"kind": "clip", "track": TRACK, "lane": "main", "start": 16, "name": "Riff"}
+    for method in ("automation.points.get", "automation.clips.insert"):
+        for clip in (CLIP, arranger):
+            args = {"target": VOLUME, "scope": {"clip": clip}}
+            assert validate_call(method, args)[0] == args
+        with pytest.raises(ValidationError):
+            validate_call(method, {"target": VOLUME, "scope": {"clip": {**arranger, "lane": "take"}}})
+
+
 def test_a_scope_is_a_launcher_clip_or_an_arranger_automation_clip():
     clip = {
         "kind": "clip",

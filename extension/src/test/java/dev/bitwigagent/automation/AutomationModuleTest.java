@@ -683,6 +683,46 @@ public final class AutomationModuleTest {
         assertRpcError("unsupported_scope", f.start("automation.points.get", tempo));
     }
 
+    static JsonObject ofArrangerClip(String method, double start) {
+        JsonObject p = get("volume"), scope = new JsonObject();
+        scope.add("clip", Refs.arrangerClip(TRACK, start, "Riff"));
+        p.add("scope", scope);
+        if (method.equals("automation.points.set")) p.add("points", points(point(1, 0.7, "hold")));
+        return p;
+    }
+
+    @Test
+    void anArrangerClipsOwnAutomationClipIsTheOneAtItsPlace() {
+        Fixture f = new Fixture(false);
+        f.lane.arrangerClips.put(16.0, new AutomationLane.Span(16, 4));
+        JsonObject p = ofArrangerClip("automation.clips.insert", 16);
+        accepted("automation.clips.insert", p);
+        HostOperation missing = f.start("automation.points.set", ofArrangerClip("automation.points.set", 16));
+        f.drain();
+        assertEquals("automation.clips.insert", assertRpcError("target_not_found", missing).next);
+        JsonObject created = f.call("automation.clips.insert", p);
+        assertTrue(
+                created.get("outcome").getAsString().equals("applied")
+                        && f.lane.lastTarget.automationClip.equals(new AutomationLane.Span(16, 4))
+                        && f.lane.lastTarget.arrangerClip.equals(Refs.arrangerClip(TRACK, 16, "Riff"))
+                        && created.getAsJsonObject("scope").has("clip"),
+                created.toString());
+        JsonObject written = f.call("automation.points.set", ofArrangerClip("automation.points.set", 16));
+        JsonObject read = f.call("automation.points.get", arranged("automation.points.get", 16, 4));
+        assertTrue(
+                written.get("outcome").getAsString().equals("applied")
+                        && read.getAsJsonObject("lane")
+                                .get("pointsHash")
+                                .equals(written.getAsJsonObject("lane").get("pointsHash")),
+                "the clip scope and the automationClip scope name the same automation clip: " + read);
+        assertEquals(
+                "already_matched",
+                f.call("automation.clips.insert", p).get("outcome").getAsString());
+        HostOperation gone = f.start("automation.points.get", ofArrangerClip("automation.points.get", 32));
+        f.drain();
+        assertRpcError("target_not_found", gone);
+    }
+
     @Test
     void anEmptyWriteNeedsNoAutomationClip() {
         AutomationLane.Observed none = AutomationFake.observed(false, List.of(), List.of());
@@ -699,6 +739,8 @@ public final class AutomationModuleTest {
         JsonObject scope = new JsonObject();
         scope.add("clip", Refs.launcherClip(Refs.track(other, "Track 1"), Refs.scene(0, null), "Riff"));
         p.add("scope", scope);
+        assertRpcError("invalid_target", f.start("automation.points.get", p));
+        scope.add("clip", Refs.arrangerClip(Refs.track(other, "Track 1"), 0, "Riff"));
         assertRpcError("invalid_target", f.start("automation.points.get", p));
         assertEquals(0, f.lane.reads, "refused before any launcher or native access");
     }
@@ -781,6 +823,51 @@ public final class AutomationModuleTest {
         assertTrue(
                 !rejected.dispatched() && before.host.services.holds.list().isEmpty(),
                 "pre-dispatch refusal holds nothing");
+    }
+
+    @Test
+    void aSendLevelIsATargetOnTheSendsTrack() {
+        HostFixture host = new HostFixture();
+        host.tracks[0].child("channelId").emit(ID);
+        host.transport.child("isPlaying").emit(false);
+        Object proxy = new Object();
+        String[] name = {"FX 1"};
+        JsonObject[] asked = {null};
+        host.services.sends = ref -> {
+            asked[0] = ref;
+            return new AutomationModule.Send() {
+                @Override
+                public int trackSlot() {
+                    return 0;
+                }
+
+                @Override
+                public Object proxy() {
+                    return proxy;
+                }
+
+                @Override
+                public dev.bitwigagent.host.RequestSnapshot snapshot() {
+                    return new dev.bitwigagent.host.RequestSnapshot().with(() -> name[0]);
+                }
+            };
+        };
+        AutomationFake lane = new AutomationFake(host.tasks::add);
+        AutomationModule module = host.services.automation(lane);
+        JsonObject send = Refs.send(TRACK, 0, "FX 1"), p = new JsonObject();
+        p.add("target", Refs.parameter(send, "level", null));
+        HostOperation op = host.start(module, "automation.points.get", p);
+        host.drain();
+        assertTrue(
+                op.result.isDone() && !op.result.isCompletedExceptionally() && asked[0].equals(send),
+                "the send ref is located through the mixer");
+        assertTrue(
+                lane.lastTarget.kind == AutomationModule.Target.Kind.SEND && lane.lastTarget.send == proxy,
+                "the adapter gets the Send proxy");
+        HostOperation moved = host.start(module, "automation.points.get", p);
+        name[0] = "FX 2";
+        host.drain();
+        assertRpcError("target_changed", moved);
     }
 
     static JsonObject get(String kind) {

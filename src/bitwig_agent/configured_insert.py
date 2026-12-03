@@ -64,23 +64,26 @@ def refuse_all(extra: Mapping[str, Any], why: dict[str, Any]) -> list[Step]:
 
 
 def param_steps(params: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> list[Step]:
-    """A parameters.set per name, resolved against the new object's parameter rows; a missing or shared name refuses."""
+    """A parameters.set per name or ref id, resolved against the new object's parameter rows; a missing key or one
+    that several rows answer to refuses."""
     settable = [row for row in rows if "ref" in row]
     names = list(dict.fromkeys(str(row.get("name")) for row in settable))
     steps: list[Step] = []
     for name, value in params.items():
         step, method = f"params.{name}", "parameters.set"
-        hits = [row["ref"] for row in settable if row.get("name") == name]
+        hits = [row["ref"] for row in settable if name in (row.get("name"), row["ref"]["id"])]
         if len(hits) == 1:
             steps.append(Call(step, method, {"target": hits[0], "value": value}))
         elif hits:
-            why = not_applied("ambiguous_name", f"{len(hits)} parameters are called {name!r}.", candidates=hits)
+            why = not_applied("ambiguous_name", f"{len(hits)} parameters answer to {name!r}.", candidates=hits)
             steps.append(Refused(step, method, why))
         else:
             close = difflib.get_close_matches(name, names, MAX_CANDIDATES, 0.5) or names[:MAX_CANDIDATES]
             steps.append(
                 Refused(
-                    step, method, not_applied("unknown_name", f"No parameter is called {name!r}.", candidates=close)
+                    step,
+                    method,
+                    not_applied("unknown_name", f"No parameter has the name or id {name!r}.", candidates=close),
                 )
             )
     return steps

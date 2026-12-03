@@ -17,7 +17,8 @@ final class ParameterRefs {
             MODULATOR = "modulator",
             GRID_MODULE = "gridModule",
             TRACK = "track",
-            TRANSPORT = "transport";
+            TRANSPORT = "transport",
+            SEND = "send";
     static final List<String> OWNERS = MethodSpecs.load().parameterOwners();
 
     static {
@@ -28,7 +29,7 @@ final class ParameterRefs {
 
     /** At load: the owner kinds resolved here must be exactly the bundle's. */
     static void check(List<String> owners) {
-        if (!Set.copyOf(owners).equals(Set.of(DEVICE, REMOTE_PAGE, MODULATOR, GRID_MODULE, TRACK, TRANSPORT)))
+        if (!Set.copyOf(owners).equals(Set.of(DEVICE, REMOTE_PAGE, MODULATOR, GRID_MODULE, TRACK, TRANSPORT, SEND)))
             throw new IllegalStateException("Parameter owner kinds differ from the protocol bundle: " + owners);
     }
 
