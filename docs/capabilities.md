@@ -120,7 +120,7 @@ Tasks marked † are less common and not counted above.
 | Set a launcher clip's loop timing and Next Action † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Set a launcher clip's Shuffle and Accent † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
-| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ Partial, verified on 6.1.10 Linux: Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not (an already normalized clip and one Bitwig did not normalize read back the same); auto-fade, reset fades and merge duplicate patterns are sent and not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ Partial, not yet verified: Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not (an already normalized clip and one Bitwig did not normalize read back the same); auto-fade, reset fades and merge duplicate patterns are sent and not read back. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Mix view
 
@@ -190,6 +190,7 @@ Tasks marked † are less common and not counted above.
 | Slice audio in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, verified on 6.1.10 Linux: Audio clips on the timeline: a clip's fade in and fade out length, curve (linear or S-curve) and level are set and read back. Audio clips in the Clip Launcher: only auto-fade and reset fades, which are sent and not read back. Fades on the audio events inside a clip and crossfades are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
 | Reverse an audio event or change its pitch | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
+| Change a timeline audio clip's gain † | ◔ Available, not yet verified | [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Notes
 

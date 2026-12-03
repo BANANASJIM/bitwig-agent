@@ -376,7 +376,6 @@ final class ArrangerEditsTest {
         verse.kind = "audio";
         for (String field : List.of("playStart", "playStop"))
             assertRpcError("invalid_params", f.startAndDrain("clips.set", params("target", verse(), field, 2)));
-        assertRpcError("invalid_params", f.startAndDrain("clips.gain", params("target", verse(), "deltaDb", 6)));
         assertRpcError(
                 "unsupported_scope",
                 f.startAndDrain("clips.transform", params("targets", array(verse()), "op", "normalize")));
