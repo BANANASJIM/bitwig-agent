@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 92 of 121 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 93 of 121 common tasks (77%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 92 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 93 |
+| ◔ Available, not yet verified | 0 |
 | ◑ Partial | 28 |
 | ○ Not supported | 0 |
 
@@ -36,7 +36,7 @@ Tasks marked † are less common and not counted above.
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
-| [Projects and export](#projects-and-export) | 6 | 4 | 1 | 1 | 0 | `●●●●●●●●●●●●●◔◔◔◔◑◑◑` |
+| [Projects and export](#projects-and-export) | 6 | 5 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [The Grid](#the-grid) | 13 | 12 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 
 ## Concepts and the window
@@ -227,12 +227,12 @@ Tasks marked † are less common and not counted above.
 | Read the project state and whether it has unsaved changes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`status`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`context.get`](../PROTOCOL.md#domain-controls) |
 | Save the project | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Save the project as a new file | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
-| Open a saved project | ◔ Available, not yet verified | [`project.open`](../PROTOCOL.md#domain-controls) |
+| Open a saved project | ● Verified on 6.1.10 Linux | [`project.open`](../PROTOCOL.md#domain-controls) |
 | Collect and Save: copy the samples a project uses into its folder † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ Partial, verified on 6.1.10 Linux: No real-time export. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Export the arrangement as a MIDI file † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`export.midi`](../PROTOCOL.md#domain-controls) |
-| Activate the audio engine † | ◔ Available, not yet verified | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
+| Activate the audio engine † | ● Verified on 6.1.10 Linux | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
 
 ## The Grid
 
