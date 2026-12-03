@@ -11,6 +11,7 @@ from bitwig_agent.protocol.bundle import export_bundle
 from bitwig_agent.protocol.clips import (
     CLIP_OPS,
     MAX_EVENT_TEMPO,
+    MAX_FADE_LEVEL,
     MAX_GAIN_DB,
     MAX_TRANSFORM_TARGETS,
     MIN_EVENT_TEMPO,
@@ -707,3 +708,26 @@ def test_clips_record_takes_a_slot_ref_and_needs_the_engine():
     assert spec.requires == ("engine",)
     assert spec.inspect == "launcher.list"
     assert spec.annotations is EDIT
+
+
+def test_clip_fades():
+    for params in (
+        {"target": ARRANGER_CLIP_REF, "in": {"length": 0.25}},
+        {"target": ARRANGER_CLIP_REF, "out": {"length": 0, "shape": "sCurve"}},
+        {"target": ARRANGER_CLIP_REF, "in": {"shape": "slope"}, "out": {"level": MAX_FADE_LEVEL}},
+        {"target": ARRANGER_CLIP_REF, "in": {"level": 0}},
+    ):
+        assert validate_call("clips.fades.set", params)[0] == params
+    assert TOOLS["clips.fades.set"].annotations == EDIT
+    for bad in (
+        {"target": ARRANGER_CLIP_REF},
+        {"target": ARRANGER_CLIP_REF, "in": {}},
+        {"target": ARRANGER_CLIP_REF, "in": {}, "out": {}},
+        {"target": ARRANGER_CLIP_REF, "in": {"length": -1}},
+        {"target": ARRANGER_CLIP_REF, "out": {"level": MAX_FADE_LEVEL + 1}},
+        {"target": ARRANGER_CLIP_REF, "out": {"shape": "exponential"}},
+        {"target": ARRANGER_CLIP_REF, "out": {"curve": 1}},
+        {"target": CLIP_REF, "in": {"length": 1}},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("clips.fades.set", bad)

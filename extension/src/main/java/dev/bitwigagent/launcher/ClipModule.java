@@ -50,6 +50,7 @@ public final class ClipModule implements HostModule {
             "clips.duplicate",
             "clips.slice",
             "clips.stretch",
+            "clips.fades.set",
             "clips.gain",
             "clips.split");
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
@@ -80,6 +81,7 @@ public final class ClipModule implements HostModule {
     private final ArrangerCopies copies;
     private final ClipSlicer slicer;
     private final ClipTempo tempo;
+    private final ClipFades fades;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -93,7 +95,8 @@ public final class ClipModule implements HostModule {
             ArrangerCopies copies,
             LauncherCopies launcherCopies,
             ClipSlicer slicer,
-            ClipTempo tempo) {
+            ClipTempo tempo,
+            ClipFades fades) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -107,6 +110,7 @@ public final class ClipModule implements HostModule {
         this.copies = copies;
         this.slicer = slicer;
         this.tempo = tempo;
+        this.fades = fades;
         this.launcherCopies = launcherCopies;
     }
 
@@ -148,6 +152,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.stretch":
                 validateStretch(p);
+                break;
+            case "clips.fades.set":
+                ClipFades.validate(p);
                 break;
             case "clips.quantize":
                 if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
@@ -383,6 +390,9 @@ public final class ClipModule implements HostModule {
             case "clips.stretch":
                 if (p.get("tempo").getAsJsonPrimitive().isNumber()) tempo.stretch(op, p, op.result::complete);
                 else command(op, method, p, ClipCommands.stretch(p.get("tempo").getAsString()));
+                break;
+            case "clips.fades.set":
+                fades.set(op, p, op.result::complete);
                 break;
             case "clips.gain":
                 command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
