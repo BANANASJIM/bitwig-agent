@@ -4,7 +4,7 @@ Keep four versions apart: the running Bitwig and platform (observe the applicati
 
 ## Changes that affect production guidance
 
-Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releases/) lists Bitwig Studio 6.1.10 (2026-11-25) as the newest release, after 6.1.9 (2026-11-20), 6.1.8 (2026-11-17) and 6.1.7 (2026-11-05). Release 0.5.0 of the bridge supports 6.1.4 and 6.1.7; the repository's `main` adds 6.1.10 (all API 25), each with the exact loaded-JAR gate; 6.1.5, 6.1.6, 6.1.8 and 6.1.9 are not supported. The [6.1.10 release notes](https://www.bitwig.com/dl/Bitwig%20Studio/6.1.10/release_notes/) mention no Controller API version change. Recheck the archive before answering a later "latest version" question. The online user guide still identifies as 5.3, so it supplies concepts while newer release notes override changed controls and names.
+Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releases/) lists Bitwig Studio 6.1.10 (2026-11-25) as the newest release, after 6.1.9 (2026-11-20), 6.1.8 (2026-11-17) and 6.1.7 (2026-11-05). Release 0.6.0 of the bridge supports 6.1.4, 6.1.7 and 6.1.10 (all API 25), each with the exact loaded-JAR gate; 6.1.5, 6.1.6, 6.1.8 and 6.1.9 are not supported. The [6.1.10 release notes](https://www.bitwig.com/dl/Bitwig%20Studio/6.1.10/release_notes/) mention no Controller API version change. Recheck the archive before answering a later "latest version" question. The online user guide still identifies as 5.3, so it supplies concepts while newer release notes override changed controls and names.
 
 | Release | Changes | Consequence |
 | --- | --- | --- |

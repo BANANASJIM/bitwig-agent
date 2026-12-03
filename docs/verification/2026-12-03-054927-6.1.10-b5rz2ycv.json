@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "6ff7e908",
+    "build": "6ff7e908+4c2872d21aee"
+  },
+  "checks": [
+    {
+      "capability": "grid.modulator-out",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159",
+        "modulators.map": "sha256:d9a5b4a8e88a0ef66ddfccef0a1ad4c4050201956080c6c0ac170abbca8e7f77"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:9aee9b633d0cbde4"
+}

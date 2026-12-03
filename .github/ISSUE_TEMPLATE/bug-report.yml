@@ -28,7 +28,7 @@ body:
     id: agent-version
     attributes:
       label: bitwig-agent version and install route
-      placeholder: "0.5.0 from pipx / AUR / source checkout at <commit>"
+      placeholder: "0.6.0 from pipx / AUR / source checkout at <commit>"
     validations:
       required: true
   - type: textarea

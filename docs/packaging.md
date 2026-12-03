@@ -60,7 +60,7 @@ Changes to the system package do not update an already-copied user extension. Us
 
 The separate [`aur.yml` workflow](https://github.com/BANANASJIM/bitwig-agent/blob/main/.github/workflows/aur.yml) runs on a published GitHub release or explicit manual dispatch, **not** on each main-branch push: its immutable release sources must already exist. It checks tag/Python/recipe version agreement, then builds and rebuilds as an unprivileged user inside a digest-pinned disposable official Arch container. It checks `.SRCINFO`, rejects namcap errors, installs with documentation extraction enabled, verifies owned files and exercises the matching installed Python/MCP consumer plus the explicit user-extension copy. The release run verifies real published downloads; updating main afterward cannot repair a stale recipe in an existing tag. It never uploads to AUR, installs Bitwig or changes a real user's extension directory. Consult actual workflow output; configured checks are not proof of success.
 
-Version `0.5.0` maps the exact Bitwig 6.1.4 and 6.1.7 bindings ([supported versions](../README.md#supported-bitwig-versions)). Older artifacts and pinned recipes remain unchanged. Never replace their bytes or relax the loaded-JAR gate to accommodate a host upgrade.
+Version `0.6.0` maps the exact Bitwig 6.1.4, 6.1.7 and 6.1.10 bindings ([supported versions](../README.md#supported-bitwig-versions)). Older artifacts and pinned recipes remain unchanged. Never replace their bytes or relax the loaded-JAR gate to accommodate a host upgrade.
 
 ## Build once, promote the same artifacts
 
@@ -81,7 +81,7 @@ Prepare the version in its own pull request, after the last change for the relea
 1. Choose `X.Y.Z` by [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is `0.y.z`, a `Breaking changes` or `Added` entry under `Unreleased` bumps the minor version; fixes alone bump the patch version.
 2. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (the release date, ISO 8601) and add an empty `## [Unreleased]` above it. At the bottom, point `[Unreleased]` at `compare/vX.Y.Z...HEAD` and add the `[X.Y.Z]` release link, newest first ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)).
 3. Set `version` in `pyproject.toml` and `pkgver` in `packaging/aur/PKGBUILD`; `.SRCINFO` and the recipe hashes follow once the assets exist (below).
-4. Update the release-scoped support statements, which name the version: `git grep -nF` the previous version (for example `0.5.0`) finds them in the README (warning, badge, supported-versions table), INSTALL, USAGE, VERIFICATION, the docs index, the architecture guide, this guide, the skill's version reference and the bug-report form.
+4. Update the release-scoped support statements, which name the version: `git grep -nF` the previous version (for example `0.6.0`) finds them in the README (warning, badge, supported-versions table), INSTALL, USAGE, VERIFICATION, the docs index, the architecture guide, this guide, the skill's version reference and the bug-report form.
 
 Releases are built locally against a maintainer's licensed Bitwig JAR; public CI does not have that dependency. The commands are instructions, not evidence that any check ran. Follow [Build once, promote the same artifacts](#build-once-promote-the-same-artifacts), with these specifics:
 
