@@ -1005,7 +1005,7 @@ CLIPS_SET_DESCRIPTION = (
     + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Returns the new ref. Never retry unknown."
 )
-AUTOMATION_FOLLOW = "A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back, {from, to} where it landed or {from, deleted: true}, [] when none follow. "
+AUTOMATION_FOLLOW = "A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. "
 CLIPS_DELETE_DESCRIPTION = (
     (
         "Delete one clip (launcher or arranger). Needs a stopped transport, recording/automation-write off and the clip "
@@ -1034,7 +1034,7 @@ CLIPS_COPY_DESCRIPTION = (
         "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
         "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
         "source's pattern (aliasOf in the result) and works on the source clip's own track only (another to.track is "
-        "unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). On its own track the copy takes the clip's automation clips along in the same Undo step (a copy of each, its own pattern, or an alias with alias:true; one that would land on another automation clip is refused as overlap before anything changes); onto another track they stay ({from, stayed: true}). "
+        "unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). On its own track the copy takes the clip's automation clips along in the same Undo step (a copy of each, its own pattern, or an alias with alias:true; one that would land on another automation clip is refused as overlap before anything changes); a copy onto another track gets none and the source keeps them ({from, copied: false}). "
     )
     + AUTOMATION_FOLLOW
     + (
@@ -1062,8 +1062,10 @@ CLIPS_MOVE_DESCRIPTION = (
     "audio or hybrid track): in one Undo step the clip appears on to.track at to.start with its content (not the "
     "source's pattern, so an alias is not known to stay an alias) and leaves its own track, read back natively; the "
     "result's ref is the new one. On its own track the move takes the clip's automation clips along in the same Undo "
-    "step (one that would land on another automation clip is refused as overlap before anything changes); onto "
-    "another track they stay ({from, stayed: true}). " + AUTOMATION_FOLLOW + ARRANGER_STRUCTURE
+    "step (one that would land on another automation clip is refused as overlap before anything changes); a clip "
+    "that has automation clips is not moved onto another track (unsupported_scope, nothing changes). "
+    + AUTOMATION_FOLLOW
+    + ARRANGER_STRUCTURE
 )
 CLIPS_RECORD_DESCRIPTION = (
     "Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The "

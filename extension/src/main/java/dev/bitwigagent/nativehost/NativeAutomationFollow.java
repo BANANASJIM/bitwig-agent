@@ -25,7 +25,7 @@ import java.util.List;
 final class NativeAutomationFollow {
     private final NativeHost.Access a;
     private final Method lanes, all, follows, content, events, start, length, setStart, clear, add, delete, copy;
-    private final Method makeUnique;
+    private final Method makeUnique, points, raw, interpolation, curve;
 
     NativeAutomationFollow(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -44,33 +44,60 @@ final class NativeAutomationFollow {
         delete = a.exactMethod("timeline.delete", void.class, false, Collection.class);
         copy = a.exactMethod("event.timed.copy", a.type("event"), false);
         makeUnique = a.exactMethod("clip.event.makeUnique", void.class, false);
+        points = a.exactMethod("automation.clip.points", a.type("automation.timeline"), false);
+        raw = a.exactMethod("automation.value.raw", double.class, false);
+        interpolation = a.exactMethod("automation.value.interpolation", a.type("automation.interpolation"), false);
+        curve = a.exactMethod("automation.point.curve", double.class, false);
     }
 
-    /** One automation clip that follows an arranger clip: its lane content, the clip and where it was. */
+    /** One automation clip that follows an arranger clip: its lane content, the clip, where it was and its points. */
     static final class Related {
         final Object content, clip;
         final double start, length;
+        final List<List<Object>> points;
         Object carried;
 
-        Related(Object content, Object clip, double start, double length) {
+        Related(Object content, Object clip, double start, double length, List<List<Object>> points) {
             this.content = content;
             this.clip = clip;
             this.start = start;
             this.length = length;
+            this.points = points;
         }
     }
 
-    /** The automation clips on the track's following lanes that lie inside {@code [from, to]}, in lane order. */
-    List<Related> related(Object track, double from, double to) {
-        List<Related> out = new ArrayList<>();
+    /**
+     * What follows an arranger clip over {@code [from, to]} on the track's following lanes: the automation clips inside
+     * it ({@code inside}, which go along) and the ones that cross its edges ({@code crossing}, which do not).
+     */
+    static final class Found {
+        final List<Related> inside = new ArrayList<>(), crossing = new ArrayList<>();
+    }
+
+    Found related(Object track, double from, double to) {
+        Found out = new Found();
         for (Object lane : (List<?>) a.invoke(all, a.invoke(lanes, track))) {
             if (!(Boolean) a.invoke(follows, lane, true)) continue;
             Object laneContent = a.invoke(content, lane);
             for (Object clip : clips(laneContent)) {
                 double s = (Double) a.invoke(start, clip), l = (Double) a.invoke(length, clip);
-                if (s >= from - EPS && s + l <= to + EPS) out.add(new Related(laneContent, clip, s, l));
+                Related r = new Related(laneContent, clip, s, l, points(clip));
+                if (s >= from - EPS && s + l <= to + EPS) out.inside.add(r);
+                else if (s < to - EPS && s + l > from + EPS) out.crossing.add(r);
             }
         }
+        return out;
+    }
+
+    /** An automation clip's points as compared: beat, raw value, interpolation and curve of each, in order. */
+    private List<List<Object>> points(Object clip) {
+        List<List<Object>> out = new ArrayList<>();
+        for (Object point : (List<?>) a.invoke(events, a.invoke(points, clip)))
+            out.add(List.of(
+                    a.invoke(start, point),
+                    a.invoke(raw, point),
+                    a.invoke(interpolation, point),
+                    a.invoke(curve, point)));
         return out;
     }
 
@@ -126,15 +153,16 @@ final class NativeAutomationFollow {
      * Each automation clip read back where the edit put it ({@code shift} beats on, or gone when {@code deleted}), as
      * {@code automationClips: [{from {start, length}, to {start, length}}]} or {@code [{from, deleted: true}]}; one that is not is a mismatch.
      */
-    JsonArray readBack(List<Related> related, double shift, boolean deleted, boolean sourceKept) {
+    JsonArray readBack(Found found, double shift, boolean deleted, boolean sourceKept) {
         JsonArray out = new JsonArray();
-        for (Related r : related) {
+        for (Related r : found.inside) {
             List<?> now = clips(r.content);
             boolean ok = deleted
                     ? !now.contains(r.clip)
                     : now.contains(r.carried)
                             && Math.abs((Double) a.invoke(start, r.carried) - (r.start + shift)) <= EPS
                             && Math.abs((Double) a.invoke(length, r.carried) - r.length) <= EPS
+                            && points(r.carried).equals(r.points)
                             && (r.carried == r.clip || now.contains(r.clip) == sourceKept);
             if (!ok) throw NativeArrangerAccess.mismatch("an automation clip did not go along with the clip");
             JsonObject row = new JsonObject();
@@ -143,19 +171,34 @@ final class NativeAutomationFollow {
             else row.add("to", span(r.start + shift, r.length));
             out.add(row);
         }
+        crossing(out, found);
         return out;
     }
 
-    /** The automation clips that stay where they are (an edit onto another track), as {@code [{from, stayed: true}]}. */
-    static JsonArray stayed(List<Related> related) {
+    /**
+     * A copy onto another track: the source keeps its automation clips and the copy gets none, as {@code [{from,
+     * copied: false}]} (lanes do not map across tracks).
+     */
+    static JsonArray notCopied(Found found) {
         JsonArray out = new JsonArray();
-        for (Related r : related) {
+        for (Related r : found.inside) {
             JsonObject row = new JsonObject();
             row.add("from", span(r.start, r.length));
-            row.addProperty("stayed", true);
+            row.addProperty("copied", false);
             out.add(row);
         }
+        crossing(out, found);
         return out;
+    }
+
+    /** The automation clips that cross the clip's edges stay where they are, as {@code [{from, crossing: true}]}. */
+    private static void crossing(JsonArray out, Found found) {
+        for (Related r : found.crossing) {
+            JsonObject row = new JsonObject();
+            row.add("from", span(r.start, r.length));
+            row.addProperty("crossing", true);
+            out.add(row);
+        }
     }
 
     private List<?> clips(Object laneContent) {

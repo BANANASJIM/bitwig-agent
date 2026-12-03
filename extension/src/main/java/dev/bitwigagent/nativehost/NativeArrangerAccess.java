@@ -557,13 +557,13 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 if (near(to, s)) return already(lane, op, clip, previous);
                 requireFree(lane, before, clip, to, to + l);
                 NativeAutomationFollow carry = follow();
-                List<NativeAutomationFollow.Related> related = carry.related(lane.track, s, s + l);
-                carry.requireFree(related, to - s);
+                NativeAutomationFollow.Found related = carry.related(lane.track, s, s + l);
+                carry.requireFree(related.inside, to - s);
                 lane.guard(check);
                 beforeWrite.run();
                 lane.transaction("Move Arranger Clip", () -> {
                     a.invoke(setStart, clip, to);
-                    carry.move(related, to - s);
+                    carry.move(related.inside, to - s);
                 });
                 lane.guard(check);
                 if (!lane.clips().contains(clip)
@@ -598,12 +598,12 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             }
             case "delete": {
                 NativeAutomationFollow carry = follow();
-                List<NativeAutomationFollow.Related> related = carry.related(lane.track, s, s + l);
+                NativeAutomationFollow.Found related = carry.related(lane.track, s, s + l);
                 lane.guard(check);
                 beforeWrite.run();
                 lane.transaction("Delete Arranger Clip", () -> {
                     a.invoke(delete, lane.timeline, new ArrayList<>(List.of(clip)));
-                    carry.delete(related);
+                    carry.delete(related.inside);
                 });
                 lane.guard(check);
                 List<Object> after = lane.clips();
