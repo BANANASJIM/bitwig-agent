@@ -80,6 +80,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     String structureError, mapError, insertError;
     private static final String UPDATE_LABEL = "Change Modulation";
     private final LazyBinding<Update> update = new LazyBinding<>("Exact modulation mapping setters unavailable: ");
+    private final LazyBinding<Class<?>> sidechainType = new LazyBinding<>("Routing component class unavailable: ");
 
     public NativeModulatorEditAccess(NativeHost.Access bindings, NativeGridAdapter gridAccess)
             throws ReflectiveOperationException {
@@ -286,6 +287,14 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public boolean isTarget(Object child) {
         return targetType.isInstance(child);
+    }
+
+    /** Without the routing component class a sidechain chooser stays an unsupported child. */
+    @Override
+    public boolean isSidechain(Object child) {
+        LazyBinding.Bind<Class<?>> bind = () -> bindings.type("routing.component");
+        return sidechainType.unavailable(bind) == null
+                && sidechainType.get(bind).isInstance(child);
     }
 
     @Override
