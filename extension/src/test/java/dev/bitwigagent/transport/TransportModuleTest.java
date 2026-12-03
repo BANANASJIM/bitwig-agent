@@ -185,6 +185,42 @@ public final class TransportModuleTest {
     }
 
     @Test
+    void startingRecordingNamesTheArmedTracksItRecordsInto() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        f.tracks[0].child("arm").data = true;
+        JsonObject result =
+                f.call(module, "transport.set", HostFixture.json("{\"playing\":true,\"arrangerRecordEnabled\":true}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        JsonArray armed = result.getAsJsonArray("armedTracks");
+        assertEquals(1, armed.size(), result.toString());
+        assertEquals(HostFixture.A, armed.get(0).getAsJsonObject().get("id").getAsString());
+        assertEquals(
+                TransportModule.ARMED, result.getAsJsonArray("warnings").get(0).getAsString());
+        assertTrue(f.tracks[0].child("arm").writes == 0, "the warning changes nothing");
+        JsonObject overdub = f.call(module, "transport.set", HostFixture.json("{\"arrangerOverdubEnabled\":true}"));
+        assertFalse(overdub.has("armedTracks"), "a call that does not start recording does not warn: " + overdub);
+    }
+
+    @Test
+    void recordingWithoutArmedTracksOrWithoutPlaybackDoesNotWarn() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        JsonObject result =
+                f.call(module, "transport.set", HostFixture.json("{\"playing\":true,\"arrangerRecordEnabled\":true}"));
+        assertFalse(result.has("armedTracks"), result.toString());
+        assertFalse(result.toString().contains(TransportModule.ARMED), result.toString());
+        HostFixture stopped = new HostFixture();
+        stopped.tracks[0].child("arm").data = true;
+        JsonObject armedOnly = stopped.call(
+                stopped.services.transportModule(),
+                "transport.set",
+                HostFixture.json("{\"arrangerRecordEnabled\":true}"));
+        assertFalse(
+                armedOnly.has("armedTracks"), "Global Record armed while stopped records nothing yet: " + armedOnly);
+    }
+
+    @Test
     void theRecordingFieldsAreWrittenAndReadBack() {
         HostFixture f = new HostFixture();
         TransportModule module = f.services.transportModule();

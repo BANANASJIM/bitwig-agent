@@ -9,6 +9,8 @@ import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.launcher.Note;
+import dev.bitwigagent.launcher.NoteFeatures;
 import java.lang.reflect.Method;
 import java.util.*;
 
@@ -41,6 +43,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
     private final LazyBinding<Quantizing> quantizing = new LazyBinding<>("Exact Quantize Audio bindings unavailable: ");
     private final LazyBinding<Method> consolidating = new LazyBinding<>("Exact Consolidate bindings unavailable: ");
+    private final LazyBinding<NativeNoteWriteAccess> notes = new LazyBinding<>("Exact note bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -498,6 +501,13 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
             targets.add(clip.clip);
         }
         List<Object> before = lane.clips();
+        NativeNoteWriteAccess reader = notes.get(() -> new NativeNoteWriteAccess(a));
+        Map<Object, List<Note>> sourceNotes = new IdentityHashMap<>();
+        for (Object clip : before) {
+            double s = (Double) a.invoke(start, clip);
+            List<Note> held = s < to && s + (Double) a.invoke(length, clip) > from ? reader.notesOf(clip) : null;
+            if (held != null) sourceNotes.put(clip, held);
+        }
         Selections selections = new Selections(lane.project);
         for (NativeArrangerAccess.Located clip : located) clip.guard();
         beforeWrite.run();
@@ -518,6 +528,14 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(made.get(0), after.indexOf(made.get(0))));
         out.add("replaced", replaced);
+        List<Note> madeNotes = reader.notesOf(made.get(0));
+        if (madeNotes != null) {
+            List<Note> taken = new ArrayList<>();
+            for (Object clip : gone) taken.addAll(sourceNotes.getOrDefault(clip, List.of()));
+            JsonArray baked = new JsonArray();
+            NoteFeatures.baked(taken, madeNotes).forEach(baked::add);
+            out.add("baked", baked);
+        }
         a.provenance(out);
         return out;
     }

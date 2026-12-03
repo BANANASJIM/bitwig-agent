@@ -23,6 +23,7 @@ import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.*;
 import java.util.function.DoubleConsumer;
+import java.util.function.Supplier;
 
 /**
  * Absolute transport controls, including the recording and automation-write modes. Those modes stay writable while
@@ -77,6 +78,10 @@ public final class TransportModule implements HostModule {
     private static final List<String> GROOVE_AMOUNTS =
             List.of("shuffleAmount", "shuffleRate", "accentAmount", "accentRate", "accentPhase");
 
+    static final String ARMED =
+            "Global Record is recording into the armed tracks in armedTracks: each records what it plays and an empty"
+                    + " clip wherever it plays nothing. Disarm a track that should not record with tracks.set arm=false.";
+
     private static final ValueMatch BEATS_AND_TEMPO = ValueMatch.raw(1e-6);
     private static final Set<String> BEATS_AND_TEMPO_KEYS = Set.of("tempo", "position", "loopStart", "loopLength");
     /** Fields every host reports at startup; a newer field that is not (yet) observed reads null instead of blocking the rest. */
@@ -88,6 +93,9 @@ public final class TransportModule implements HostModule {
     private final Scheduler scheduler;
     private final TransportSafety transportSafety;
     private final ProjectState projectState;
+    /** The refs of the armed tracks in the track window: Global Record records into each of them. */
+    private final Supplier<JsonArray> armed;
+
     private final Map<String, Sample> values = new LinkedHashMap<>();
     private final Map<String, SettableEnumValue> enums = new LinkedHashMap<>();
     /** Normalized host parameters (metronome volume, the Groove) and their displays. */
@@ -101,8 +109,10 @@ public final class TransportModule implements HostModule {
             Application application,
             Scheduler scheduler,
             TransportSafety transportSafety,
-            ProjectState projectState) {
+            ProjectState projectState,
+            Supplier<JsonArray> armed) {
         this.transport = transport;
+        this.armed = armed;
         this.application = application;
         this.scheduler = scheduler;
         this.transportSafety = transportSafety;
@@ -472,11 +482,31 @@ public final class TransportModule implements HostModule {
             effects.add(seen.getKey(), change);
         }
         if (effects.size() > 0) result.add("observedSideEffects", effects);
+        warnArmed(result, p);
         if (request.silentEngine)
             Results.addWarning(
                     result,
                     "Playback was started with an inactive audio engine: nothing will sound and captures will be silent. Run project.activateEngine and confirm status.engineActive=true.");
         op.result.complete(result);
+    }
+
+    /**
+     * A call that leaves the transport playing with Global Record on records into every armed track, and an armed track
+     * records an empty clip wherever it plays nothing (observed on 6.1.10): the result names them, changing nothing.
+     */
+    private void warnArmed(JsonObject result, JsonObject p) {
+        if (!(p.has("playing") || p.has("arrangerRecordEnabled"))
+                || !Boolean.TRUE.equals(bool("playing"))
+                || !Boolean.TRUE.equals(bool("arrangerRecordEnabled"))) return;
+        JsonArray tracks = armed.get();
+        if (tracks.size() == 0) return;
+        result.add("armedTracks", tracks);
+        Results.addWarning(result, ARMED);
+    }
+
+    private Boolean bool(String key) {
+        JsonElement value = values.get(key).value;
+        return value.isJsonPrimitive() ? value.getAsBoolean() : null;
     }
 
     /** Observed basics for context.get; unobserved values are null instead of not_ready. */

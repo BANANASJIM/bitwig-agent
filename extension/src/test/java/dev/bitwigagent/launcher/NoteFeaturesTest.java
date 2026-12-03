@@ -8,6 +8,7 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.launcher.NoteFeatures.Expression;
 import dev.bitwigagent.launcher.NoteFeatures.Recurrence;
 import dev.bitwigagent.launcher.NoteFeatures.Repeat;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /** The note record's operators and expressions: canonical values, the patch rule, packing and conversions. */
@@ -37,6 +38,24 @@ final class NoteFeaturesTest {
                 all.hashCode(), patch(NoteFeatures.NONE, record(all).toString()).hashCode());
         assertTrue(all.hasExpression());
         assertFalse(NoteFeatures.NONE.hasExpression());
+    }
+
+    @Test
+    void operatorsListTheOperatorKeysANoteCarriesAndBakedTheOnesConsolidateLost() {
+        NoteFeatures all = patch(NoteFeatures.NONE, ALL);
+        assertEquals(NoteFeatures.OPERATOR_KEYS, all.operators(), "expressions are not operators");
+        assertEquals(List.of(), NoteFeatures.NONE.operators());
+        Note chance = Note.canonical(0, 60, 0, 1, 100).with(patch(NoteFeatures.NONE, "{\"chance\":0.5}"));
+        Note recurrence = Note.canonical(0, 62, 1, 1, 100)
+                .with(patch(NoteFeatures.NONE, "{\"recurrence\":{\"length\":2,\"mask\":[false,true]}}"));
+        Note plain = Note.canonical(0, 60, 0, 1, 100);
+        // Bitwig's Consolidate of a clip with a random Seed (6.1.10): Chance stays, Recurrence is flattened.
+        assertEquals(List.of("recurrence"), NoteFeatures.baked(List.of(chance, recurrence), List.of(chance, plain)));
+        assertEquals(
+                List.of("chance", "recurrence"),
+                NoteFeatures.baked(List.of(recurrence, chance), List.of(plain)),
+                "in operator order");
+        assertEquals(List.of(), NoteFeatures.baked(List.of(plain), List.of()));
     }
 
     @Test

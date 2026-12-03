@@ -7,9 +7,11 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -244,6 +246,25 @@ public final class NoteFeatures {
                 || recurrence != null
                 || occurrence != null
                 || muted;
+    }
+
+    /** The operator keys this note carries (on, or not at its default), in {@link #OPERATOR_KEYS} order. */
+    public List<String> operators() {
+        JsonObject record = new JsonObject();
+        addTo(record);
+        return OPERATOR_KEYS.stream().filter(record::has).collect(Collectors.toUnmodifiableList());
+    }
+
+    /**
+     * The operator keys some note of {@code before} carries and no note of {@code after} does, in {@link
+     * #OPERATOR_KEYS} order: what an edit that rewrites notes (Bitwig's Consolidate) printed into fixed notes.
+     */
+    public static List<String> baked(Iterable<Note> before, Iterable<Note> after) {
+        Set<String> kept = new HashSet<>(), lost = new HashSet<>();
+        for (Note n : after) kept.addAll(n.features.operators());
+        for (Note n : before) lost.addAll(n.features.operators());
+        lost.removeAll(kept);
+        return OPERATOR_KEYS.stream().filter(lost::contains).collect(Collectors.toUnmodifiableList());
     }
 
     public boolean hasExpression() {
