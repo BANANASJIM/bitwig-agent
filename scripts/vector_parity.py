@@ -24,6 +24,7 @@ from tooling import host_paths
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS
 from bitwig_agent.protocol.base import MAX_BEAT, PROTOCOL
 from bitwig_agent.protocol.refs import CONTROL_ID, Ref
+from bitwig_agent.protocol.sampler import SLICES_MAX
 
 UUID_PATTERN = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 UUID = re.compile(UUID_PATTERN)
@@ -164,6 +165,12 @@ def note_range_fix(field):
     return fix
 
 
+def slice_index_fix(params, value):
+    """Give the slice edits as many expected slices as the swept index needs (index must name one of them)."""
+    if isinstance(value, int) and not isinstance(value, bool):
+        params["expect"]["starts"] = [i / 1000 for i in range(min(value + 1, SLICES_MAX))]
+
+
 # (method, field path) -> mutate params after the vector value was set, so the
 # vector is valid except for the bound under test.
 def drop(*keys):
@@ -268,6 +275,8 @@ FIXUPS = {
     ("project.saveAs", "path"): project_path,
     ("export.midi", "path"): suffixed_file("path", ".mid"),
     ("presets.save", "path"): suffixed_file("path", ".bwpreset"),
+    ("devices.sampler.slices.move", "index"): slice_index_fix,
+    ("devices.sampler.slices.delete", "index"): slice_index_fix,
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),
     **{
         (m, f"range.{f}"): note_range_fix(f)

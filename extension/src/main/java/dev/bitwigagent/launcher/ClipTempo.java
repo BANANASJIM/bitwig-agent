@@ -2,6 +2,7 @@ package dev.bitwigagent.launcher;
 
 import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Batch;
@@ -46,14 +47,14 @@ public final class ClipTempo {
     }
 
     /**
-     * The clip's audio events in order: each one's tempo (beats per minute) and length (beats), and whether every one
-     * plays its audio linearly (a warp map of exactly two anchors), so that its tempo is the one read.
+     * The clip's audio events in order: each one's tempo (beats per minute) and length (beats), and whether it plays
+     * its audio linearly (a warp map of exactly two anchors), so that its tempo is a fixed tempo.
      */
     public static final class Events {
         public final double[] tempo, length;
-        public final boolean linear;
+        public final boolean[] linear;
 
-        public Events(double[] tempo, double[] length, boolean linear) {
+        public Events(double[] tempo, double[] length, boolean[] linear) {
             this.tempo = tempo;
             this.length = length;
             this.linear = linear;
@@ -110,7 +111,7 @@ public final class ClipTempo {
                 }),
                 (step, write, stretched) -> {
                     JsonObject out;
-                    if (matches(stretched.after.tempo, tempo)) {
+                    if (matches(stretched.after, tempo)) {
                         write.settle();
                         out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
                     } else
@@ -120,7 +121,7 @@ public final class ClipTempo {
                                         + " BPM.");
                     out.addProperty("tempo", tempo);
                     out.addProperty("keepEnd", keepEnd);
-                    out.add("eventTempo", compared(stretched.before.tempo, stretched.after.tempo));
+                    out.add("eventTempo", tempos(stretched.before, stretched.after));
                     out.add("eventLength", compared(stretched.before.length, stretched.after.length));
                     out.add("ref", p.getAsJsonObject("target"));
                     step.result.complete(out);
@@ -197,24 +198,34 @@ public final class ClipTempo {
         return out;
     }
 
-    /**
-     * Refuses a clip Set Event Tempo would not be read back on: not audio, no audio events, or an event played through a
-     * warp map with more than two anchors, whose tempo is not the one read.
-     */
+    /** Refuses a clip Set Event Tempo would not be read back on: not audio, or no audio events. */
     static void admit(Events events) {
         AudioClipWrite.requireAudio(events != null, "clips.stretch with a tempo");
         if (events.tempo.length == 0)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The clip has no audio events; nothing was sent.");
-        if (!events.linear)
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE,
-                    "The clip has warped audio events (a warp map with more than two anchors); their tempo is "
-                            + "not read back, so nothing was sent.");
     }
 
-    static boolean matches(double[] tempos, double tempo) {
-        for (double t : tempos) if (Math.abs(t - tempo) > EPS) return false;
+    /** Every event plays linearly at {@code tempo}: Set Event Tempo leaves each event at a fixed tempo. */
+    static boolean matches(Events events, double tempo) {
+        for (int i = 0; i < events.tempo.length; i++)
+            if (!events.linear[i] || Math.abs(events.tempo[i] - tempo) > EPS) return false;
         return true;
+    }
+
+    /** Each event's fixed tempo before and after; null for a warped event, which has no one tempo. */
+    private static JsonObject tempos(Events before, Events after) {
+        JsonObject out = new JsonObject();
+        out.add("before", fixed(before));
+        out.add("after", fixed(after));
+        return out;
+    }
+
+    private static JsonArray fixed(Events events) {
+        JsonArray out = new JsonArray();
+        for (int i = 0; i < events.tempo.length; i++)
+            if (events.linear[i]) out.add(events.tempo[i]);
+            else out.add(JsonNull.INSTANCE);
+        return out;
     }
 
     private static JsonObject compared(double[] before, double[] after) {

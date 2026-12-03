@@ -57,6 +57,7 @@ public final class LauncherFake {
     public final CommandsAccess commands = new CommandsAccess();
     public final SlicesAccess slices = new SlicesAccess();
     public final TempoAccess tempo = new TempoAccess();
+    public final FadeAccess fades = new FadeAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -485,7 +486,8 @@ public final class LauncherFake {
                 sceneCopies,
                 launcherCopies,
                 slices,
-                tempo);
+                tempo,
+                fades);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -1077,6 +1079,7 @@ public final class LauncherFake {
                 double seconds = keepEnd ? SECONDS : Math.min(SECONDS, 60 * eventLength / tempo);
                 eventLength = (float) (seconds * tempo / 60);
                 eventTempo = 60 * eventLength / seconds;
+                linear = true;
             }
             afterWrite.run();
             return new ClipTempo.Stretched(before, events());
@@ -1087,7 +1090,7 @@ public final class LauncherFake {
                     ? new ClipTempo.Events(
                             events ? new double[] {eventTempo} : new double[0],
                             events ? new double[] {eventLength} : new double[0],
-                            linear)
+                            events ? new boolean[] {linear} : new boolean[0])
                     : null;
         }
 
@@ -1099,6 +1102,49 @@ public final class LauncherFake {
                 if (apply) base.transport.child("tempo").child("value").data = clipTempo;
             }
             return clipTempo;
+        }
+    }
+
+    /**
+     * An arranger audio clip's clip-level fades (native readback, 6.1.7 and 6.1.4): no fade, S-curve, level 1 on an
+     * imported clip; a write sets the fields given. The clip is audio when {@link #audio}; the write takes effect when
+     * {@link #apply}.
+     */
+    public final class FadeAccess implements ClipFades.Access {
+        public boolean audio = true, apply = true;
+        public ClipFades.Fades fades = new ClipFades.Fades(imported(), imported());
+        public double length = 8;
+        public int dispatched;
+        /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
+        public Runnable afterWrite = () -> {};
+
+        private ClipFades.Fade imported() {
+            return new ClipFades.Fade(0.0, ClipFades.Shape.S_CURVE, 1.0);
+        }
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public ClipFades.Faded set(
+                AudioClipWrite.Clip clip, ClipFades.Fades patch, Runnable check, ClipFades.Admit admit) {
+            check.run();
+            ClipFades.Observed before = audio ? new ClipFades.Observed(fades, length) : null;
+            if (!admit.admit(before)) return new ClipFades.Faded(before, fades);
+            dispatched++;
+            if (apply) fades = new ClipFades.Fades(patched(fades.in, patch.in), patched(fades.out, patch.out));
+            afterWrite.run();
+            return new ClipFades.Faded(before, fades);
+        }
+
+        private ClipFades.Fade patched(ClipFades.Fade state, ClipFades.Fade patch) {
+            if (patch == null) return state;
+            return new ClipFades.Fade(
+                    patch.length != null ? Note.beats(Note.ticks(patch.length)) : state.length,
+                    patch.shape != null ? patch.shape : state.shape,
+                    patch.level != null ? patch.level : state.level);
         }
     }
 

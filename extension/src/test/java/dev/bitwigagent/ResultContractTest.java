@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.device.ChainExamples;
 import dev.bitwigagent.device.DeviceChainModuleTest;
 import dev.bitwigagent.device.PresetSaveModuleTest;
+import dev.bitwigagent.device.SamplerModuleTest;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.mix.TrackReshapeModuleTest;
@@ -123,17 +124,22 @@ final class ResultContractTest {
     }
 
     /** Applied examples that need a fixture of their own domain (the simulated native document of chains). */
-    private static final Map<String, Supplier<JsonObject>> DOMAIN_EXAMPLES = Map.of(
-            "chains.set", ChainExamples::set,
-            "chains.insert", ChainExamples::insert,
-            "devices.duplicate", DeviceChainModuleTest::duplicateExample,
-            "devices.replace", DeviceChainModuleTest::replaceExample,
-            "export.midi", MidiExportModuleTest::example,
-            "presets.save", PresetSaveModuleTest::example,
-            "tracks.convert", TrackReshapeModuleTest::convertExample,
-            "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
-            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example,
-            "dialog.answer", dev.bitwigagent.actions.DialogModuleTest::example);
+    private static final Map<String, Supplier<JsonObject>> DOMAIN_EXAMPLES = Map.ofEntries(
+            Map.entry("chains.set", ChainExamples::set),
+            Map.entry("chains.insert", ChainExamples::insert),
+            Map.entry("devices.duplicate", DeviceChainModuleTest::duplicateExample),
+            Map.entry("devices.replace", DeviceChainModuleTest::replaceExample),
+            Map.entry("export.midi", MidiExportModuleTest::example),
+            Map.entry("presets.save", PresetSaveModuleTest::example),
+            Map.entry(
+                    "devices.sampler.slices.insert", () -> SamplerModuleTest.example("devices.sampler.slices.insert")),
+            Map.entry("devices.sampler.slices.move", () -> SamplerModuleTest.example("devices.sampler.slices.move")),
+            Map.entry(
+                    "devices.sampler.slices.delete", () -> SamplerModuleTest.example("devices.sampler.slices.delete")),
+            Map.entry("tracks.convert", TrackReshapeModuleTest::convertExample),
+            Map.entry("tracks.ungroup", TrackReshapeModuleTest::ungroupExample),
+            Map.entry("arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example),
+            Map.entry("dialog.answer", dev.bitwigagent.actions.DialogModuleTest::example));
 
     /**
      * Host writes with no fixture example here yet, to fill: each is still held to the leaf rule wherever a module
@@ -226,6 +232,8 @@ final class ResultContractTest {
             "clips.transpose", f -> "{\"target\":" + f.clip(0) + ",\"semitones\":2}",
             "clips.quantize", f -> "{\"target\":" + f.clip(0) + ",\"amount\":1}",
             "clips.transform", f -> "{\"targets\":[" + f.clip(0) + "],\"op\":\"doubleContent\"}",
+            "clips.fades.set",
+                    f -> "{\"target\":" + Refs.arrangerClip(f.track(), 8, "Verse") + ",\"out\":{\"length\":1}}",
             "clips.split",
                     f -> {
                         f.arranger.add(8, 8, "Verse");

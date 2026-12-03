@@ -13,9 +13,9 @@ import java.util.function.Consumer;
 
 /**
  * One native write on one audio clip, launcher or arranger, with no selection or focus (clips.slice, clips.stretch,
- * setProjectTempo). The clip is located and checked; the native part runs {@code dispatch} right before it writes,
- * which marks the request dispatched and, for a holding write, holds what it writes until it reads back: the launcher
- * slot, or arranger writes. A failure after the dispatch is unknown with that hold's next.
+ * setProjectTempo, clips.fades.set). The clip is located and checked; the native part runs {@code dispatch} right
+ * before it writes, which marks the request dispatched and, for a holding write, holds what it writes until it reads
+ * back: the launcher slot, or arranger writes. A failure after the dispatch is unknown with that hold's next.
  */
 public final class AudioClipWrite {
     /** A native port: its methods run on the native document thread through {@link #execute}. */

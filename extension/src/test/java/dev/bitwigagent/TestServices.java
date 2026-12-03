@@ -31,6 +31,7 @@ import dev.bitwigagent.device.ParameterModule;
 import dev.bitwigagent.device.ParameterResolver;
 import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.device.RemoteModule;
+import dev.bitwigagent.device.SamplerModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
@@ -42,6 +43,7 @@ import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
+import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
@@ -386,6 +388,21 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo) {
+        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null);
+    }
+
+    /** {@code fades} null: the clip fade bindings are tried on the test host, which fails closed. */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits,
+            ArrangerCopies.Access copies,
+            LauncherCopies.Access launcherCopies,
+            ClipSlicer.Access slices,
+            ClipTempo.Access tempo,
+            ClipFades.Access fades) {
         ArrangerModule lanes = arranger(arranger);
         ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
         return new ClipModule(
@@ -419,7 +436,8 @@ public final class TestServices {
                         lanes,
                         port(slices, natives.clipSlices()),
                         port(notes, natives.noteWrites())),
-                new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport));
+                new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
+                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
@@ -512,6 +530,10 @@ public final class TestServices {
 
     public PresetSaveModule presetSave(PresetSaveModule.Access access) {
         return new PresetSaveModule(scheduler, chains, port(access, natives.presetSave()));
+    }
+
+    public SamplerModule sampler(SamplerModule.Access access) {
+        return new SamplerModule(scheduler, chains, port(access, natives.sampler()));
     }
 
     public MidiExportModule midiExport(MidiExportModule.Access access) {

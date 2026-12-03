@@ -838,6 +838,40 @@ class ClipStretchArgs(StatusArgs):
         return self
 
 
+FadeShape = Literal["slope", "sCurve"]
+MAX_FADE_LEVEL = 4
+"""The highest fade level checked natively: a gain of 4 reads back and shows +12.0 dB in the Inspector."""
+FADE_GUIDE = "https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips#fade_section"
+"""The arranger clip Inspector's Fade section, which these fields are."""
+
+
+class Fade(StrictModel):
+    length: float = omitted(
+        ge=0,
+        le=MAX_ARRANGER_CLIP_BEATS,
+        description="Length in beats; 0 is no fade. Fade in plus fade out fit the clip.",
+    )
+    shape: FadeShape = omitted(description="The curve: slope (linear) or sCurve.")
+    level: float = omitted(
+        ge=0,
+        le=MAX_FADE_LEVEL,
+        description="The linear gain at the fade's midpoint: 1 (the default) is the Inspector's 0.0 dB, 0.5 is -6 dB, "
+        "2 is +6 dB, 0 is -inf dB.",
+    )
+
+
+class ClipFadesSetArgs(StatusArgs):
+    target: ArrangerClipRef = Field(description="An arranger audio clip (lane ref).")
+    in_: Fade = omitted(alias="in", description="The fade in; omitted fields are kept.")
+    out: Fade = omitted(description="The fade out; omitted fields are kept.")
+
+    @model_validator(mode="after")
+    def validate_fields(self) -> Self:
+        if not any(f is not None and f.model_fields_set for f in (self.in_, self.out)):
+            raise ValueError("give in or out at least one of length, shape or level")
+        return self
+
+
 class ClipGainArgs(ClipTargetArgs):
     deltaDb: int = Field(
         ge=-MAX_GAIN_DB, le=MAX_GAIN_DB, description="Whole dB, nonzero; relative to the current gain."
@@ -1161,13 +1195,24 @@ CLIPS_STRETCH_DESCRIPTION = (
     "the dialog, a selection or focus: every audio event of the clip plays at that fixed tempo; keepEnd true (the "
     "default, as in Bitwig) keeps each event's audio end, so its length in beats changes, false keeps its length as far "
     "as its audio reaches. One "
-    "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01); "
-    "eventLength gives each event's length in beats before and after. "
-    "A clip that is not audio, has no audio events or has events whose warp map holds more than two anchors ("
-    "whose tempo is not read back) is not_applied/unsupported_scope; a launcher clip is held and arranger writes are "
+    "Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01): "
+    "a warped event (beat markers, as an imported or bounced clip has) has no one tempo before (null) and must play at "
+    "the fixed tempo after; eventLength gives each event's length in beats before and after. "
+    "A clip that is not audio or has no audio events is not_applied/unsupported_scope; a launcher clip is held and "
+    "arranger writes are "
     "refused while an unobserved result is unknown; never retry. On arranger clips it needs a stopped transport. "
     "detected (Bitwig's Detect Event Tempo) and project (Set Event to current Project Tempo) are launcher clip "
     "commands with outcome sent: nothing to read back; listen or capture to check. " + NATIVE_COMMAND
+)
+CLIPS_FADES_SET_DESCRIPTION = (
+    "Set one arranger audio clip's clip-level fade in and fade out, as the arranger clip Inspector's Fade section "
+    f"does ({FADE_GUIDE}), without a selection or focus: length in beats (0: no fade), shape (slope or sCurve) and "
+    "level (the linear gain at the fade's midpoint; the Inspector shows it in dB). Omitted fields are kept. Fade in "
+    "plus fade out may not exceed the clip's length (Bitwig would shorten them): out_of_bounds, nothing sent. One "
+    "Undo step; verified by native readback of both fades, fades:{before, after}, and clipLength; fades already as "
+    "requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. "
+    "Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown "
+    "and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport."
 )
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
@@ -1409,6 +1454,19 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         summary="Give an audio clip a fixed tempo in BPM (Set Event Tempo; launcher or arranger, no selection, read back natively), or set a launcher clip to its detected or the project tempo (outcome sent; selects the clip and focuses the Clip Launcher).",
+    ),
+    "clips.fades.set": ToolSpec(
+        ClipFadesSetArgs,
+        CLIPS_FADES_SET_DESCRIPTION,
+        False,
+        examples=(
+            {"target": ARRANGER_CLIP_REF, "in": {"length": 0.25}, "out": {"length": 1, "shape": "sCurve"}},
+            {"target": ARRANGER_CLIP_REF, "out": {"length": 0}},
+            {"target": ARRANGER_CLIP_REF, "in": {"level": 0.5}},
+        ),
+        annotations=EDIT,
+        requires=STOPPED,
+        summary="Set an arranger audio clip's fade in/out length (beats), curve (slope, sCurve) and level (midpoint gain); one Undo step, no selection, read back natively (fades before and after). Needs a stopped transport.",
     ),
     "clips.gain": ToolSpec(
         ClipGainArgs,

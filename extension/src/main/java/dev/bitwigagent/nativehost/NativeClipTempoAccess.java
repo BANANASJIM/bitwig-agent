@@ -71,16 +71,17 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
         /**
          * Each audio event's length in beats and its tempo, from its warp map: 60 times its length over the audio
          * seconds between its start and end; that is the event's tempo when its map is one linear segment, two warp
-         * anchors (an imported loop, each event of a clip copied from an arranger range, and every
-         * event after Set Event Tempo, X12b probe).
+         * anchors (an imported loop, each event of a clip copied from an arranger range, and every event after Set
+         * Event Tempo, X12b probe; the User Guide's Clip Menu Functions: Set Event Tempo "sets a fixed tempo for the
+         * contained audio events").
          */
         ClipTempo.Events events(Object clip) {
             List<Object> all = clips.events(clip);
             double[] tempo = new double[all.size()], beats = new double[all.size()];
-            boolean linear = true;
+            boolean[] linear = new boolean[all.size()];
             for (int i = 0; i < beats.length; i++) {
                 Object event = all.get(i);
-                linear &= ((List<?>) a.invoke(warpPoints, clips.warpMap(event))).size() == LINEAR;
+                linear[i] = ((List<?>) a.invoke(warpPoints, clips.warpMap(event))).size() == LINEAR;
                 beats[i] = (Double) a.invoke(length, event);
                 tempo[i] =
                         60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
