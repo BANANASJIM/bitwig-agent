@@ -61,7 +61,7 @@ public final class ModulatorEditorTest {
         }
     }
 
-    /** A sidechain source chooser among a modulator's children (Note Sidechain's SOURCE, observed on 6.1.10). */
+    /** A sidechain source chooser among a modulator's children (Note Sidechain's SOURCE, Audio Sidechain's SIDECHAIN, observed on 6.1.10). */
     static final class Sidechain {
         final String id;
 

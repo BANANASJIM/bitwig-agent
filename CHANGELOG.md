@@ -16,7 +16,7 @@ The Python package and the Java extension are released as a matched pair: update
 ### Fixed
 
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
-- `modulators.list` and `modulators.get` reported a Note Sidechain or Audio Sidechain modulator's source as an unsupported control (`complete:false`). The row now lists the chooser in `sidechains` (`["SOURCE"]`), and the help says that `devices.sidechain.get` gives its sidechain ref and `devices.sidechain.set` sets it, a Note Sidechain to another track's notes (`track_notes`, native run 6.1.10).
+- `modulators.list` and `modulators.get` reported a Note Sidechain or Audio Sidechain modulator's source as an unsupported control (`complete:false`). The row now lists the chooser in `sidechains` (Note Sidechain `["SOURCE"]`, Audio Sidechain `["SIDECHAIN"]`), and the help says that `devices.sidechain.get` gives its sidechain ref and `devices.sidechain.set` sets it, a Note Sidechain to another track's notes (`track_notes`, native run 6.1.10).
 - `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
 
 ## [0.6.0] - 2026-12-03
