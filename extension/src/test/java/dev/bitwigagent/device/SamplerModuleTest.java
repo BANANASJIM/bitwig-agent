@@ -310,7 +310,7 @@ public final class SamplerModuleTest {
         assertEquals("native_readback", result.get("verification").getAsString());
         JsonObject resource = result.getAsJsonObject("resource");
         assertEquals("sample", resource.get("kind").getAsString());
-        assertEquals("vocal", resource.getAsJsonObject("sample").get("name").getAsString());
+        assertEquals("vocal.wav", resource.getAsJsonObject("sample").get("name").getAsString());
         assertEquals(target(), result.getAsJsonObject("ref"));
     }
 
