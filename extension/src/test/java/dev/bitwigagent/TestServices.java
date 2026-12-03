@@ -413,7 +413,6 @@ public final class TestServices {
                 lanes,
                 new ClipCommands(
                         launcherState(),
-                        trackRefs,
                         application,
                         port(commands, natives.clipCommands()),
                         port(notes, natives.noteWrites()),

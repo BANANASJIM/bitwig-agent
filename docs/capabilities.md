@@ -211,7 +211,7 @@ Tasks marked † are less common and not counted above.
 | Bounce in place | ◔ Available, not yet verified (also verified on 6.1.7 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Bounce to a new track, keeping the source † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
-| Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio to a sliced Sampler | ◑ Partial, not yet verified: Launcher and timeline audio clips become a sliced Sampler track with a clip that plays the slices, but always in Bitwig's default slicing (8 equal slices); the slicing mode and count cannot be chosen, and clips with several audio events or warped audio are not taken. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
 ## Projects and export
 

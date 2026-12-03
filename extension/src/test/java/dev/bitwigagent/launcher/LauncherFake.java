@@ -749,12 +749,6 @@ public final class LauncherFake {
         }
 
         @Override
-        public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
-            nativeNotes.target(slot, trackId, expectedName, check);
-            return trackIds();
-        }
-
-        @Override
         public ClipCommands.Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check) {
             unbound();
             int scene = nativeNotes.target(slot, trackId, expectedName, check);
@@ -970,7 +964,9 @@ public final class LauncherFake {
     /**
      * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
      * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
-     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7).
+     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7). A slice to a sliced Sampler does the
+     * same with a Sampler holding the clip's event (grid8: two seconds over four beats) in Divisions 8 from key C1 and
+     * the note clip the plan makes from its slices (6.1.7 native probe).
      */
     public final class SlicesAccess implements ClipSlicer.Access {
         /**
@@ -981,6 +977,17 @@ public final class LauncherFake {
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
+        /** The sliced Sampler's source: its audio events and whether its one event's warp map is linear. */
+        public int events = 1;
+
+        public boolean linear = true;
+        /**
+         * The sliced Sampler's note clip reads back one note short, which only exercises that branch (the harness
+         * cannot stage it).
+         */
+        public boolean dropNote;
+        /** The notes the last sliced Sampler planned. */
+        public List<Note> planned;
         /**
          * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
          * returns null, which only exercises that branch (the harness cannot stage it).
@@ -998,12 +1005,38 @@ public final class LauncherFake {
         @Override
         public String slice(
                 AudioClipWrite.Clip clip, ClipSlicer.Slice slice, Runnable check, AudioClipWrite.Admit admit) {
+            return slice(slice, admit, noteClip(clip, check));
+        }
+
+        @Override
+        public ClipSlicer.Sampled sampler(
+                AudioClipWrite.Clip clip,
+                Runnable check,
+                ClipSlicer.Shape admit,
+                java.util.function.BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
+            Runnable noteClip = noteClip(clip, check);
+            admit.admit(audio, events, linear);
+            dispatched++;
+            List<String> before = trackIds();
+            trackCount++;
+            List<SamplerNotes.Slice> slices = new ArrayList<>();
+            for (int i = 0; i < 8; i++) slices.add(new SamplerNotes.Slice(i * .25, (i + 1) * .25, 36 + i));
+            planned = plan.apply(new SamplerNotes.Event(0, 4, 0, 2), slices);
+            noteClip.run();
+            notes = planned.size() - (dropNote ? 1 : 0);
+            made = "track-" + (trackCount - 1);
+            return new ClipSlicer.Sampled(
+                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()), "Sampler", slices.size());
+        }
+
+        /** Locates the clip; what makes its note clip seen on the new track (the launcher slot's content). */
+        private Runnable noteClip(AudioClipWrite.Clip clip, Runnable check) {
             if (clip.arrangerRef != null) {
                 check.run();
-                return slice(slice, admit, () -> {});
+                return () -> {};
             }
             int scene = nativeNotes.target(clip.proxy, clip.trackId, clip.name, check);
-            return slice(slice, admit, () -> extraContent[scene] = true);
+            return () -> extraContent[scene] = true;
         }
 
         private String slice(ClipSlicer.Slice slice, AudioClipWrite.Admit admit, Runnable noteClip) {

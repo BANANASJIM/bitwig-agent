@@ -178,13 +178,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 notes,
                 new LauncherSettingsModule(scheduler, window, transportSafety, natives.launcherSettings(), holds),
                 arranger,
-                new ClipCommands(
-                        launcher,
-                        trackRefs,
-                        application,
-                        natives.clipCommands(),
-                        natives.noteWrites(),
-                        specs.clipOps()),
+                new ClipCommands(launcher, application, natives.clipCommands(), natives.noteWrites(), specs.clipOps()),
                 new ArrangerEdits(
                         scheduler,
                         arranger,
