@@ -25,7 +25,10 @@ import java.util.Map;
  * the host's "Create sample slice", "Move sample slice" and "Delete sample slice" mouse actions; each opens its own
  * named transaction, one Undo step. Times are seconds from the start of the sample.
  *
- * <p>The slicing mode and each mode's setting are the sliced resource's own setters behind the Slicing panel; each
+ * <p>A Sampler playing a single sample becomes a sliced one by the Sampler factory's slicing ({@code
+ * sampler.factory.slice}), the step Bitwig's Ctrl-drop of a sample ("Insert sliced Sampler") and its Slice to sliced
+ * Sampler take after making the Sampler. The slicing mode and each mode's setting are the sliced resource's own setters
+ * behind the Slicing panel; each
  * opens its own named transaction ("set_slicing_mode", "set_slicing_count", "set_slicing_rate",
  * "set_onset_sensitivity", "set_pitch_segment_sensitivity") and recomputes the computed slices, but a mode's setting
  * does so only while that mode is active, so the mode is set first. Load Sample is the resource component's own load
@@ -109,11 +112,12 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         }
     }
 
-    /** The sliced resource's slicing setters. */
+    /** The sliced resource's slicing setters, and the factory's slicing of a single-sample Sampler. */
     private static final class Setters {
-        final Method mode, divisions, beat, onsetSensitivity, pitchSensitivity;
+        final Method slice, mode, divisions, beat, onsetSensitivity, pitchSensitivity;
 
         Setters(NativeHost.Access a) throws ReflectiveOperationException {
+            slice = a.exactMethod("sampler.factory.slice", void.class, true, a.type("sampler.device"));
             mode = a.exactMethod("sample.slicedBase.setMode", void.class, false, a.type("sample.slicingMode"));
             divisions = a.exactMethod("sample.slicedBase.setDivisions", void.class, false, int.class);
             beat = a.exactMethod("sample.slicedBase.setBeatRate", void.class, false, a.type("sample.beatRate"));
@@ -326,6 +330,11 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public void requireSlicing() {
         setters.get(() -> new Setters(a));
+    }
+
+    @Override
+    public void sliceSample(Object device) {
+        a.invoke(setters.get(() -> new Setters(a)).slice, null, device);
     }
 
     @Override

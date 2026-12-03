@@ -962,18 +962,19 @@ public final class LauncherFake {
         return t == 0 ? trackId : t == 1 ? secondTrackId : "track-" + t;
     }
 
+    /** A new sliced Sampler's slicing (6.1.10 native read): Divisions 8, the other modes at their defaults. */
+    static final SlicingSettings DEFAULT_SLICING =
+            new SlicingSettings(SlicingSettings.Mode.DIVISIONS, 8, SlicingSettings.Beat.SIXTEENTH, 1, 0.7);
+
     /**
      * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
      * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
      * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7). A slice to a sliced Sampler does the
      * same with a Sampler holding the clip's event (grid8: two seconds over four beats) in Divisions 8 from key C1 and
-     * the note clip the plan makes from its slices (6.1.7 native probe).
+     * the note clip the plan makes from its slices (6.1.7 native probe), then in the slicing it is asked for: Divisions
+     * cuts the two seconds into that many slices, any other mode finds {@link #onsets} slices.
      */
     public final class SlicesAccess implements ClipSlicer.Access {
-        /** A new sliced Sampler's slicing (6.1.10 native read): Divisions 8, the other modes at their defaults. */
-        static final SlicingSettings DEFAULT_SLICING =
-                new SlicingSettings(SlicingSettings.Mode.DIVISIONS, 8, SlicingSettings.Beat.SIXTEENTH, 1, 0.7);
-
         /**
          * Whether the slice makes its track ({@link #apply}) and the track's note clip ({@link #noteClip}), and whether
          * that clip reads back ({@link #readable}).
@@ -982,10 +983,8 @@ public final class LauncherFake {
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
-        /** The sliced Sampler's source: its audio events and whether its one event's warp map is linear. */
+        /** The sliced Sampler's source: its audio events. */
         public int events = 1;
-
-        public boolean linear = true;
         /**
          * The sliced Sampler's note clip reads back one note short, which only exercises that branch (the harness
          * cannot stage it).
@@ -1030,7 +1029,7 @@ public final class LauncherFake {
                 com.google.gson.JsonObject slicing,
                 java.util.function.BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
             Runnable noteClip = noteClip(clip, check);
-            admit.admit(audio, events, linear);
+            admit.admit(audio, events);
             dispatched++;
             List<String> before = trackIds();
             trackCount++;
@@ -1040,7 +1039,7 @@ public final class LauncherFake {
             List<SamplerNotes.Slice> slices = new ArrayList<>();
             for (int i = 0; i < count; i++)
                 slices.add(new SamplerNotes.Slice(i * 2.0 / count, (i + 1) * 2.0 / count, 36 + i));
-            planned = plan.apply(new SamplerNotes.Event(0, 4, 0, 2), slices);
+            planned = plan.apply(SamplerNotes.Event.linear(0, 4, 0, 2), slices);
             noteClip.run();
             notes = planned.size() - (dropNote ? 1 : 0);
             made = "track-" + (trackCount - 1);

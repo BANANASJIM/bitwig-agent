@@ -163,6 +163,13 @@ final class FakeSampler implements SamplerModule.Access {
     public void requireSlicing() {}
 
     @Override
+    public void sliceSample(Object device) {
+        Sampler sampler = samplers.get(device);
+        sampler.resource = new Resource(SamplerModule.Kind.SLICED);
+        slicing(sampler.resource, null, sampler.resource.settings);
+    }
+
+    @Override
     public void slicing(Object sliced, SlicingSettings from, SlicingSettings to) {
         edits++;
         if (misreport) return;

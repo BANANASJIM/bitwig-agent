@@ -4,6 +4,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
+from bitwig_agent.protocol.annotations import SET
 from bitwig_agent.protocol.base import NOT_RECORDING, StatusArgs, ToolSpec, omitted, validate_local_path
 from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE
 from bitwig_agent.protocol.refs import DeviceRef
@@ -62,7 +63,7 @@ SETTINGS = {"divisions": ("divisions",), "beat": ("beats",), "sensitivity": ("on
 
 
 class SlicingSetArgs(StatusArgs):
-    target: DeviceRef = Field(description="A Sampler playing a sliced sample.")
+    target: DeviceRef = Field(description="A Sampler playing a sliced sample or a single sample.")
     mode: SlicingMode = Field(description="The slicing mode, as the Sampler's Slicing menu names it.")
     divisions: int = omitted(ge=1, le=DIVISIONS_MAX, description="With mode divisions: the number of equal slices.")
     beat: Beat = omitted(description="With mode beats: the length of each slice (T: triplet).")
@@ -147,7 +148,7 @@ SLICES_DELETE_DESCRIPTION = (
     + SLICE_EDIT
 )
 
-SLICING_SET_DESCRIPTION = "Set a sliced Sampler's slicing mode and that mode's setting, as its Slicing panel does: divisions cuts the sliced range into divisions equal slices (1..64), beats at every beat (1/1 .. 1/32, T for triplets) on the sample's own detected tempo, onsets at transients (sensitivity 0..1: lower drops weaker onsets, 1 uses all), pitch at pitch changes (sensitivity 0..1: lower makes fewer slices), manual keeps only the slices made by hand. A setting left out keeps the mode's current one. Changing the mode or its setting recomputes the computed slices (deleted ones come back); manual slices stay. Settings already as asked are already_matched. One Undo step; verified by the slicing settings read back natively (native_readback); the result has ref, slicing and slices as read right after. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry."
+SLICING_SET_DESCRIPTION = "Set a sliced Sampler's slicing mode and that mode's setting, as its Slicing panel does. A Sampler playing a single sample (a dropped or loaded file) first becomes a sliced Sampler, as Bitwig's Insert sliced Sampler (a Ctrl-drop of the sample) makes it, played one-shot, in the same Undo step. Modes: divisions cuts the sliced range into divisions equal slices (1..64), beats at every beat (1/1 .. 1/32, T for triplets) on the sample's own detected tempo, onsets at transients (sensitivity 0..1: lower drops weaker onsets, 1 uses all), pitch at pitch changes (sensitivity 0..1: lower makes fewer slices), manual keeps only the slices made by hand. A setting left out keeps the mode's current one. Changing the mode or its setting recomputes the computed slices (deleted ones come back); manual slices stay. Settings already as asked are already_matched. One Undo step; verified by the slicing settings read back natively (native_readback); the result has ref, slicing and slices as read right after. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry."
 LOAD_DESCRIPTION = "Load an audio file into an existing Sampler in place of what it plays (a sample, slices or a multisample), as Bitwig's Load Sample does: the Sampler then plays the whole file as one sample, root key C3 (60); its other settings stay. keyTracking (default true) is the new sample's key tracking. A missing file is invalid_target, nothing written. One Undo step; verified by the Sampler read back natively playing a single sample (native_readback); the result has ref and resource (devices.sampler.get's reading). Otherwise unknown/readback_mismatch: inspect with devices.sampler.get, never retry."
 ZONE_SET_DESCRIPTION = "Edit one zone of a multisample Sampler: its key range (lowKey..highKey), velocity range (lowVelocity..highVelocity), its sample's root key and played region (start..end, seconds of the file). Fields left out stay. expect is the zone as devices.sampler.get returned it (lowKey, highKey, lowVelocity, highVelocity and sample rootKey, start, end) and the zone count; a mismatch is error stale/target_changed with observed {count, zone}, nothing written. A range that would end before it starts is invalid_params. A zone already as asked is already_matched. One Undo step; verified by the zone read back natively (native_readback); the result has ref and zone. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry."
 
@@ -194,7 +195,7 @@ SPECS: dict[str, ToolSpec] = {
             {"target": SAMPLER_REF, "mode": "divisions", "divisions": 16},
         ),
         requires=NOT_RECORDING,
-        summary="Set a sliced Sampler's slicing mode (divisions, beats, onsets, pitch, manual) and its setting (divisions, beat, sensitivity); computed slices are recomputed, manual ones stay. One Undo step, read back natively; never retry unknown.",
+        summary="Set a Sampler's slicing mode (divisions, beats, onsets, pitch, manual) and its setting (divisions, beat, sensitivity); a single-sample Sampler becomes sliced first. Computed slices are recomputed, manual ones stay. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.load": ToolSpec(
         SamplerLoadArgs,
@@ -202,6 +203,7 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": SAMPLER_REF, "file": "/home/user/Samples/vocal.wav"},),
         requires=NOT_RECORDING,
+        annotations=SET,
         summary="Load an audio file into an existing Sampler (Bitwig's Load Sample): it then plays the whole file as one sample. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.zones.set": ToolSpec(

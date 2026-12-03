@@ -146,6 +146,12 @@ public final class SamplerModule implements HostModule {
         /** Binds the slicing setters before anything is written; native_unavailable when the host lacks them. */
         void requireSlicing();
 
+        /**
+         * Bitwig's Insert sliced Sampler on a Sampler playing a single sample (what a Ctrl-drop of a sample makes): the
+         * sample becomes a sliced one in Bitwig's default slicing, played one-shot; one Undo step.
+         */
+        void sliceSample(Object device);
+
         /** Sets the slicing mode, then that mode's setting, where {@code to} differs from {@code from}. */
         void slicing(Object sliced, SlicingSettings from, SlicingSettings to);
 
@@ -179,8 +185,22 @@ public final class SamplerModule implements HostModule {
         return Set.of(GET, INSERT, MOVE, DELETE, SLICING, LOAD, ZONE);
     }
 
+    /** Each slicing setting and the modes it belongs to. */
+    private static final Map<String, Set<String>> SETTINGS =
+            Map.of("divisions", Set.of("divisions"), "beat", Set.of("beats"), "sensitivity", Set.of("onsets", "pitch"));
+
     @Override
     public void validate(String method, JsonObject params) {
+        if (method.equals(SLICING))
+            for (Map.Entry<String, Set<String>> setting : SETTINGS.entrySet())
+                if (params.has(setting.getKey())
+                        && !setting.getValue().contains(params.get("mode").getAsString()))
+                    throw Errors.invalid(
+                            setting.getKey() + " goes with mode " + String.join(" or ", setting.getValue()));
+        if (method.equals(ZONE)
+                && params.get("index").getAsInt()
+                        >= params.getAsJsonObject("expect").get("count").getAsInt())
+            throw Errors.invalid("index must be below expect.count.");
         if (!OPS.containsKey(method) || !params.has("index")) return;
         int slices = params.getAsJsonObject("expect").getAsJsonArray("starts").size();
         if (params.get("index").getAsInt() >= slices) throw Errors.invalid("index must name one of expect.starts.");
@@ -260,25 +280,35 @@ public final class SamplerModule implements HostModule {
     /** Sets the slicing mode and its setting in one Undo step and reads them back with the slices. */
     private void setSlicing(HostOperation op, Access bridge, JsonObject target, JsonObject params) {
         chains.run(op, target, walk -> {
-            Object device = walk.owner(target);
-            Object sliced = sliced(bridge, device);
-            SlicingSettings before = bridge.slicing(sliced).settings, after = before.with(params);
+            Object device = walk.owner(target), sampler = sampler(bridge, device);
+            Object resource = bridge.resource(sampler);
+            boolean single = resource != null && bridge.kind(resource) == Kind.SAMPLE;
+            Object sliced = single ? null : sliced(bridge, device);
+            SlicingSettings before = single ? null : bridge.slicing(sliced).settings;
             JsonObject result;
-            if (after.equals(before)) result = Results.alreadyMatched();
+            if (!single && before.with(params).equals(before)) result = Results.alreadyMatched();
             else {
                 bridge.requireSlicing();
                 walk.dispatch();
-                bridge.transaction(device, "Set Slicing", () -> bridge.slicing(sliced, before, after));
-                result = bridge.slicing(sliced).settings.equals(after)
+                SlicingSettings[] after = new SlicingSettings[1];
+                bridge.transaction(device, "Set Slicing", () -> {
+                    if (single) bridge.sliceSample(device);
+                    Object now = bridge.resource(sampler);
+                    SlicingSettings from = bridge.slicing(now).settings;
+                    after[0] = from.with(params);
+                    bridge.slicing(now, from, after[0]);
+                });
+                result = bridge.slicing(bridge.resource(sampler)).settings.equals(after[0])
                         ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
                         : Errors.unknownResult(Errors.unknown(
                                 Reason.READBACK_MISMATCH, "The slicing settings read back differ from the edit."));
             }
+            Object now = bridge.resource(sampler);
             result.add("ref", target);
             JsonObject settings = new JsonObject();
-            bridge.slicing(sliced).settings.write(settings);
+            bridge.slicing(now).settings.write(settings);
             result.add("slicing", settings);
-            result.add("slices", rows(bridge, bridge.slices(sliced)));
+            result.add("slices", rows(bridge, bridge.slices(now)));
             bridge.provenance(result);
             return result;
         });

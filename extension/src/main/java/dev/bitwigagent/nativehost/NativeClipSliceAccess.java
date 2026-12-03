@@ -74,7 +74,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         final NativeSamplerAccess samplers;
         final NativeNoteWriteAccess notes;
         final Object instrument;
-        final Method file, start, length, sampleStart, sampleEnd, points, sampler, slice;
+        final Method file, start, length, sampleStart, sampleEnd, points, time, sampler, slice;
         final Method track, add, devices, insert, name, sliceStart, sliceEnd, key, from, to, clip, place;
 
         Sampling() throws ReflectiveOperationException {
@@ -89,6 +89,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
             sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
             sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
             points = a.exactMethod("audio.warpMap.points", List.class, false);
+            time = a.exactMethod("audio.warpPoint.sampleTime", double.class, false);
             sampler = a.exactMethod(
                     "sampler.factory.create", device, true, media, double.class, double.class, boolean.class);
             slice = a.exactMethod("sampler.factory.slice", void.class, true, device);
@@ -113,6 +114,25 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
                     "arranger.noteClip.create", a.type("arranger.noteClip"), true, double.class, double.class);
             place = a.exactMethod(
                     "slice.source.place", void.class, false, a.type("arranger.noteClip"), a.type("track.player"));
+        }
+
+        /**
+         * The event as the note plan maps it: a linear warp map by the event's start, length and sample range (the
+         * Slice to sliced Sampler path verified on 6.1.4, 6.1.7 and 6.1.10), a warped one by its beat markers, each a
+         * point of the warp map on its beat ({@code event.timed.start}) at its second of the sample.
+         */
+        SamplerNotes.Event event(Object event) {
+            double start = (Double) a.invoke(this.start, event), from = (Double) a.invoke(sampleStart, event);
+            List<?> anchors = (List<?>) a.invoke(points, clips.warpMap(event));
+            if (anchors.size() == LINEAR)
+                return SamplerNotes.Event.linear(
+                        start, (Double) a.invoke(length, event), from, (Double) a.invoke(sampleEnd, event));
+            double[] seconds = new double[anchors.size()], beats = new double[anchors.size()];
+            for (int i = 0; i < seconds.length; i++) {
+                seconds[i] = (Double) a.invoke(time, anchors.get(i));
+                beats[i] = (Double) a.invoke(this.start, anchors.get(i));
+            }
+            return new SamplerNotes.Event(start, from, seconds, beats);
         }
 
         /** The slices of the sliced sample the Sampler holds, with their keys. */
@@ -170,16 +190,13 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         Sampling b = sampling();
         NativeAudioClip.Located at = clips.locate(target, check);
         List<Object> events = at.audio ? clips.events(at.clip) : List.of();
-        boolean linear = events.size() == 1
-                && ((List<?>) a.invoke(b.points, clips.warpMap(events.get(0)))).size() == Sampling.LINEAR;
         Object source = a.construct(target.arrangerRef != null ? arrangerSource : launcherSource, at.clip);
         List<String> before = tracks.ids(at.project);
         at.guard.run();
-        admit.admit(at.audio, events.size(), linear);
+        admit.admit(at.audio, events.size());
         Object event = events.get(0);
         double sampleStart = (Double) a.invoke(b.sampleStart, event), sampleEnd = (Double) a.invoke(b.sampleEnd, event);
-        SamplerNotes.Event played = new SamplerNotes.Event(
-                (Double) a.invoke(b.start, event), (Double) a.invoke(b.length, event), sampleStart, sampleEnd);
+        SamplerNotes.Event played = b.event(event);
         Object[] device = new Object[1];
         int[] slices = new int[1];
         SlicingSettings[] asked = new SlicingSettings[1];

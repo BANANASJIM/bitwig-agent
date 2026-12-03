@@ -10,6 +10,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecsTest;
 import dev.bitwigagent.core.Refs;
+import dev.bitwigagent.device.SlicingSettings;
 import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -210,13 +211,52 @@ final class ClipSlicerTest {
     }
 
     @Test
-    void aSlicedSamplerTakesNoSettings() {
+    void aSlicedSamplerTakesNoSliceLimitAndOnlyItTakesDivisions() {
         LauncherFake f = loop();
         assertRpcError(
                 "invalid_params",
-                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "1/4")));
+                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "maxSlices", 4)));
+        assertRpcError("invalid_params", f.startAndDrain("clips.slice", slice(f, f.clip(2), "divisions", 4)));
+        assertRpcError(
+                "invalid_params",
+                f.startAndDrain(
+                        "clips.slice",
+                        params("target", f.clip(2), "to", "slicedSampler", "divisions", 4, "by", "1/4")));
         assertRpcError("invalid_params", f.startAndDrain("clips.slice", slice(f, f.clip(2), "sensitivity", 0.5)));
         assertEquals(0, f.slices.dispatched);
+    }
+
+    @Test
+    void aSlicedSamplerSlicesInTheSamplerModeTheRequestMapsTo() {
+        LauncherFake f = loop();
+        JsonObject out = f.call(
+                "clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "onset", "sensitivity", 0.4));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(SlicingSettings.Mode.ONSETS, f.slices.sliced.mode);
+        assertEquals(0.4, f.slices.sliced.onsetSensitivity);
+        assertEquals("onsets", out.getAsJsonObject("slicing").get("mode").getAsString());
+        assertEquals(5, out.get("slices").getAsInt());
+        JsonObject divided = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "divisions", 16));
+        assertEquals(16, divided.get("slices").getAsInt());
+        assertEquals(16, divided.getAsJsonObject("slicing").get("divisions").getAsInt());
+    }
+
+    @Test
+    void byMapsToTheSamplerSlicing() {
+        assertNull(ClipSlicer.samplerSlicing(params("to", "slicedSampler")), "Bitwig's default slicing");
+        assertEquals(params("mode", "onsets"), ClipSlicer.samplerSlicing(params("by", "onset")));
+        assertEquals(params("mode", "beats", "beat", "1/1"), ClipSlicer.samplerSlicing(params("by", "bar")));
+        assertEquals(params("mode", "beats", "beat", "1/16"), ClipSlicer.samplerSlicing(params("by", "1/16")));
+        assertEquals(params("mode", "divisions", "divisions", 12), ClipSlicer.samplerSlicing(params("divisions", 12)));
+    }
+
+    @Test
+    void aSlicedSamplerWhoseSlicingDoesNotReadBackIsUnknown() {
+        LauncherFake f = loop();
+        f.slices.misslice = true;
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "1/8"));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
     }
 
     @Test
@@ -250,18 +290,13 @@ final class ClipSlicerTest {
     }
 
     @Test
-    void aSlicedSamplerTakesOneUnwarpedAudioEvent() {
+    void aSlicedSamplerTakesOneAudioEvent() {
         LauncherFake f = loop();
         f.slices.events = 2;
         assertRpcError(
                 "unsupported_scope",
                 f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
         f.slices.events = 1;
-        f.slices.linear = false;
-        assertRpcError(
-                "unsupported_scope",
-                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
-        f.slices.linear = true;
         f.slices.audio = false;
         assertRpcError(
                 "unsupported_scope",

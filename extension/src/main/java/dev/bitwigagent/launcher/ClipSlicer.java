@@ -57,7 +57,7 @@ public final class ClipSlicer {
     /** Runs right before the sliced Sampler is made with the clip's kind and audio events: refuses, or dispatches. */
     @FunctionalInterface
     public interface Shape {
-        void admit(boolean audio, int events, boolean linear);
+        void admit(boolean audio, int events);
     }
 
     /** What a slice to a sliced Sampler made. */
@@ -198,8 +198,8 @@ public final class ClipSlicer {
                 Sampled made = access.sampler(
                         write.clip,
                         write.check,
-                        (audio, events, linear) -> {
-                            admitSampler(audio, events, linear);
+                        (audio, events) -> {
+                            admitSampler(audio, events);
                             dispatch.run();
                         },
                         samplerSlicing(p),
@@ -237,21 +237,13 @@ public final class ClipSlicer {
                 out -> done.accept(onArranger ? withSliceNext(out) : out));
     }
 
-    /**
-     * A sliced Sampler takes an audio clip with one audio event whose warp map is linear (its two end anchors: the
-     * event's beats map to its sample seconds in proportion).
-     */
-    static void admitSampler(boolean audio, int events, boolean linear) {
+    /** A sliced Sampler takes an audio clip with one audio event, warped or not. */
+    static void admitSampler(boolean audio, int events) {
         AudioClipWrite.requireAudio(audio, METHOD);
         if (events != 1)
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     SLICED_SAMPLER + " takes an audio clip with one audio event; this one has " + events + ".");
-        if (!linear)
-            throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE,
-                    SLICED_SAMPLER + " takes an audio event that is not warped: its warp map has beat markers between"
-                            + " its ends.");
     }
 
     /**
