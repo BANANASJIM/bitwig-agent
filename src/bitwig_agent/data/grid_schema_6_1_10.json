@@ -1,6 +1,6 @@
 {
  "hostVersion": "6.1.10",
- "source": "the 6.1.7 schema (itself the 6.1.4 traversal, re-measured unchanged on 6.1.7), carried to 6.1.10 unchanged after an offline remap found no changed method body in the bound host code; not yet re-measured natively on 6.1.10",
+ "source": "the 6.1.4 traversal, re-measured natively on 6.1.7 and again on 6.1.10 (all 233 grid.catalog entries inserted into a Poly Grid and read back): same catalog, type ids, sizes, ports, parameter ids, kinds, units, ranges, defaults, default displays and options",
  "modules": {
   "<": {
    "typeId": "c28a54ec-c679-4d09-b086-aa10fbae3b95",

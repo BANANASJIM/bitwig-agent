@@ -1,0 +1,1132 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "4511df69",
+    "build": "4511df69+74d83422d751"
+  },
+  "checks": [
+    {
+      "capability": "concepts.transport",
+      "methods": {
+        "transport.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.loop-punch",
+      "methods": {
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.record",
+      "methods": {
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.write-mode",
+      "methods": {
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.overdub",
+      "methods": {
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.list",
+      "methods": {
+        "arranger.list": "sha256:9def25799f4f366b00a30b69f0b60f3ddc1692295be44bbfade8ef3633501b46"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.list",
+      "methods": {
+        "tracks.list": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.insert",
+      "methods": {
+        "tracks.insert": "sha256:7148acbf2ee0527643a7f0e20587a40a8f9e03180ccf7ad3bc8418b41544f5fc"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.group",
+      "methods": {
+        "tracks.group": "sha256:491992ef6e826af6c3deb87cf730a11f0f4e2b2b2f4a4b3303e9acae331d55e8"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.duplicate",
+      "methods": {
+        "tracks.duplicate": "sha256:570192330909350b88db4af9e5dc4fb40a55443e5d21e89d0cedd6d8fe2596f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.delete",
+      "methods": {
+        "tracks.delete": "sha256:17c7ee7cf02380761115aecb6f5d997f19319185d82b7b7492890425f350e0c0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.rename",
+      "methods": {
+        "tracks.set": "sha256:68abbade380604d7b177e0a71ec4a1aeeab66ed9489838284f49f940e71e2f5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.header",
+      "methods": {
+        "tracks.set": "sha256:68abbade380604d7b177e0a71ec4a1aeeab66ed9489838284f49f940e71e2f5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.select",
+      "methods": {
+        "tracks.select": "sha256:ff160f54f21e3562a96073436b4d9a6528db1383a5eea3e75014030c0544c3db"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.ungroup",
+      "methods": {
+        "tracks.ungroup": "sha256:570192330909350b88db4af9e5dc4fb40a55443e5d21e89d0cedd6d8fe2596f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.convert",
+      "methods": {
+        "tracks.convert": "sha256:932712c9e8fb72ae0202f2133bc785540eb0bcc08c021cbcc9375bf5acd696d8"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.meter",
+      "methods": {
+        "meters.get": "sha256:5bf64985ba663741455f560ccc9a2f12f7218423aa1337bd37f9bdf53b5be818"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "concepts.undo",
+      "methods": {
+        "actions.invoke": "sha256:c39ae246e853c87791674dc2df704a6e45c6189eb077945b09d3f767f08bf450"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "concepts.actions",
+      "methods": {
+        "actions.list": "sha256:42f4140f1ed3562e2335d7a250fbd79dfd7ad9ab7611424cbe619a191eb4b1ae",
+        "actions.invoke": "sha256:c39ae246e853c87791674dc2df704a6e45c6189eb077945b09d3f767f08bf450"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.markers",
+      "methods": {
+        "markers.list": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "markers.insert": "sha256:b07c5f500096fffe45f275d5f37043315b68f637db89002fc349672a272bb5e0",
+        "markers.set": "sha256:f4291b1e0b259d32c0b3dd82c762e14f2af670f65913e443927f8d5bd8e728dd",
+        "markers.delete": "sha256:1a9dedd9cdf6ec496ac424b26aa40fad1ce37a1b925102d9e73e7ee2c7a9bfb0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.transport-lanes",
+      "methods": {
+        "automation.points.get": "sha256:e7fac5f3a3203232a031d0599684c1645dcb551626d8a657e561c5cc60e8b8d0",
+        "automation.points.set": "sha256:02ecf30d3a7befd29b5117266a39aad45b20dffb9b7cd1523e8dc674afd545ae"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.key-signature",
+      "methods": {
+        "project.key.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "project.key.set": "sha256:f3ee70293dbe6b85d0507de2557769ea57644e37dcc7dc9c3e00eb61949aeff7"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.export-midi",
+      "methods": {
+        "export.midi": "sha256:43d56ba67fc843dec7ffd7fbb81cf07fac64e0f8b5888ab82fc6893ae5b078ff"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.export-audio",
+      "methods": {
+        "export.audio": "sha256:97253dc5ef92f430a0d9226b21dfd94dd877d7dfc7ce9f7ae806f33b92ab2100"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.save",
+      "methods": {
+        "project.save": "sha256:9764dbdec6440b41173ebec34dc561485c21af57248b73cd44502daefe25af5a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.collect-and-save",
+      "methods": {
+        "project.save": "sha256:9764dbdec6440b41173ebec34dc561485c21af57248b73cd44502daefe25af5a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.save-as",
+      "methods": {
+        "project.saveAs": "sha256:df665302f8e8acdf8a02266737d700987bf47d9bbf7a25471ce93a3b3f8fc7de"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.status",
+      "methods": {
+        "status": "sha256:228a08888c151aac08ca2288af9fee0470373d9b3c4c7597d63d4684d4df7098",
+        "context.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.create-midi",
+      "methods": {
+        "clips.insert": "sha256:b06e560b4d8864381ef2dbfc0c847cbf14d1ba6cf191abba3ad88efe3bbc6df8"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.resize",
+      "methods": {
+        "clips.set": "sha256:b3ce6fd8803f1c05d348b6d085e96c16c9fdb96880a610b2fe07160eb9b1e1bd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.loop",
+      "methods": {
+        "clips.set": "sha256:b3ce6fd8803f1c05d348b6d085e96c16c9fdb96880a610b2fe07160eb9b1e1bd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.delete-rename",
+      "methods": {
+        "clips.set": "sha256:b3ce6fd8803f1c05d348b6d085e96c16c9fdb96880a610b2fe07160eb9b1e1bd",
+        "clips.delete": "sha256:bc95d62bdf8a14734bb2ab62eb7ab1d3549c9f8690cf7dbbc76335d75d885b99"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.split",
+      "methods": {
+        "clips.split": "sha256:1c895e218c4051617372931336980bcda51bfa673510babb22f47799b4585438"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.edit-notes",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4",
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.quantize",
+      "methods": {
+        "clips.quantize": "sha256:69297b8c77d366992ab4ee7dd790c0af0f860ada430c22b41d4c3cabe98c2125"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.transpose",
+      "methods": {
+        "clips.transpose": "sha256:5288a0f3f5525e84ee11d0a91b81da94315b60413fb23ff96975221cc3e294e6"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.place-file",
+      "methods": {
+        "clips.import": "sha256:94303875a5cd902502dc00d9fbc3e66a508c27086766ecf2e9b7669c69263185"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.draw",
+      "methods": {
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.read",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.velocity",
+      "methods": {
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.chance",
+      "methods": {
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.expression",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4",
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "operators.repeats",
+      "methods": {
+        "notes.set": "sha256:c8eaebe071566e035d1dd5de709e9c0f44121c7e7f05c0fa3d734e670c183264"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "operators.readback",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.read",
+      "methods": {
+        "launcher.list": "sha256:36dd4e730b0a102d31220c0615e4f21d727816255c83e7d08ef23d2b832c2abf"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.launch-clip",
+      "methods": {
+        "clips.launch": "sha256:e3601bf02d8ba1a98eecf407989865b6fb76e3126bfa11276b6ca1ed336cbaf0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.launch-scene",
+      "methods": {
+        "scenes.launch": "sha256:746a7cc25c35b9be75279a611f963d7dde000ca46ce18dee5f9fe7eb0810130b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.stop-track",
+      "methods": {
+        "launcher.stop": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.stop-all",
+      "methods": {
+        "launcher.stop": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
+      },
+      "result": "fail",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.return-to-arranger",
+      "methods": {
+        "launcher.returnToArrangement": "sha256:94797ec66e221e04937b8434caa254d53c34699addffb591d108f5357a5e7e04"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.scenes",
+      "methods": {
+        "scenes.list": "sha256:be1b10e50f5656d8d406ebd95cb9834e2ee2c50d7bcbf991781c406ae17b8345",
+        "scenes.insert": "sha256:4fc0ad8b8f5624376f4e2d0b94396a3b7ce1d31c43809eb3859e9e5f9a84640d",
+        "scenes.set": "sha256:0b8011836f8f60fc27915449af27e6d3b91b3846696d3b1ad6522bbc852ec5e5",
+        "scenes.duplicate": "sha256:f1be7b48cdb15e979d7f2c71d06d74760687eb06c2fd05e2adb24965f98ab7f4",
+        "scenes.delete": "sha256:109a03ff52cdcfb11c3b2c891e7cf69cbf1345783adf41e4169fc0524f94fc59"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.create-import",
+      "methods": {
+        "clips.insert": "sha256:b06e560b4d8864381ef2dbfc0c847cbf14d1ba6cf191abba3ad88efe3bbc6df8",
+        "clips.import": "sha256:94303875a5cd902502dc00d9fbc3e66a508c27086766ecf2e9b7669c69263185"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-timing",
+      "methods": {
+        "clips.get": "sha256:0433f518041cf70c270594c7a2603c2e09afc8b2718e5eabe8ac1246b1ceda08",
+        "clips.set": "sha256:b3ce6fd8803f1c05d348b6d085e96c16c9fdb96880a610b2fe07160eb9b1e1bd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-name-color",
+      "methods": {
+        "clips.set": "sha256:b3ce6fd8803f1c05d348b6d085e96c16c9fdb96880a610b2fe07160eb9b1e1bd"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.duplicate",
+      "methods": {
+        "clips.duplicate": "sha256:a958a8245fdcf62c1f429e357bafe67acc224fea7f72b2e7056afd197abe7276"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.double-content",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-commands",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a",
+        "clips.gain": "sha256:6a3323b0831593f7e8424b627f3c15e64c8484c124d1204ace65e86a8d8428a3"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.fades",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.quantize-to-key",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.quantize",
+      "methods": {
+        "clips.quantize": "sha256:69297b8c77d366992ab4ee7dd790c0af0f860ada430c22b41d4c3cabe98c2125"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.transpose",
+      "methods": {
+        "clips.transpose": "sha256:5288a0f3f5525e84ee11d0a91b81da94315b60413fb23ff96975221cc3e294e6"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.copy",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.to-arranger",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.arranger-copy",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.alias",
+      "methods": {
+        "clips.copy": "sha256:78bbcaa714245a60d92bcf235afa6c80ada9a669fb3b39f2d9926ba59c680d36",
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.move",
+      "methods": {
+        "clips.move": "sha256:3a2cf4582a524490f09f2a7a6027c7ad64222dcf1ec411ff84166897acb18ec5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.time-menu",
+      "methods": {
+        "arranger.time": "sha256:f82a79c095c40b476aac650f853c666e2c75254256c18fac10e48ce679f25c27"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.record-slot",
+      "methods": {
+        "clips.record": "sha256:d6ead5cb358637d51c1909edef5dc6fa3698ad7b676eef98d29f693c2eb0c6c1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.quantize-audio",
+      "methods": {
+        "clips.quantize": "sha256:69297b8c77d366992ab4ee7dd790c0af0f860ada430c22b41d4c3cabe98c2125"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.event-tempo",
+      "methods": {
+        "clips.transform": "sha256:6269e824a02c36f877603878a3c66ab9c4d53ac75bf7c24e60b9e90a66315f6a",
+        "clips.stretch": "sha256:29274b988481a098f7ee767df88e456954fee5c0e5687a974c6c6bd58852cb33"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.slice-in-place",
+      "methods": {
+        "clips.slice": "sha256:b7ffa9f934916df5aee189778e5be0bbcec4f8e5919642a302e429c0ad17a33a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.slice-to-drum",
+      "methods": {
+        "clips.slice": "sha256:b7ffa9f934916df5aee189778e5be0bbcec4f8e5919642a302e429c0ad17a33a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.slice-to-sampler",
+      "methods": {
+        "clips.slice": "sha256:b7ffa9f934916df5aee189778e5be0bbcec4f8e5919642a302e429c0ad17a33a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.bounce-new-track",
+      "methods": {
+        "tracks.bounce": "sha256:7e59799fc9c0be5d4356d1a962e685b98d43eda61441fa416099f29ae88857f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.bounce-in-place",
+      "methods": {
+        "tracks.bounce": "sha256:7e59799fc9c0be5d4356d1a962e685b98d43eda61441fa416099f29ae88857f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.device-catalog",
+      "methods": {
+        "devices.catalog": "sha256:e84e5066cf264507ddc643bb864c83c7ae6539f730116dd86e3d0988a3b7ec66"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.insert-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.preset-search",
+      "methods": {
+        "presets.search": "sha256:e2b8c2471732c495b8eb46605e59721041409ede5970a816a94f38ea1b0260c7"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.enable",
+      "methods": {
+        "devices.set": "sha256:e0bfa360dd7e33709261dd51e31016eb3441087fb0a95e07bdf38aedb8c23951"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.list-select",
+      "methods": {
+        "devices.list": "sha256:bfcb5dd77be42573b64006384aac4d91e4cf682cd93e9115dfc8ebc88e8bc92c",
+        "devices.get": "sha256:903c2ffac38f666dc0ba1e4796b87f8cca8ae100402ef276a3a06334691610fb",
+        "devices.select": "sha256:5b267c4a1d5ae037015f9b0e2053b805059d0ed038e304f9ebdd7e649d8f37e0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.delete",
+      "methods": {
+        "devices.delete": "sha256:2133e70ab1ecf8b04f2c0652f59c67b6b3367866837f71aba091d55dc0930ad5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.duplicate",
+      "methods": {
+        "devices.duplicate": "sha256:2133e70ab1ecf8b04f2c0652f59c67b6b3367866837f71aba091d55dc0930ad5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.move",
+      "methods": {
+        "devices.move": "sha256:b68e9505d7fce2c44b637b1c6c25d88c6baf6cbd8d1eb82e88f728018f92a4d7"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.parameters",
+      "methods": {
+        "parameters.list": "sha256:0c6a6a12fd2200ea4dd6c0d3af4c7275791d25f44a8f47f4f6300b0968b28e1a",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "fail",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.synths",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.effects",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-read",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.describe": "sha256:b190be9bec1703707a372b84aea8a581f839490b2aaefaa389a308ef32a07acb",
+        "modulators.get": "sha256:6c3ec6b2c8bf103a8170b8e0cbd5bf3092d146f73671a43f69dbefb2d6b3225a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-insert-delete",
+      "methods": {
+        "modulators.insert": "sha256:0f59a75c83b2de4ce8353cf64874580da27385db3d2ac54c7f615ba2b26fb2fc",
+        "modulators.delete": "sha256:631309cf4d4f78aa616594a95a6ef209b65e2a72545e2517874ca6169f31a6bf"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-params",
+      "methods": {
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-internal",
+      "methods": {
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-native",
+      "methods": {
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.remote-define",
+      "methods": {
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28",
+        "devices.remote.delete": "sha256:b1b0e295e7389ed114b862845dbd254e991e012ef49aaa380010ec1fc0f0b2d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.track-modulators",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.insert": "sha256:0f59a75c83b2de4ce8353cf64874580da27385db3d2ac54c7f615ba2b26fb2fc",
+        "modulators.map": "sha256:ee67b333a884c324132fec3ec51a1f623b39989cd75751e5fca1341c0d5cfd6f",
+        "modulators.unmap": "sha256:4de6b536205e0d434079b5f0b906666c09a92300053f7f024b1411374b7172d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.track-remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28",
+        "devices.remote.delete": "sha256:b1b0e295e7389ed114b862845dbd254e991e012ef49aaa380010ec1fc0f0b2d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.preset-save",
+      "methods": {
+        "presets.save": "sha256:b2283dba2d2531381a9018847453c873fb7dc0d9f36b41775a7462ae79de882a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.preset-load",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "devices.replace": "sha256:fe2ad0d730697e21e2181af42f16852b33c1e372a4ea8d9dcfe7e4c8bfce1a9a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-machine",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-pad-content",
+      "methods": {
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1",
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-chain-mix",
+      "methods": {
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.layers-read",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.layers-insert-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.layers-new",
+      "methods": {
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.selector-switch",
+      "methods": {
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.layer-strips",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.set": "sha256:652ed81d3bfeb50c32e16ee6070e8e03ed49c6eef0bd195c340558d8864ac118"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.sends",
+      "methods": {
+        "tracks.sends.set": "sha256:99feeae2f6a1ab57f1635a8c3168a12863e3e512f07a6093c9bd19e02717608c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.send-mode",
+      "methods": {
+        "tracks.sends.set": "sha256:99feeae2f6a1ab57f1635a8c3168a12863e3e512f07a6093c9bd19e02717608c"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.routing",
+      "methods": {
+        "tracks.routing.get": "sha256:16ba20386f3722f0a023cc247b002edceb6d0237f82181e0f831b1d1fb216a4a",
+        "tracks.routing.set": "sha256:8967747d3b7f41e9ce7b8a4d4b0d27b4b68517b5c51d0dad8baa00e83845d3ae"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "browser.sample-to-sampler",
+      "methods": {
+        "tracks.insert": "sha256:7148acbf2ee0527643a7f0e20587a40a8f9e03180ccf7ad3bc8418b41544f5fc",
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.sidechain",
+      "methods": {
+        "devices.sidechain.get": "sha256:5f47d9537026aa984df4d8ca882808fbe22d0172311949cf169a8718185fef86",
+        "devices.sidechain.set": "sha256:53b74017bbd131f17388487113b564f89d47598aa11f55aaa082b2ef1e905a5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.plugin-insert",
+      "methods": {
+        "devices.catalog": "sha256:e84e5066cf264507ddc643bb864c83c7ae6539f730116dd86e3d0988a3b7ec66",
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.plugin-params",
+      "methods": {
+        "parameters.list": "sha256:0c6a6a12fd2200ea4dd6c0d3af4c7275791d25f44a8f47f4f6300b0968b28e1a",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.points.get": "sha256:e7fac5f3a3203232a031d0599684c1645dcb551626d8a657e561c5cc60e8b8d0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.write",
+      "methods": {
+        "automation.points.set": "sha256:02ecf30d3a7befd29b5117266a39aad45b20dffb9b7cd1523e8dc674afd545ae"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.any-parameter",
+      "methods": {
+        "automation.points.set": "sha256:02ecf30d3a7befd29b5117266a39aad45b20dffb9b7cd1523e8dc674afd545ae"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.clips",
+      "methods": {
+        "automation.clips.insert": "sha256:6eb6fa4d900e488080fd77c0b0607c9dcaeaa73b0966270723d3585d4cb513ec"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.midi-lanes",
+      "methods": {
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c",
+        "automation.points.get": "sha256:e7fac5f3a3203232a031d0599684c1645dcb551626d8a657e561c5cc60e8b8d0",
+        "automation.points.set": "sha256:02ecf30d3a7befd29b5117266a39aad45b20dffb9b7cd1523e8dc674afd545ae"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.palette",
+      "methods": {
+        "grid.describe": "sha256:97d4352568485289720f6cacb854682cf1017f3038883be001c125e20d11cf98"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.modules-insert",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.modules-delete",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.connections",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.declarative",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.export-render",
+      "methods": {
+        "grid.export": "sha256:58f6a00699d8ac8fe8228c08893efc09e05d90ca0c1adf5b9669984b649cd9a6",
+        "grid.render": "sha256:b37a63ae09255364dc876deb3d86e7ed4ad2b9103fd29762df9e045ae22d2021"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.parameters",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.steps",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.voicing",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.voice-lifetime",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.pre-cords",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.remote-pages",
+      "methods": {
+        "devices.remote.get": "sha256:32cd4039e96038f7970598faf67317502c0abc7b035a3a6d74d6828723d68632",
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.replace-module",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.module-files",
+      "methods": {
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "grid.device-thru",
+      "methods": {
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.grid-device",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "grid.apply": "sha256:9edddafe2751809b19e643a0dd74f7727fef17a4cdbed74e9bf943a7c6cb9159"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:9d46a26bb250585d"
+}
