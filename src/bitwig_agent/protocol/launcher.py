@@ -33,11 +33,12 @@ class LauncherTrackArgs(StatusArgs):
 
 
 LAUNCH_AT = (
-    "Beat (quarter notes) at which it takes effect. The call waits until half a step of the project's default launch "
-    "quantization (transport.get defaultLaunchQuantization) before at and sends it then, launches with that "
-    "quantization, so Bitwig starts or stops it exactly at at. Needs the transport playing, a default quantization "
-    "other than none, at on its grid (steps of bars from beat 0) and at least a quarter step ahead when sent, and the "
-    "wait inside timeoutMs; else nothing is sent. A batch of calls with at is a performance plan."
+    "Beat (quarter notes) at which it takes effect. The call sends it half a step of the project's default launch "
+    "quantization (transport.get defaultLaunchQuantization) before at, launching with that quantization, so Bitwig "
+    "starts or stops it exactly at at, and returns once at has passed with the state read there. Needs the transport "
+    "playing, a default quantization other than none, at on its grid (steps of bars from beat 0) and at least a "
+    "quarter step ahead, and the wait inside timeoutMs; else nothing is sent. Calls with at in a batch are a "
+    "performance plan; launch several clips on one beat with a scene."
 )
 
 
@@ -63,7 +64,7 @@ LAUNCHER_STOP_DESCRIPTION = (
     "Bitwig queues a stop first; the call waits for it. Every track observed stopped: outcome applied; still queued "
     'when the observation window ends: outcome sent, observe again before dependent edits. "all" reads back the tracks of the track window (tracks[], complete=false when the project '
     "has more, then at most sent). No stop or queue observed: outcome unknown (reason not_observed); never blindly retry. "
-    "With at the stop is sent ahead and takes effect at that beat (see at); the result is then sent (queued)."
+    "With at it stops exactly on that beat (see at)."
 )
 LAUNCHER_RETURN_DESCRIPTION = (
     'Return one track, or with target "all" every track, from the launcher to Arranger playback (Bitwig\'s Switch '

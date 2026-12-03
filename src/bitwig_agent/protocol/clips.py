@@ -1045,7 +1045,8 @@ CLIPS_COPY_DESCRIPTION = (
     "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
     "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
     "on any track is refused; an empty scene is target_not_found), one Undo "
-    "step, read back natively per track (clips[]: ref and values). A part of the arranger (from {range: {tracks, "
+    "step, read back natively per track (clips[]: ref and values); launcher automation clips under them come along as "
+    "arranger automation clips on their lanes (automation.points.get lists them). A part of the arranger (from {range: {tracks, "
     "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
     'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
     "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
@@ -1076,7 +1077,7 @@ CLIPS_LAUNCH_DESCRIPTION = (
     "Launch an existing launcher clip. Can start playback and produce audio. With Global Record on (transport.set "
     "arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied means the clip was observed "
     "playing, not that audio is heard. Queued playback returns outcome sent; observe launcher.list before dependent "
-    "edits. With at the launch is placed on that beat (see at) and the result is sent (queued). Missing "
+    "edits. With at it starts exactly on that beat (see at), read back there. Missing "
     "queue/playback observation returns outcome unknown (reason not_observed): stop the writer, never blindly retry."
 )
 CLIPS_TRANSPOSE_DESCRIPTION = (

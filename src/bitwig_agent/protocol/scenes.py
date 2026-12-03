@@ -55,7 +55,7 @@ SCENES_LAUNCH_DESCRIPTION = (
     "Record on (transport.set arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied when "
     "every occupied slot of the scene is observed playing; sent when the clips are only queued or the scene has no "
     "clips (nothing to observe); unknown (reason not_observed) when neither playing nor queued was observed. "
-    "Quantization applies as in the GUI; with at the launch is placed on that beat (see at)."
+    "Quantization applies as in the GUI; with at it starts exactly on that beat (see at), read back there."
 )
 SCENES_DUPLICATE_DESCRIPTION = (
     "Duplicate one scene with its clips; the copy goes directly after the source (Bitwig's Duplicate) and its ref is "
