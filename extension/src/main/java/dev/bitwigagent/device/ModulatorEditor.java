@@ -232,8 +232,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         final TargetRef target;
         /** The mapping amount an expect asks to find now. */
         final Double expectedAmount, amount;
-        /** The amount as a share of the target's modulation range, -1..1, when the request gives that instead. */
-        final Double share;
+        /** The amount as a fraction of the target's modulation range, -1..1, when the request gives that instead. */
+        final Double depth;
 
         final boolean expected, unmap;
         final String transfer;
@@ -249,7 +249,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                     expected,
                     expectedAmount,
                     amount,
-                    share,
+                    depth,
                     transfer,
                     enabled,
                     unmap);
@@ -263,7 +263,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 boolean expected,
                 Double expectedAmount,
                 Double amount,
-                Double share,
+                Double depth,
                 String transfer,
                 Boolean enabled,
                 boolean unmap) {
@@ -274,7 +274,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             this.expected = expected;
             this.expectedAmount = expectedAmount;
             this.amount = amount;
-            this.share = share;
+            this.depth = depth;
             this.transfer = transfer;
             this.enabled = enabled;
             this.unmap = unmap;
@@ -312,7 +312,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                     expected,
                     expectedAmount,
                     p.has("amount") ? p.get("amount").getAsDouble() : null,
-                    p.has("share") ? p.get("share").getAsDouble() : null,
+                    p.has("depth") ? p.get("depth").getAsDouble() : null,
                     transfer,
                     enabled,
                     false);
@@ -679,7 +679,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         if (target == null) return row;
         double range = a.range(target);
         row.addProperty("modulationRange", range);
-        row.addProperty("share", a.amount(mapping) / range);
+        row.addProperty("depth", a.amount(mapping) / range);
         return row;
     }
 
@@ -887,7 +887,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             amount = Double.NaN;
         } else {
             double range = a.range(target.parameter);
-            amount = r.amount != null ? r.amount : r.share * range;
+            amount = r.amount != null ? r.amount : r.depth * range;
             if (!(Math.abs(amount) <= range))
                 throw Errors.notApplied(
                         Reason.INVALID_PARAMS,

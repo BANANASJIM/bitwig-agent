@@ -1000,16 +1000,16 @@ public final class ModulatorEditorTest {
     }
 
     @Test
-    void aShareIsTheAmountAsAPartOfTheTargetsWholeRangeAndReadsBackAsOne() {
+    void aDepthIsTheAmountAsAFractionOfTheTargetsWholeRangeAndReadsBackAsOne() {
         Env e = new Env();
         int[] d = {0};
         double range = 142.1 - 3.92;
-        Outcome half = e.upsert(e.lfo, e.cutoff, "\"share\":-0.5", d);
+        Outcome half = e.upsert(e.lfo, e.cutoff, "\"depth\":-0.5", d);
         assertNull(half.error);
         assertEquals(-0.5 * range, e.f.source(1).mappings.get(0).amount);
         JsonObject mapping = half.value.getAsJsonObject("mapping");
         assertEquals(-0.5 * range, mapping.get("amount").getAsDouble());
-        assertEquals(-0.5, mapping.get("share").getAsDouble(), 1e-12);
+        assertEquals(-0.5, mapping.get("depth").getAsDouble(), 1e-12);
         assertEquals(1, d[0]);
         assertNull(e.upsert(e.lfo, e.cutoff, "\"amount\":" + (-0.5 * range), d).error);
         assertEquals(1, d[0], "the same mapping by amount is already matched");

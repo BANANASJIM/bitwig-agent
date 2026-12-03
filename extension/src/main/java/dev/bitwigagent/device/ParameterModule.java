@@ -30,7 +30,8 @@ import java.util.function.Function;
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
  * listed through its proxy, those of a device inside a chain natively through {@link NativeChains}, and so are a root
- * plug-in's values, whose new value the proxy never reports. Every device parameter is written and read back natively.
+ * plug-in's values, whose new value the proxy never reports. Every device parameter is written and read back natively
+ * where the host has native access; elsewhere a root built-in device's parameter is written through its proxy.
  * A Remote Control and a modulator control are written by their own modules.
  */
 public final class ParameterModule implements HostModule, ParameterResolver.DirectParameters {
@@ -47,7 +48,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     private final ParameterResolver resolver;
     private final NativeChains chains;
     private final Map<DeviceSources.Source, ParameterSource> parameterSources = new IdentityHashMap<>();
-    private long displaySequence;
+    private long valueSequence, displaySequence;
 
     public ParameterModule(
             Scheduler scheduler,
@@ -81,7 +82,9 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             });
             identity.device.addDirectParameterNormalizedValueObserver((id, value) -> {
                 if (!acceptParameterObservation(source)) return;
-                source.parameter(id).value = Double.isFinite(value) ? value : null;
+                ParameterState parameter = source.parameter(id);
+                parameter.value = Double.isFinite(value) ? value : null;
+                parameter.sequence = ++valueSequence;
             });
             // Observes no parameter until a request asks for one, so it costs nothing while idle.
             source.displays = identity.device.addDirectParameterValueDisplayObserver(DISPLAY_CHARS, (id, text) -> {
@@ -245,6 +248,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             modulators.setParameter(op, (ParameterResolver.ModuleParameter) resolved, target, input, expect);
         else if (resolved instanceof ParameterResolver.Direct && ((ParameterResolver.Direct) resolved).device.plugin())
             pluginSet(op, parameterSources.get(((ParameterResolver.Direct) resolved).device), target, input, expect);
+        else if (resolved instanceof ParameterResolver.Direct && !chains.bound(op))
+            publicSet(op, (ParameterResolver.Direct) resolved, target, input, expect);
         else nativeSet(op, target, input, expect);
     }
 
@@ -332,10 +337,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> !written || shown.displaySequence > mark,
                 changed -> {
-                    JsonObject observed = result.getAsJsonObject("fields")
-                            .getAsJsonObject("value")
-                            .getAsJsonObject("observed");
-                    if (reported) observed.addProperty("display", shown.display);
+                    if (reported) observed(result).addProperty("display", shown.display);
                     op.result.complete(result);
                 });
     }
@@ -417,7 +419,15 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                             op,
                                             port,
                                             wanted,
-                                            outcome -> finishSolve(op, ref, text, wanted, port, outcome))
+                                            outcome -> finishSolve(
+                                                    op,
+                                                    ref,
+                                                    text,
+                                                    wanted,
+                                                    port.observed(),
+                                                    outcome,
+                                                    Verification.NATIVE_READBACK,
+                                                    port::provenance))
                                     .start(),
                             0);
                 },
@@ -434,24 +444,185 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonObject ref,
             String text,
             DisplayScale.Quantity wanted,
-            NativeParameterPort port,
-            DisplaySolver.Result solved) {
+            Double value,
+            DisplaySolver.Result solved,
+            Verification how,
+            Consumer<JsonObject> provenance) {
         JsonObject asked = new JsonObject();
         asked.addProperty("display", text);
         Outcome outcome = solved.ok
                 ? solved.dispatched ? Outcome.APPLIED : Outcome.ALREADY_MATCHED
                 : !solved.dispatched || solved.restored ? Outcome.NOT_APPLIED : Outcome.UNKNOWN;
-        JsonObject result = result(
-                ref,
-                asked,
-                port.observed(),
-                solved.observedDisplay,
-                outcome,
-                solved.ok ? null : solved.reason,
-                Verification.NATIVE_READBACK);
-        if (outcome == Outcome.APPLIED) port.provenance(result);
+        JsonObject result =
+                result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
+        if (outcome == Outcome.APPLIED) provenance.accept(result);
         result.add("displayWrite", solved.json(text, wanted.value));
         op.result.complete(result);
+    }
+
+    // ---------------------------------------------------------------- public API writes
+
+    /**
+     * A root built-in device's parameter on a host without native access: written through the device proxy and
+     * verified by its own later value callback, then given the display text the API reports for the value.
+     */
+    private void publicSet(
+            HostOperation op, ParameterResolver.Direct target, JsonObject ref, ValueInput input, JsonObject expect) {
+        ParameterSource source = parameterSources.get(target.device);
+        ParameterState parameter = source.parameters == null ? null : source.parameters.get(target.id);
+        if (parameter == null || parameter.value == null)
+            throw Errors.notApplied(Reason.NOT_READY, "Parameter has no readable value.");
+        RequestSnapshot snapshot = target.snapshot();
+        requireExpected(expect, parameter.value);
+        if (input.form == ValueInput.Form.DISPLAY) {
+            publicSolve(op, target, ref, input.text, snapshot, source, parameter);
+            return;
+        }
+        double applied = step(input.normalized("value"));
+        if (Math.abs(parameter.value - applied) <= TOLERANCE) {
+            withPublicDisplay(
+                    op,
+                    source,
+                    parameter,
+                    result(
+                            ref,
+                            input.bare,
+                            parameter.value,
+                            null,
+                            Outcome.ALREADY_MATCHED,
+                            null,
+                            Verification.API_READBACK));
+            return;
+        }
+        long before = parameter.sequence;
+        scheduler.check(op);
+        snapshot.require(op);
+        op.markDispatched();
+        write(target, applied);
+        scheduler.poll(
+                op,
+                scheduler.observeUntil(op),
+                () -> {
+                    snapshot.require(op);
+                    Double seen = observedAfter(parameter, before);
+                    return seen != null && Math.abs(seen - applied) <= TOLERANCE;
+                },
+                observed -> {
+                    snapshot.require(op);
+                    Double seen = observedAfter(parameter, before);
+                    JsonObject result = result(
+                            ref,
+                            input.bare,
+                            seen,
+                            null,
+                            observed ? Outcome.APPLIED : Outcome.UNKNOWN,
+                            observed ? null : seen != null ? Reason.READBACK_MISMATCH : Reason.NOT_OBSERVED,
+                            Verification.API_READBACK);
+                    if (seen == null) op.result.complete(result);
+                    else withPublicDisplay(op, source, parameter, result);
+                });
+    }
+
+    /**
+     * Completes a proxy write with the display text the host reports for the value it now holds, asked for once the
+     * value is observed; without it (another request reads this device's texts, or none came) the result has none.
+     */
+    private void withPublicDisplay(
+            HostOperation op, ParameterSource source, ParameterState parameter, JsonObject result) {
+        if (source.displayOwner != null) {
+            op.result.complete(result);
+            return;
+        }
+        long mark = displaySequence;
+        claimDisplays(op, source);
+        source.displays.setObservedParameterIds(new String[] {parameter.id});
+        scheduler.poll(
+                op,
+                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                () -> parameter.displaySequence > mark,
+                reported -> {
+                    if (reported) observed(result).addProperty("display", parameter.display);
+                    op.result.complete(result);
+                });
+    }
+
+    private static void write(ParameterResolver.Direct target, double normalized) {
+        target.device.device.setDirectParameterValueNormalized(
+                target.id, Math.round(normalized * (RESOLUTION - 1)), RESOLUTION);
+    }
+
+    /** The parameter's value if its observer fired after {@code before}; null while that has not happened. */
+    private static Double observedAfter(ParameterState parameter, long before) {
+        return parameter.sequence > before && parameter.value != null ? parameter.value : null;
+    }
+
+    /** The same display solve on the proxy's value and display callbacks, each probe a proxy write. */
+    private void publicSolve(
+            HostOperation op,
+            ParameterResolver.Direct target,
+            JsonObject ref,
+            String text,
+            RequestSnapshot snapshot,
+            ParameterSource source,
+            ParameterState parameter) {
+        DisplayScale.Quantity wanted = DisplayScale.quantity(text);
+        if (wanted == null)
+            throw DisplaySolver.unsupportedUnit(
+                    unparsed(text),
+                    new JsonPrimitive(parameter.value),
+                    parameter.display == null ? null : new JsonPrimitive(parameter.display));
+        Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
+        observeDisplay(op, source, parameter, shown -> {
+            if (!shown) throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+            DisplaySolver.Port port = new DisplaySolver.Port() {
+                @Override
+                public long valueSeq() {
+                    return parameter.sequence;
+                }
+
+                @Override
+                public JsonElement value() {
+                    return parameter.value == null ? JsonNull.INSTANCE : new JsonPrimitive(parameter.value);
+                }
+
+                @Override
+                public JsonElement display() {
+                    return new JsonPrimitive(parameter.display);
+                }
+
+                @Override
+                public long displaySeq() {
+                    return parameter.displaySequence;
+                }
+
+                @Override
+                public void write(double x) {
+                    ParameterModule.write(target, x);
+                }
+
+                @Override
+                public void guard() {
+                    safety.run();
+                    scheduler.check(op);
+                    snapshot.require(op);
+                }
+            };
+            new DisplaySolver(
+                            scheduler,
+                            op,
+                            port,
+                            wanted,
+                            outcome -> finishSolve(
+                                    op,
+                                    ref,
+                                    text,
+                                    wanted,
+                                    parameter.value,
+                                    outcome,
+                                    Verification.API_READBACK,
+                                    r -> {}))
+                    .start();
+        });
     }
 
     // ---------------------------------------------------------------- devices inside chains
@@ -484,6 +655,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     }
 
     // ---------------------------------------------------------------- results
+
+    private static JsonObject observed(JsonObject result) {
+        return result.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
+    }
 
     /** {outcome, ref, fields:{value}}: what was asked, and what the host shows when that differs. */
     private static JsonObject result(
@@ -544,7 +719,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         final String id;
         String name = "", display;
         Double value;
-        long displaySequence;
+        long sequence, displaySequence;
 
         ParameterState(String id) {
             this.id = id;

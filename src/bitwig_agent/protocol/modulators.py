@@ -20,8 +20,8 @@ TransferFunction = Literal["linear", "rectify_pos", "rectify_neg", "abs_linear",
 ModulationAmount = Annotated[float, Field(allow_inf_nan=False)]
 MAX_INITIAL_MAPPINGS = 64
 OUTPUT_ID = "Source output id from modulators.list; may be omitted when the modulator has exactly one output."
-AMOUNT = "Modulation depth in the target's own value units, not normalized (measured audibly on Polysynth Pitch on Bitwig 6.1.4 and 6.1.7: semitones, so 12 is an octave); negative inverts. Up to the target's modulationRange (its whole span in those units, read back on each mapping); beyond it rejects, nothing is clamped. Exactly one of amount or share."
-SHARE = "Modulation depth as a share of the target's whole span (its modulationRange), -1..1: 0.5 sweeps half of the control's range whatever its units, so 0.25 on a filter cutoff is a quarter of its range; negative inverts. The extension writes share x modulationRange as the amount; the mapping reads back both. Exactly one of amount or share."
+AMOUNT = "Modulation depth in the target's own value units, not normalized (measured audibly on Polysynth Pitch on Bitwig 6.1.4 and 6.1.7: semitones, so 12 is an octave); negative inverts. Up to the target's modulationRange (its whole span in those units, read back on each mapping); beyond it rejects, nothing is clamped. Exactly one of amount or depth."
+DEPTH = "Modulation depth as a fraction of the target's whole span (its modulationRange), -1..1: 0.5 sweeps half of the control's range whatever its units, so 0.25 on a filter cutoff is a quarter of its range; negative inverts. The extension writes depth x modulationRange as the amount; the mapping reads back both. Exactly one of amount or depth."
 TRANSFER = "linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear."
 ENABLED = "Omitted keeps an existing mapping's state; a new mapping is enabled."
 TARGET = "A parameter ref: of the device itself (parameters.list), of its Grid modules (grid.export) or modulators (modulators.list), one of its Remote Controls (devices.remote.get: the parameter the control drives, also one of a device inside it, such as Polymer's filter cutoff), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach. From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project)."
@@ -70,15 +70,15 @@ class ModulatorsInsertArgs(StatusArgs):
 
 
 class MappingDepth(StrictModel):
-    """A mapping's depth: the raw amount in the target's units, or a share of the target's span."""
+    """A mapping's depth: the raw amount in the target's units, or depth, a fraction of the target's span."""
 
     amount: ModulationAmount = omitted(description=AMOUNT)
-    share: float = omitted(ge=-1, le=1, description=SHARE)
+    depth: float = omitted(ge=-1, le=1, description=DEPTH)
 
     @model_validator(mode="after")
     def validate_one_depth(self) -> Self:
-        if len({"amount", "share"} & self.model_fields_set) != 1:
-            raise ValueError("supply exactly one of amount or share")
+        if len({"amount", "depth"} & self.model_fields_set) != 1:
+            raise ValueError("supply exactly one of amount or depth")
         return self
 
 
@@ -182,7 +182,7 @@ MODULATOR_PARAMETER_REF = {
 }
 
 MODULATORS_LIST_DESCRIPTION = (
-    "Read the modulators of one root device (the Modulators section of a device) in a single call, without selection: per modulator its ref, typeId, name, x/y, parameters (parameter ref and value {value, display, kind, minimum, maximum, options?}), read-only string-panel rows, and outputs with their mappings (target parameter ref, amount in the target's own value units, modulationRange: the target's whole span in those units, share: amount / modulationRange, transfer, enabled). offset 0..100000 and limit 1..128 (default 64) page the modulators. complete=false lists unsupported controls; contentsAvailable=false means the modulator was never opened; a mapping target outside the device is {location, path, parameterId}. Discover target with devices.list, or pass a track's Track Controls for the modulators of its track header (the master track's are the project's). "
+    "Read the modulators of one root device (the Modulators section of a device) in a single call, without selection: per modulator its ref, typeId, name, x/y, parameters (parameter ref and value {value, display, kind, minimum, maximum, options?}), read-only string-panel rows, and outputs with their mappings (target parameter ref, amount in the target's own value units, modulationRange: the target's whole span in those units, depth: amount / modulationRange, transfer, enabled). offset 0..100000 and limit 1..128 (default 64) page the modulators. complete=false lists unsupported controls; contentsAvailable=false means the modulator was never opened; a mapping target outside the device is {location, path, parameterId}. Discover target with devices.list, or pass a track's Track Controls for the modulators of its track header (the master track's are the project's). "
     + CONTROLS
 )
 MODULATORS_GET_DESCRIPTION = "Read one modulator, in the same row shape as modulators.list: target is a modulator ref from modulators.list or modulators.insert."
@@ -190,10 +190,10 @@ MODULATORS_DESCRIBE_DESCRIPTION = "Bitwig's own in-app help for device modulator
 MODULATORS_INSERT_DESCRIPTION = "Add one device modulator to the device `to`, or to a track's Track Controls (a track modulator; on the master track a project modulator) (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list."
 MODULATORS_INSERT_CONFIGURE_DESCRIPTION = MODULATORS_INSERT_DESCRIPTION.replace(
     " Needs a stopped",
-    " params {name or id: value} sets its controls and map [{target, amount or share, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",
+    " params {name or id: value} sets its controls and map [{target, amount or depth, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",
 )
 MODULATORS_DELETE_DESCRIPTION = "Delete one device modulator (and its mappings) with Bitwig's native undoable delete: target is a modulator ref. Membership is verified afterwards. Stopped transport required; never retry an unknown outcome."
-MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator of it (from parameters.list, grid.export refs or modulators.list), one of its Remote Controls (devices.remote.get; the parameter the control drives is mapped, which may belong to a device inside it, such as Polymer's filter), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach (else unsupported_scope), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone), at most the target's modulationRange (not clamped), or instead share -1..1, the depth as a part of the target's whole span (0.25 is a quarter of the control's range in any units; written as share x modulationRange). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
+MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator of it (from parameters.list, grid.export refs or modulators.list), one of its Remote Controls (devices.remote.get; the parameter the control drives is mapped, which may belong to a device inside it, such as Polymer's filter), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach (else unsupported_scope), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone), at most the target's modulationRange (not clamped), or instead depth -1..1, a fraction of the target's whole span (0.25 is a quarter of the control's range in any units; written as depth x modulationRange). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
 MODULATORS_UNMAP_DESCRIPTION = "Remove one modulation mapping (Bitwig's undoable Clear modulation): source is a modulator ref, target the mapped parameter ref. expect {amount} compares the current mapping first. Verified by readback. Stopped transport required."
 
 
@@ -204,7 +204,7 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({"target": DEVICE_REF, "offset": 0, "limit": 64},),
         records="modulators",
-        summary="Read every modulator of one root device: ref, typeId, name, parameters {ref, value {value, display, kind, minimum, maximum, options?}}, string panels and outputs with mappings (target ref, amount in the target's units, modulationRange, share, transfer, enabled). offset/limit page; complete=false lists unsupported controls.",
+        summary="Read every modulator of one root device: ref, typeId, name, parameters {ref, value {value, display, kind, minimum, maximum, options?}}, string panels and outputs with mappings (target ref, amount in the target's units, modulationRange, depth, transfer, enabled). offset/limit page; complete=false lists unsupported controls.",
     ),
     "modulators.describe": ToolSpec(
         ModulatorsDescribeArgs,
@@ -227,10 +227,10 @@ SPECS: dict[str, ToolSpec] = {
                 "to": DEVICE_REF,
                 "typeName": "LFO",
                 "params": {"Rate": -0.60206},
-                "map": [{"target": GRID_PARAMETER_REF, "share": 0.3}],
+                "map": [{"target": GRID_PARAMETER_REF, "depth": 0.3}],
             },
         ),
-        summary="Add one device modulator (typeName from modulators.describe, or typeId) to the root device `to`; params? {name: value} sets its controls and map? [{target, amount or share, outputId?, transfer?, enabled?}] maps it, in one call. On a failed later step finish with parameters.set / modulators.map on the returned ref; never re-insert. Needs a stopped transport.",
+        summary="Add one device modulator (typeName from modulators.describe, or typeId) to the root device `to`; params? {name: value} sets its controls and map? [{target, amount or depth, outputId?, transfer?, enabled?}] maps it, in one call. On a failed later step finish with parameters.set / modulators.map on the returned ref; never re-insert. Needs a stopped transport.",
         wire=ModulatorsInsertArgs,
         wire_description=MODULATORS_INSERT_DESCRIPTION,
         requires=STOPPED,
@@ -248,7 +248,7 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=(
             {"source": MODULATOR_REF, "target": GRID_PARAMETER_REF, "amount": 0.5},
-            {"source": MODULATOR_REF, "target": DEVICE_PARAMETER_REF, "share": 0.25},
+            {"source": MODULATOR_REF, "target": DEVICE_PARAMETER_REF, "depth": 0.25},
             {
                 "source": MODULATOR_REF,
                 "outputId": "from-modulators.list",
@@ -258,7 +258,7 @@ SPECS: dict[str, ToolSpec] = {
                 "expect": {"amount": 0.5},
             },
         ),
-        summary="Set a mapping from a modulator output to a control (upsert): source modulator ref, target a parameter ref of its device, a Grid module or modulator of it, or of another device (also inside a chain), amount in the target's own units up to its modulationRange, or share -1..1 of that range; an omitted transfer or enabled keeps an existing mapping's value. expect {amount} guards the current amount. Needs a stopped transport.",
+        summary="Set a mapping from a modulator output to a control (upsert): source modulator ref, target a parameter ref of its device, a Grid module or modulator of it, or of another device (also inside a chain), amount in the target's own units up to its modulationRange, or depth -1..1 of that range; an omitted transfer or enabled keeps an existing mapping's value. expect {amount} guards the current amount. Needs a stopped transport.",
         requires=STOPPED,
     ),
     "modulators.unmap": ToolSpec(

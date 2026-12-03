@@ -95,10 +95,10 @@ public final class ParameterModuleTest {
     }
 
     private static final class Fixture {
-        final HostFixture host = new HostFixture();
-        final FakeHost bank = host.tracks[0].child("createDeviceBank");
-        final FakeHost eqNode = bank.item(0), compNode = bank.item(1), rackNode = bank.item(2);
-        final Direct eqParameters = new Direct(eqNode), compParameters = new Direct(compNode);
+        final HostFixture host;
+        final FakeHost bank;
+        final FakeHost eqNode, compNode, rackNode;
+        final Direct eqParameters, compParameters;
         /** The root devices and the device inside the rack's chain, in the simulated native document. */
         final FakeChains.Node eqNative = new FakeChains.Node("EQ+", "audio-effect"),
                 compNative = new FakeChains.Node("Comp", "audio-effect"),
@@ -106,10 +106,23 @@ public final class ParameterModuleTest {
 
         final FakeChains.Param gain, freq, mode, ratio;
         final ParameterModule parameters;
-        final DeviceSources sources = host.services.sources;
+        final DeviceSources sources;
 
         Fixture() {
+            this(new HostFixture());
+        }
+
+        Fixture(HostFixture host) {
+            this.host = host;
+            bank = host.tracks[0].child("createDeviceBank");
+            eqNode = bank.item(0);
+            compNode = bank.item(1);
+            rackNode = bank.item(2);
+            eqParameters = new Direct(eqNode);
+            compParameters = new Direct(compNode);
+            sources = host.services.sources;
             compParameters.later = host.tasks;
+            eqParameters.later = host.tasks;
             gain = param(eqParameters, eqNative, "gain", "Gain", .5, v -> String.format("%.1f dB", -24 + 36 * v));
             freq = param(eqParameters, eqNative, "freq", "Frequency", .25, Fixture::hertz);
             mode = param(eqParameters, eqNative, "mode", "Mode", 0, v -> "LP 24");
@@ -124,9 +137,12 @@ public final class ParameterModuleTest {
             device(rackNode, 2, "Instrument Layer", "instrument");
             bank.child("itemCount").emit(3);
             FakeChains chains = host.services.nativeChains;
-            chains.root(0, 0, eqNative);
-            chains.root(0, 1, compNative);
-            chains.root(0, 2, FakeChains.device("Instrument Layer").layered()).chain(LAYER, "Pad", synth);
+            if (chains != null) {
+                chains.root(0, 0, eqNative);
+                chains.root(0, 1, compNative);
+                chains.root(0, 2, FakeChains.device("Instrument Layer").layered())
+                        .chain(LAYER, "Pad", synth);
+            }
             synth.param("cutoff", "Cutoff", .5).display = Fixture::hertz;
             RemoteModule remotes = host.services.remote();
             parameters = host.services.parameters(remotes);
@@ -580,6 +596,56 @@ public final class ParameterModuleTest {
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"300 Hz\"}"));
         assertEquals("applied", result.get("outcome").getAsString());
         assertEquals("300 Hz", solvedDisplay(result));
+    }
+
+    @Test
+    void withoutNativeAccessARootParameterIsWrittenThroughTheProxyAndComesBackWithTheApisDisplay() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.75"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("api_readback", result.get("verification").getAsString());
+        assertEquals("3.0 dB", observed(result).get("display").getAsString());
+        assertEquals(1, f.eqParameters.writes);
+        assertEquals(0, f.gain.writes, "nothing native");
+        assertNull(f.eqParameters.observed, "the display observation ends with the request");
+        JsonObject again = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        assertEquals("3.0 dB", observed(again).get("display").getAsString());
+        f.eqParameters.ignoredWrites.add("gain");
+        JsonObject lost = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.25"));
+        assertEquals("unknown", lost.get("outcome").getAsString());
+        assertEquals("not_observed", lost.get("reason").getAsString());
+        f.eqParameters.ignoredWrites.clear();
+        JsonObject p = params(Refs.parameter(eq, "gain", null), "0.9");
+        p.add("expect", HostFixture.json("{\"value\":0.4}"));
+        f.refused("target_changed", "parameters.set", p);
+        f.compParameters.values.put("ratio", .1);
+        f.plugin();
+        f.refused("host_mismatch", "parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"));
+    }
+
+    @Test
+    void withoutNativeAccessARootDisplayIsSolvedOnTheProxysValueAndText() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        f.eqParameters.delayMs = 40;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("api_readback", result.get("verification").getAsString());
+        assertEquals("800 Hz", solvedDisplay(result));
+        assertEquals("800 Hz", f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq")));
+        JsonObject again =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"LP 12\"}"));
+        f.eqParameters.displays.remove("freq");
+        f.refused("not_ready", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900 Hz\"}"));
+        f.host.transport.child("isPlaying").emit(true);
+        f.refused(
+                "unsafe_state", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
     }
 
     @Test

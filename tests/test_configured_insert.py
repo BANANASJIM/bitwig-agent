@@ -228,23 +228,23 @@ def test_modulators_insert_sets_controls_then_maps_from_the_new_modulator():
     ]
 
 
-def test_a_param_is_keyed_by_its_ref_id_as_well_as_its_name_and_a_map_may_give_a_share():
+def test_a_param_is_keyed_by_its_ref_id_as_well_as_its_name_and_a_map_may_give_a_depth():
     host = Host()
     args = {
         "to": GRID_DEVICE,
         "typeName": "LFO",
         "params": {"RATE": {"display": "2.0 Hz"}},
-        "map": [{"target": GRID_PARAMETER_REF, "share": -0.25}],
+        "map": [{"target": GRID_PARAMETER_REF, "depth": -0.25}],
     }
     result = call(host, "modulators.insert", args)
     assert steps(result) == [("insert", "applied", None), ("params.RATE", "applied", None), ("map[0]", "applied", None)]
     assert host.calls[1:] == [
         ("parameters.set", {"target": LFO_ROW["parameters"][0]["ref"], "value": {"display": "2.0 Hz"}}),
-        ("modulators.map", {"source": LFO, "target": GRID_PARAMETER_REF, "share": -0.25}),
+        ("modulators.map", {"source": LFO, "target": GRID_PARAMETER_REF, "depth": -0.25}),
     ]
 
 
-@pytest.mark.parametrize("depth", [{}, {"amount": 0.3, "share": 0.3}, {"share": 1.5}])
+@pytest.mark.parametrize("depth", [{}, {"amount": 0.3, "depth": 0.3}, {"depth": 1.5}])
 def test_a_mapping_gives_exactly_one_depth_within_range(depth):
     args = {"to": GRID_DEVICE, "typeName": "LFO", "map": [{"target": GRID_PARAMETER_REF, **depth}]}
     host = Host()

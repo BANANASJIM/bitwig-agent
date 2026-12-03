@@ -418,6 +418,17 @@ public final class NativeChains {
         });
     }
 
+    /** Whether this host binds native chain access; without it a root device's public features use the API. */
+    boolean bound(HostOperation op) {
+        try {
+            access.get(op);
+            return true;
+        } catch (RpcException error) {
+            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            return false;
+        }
+    }
+
     /** Native work for a request that completes elsewhere (a display write's probes); failures go to {@code failed}. */
     void async(HostOperation op, JsonObject ref, Consumer<Walk> work, Consumer<RuntimeException> failed) {
         Access a = access.get(op);
