@@ -74,6 +74,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `clips.stretch` with a BPM now takes warped audio events (beat markers, as an imported or bounced clip has); before, every such clip was refused. Bitwig's Set Event Tempo gives each event a fixed tempo; `eventTempo.before` is null for a warped event.
 - `modulators.map` on an existing mapping now writes a changed `transfer` or `enabled`: Bitwig's map changes only an existing mapping's amount, so it ended `unknown`/`readback_mismatch` with the mapping unchanged. The mapping's own setters now run with it in one Undo step (6.1.4 and 6.1.7).
 - `parameters.set` on a plug-in parameter (VST2, VST3, CLAP) is now `applied` with `native_readback`: the API never reports a plug-in parameter's new value (only its display), so the write ended `unknown`/`not_observed` although it landed. `parameters.list` now reads a root plug-in's values natively, so they follow writes (before, they stayed at the old number). A `{display}` write to a plug-in parameter is now `unsupported_scope` before anything is written; it used to write a probe and end `not_applied`. Listing and writing a plug-in's parameters now need the host's name table (Linux Bitwig 6.1.4 and 6.1.7); on any other host they are `native_unavailable`.
 - `devices.insert` and `devices.replace` with a `kind: file` path that does not exist are `invalid_target` before anything is sent, instead of `unknown`.

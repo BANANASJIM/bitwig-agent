@@ -1009,6 +1009,7 @@ public final class LauncherFake {
                 double seconds = keepEnd ? SECONDS : Math.min(SECONDS, 60 * eventLength / tempo);
                 eventLength = (float) (seconds * tempo / 60);
                 eventTempo = 60 * eventLength / seconds;
+                linear = true;
             }
             afterWrite.run();
             return new ClipTempo.Stretched(before, events());
@@ -1019,7 +1020,7 @@ public final class LauncherFake {
                     ? new ClipTempo.Events(
                             events ? new double[] {eventTempo} : new double[0],
                             events ? new double[] {eventLength} : new double[0],
-                            linear)
+                            events ? new boolean[] {linear} : new boolean[0])
                     : null;
         }
 

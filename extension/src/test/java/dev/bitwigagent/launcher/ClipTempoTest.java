@@ -106,17 +106,34 @@ final class ClipTempoTest {
     }
 
     @Test
-    void aClipWithoutEventsOrWithWarpedEventsIsRefusedBeforeAnythingIsSent() {
+    void aClipWithoutEventsIsRefusedBeforeAnythingIsSent() {
         LauncherFake f = loop();
         f.tempo.events = false;
         assertRpcError(
                 "unsupported_scope", f.startAndDrain("clips.stretch", params("target", f.clip(2), "tempo", 140)));
-        f.tempo.events = true;
-        f.tempo.linear = false;
-        assertRpcError(
-                "unsupported_scope", f.startAndDrain("clips.stretch", params("target", arranger(f), "tempo", 140)));
         assertEquals(0, f.tempo.dispatched);
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aWarpedEventGetsAFixedTempoAndHasNoTempoBefore() {
+        LauncherFake f = loop();
+        f.tempo.linear = false;
+        JsonObject out = f.call("clips.stretch", params("target", arranger(f), "tempo", 140));
+        assertEquals("applied", out.get("outcome").getAsString());
+        JsonObject tempo = out.getAsJsonObject("eventTempo");
+        assertTrue(tempo.getAsJsonArray("before").get(0).isJsonNull());
+        assertEquals(140, tempo.getAsJsonArray("after").get(0).getAsDouble(), ClipTempo.EPS);
+    }
+
+    @Test
+    void anEventLeftWarpedIsAMismatch() {
+        LauncherFake f = loop();
+        f.tempo.linear = false;
+        f.tempo.afterWrite = () -> f.tempo.linear = false;
+        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
     }
 
     @Test
