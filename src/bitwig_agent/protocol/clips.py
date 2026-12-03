@@ -967,7 +967,8 @@ CLIPS_IMPORT_DESCRIPTION = (
     "overwrite option. path must be absolute and normalized, without URI, shell/path expansion or control "
     "characters. The host checks file existence/readability and refuses a .mid/.midi file (unsupported_scope): "
     "Bitwig's own MIDI import adds a track per MIDI track and asks about tempo in a modal dialog. Outcome applied reports only "
-    "an observed slot content transition, not file identity or decoded audio verification. An unobserved insertion is "
+    "an observed slot content transition, not file identity or decoded audio verification; Bitwig reads the whole file "
+    "first, so a long file needs a longer timeoutMs (the transition is awaited until the deadline). An unobserved insertion is "
     "outcome unknown and holds the slot until you inspect it and ack the hold; never retry it."
 )
 CLIPS_IMPORT_MIDI = (
