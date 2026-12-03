@@ -55,16 +55,19 @@ def mounts(root: Path, iso: Path, home: Path, tmp: Path) -> list[Mount]:
     ]
 
 
+def refuse_real_user_dirs(bws: Path) -> None:
+    """Refuse an isolated home whose user-dir entry is still a real directory (made before #202)."""
+    legacy = [bws / name for name in USER_DIRS if (bws / name).exists() and not (bws / name).is_symlink()]
+    if legacy:
+        raise SystemExit(f"refusing: {legacy} are real directories; move them aside once (see VERIFICATION.md)")
+
+
 def link_user_dirs(bws: Path, user: Path) -> None:
     """Make bws/<name> (~/Bitwig Studio/<name> in the sandbox) a symlink to a new, empty user/<name> of the run.
 
     A bind mount would give the folder a second name; through the symlink a path under user names the same file inside
     the sandbox and for the CLI outside it, and Bitwig's projects-folder check (ProjectSaveAsPlan.real) resolves it.
-    Refuses, before creating anything, an isolated home whose entry is still a real directory (made before #202).
     """
-    legacy = [bws / name for name in USER_DIRS if (bws / name).exists() and not (bws / name).is_symlink()]
-    if legacy:
-        raise SystemExit(f"refusing: {legacy} are real directories; move them aside once (see VERIFICATION.md)")
     user = user.resolve()
     for name in USER_DIRS:
         (user / name).mkdir(parents=True)

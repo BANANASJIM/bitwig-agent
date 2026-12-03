@@ -71,9 +71,24 @@ def parse(data: dict[str, Any], caller_display: str) -> Config:
     )
 
 
+def user_config() -> Path:
+    """The per-user location every checkout and worktree finds: $XDG_CONFIG_HOME/bitwig-agent/native-hosts.toml."""
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "bitwig-agent/native-hosts.toml"
+
+
+def config_path() -> Path:
+    """BWA_NATIVE_CONFIG, else native-hosts.local.toml of this checkout, else the per-user file."""
+    if os.environ.get("BWA_NATIVE_CONFIG"):
+        return _path(os.environ["BWA_NATIVE_CONFIG"])
+    return LOCAL if LOCAL.is_file() else user_config()
+
+
 def load() -> Config:
-    path = Path(os.environ.get("BWA_NATIVE_CONFIG") or LOCAL)
+    path = config_path()
     if not path.is_file():
-        raise SystemExit(f"No harness config at {path}: copy native-hosts.example.toml there and edit it")
+        raise SystemExit(
+            f"No harness config at {path}: copy native-hosts.example.toml to {user_config()} (every checkout) "
+            f"or {LOCAL} (this checkout) and edit it, or point BWA_NATIVE_CONFIG at your copy"
+        )
     with path.open("rb") as handle:
         return parse(tomllib.load(handle), os.environ.get("DISPLAY", ""))
