@@ -50,9 +50,10 @@ public final class ModulatorEditModule implements HostModule {
 
     @Override
     public void validate(String method, JsonObject p) {
-        if (!method.equals("modulators.insert")) return;
-        if (p.has("typeId") == p.has("typeName"))
+        if (method.equals("modulators.insert") && p.has("typeId") == p.has("typeName"))
             throw Errors.notApplied(Reason.INVALID_PARAMS, "Supply exactly one of typeId or typeName.");
+        if (method.equals("modulators.map") && p.has("amount") == p.has("depth"))
+            throw Errors.notApplied(Reason.INVALID_PARAMS, "Supply exactly one of amount or depth.");
     }
 
     /** Lazily bound, so a binding failure surfaces as native_unavailable on use and in the status section. */

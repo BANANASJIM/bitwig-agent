@@ -93,6 +93,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
     final Scheduler scheduler;
     final TrackWindow window;
     final TransportSafety transportSafety;
+    final LaunchClock clock;
     final SelectionLease selection;
     final LauncherStructureLock lock;
     final Holds holds;
@@ -115,8 +116,10 @@ public final class LauncherState implements RenderModule.LauncherContent {
             SelectionLease selection,
             LauncherStructureLock lock,
             Holds holds,
-            LauncherTargets targets) {
+            LauncherTargets targets,
+            LaunchClock clock) {
         this.scheduler = scheduler;
+        this.clock = clock;
         this.window = window;
         this.transportSafety = transportSafety;
         this.selection = selection;
@@ -400,10 +403,22 @@ public final class LauncherState implements RenderModule.LauncherContent {
 
     // ---- playback ----
 
-    /** Waits for a launch to be observed playing or queued, then completes the result. */
-    void awaitPlayback(HostOperation op, Target target, Slot slot, JsonObject ref) {
+    /** Waits for a launch to be observed playing or queued (a scheduled one playing before its next step), then completes the result. */
+    void awaitPlayback(HostOperation op, Target target, Slot slot, JsonObject ref, LaunchClock.Window scheduled) {
         BooleanSupplier observed = () -> slot.api.isPlaying().get();
         BooleanSupplier queued = () -> slot.api.isPlaybackQueued().get();
+        if (scheduled != null) {
+            scheduled.confirm(
+                    op,
+                    () -> {
+                        guard(op, target);
+                        return queued.getAsBoolean();
+                    },
+                    observed,
+                    confirmed -> finishPlayback(
+                            op, target, slot, ref, confirmed ? Outcome.APPLIED : Outcome.SENT, observed, queued));
+            return;
+        }
         scheduler.poll(
                 op,
                 until(op),
@@ -411,16 +426,31 @@ public final class LauncherState implements RenderModule.LauncherContent {
                     guard(op, target);
                     return observed.getAsBoolean() || queued.getAsBoolean();
                 },
-                done -> finishPlayback(op, target, slot, ref, observed.getAsBoolean(), queued.getAsBoolean()));
+                done -> finishPlayback(
+                        op,
+                        target,
+                        slot,
+                        ref,
+                        observed.getAsBoolean()
+                                ? Outcome.APPLIED
+                                : queued.getAsBoolean() ? Outcome.SENT : Outcome.UNKNOWN,
+                        observed,
+                        queued));
     }
 
     private void finishPlayback(
-            HostOperation op, Target target, Slot slot, JsonObject ref, boolean observed, boolean queued) {
-        JsonObject out = written(
-                observed ? Outcome.APPLIED : queued ? Outcome.SENT : Outcome.UNKNOWN, Verification.API_READBACK);
+            HostOperation op,
+            Target target,
+            Slot slot,
+            JsonObject ref,
+            Outcome outcome,
+            BooleanSupplier playing,
+            BooleanSupplier queued) {
+        boolean observed = playing.getAsBoolean(), waiting = queued.getAsBoolean();
+        JsonObject out = written(outcome, Verification.API_READBACK);
         out.add("ref", ref);
-        if (!observed && !queued) out.addProperty("reason", Reason.NOT_OBSERVED.wire());
-        out.addProperty("playbackState", observed ? "playing" : queued ? "queued" : "not_observed");
+        if (outcome == Outcome.UNKNOWN) out.addProperty("reason", Reason.NOT_OBSERVED.wire());
+        out.addProperty("playbackState", waiting ? "queued" : observed ? "playing" : "not_observed");
         out.add("slot", slotJson(target));
         op.result.complete(out);
     }

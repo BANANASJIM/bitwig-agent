@@ -47,6 +47,7 @@ import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
+import dev.bitwigagent.launcher.LaunchClock;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
@@ -92,7 +93,7 @@ public final class TestServices {
     public final TrackRefs trackRefs;
     public final DeviceSources sources;
     final NativePorts natives;
-    /** The simulated native document behind {@link #chains}. */
+    /** The simulated native document behind {@link #chains}, or null for a host without native access. */
     public final FakeChains nativeChains;
 
     public final NativeChains chains;
@@ -106,6 +107,7 @@ public final class TestServices {
     final LauncherStructureLock lock;
     private LauncherTargets launcherTargets;
     private LauncherState launcherState;
+    private LaunchClock launchClock;
 
     public TestServices(ControllerHost host, LongSupplier clock) {
         this(host, clock, new FakeChains());
@@ -124,7 +126,7 @@ public final class TestServices {
         trackRefs = new TrackRefs(window);
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
-        chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
@@ -296,10 +298,15 @@ public final class TestServices {
         return launcherTargets;
     }
 
+    public LaunchClock launchClock() {
+        if (launchClock == null) launchClock = new LaunchClock(transportModule(), scheduler, transportSafety);
+        return launchClock;
+    }
+
     public LauncherState launcherState() {
         if (launcherState == null)
             launcherState = new LauncherState(
-                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets());
+                    host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets(), launchClock());
         return launcherState;
     }
 
@@ -571,7 +578,7 @@ public final class TestServices {
     }
 
     public SceneModule scene() {
-        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project);
+        return new SceneModule(scheduler, window, transportSafety, lock, launcherTargets(), project, launchClock());
     }
 
     /** A test's fake port, or with none the production handle, which fails closed on the simulated host. */
