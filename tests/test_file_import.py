@@ -87,6 +87,14 @@ def test_an_arranger_import_goes_through_the_first_empty_slot_then_copies_and_de
     assert leaf_rule_holds(result)
 
 
+def test_a_long_import_timeout_waits_on_the_import_only(beat):
+    host = Host()
+    assert call(host, {"to": TO, "path": beat, "timeoutMs": 60000})["outcome"] == "applied"
+    assert [method for method, _ in host.calls] == ["launcher.list", "clips.import", "clips.copy", "clips.delete"]
+    assert file_import.within("clips.import", 60000) == 60000
+    assert file_import.within("launcher.list", 60000) == 10000
+
+
 def test_a_slot_import_is_the_plain_host_call():
     host = Host()
     result = call(host, {"to": SLOT_REF, "path": "/absolute/path/audio.wav"})

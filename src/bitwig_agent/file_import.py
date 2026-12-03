@@ -26,6 +26,11 @@ from bitwig_agent.protocol.base import SUCCEEDED, Outcome, shared_verification, 
 from bitwig_agent.protocol.clips import MAX_CLIP_NAME, is_midi
 
 
+def within(method: str, timeout_ms: int) -> int:
+    """The call's timeout cut to the step method's own ceiling: only the import itself waits for Bitwig to read a file."""
+    return min(timeout_ms, TOOLS[method].max_timeout_ms)
+
+
 def describe(path: str) -> dict[str, Any]:
     """What a clip made from the file is called, and the audio's length in seconds (None for MIDI or unreadable)."""
     return {"name": PurePath(path).stem, "seconds": seconds(path)}
@@ -46,7 +51,7 @@ async def empty_slot(client: Any, track: dict[str, Any], timeout_ms: int) -> dic
     """The ref of the track's first empty launcher slot, reading every scene window."""
     args: dict[str, Any] = {"target": track}
     while True:
-        listed = await client.call("launcher.list", args, timeout_ms)
+        listed = await client.call("launcher.list", args, within("launcher.list", timeout_ms))
         for row in listed["slots"]:
             if not row["hasContent"]:
                 return dict(row["ref"])
@@ -112,7 +117,10 @@ async def midi_import(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
     name = (chosen.name or PurePath(args["path"]).stem)[:MAX_CLIP_NAME]
     write = midi_write(song, chosen, args["to"], name)
     # an error from the write changed nothing: it stays the call's error
-    written: dict[str, Any] = {"step": write.name, **await client.call(write.method, write.params, timeout_ms)}
+    written: dict[str, Any] = {
+        "step": write.name,
+        **await client.call(write.method, write.params, within(write.method, timeout_ms)),
+    }
     entries = [written]
     if args.get("tempo"):
         meter = "/".join(map(str, song.meter))
@@ -120,7 +128,9 @@ async def midi_import(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
             "tempo", "transport.set", {"tempo": (song.tempos or [midi_file.DEFAULT_BPM])[0], "timeSignature": meter}
         )
         applied = Outcome(written["outcome"]) in SUCCEEDED
-        entries.append(await run(client, tempo, timeout_ms) if applied else {"step": "tempo", **NOT_REACHED})
+        entries.append(
+            await run(client, tempo, within(tempo.method, timeout_ms)) if applied else {"step": "tempo", **NOT_REACHED}
+        )
     file = {
         "name": name,
         "track": {**chosen.summary(), "dropped": chosen.dropped, "shortened": chosen.shortened},
@@ -170,10 +180,13 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     entries = [{"step": "import", **imported}]
     if Outcome(imported["outcome"]) is Outcome.APPLIED:
         clip = imported["ref"]
-        copied = await run(client, Call("copy", "clips.copy", {"from": clip, "to": to}), timeout_ms)
+        copied = await run(
+            client, Call("copy", "clips.copy", {"from": clip, "to": to}), within("clips.copy", timeout_ms)
+        )
         entries.append(copied)
         if Outcome(copied["outcome"]) is Outcome.APPLIED:
-            entries.append(await run(client, Call("delete", "clips.delete", {"target": clip}), timeout_ms))
+            delete = Call("delete", "clips.delete", {"target": clip})
+            entries.append(await run(client, delete, within(delete.method, timeout_ms)))
         else:
             entries.append({"step": "delete", **NOT_REACHED})
     else:
