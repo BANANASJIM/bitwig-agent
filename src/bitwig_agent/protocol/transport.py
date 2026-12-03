@@ -113,6 +113,7 @@ SPECS: dict[str, ToolSpec] = {
             {"loopEnabled": True, "loop": {"start": 0, "length": 16}},
             {"arrangerRecordEnabled": False, "arrangerAutomationWriteEnabled": False},
             {"automationWriteMode": "latch", "clipLauncherOverdubEnabled": True},
+            {"groove": {"enabled": True, "shuffleAmount": 0.6, "accentRate": 0.5}},
         ),
     ),
 }
