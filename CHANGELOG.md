@@ -8,7 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
-- Sampler key tracking: `devices.sampler.set {target, keyTracking?, rootKey?}` sets the root key and the Keytrack toggle of the single or sliced sample a Sampler plays, and `devices.sampler.zones.set` takes `keyTracking` for a multisample zone (`expect.keyTracking` is compared when given). `devices.sampler.get` reads `keyTracking` in every sample, and `rootKey` and `keyTracking` on a sliced sample. One Undo step each, read back natively. A sliced Sampler and the zones `clips.slice to:multisample` makes do not key-track by default, which is why notes and the `transpose` expression did not change a slice's pitch.
+- Sampler key tracking: `devices.sampler.set {target, keyTracking?, rootKey?, sliceTrigger?}` sets the root key and the Keytrack toggle of the single or sliced sample a Sampler plays, and a sliced sample's slice trigger (key, Select or velocity picks the slice); `devices.sampler.zones.set` takes `keyTracking` for a multisample zone (`expect.keyTracking` is compared when given). `devices.sampler.get` reads `keyTracking` in every sample, and `rootKey`, `keyTracking` and `sliceTrigger` on a sliced sample. One Undo step each, read back natively. A note's `transpose` expression is heard only with key tracking on: the zones `clips.slice to:multisample` makes start with it off, and a slice picked by key (the default) plays at its own pitch, so a sliced Sampler plays transpose only with `sliceTrigger` `velocity` or `select` and key tracking on. The `transpose` field help says so.
 
 ### Fixed
 

@@ -445,7 +445,7 @@ PARTIAL = {
     "launcher.clip-commands": Partial("fields", "Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not (an already normalized clip and one Bitwig did not normalize read back the same); auto-fade, reset fades and merge duplicate patterns are sent and not read back."),
     "devices.list-select": Partial("scope", "Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back."),
     "grid.modulator-out": Partial("fields", "The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable."),
-    "devices.sampler-sliced": Partial("fields", "Parameters, the slicing mode and its setting, key tracking and root key (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed."),
+    "devices.sampler-sliced": Partial("fields", "Parameters, the slicing mode and its setting, key tracking, root key and slice trigger (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed."),
     "automation.any-parameter": Partial("scope", "Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
     "grid.module-files": Partial("fields", "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),

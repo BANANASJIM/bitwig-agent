@@ -58,7 +58,7 @@ public final class SamplerModuleTest {
             return test.run(method, "file", VOCAL).result.join();
         }
         if (method.equals(SamplerModule.SET))
-            return test.run(method, "keyTracking", true).result.join();
+            return test.run(method, "sliceTrigger", "velocity").result.join();
         if (method.equals(SamplerModule.ZONE)) {
             test.multisample();
             return test.run(method, "index", 0, "lowKey", 12, "expect", test.zoneExpect(2))
