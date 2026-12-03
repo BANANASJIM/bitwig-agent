@@ -15,6 +15,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `project.saveAs` into a plain folder whose name is not the project's states Bitwig's rule and the path that works: Bitwig names a new project's folder after the project, so `<dir>/<Name>/<Name>.bwproject` (or a file inside an existing project folder) is the target. The `path` help and PROTOCOL.md say so.
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
 - `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
 
