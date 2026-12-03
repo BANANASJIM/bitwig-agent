@@ -140,7 +140,7 @@ def start_monitor(run: Path, fd: int) -> int:
     """The link monitor, holding the harness lock fd until native-down ends it, once it holds its first pw-dump
     snapshot (before Bitwig starts)."""
     log = run / "monitor.log"
-    pid = spawn([sys.executable, "-m", "native.monitor", run.name], log, pass_fds=(fd,))
+    pid = spawn([sys.executable, "-m", "native.monitor", run.name, str(run)], log, pass_fds=(fd,))
     if not bitwig.wait_until(lambda: monitor.STARTED in log.read_text(encoding="utf-8"), MONITOR_SECONDS, 0.1):
         os.kill(pid, signal.SIGTERM)
         raise SystemExit(f"refusing: the link monitor did not start within {MONITOR_SECONDS}s; see {log}")
@@ -230,35 +230,52 @@ def take_lock(wait: float) -> int:
     return fd
 
 
-def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
-    """Every refusal comes before the run directory exists; wait is how long to queue for the lock."""
-    host = config.host(name)
+def preflight(config: Config, host: Host, extension: str) -> str | None:
+    """Refuse a host, home or extension the run cannot use; returns the host jar's sha256."""
     expected, found = doctor.expected_jar(host), doctor.jar_sha(host)
     if found != expected:
-        raise SystemExit(f"refusing: {host.root}/bin/bitwig.jar sha256 {found} is not {name}'s {expected}")
+        raise SystemExit(f"refusing: {host.root}/bin/bitwig.jar sha256 {found} is not {host.name}'s {expected}")
     if not (config.iso(host) / "BitwigStudio/prefs").is_dir():
-        raise SystemExit(f"refusing: {config.iso(host)} is not initialised; run native-init {name}")
+        raise SystemExit(f"refusing: {config.iso(host)} is not initialised; run native-init {host.name}")
     installed = (
         Path(os.environ.get("INIT_CWD", ".")) / extension
         if extension
         else config.iso(host) / "BWS/Extensions" / EXTENSION
     )
+    if extension and not installed.is_file():
+        raise SystemExit(f"refusing: no extension at {installed}")
     if installed.is_file():
         require_adapter(host, installed)
     sandbox.refuse_real_user_dirs(config.iso(host) / "BWS")
+    return found
+
+
+def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
+    """Every refusal comes before the run directory exists; wait is how long to queue for the lock."""
+    host = config.host(name)
+    preflight(config, host, extension)
     fd = take_lock(wait)
-    try:
-        refuse_running()  # after the lock: a queued run starts only once the previous sandbox has released it
+    try:  # again under the lock: while this run queued, the previous one may have changed the home or extension
+        found = preflight(config, host, extension)
+        refuse_running()
     except SystemExit:
         os.close(fd)
         raise
     run, table = start_run(config, host, extension, found)
     pipewire.ensure_sink()
+    sandbox_fd = lock.hold(lock.sandbox_path(run))  # held before the monitor starts, which waits for its release
     monitor_pid = start_monitor(run, fd)
-    argv = sandbox.argv(table, run / "project" / config.fixture.name / f"{config.fixture.name}.bwproject")
-    (run / "bwrap-argv.txt").write_text(subprocess.list2cmdline(argv) + "\n", encoding="utf-8")
-    env = sandbox.environment(os.environ, config.display, config.port)
-    session = spawn(argv, run / "bitwig.out", env=env, pass_fds=(fd, lock.hold(lock.sandbox_path(run))))
+    try:
+        argv = sandbox.argv(table, run / "project" / config.fixture.name / f"{config.fixture.name}.bwproject")
+        (run / "bwrap-argv.txt").write_text(subprocess.list2cmdline(argv) + "\n", encoding="utf-8")
+        env = sandbox.environment(os.environ, config.display, config.port)
+        session = spawn(argv, run / "bitwig.out", env=env, pass_fds=(fd, sandbox_fd))
+    except BaseException:  # nothing runs: end the monitor so it releases the harness lock
+        os.kill(monitor_pid, signal.SIGTERM)
+        raise
+    finally:  # the children hold their own copies
+        os.close(sandbox_fd)
+        os.close(fd)
     try:
         lock.write_owner(
             {"run": str(run), "host": name, "session": session, "monitor": monitor_pid, "port": config.port}
@@ -298,6 +315,16 @@ def down(config: Config) -> None:
                 print(f"no harness run; quit unmanaged Bitwig {unmanaged.pid}: {bitwig.quit_bitwig(unmanaged, None)}")
         return
     owner, run = owned_run()
+    closing = lock.take(lock.closing_path(run))  # keeps the monitor, and so the harness lock, until the run is closed
+    if closing is None:
+        raise SystemExit(f"refusing: another native-down is closing {run.name}")
+    try:
+        close(config, owner, run)
+    finally:
+        os.close(closing)
+
+
+def close(config: Config, owner: dict[str, Any], run: Path) -> None:
     process = managed(owner["session"])
     quit_kind = bitwig.quit_bitwig(process, run) if process else evidence.read_run(run).get("aborted", "gone")
     sandbox_lock = lock.sandbox_path(run)

@@ -4,21 +4,26 @@ Two independent sources: `pw-dump --monitor` (an event stream that sees even sho
 a `pw-link -l` poll every 50 ms; both apply audio.outside_sink. It prints "monitor started" only once
 the first pw-dump snapshot is applied, and its summary line says whether pw-dump exited early or the poller died.
 
-  PYTHONPATH=scripts python -m native.monitor LABEL >> monitor.log
+It ends itself like on SIGTERM once the run's sandbox is gone and no native-down is closing the run (lock.wait_ended),
+so the harness lock it holds is released after a crash too.
+
+  PYTHONPATH=scripts python -m native.monitor LABEL RUN_DIR >> monitor.log
 """
 
 import json
+import os
 import signal
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from bitwig_agent.audio import pipewire
 
-from . import audio
+from . import audio, lock
 
 POLL_SECONDS = 0.05
 STARTED = "monitor started"
@@ -128,8 +133,13 @@ class Monitor:
             )
 
 
+def end_with_run(run: Path) -> None:
+    lock.wait_ended(run)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
 def main() -> None:
-    monitor = Monitor(sys.argv[1] if len(sys.argv) > 1 else "run")
+    monitor = Monitor(sys.argv[1])
     dump = subprocess.Popen(["pw-dump", "--monitor", "--no-colors"], stdout=subprocess.PIPE, text=True)
     threading.Thread(target=monitor.read_dump, args=(dump.stdout,), daemon=True).start()
     poller = threading.Thread(target=monitor.poll, daemon=True)
@@ -146,6 +156,7 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, finish)
     signal.signal(signal.SIGINT, finish)
+    threading.Thread(target=end_with_run, args=(Path(sys.argv[2]),), daemon=True).start()
     while True:
         time.sleep(3600)
 

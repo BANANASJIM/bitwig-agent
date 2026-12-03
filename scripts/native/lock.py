@@ -1,10 +1,11 @@
 """One harness run at a time: a flock whose descriptor the launched Bitwig and the run's link monitor inherit,
 plus owner.json.
 
-The lock lives as long as any process of the sandbox or the monitor holds the descriptor, so a crash releases it, and
-native-down releases it last, by ending the monitor once the run is closed: the next run never starts before that.
-A waiting native-up blocks in flock, so the kernel hands the lock over without polling. A second lock in the run
-directory, inherited by the sandbox alone, tells native-down when every sandbox process is gone.
+Two locks in the run directory: the sandbox lock, inherited by the sandbox alone, is free once every sandbox process
+is gone; the closing lock is held by a native-down while it closes the run. The monitor ends itself once both are
+free, so a crashed Bitwig or an abandoned run still releases the harness lock; a native-down ends the monitor itself
+once the run is closed. Either way the next run starts only after that. A waiting native-up blocks in flock, so the
+kernel hands the lock over without polling.
 """
 
 import contextlib
@@ -34,6 +35,10 @@ def sandbox_path(run: Path) -> Path:
     return run / "sandbox.lock"
 
 
+def closing_path(run: Path) -> Path:
+    return run / "closing.lock"
+
+
 def _open(path: Path) -> int:
     return os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
 
@@ -55,9 +60,14 @@ def deadline(seconds: float) -> Iterator[None]:
 
 
 def acquire(wait: float = 0) -> int | None:
-    """An open descriptor holding the lock, or None when another run still holds it after wait seconds
+    """An open descriptor holding the harness lock, or None when another run still holds it after wait seconds
     (0: do not wait, math.inf: until it is free)."""
-    fd = _open(lock_path())
+    return take(lock_path(), wait)
+
+
+def take(path: Path, wait: float = 0) -> int | None:
+    """An open descriptor holding the lock at path, or None when it is still held after wait seconds."""
+    fd = _open(path)
     try:
         if wait:
             with deadline(wait):
@@ -86,6 +96,14 @@ def held(path: Path) -> bool:
     finally:
         os.close(fd)
     return False
+
+
+def wait_ended(run: Path) -> None:
+    """Block until the run's sandbox is gone and no native-down is closing the run."""
+    for path in (sandbox_path(run), closing_path(run)):
+        fd = _open(path)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        os.close(fd)
 
 
 def owner() -> dict[str, Any] | None:

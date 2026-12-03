@@ -28,6 +28,13 @@ from . import doctor, harness, record
 from .config import load
 
 
+def seconds(text: str) -> float:
+    value = float(text)
+    if not value >= 0:  # NaN fails this comparison too
+        raise argparse.ArgumentTypeError(f"{text} is not a number of seconds >= 0")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="native", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -40,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         sub = commands.add_parser(name)
         sub.add_argument("host")
         sub.add_argument("extension", nargs="?", default="")
-        sub.add_argument("--wait", nargs="?", type=float, const=math.inf, default=0, metavar="SECONDS")
+        sub.add_argument("--wait", nargs="?", type=seconds, const=math.inf, default=0, metavar="SECONDS")
     commands.add_parser("cli").add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("proof").add_argument("run", nargs="?", default="")
     verdict = commands.add_parser("verdict")

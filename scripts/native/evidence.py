@@ -91,7 +91,7 @@ def checks(run: Path) -> list[tuple[bool, str]]:
         ),
         (data.get("strayLinks") == [], f"links after launch only to {pipewire.SINK}: stray {data.get('strayLinks')}"),
         (_silent(run / "silent-route.json"), "audio route --mode=silent read back silent"),
-        (data.get("lockReleased") is True, "lock released after quit"),
+        (data.get("lockReleased") is True, "sandbox lock released after quit (every sandbox process gone)"),
         (data.get("quit") in {"clean", "term"}, f"quit: {data.get('quit')}"),
     ]
 

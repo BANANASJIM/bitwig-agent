@@ -14,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -554,6 +555,28 @@ def test_lock_is_exclusive_until_the_descriptor_closes(tmp_path, monkeypatch):
     assert not lock.held(lock.sandbox_path(tmp_path))
 
 
+def test_the_monitor_waits_for_the_sandbox_and_any_closing_down_before_it_ends(tmp_path):
+    sandbox_fd = lock.hold(lock.sandbox_path(tmp_path))
+    closing = lock.take(lock.closing_path(tmp_path))
+    ended = threading.Event()
+    watcher = threading.Thread(target=lambda: (lock.wait_ended(tmp_path), ended.set()), daemon=True)
+    watcher.start()
+    assert not ended.wait(0.2)
+    os.close(sandbox_fd)  # the sandbox is gone, but a native-down is still closing the run
+    assert not ended.wait(0.2)
+    assert closing is not None
+    os.close(closing)
+    assert ended.wait(5)
+
+
+def test_a_monitor_ends_itself_once_its_run_has_ended(tmp_path, monkeypatch):
+    """A crashed sandbox or an abandoned run must not keep the harness lock through its monitor."""
+    signals = []
+    monkeypatch.setattr(monitor.os, "kill", lambda pid, sig: signals.append((pid, sig)))
+    monitor.end_with_run(tmp_path)  # no sandbox and no native-down hold the run's locks
+    assert signals == [(os.getpid(), signal.SIGTERM)]
+
+
 def test_closing_a_run_never_removes_the_owner_of_a_newer_run(tmp_path, monkeypatch):
     """Regression: the down of one run deleted the owner.json a run started right after it had just written."""
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
@@ -751,7 +774,7 @@ class Desktop:
         self.spawned.append(argv)
         pid = 100 + len(self.spawned)
         if argv[0] == "bwrap":
-            self.fds += options["pass_fds"]
+            self.fds += [os.dup(fd) for fd in options["pass_fds"]]  # its own copies, as on fork
             options_at = [i for i in range(4, len(argv) - 2) if argv[i].startswith("--")]
             targets = [argv[i + 1] if argv[i] == "--tmpfs" else argv[i + 2] for i in options_at]
             mounts = "".join(f"1 1 0:1 / {t.replace(' ', chr(92) + '040')} rw - x y rw\n" for t in targets)
@@ -872,7 +895,7 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert data["pid"] == 1102
     assert data["strayLinks"] == []
     assert data["extensionBuild"] == BUILD
-    assert desktop.spawned[0][-1] == run.name
+    assert desktop.spawned[0][-2:] == [run.name, str(run)]
     assert desktop.spawned[1][0] == "bwrap"
     assert desktop.calls == [["status"], ["audio", "route", "--mode=silent"]]
     assert (lock.owner() or {})["session"] == 102
@@ -919,6 +942,46 @@ def test_up_refuses_an_installed_extension_without_the_adapter(tmp_path, desktop
         archive.writestr("META-INF/MANIFEST.MF", b"")
     with pytest.raises(SystemExit, match=re.escape("has no BitwigAgentGridInsertion_6_1_7.class")):
         harness.up(cfg, "6.1.7", "")
+
+
+def test_up_refuses_a_missing_extension_before_it_creates_anything(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    monkeypatch.setenv("INIT_CWD", str(tmp_path))
+    with pytest.raises(SystemExit, match=re.escape(f"no extension at {tmp_path}/absent.bwextension")):
+        harness.up(cfg, "6.1.7", "absent.bwextension")
+    assert not cfg.runs.exists()
+    assert not lock.held(lock.lock_path())
+
+
+def test_a_queued_up_checks_the_extension_again_once_it_holds_the_lock(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    installed = cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION
+    with zipfile.ZipFile(installed, "w") as archive:
+        archive.writestr("BitwigAgentGridInsertion_6_1_7.class", b"adapter")
+    take_lock = harness.take_lock
+
+    def previous_run_swaps_the_extension(wait):
+        with zipfile.ZipFile(installed, "w") as archive:
+            archive.writestr("META-INF/MANIFEST.MF", b"")
+        return take_lock(wait)
+
+    monkeypatch.setattr(harness, "take_lock", previous_run_swaps_the_extension)
+    with pytest.raises(SystemExit, match=re.escape("has no BitwigAgentGridInsertion_6_1_7.class")):
+        harness.up(cfg, "6.1.7", "", math.inf)
+    assert not cfg.runs.exists()
+    assert not lock.held(lock.lock_path())
+
+
+def test_down_refuses_while_another_down_closes_the_run(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    run = owned(desktop, monkeypatch, cfg)
+    closing = lock.take(lock.closing_path(run))
+    with pytest.raises(SystemExit, match=f"another native-down is closing {run.name}"):
+        harness.down(cfg)
+    assert closing is not None
+    os.close(closing)
+    harness.down(cfg)
+    assert lock.owner() is None
 
 
 def owned(desktop, monkeypatch, cfg):
@@ -1125,6 +1188,28 @@ def test_every_failure_after_launch_stops_the_sandbox(tmp_path, desktop, monkeyp
     assert not bitwig.session_alive(102)
 
 
+@pytest.mark.parametrize("target", ["argv", "environment", "spawn"])
+def test_a_failure_before_bitwig_launches_ends_the_monitor_and_frees_the_lock(tmp_path, desktop, monkeypatch, target):
+    """Review regression: the monitor kept the harness lock with no owner.json when the launch itself failed."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    fake_spawn = harness.spawn
+
+    def spawn_without_bwrap(argv, output, **options):
+        if argv[0] == "bwrap":
+            raise FileNotFoundError("bwrap")
+        return fake_spawn(argv, output, **options)
+
+    failing = {"argv": (sandbox, "argv", fail), "environment": (sandbox, "environment", fail)}
+    module, name, replacement = failing.get(target, (harness, "spawn", spawn_without_bwrap))
+    monkeypatch.setattr(module, name, replacement)
+    with pytest.raises((BridgeError, FileNotFoundError)):
+        harness.up(cfg, "6.1.7", "")
+    assert desktop.killed == [(101, signal.SIGTERM)]
+    assert not lock.held(lock.lock_path())
+    assert lock.owner() is None
+    assert not bitwig.processes()
+
+
 def test_up_refuses_when_the_monitor_does_not_start(tmp_path, desktop, monkeypatch):
     cfg = prepared(tmp_path, desktop, monkeypatch)
     desktop.monitor_starts = False
@@ -1251,6 +1336,10 @@ def test_entry_point_dispatches_commands(tmp_path, desktop, monkeypatch, capsys)
     for argv in (["up", "6.1.7"], ["up", "6.1.7", "", "--wait"], ["reset", "6.1.7", "x", "--wait", "90"]):
         assert entry.main(argv) == 0
     assert calls == [("6.1.7", "", 0), ("6.1.7", "", math.inf), ("6.1.7", "x", 90.0)]
+    for bad in ("-1", "nan", "soon"):
+        with pytest.raises(SystemExit) as refused:
+            entry.main(["up", "6.1.7", "", "--wait", bad])
+        assert refused.value.code == 2
 
 
 def test_shot_captures_the_bitwig_window_into_the_run(tmp_path, monkeypatch, quiet):
