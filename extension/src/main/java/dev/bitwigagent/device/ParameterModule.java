@@ -432,25 +432,37 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     /**
      * {display: "Low-cut 4ᴾ"} on an option parameter: the value of the option with that label, as the host lists it, or
      * else of the one option it matches ignoring case, spacing and compatibility forms (NFKC: "Low-cut 4P"). Text that
-     * is no option's, or a parameter without options, is unsupported_unit.
+     * is no option's or several options' (a label two options share), or a parameter without options, is
+     * unsupported_unit.
      */
     static double option(NativeChains.Walk walk, Object parameter, String text) {
-        Map<String, Double> options = walk.a.options(parameter);
+        List<Map.Entry<String, Double>> options = walk.a.options(parameter);
         if (options == null)
             throw DisplaySolver.unsupportedUnit(
                     unparsed(text),
                     new JsonPrimitive(walk.a.value(parameter)),
                     walk.a.display(parameter) == null ? null : new JsonPrimitive(walk.a.display(parameter)));
-        if (options.containsKey(text)) return options.get(text);
-        List<Double> hits = new ArrayList<>();
-        for (Map.Entry<String, Double> entry : options.entrySet())
-            if (fold(entry.getKey()).equals(fold(text))) hits.add(entry.getValue());
-        if (hits.size() != 1)
+        List<Double> hits = matches(options, text, false);
+        if (hits.isEmpty()) hits = matches(options, text, true);
+        if (hits.size() != 1) {
+            List<String> labels = new ArrayList<>();
+            for (Map.Entry<String, Double> entry : options) labels.add(entry.getKey());
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_UNIT,
                     (hits.isEmpty() ? "No option is labelled \"" : "Several options match \"") + text
-                            + "\"; the options are " + options.keySet() + ".");
+                            + "\"; the options are " + labels + ".");
+        }
         return hits.get(0);
+    }
+
+    /** The values of the options whose label is the text, exactly or folded. */
+    private static List<Double> matches(List<Map.Entry<String, Double>> options, String text, boolean folded) {
+        List<Double> hits = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : options)
+            if (folded
+                    ? fold(entry.getKey()).equals(fold(text))
+                    : entry.getKey().equals(text)) hits.add(entry.getValue());
+        return hits;
     }
 
     private static String fold(String text) {

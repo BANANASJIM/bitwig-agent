@@ -63,8 +63,11 @@ public final class NativeChains {
 
         boolean writable(Object parameter);
 
-        /** An option parameter's labels in order with their normalized values; null when it has no options. */
-        Map<String, Double> options(Object parameter);
+        /**
+         * An option parameter's options in the host's order, label to normalized value, duplicate labels kept; null when
+         * it has no options.
+         */
+        List<Map.Entry<String, Double>> options(Object parameter);
 
         void write(Object parameter, double normalized);
 

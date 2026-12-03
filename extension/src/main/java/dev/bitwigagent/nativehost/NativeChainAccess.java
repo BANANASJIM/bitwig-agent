@@ -246,14 +246,14 @@ public final class NativeChainAccess implements NativeChains.Access {
     }
 
     @Override
-    public Map<String, Double> options(Object parameter) {
+    public List<Map.Entry<String, Double>> options(Object parameter) {
         Options o = options.get(Options::new);
         Object range = a.invoke(o.range, a.invoke(o.reference, null, parameter));
         if (!o.enumDefinition.isInstance(range)) return null;
-        Map<String, Double> out = new LinkedHashMap<>();
+        List<Map.Entry<String, Double>> out = new ArrayList<>();
         for (Object option : (List<?>) a.invoke(o.list, range))
-            out.put((String) a.invoke(o.optionLabel, option), (Double)
-                    a.invoke(o.normalizedOf, range, (Integer) a.invoke(o.optionValue, option)));
+            out.add(Map.entry((String) a.invoke(o.optionLabel, option), (Double)
+                    a.invoke(o.normalizedOf, range, (Integer) a.invoke(o.optionValue, option))));
         return out;
     }
 

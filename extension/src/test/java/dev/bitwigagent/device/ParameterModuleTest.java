@@ -614,10 +614,10 @@ public final class ParameterModuleTest {
     @Test
     void anOptionParametersLabelIsWrittenAsItsValueInOneWrite() {
         Fixture f = new Fixture();
-        f.mode.options = new LinkedHashMap<>();
+        f.mode.options = new ArrayList<>();
         for (String label : List.of("Off", "Low-cut 1ᴾ", "Low-cut 2ᴾ", "Low-cut 4ᴾ", "Low-cut 6ᴾ"))
-            f.mode.options.put(label, f.mode.options.size() / 14.0);
-        f.mode.display = v -> f.mode.options.entrySet().stream()
+            f.mode.options.add(Map.entry(label, f.mode.options.size() / 14.0));
+        f.mode.display = v -> f.mode.options.stream()
                 .filter(e -> Math.abs(e.getValue() - v) < 1e-4)
                 .findFirst()
                 .orElseThrow()
@@ -645,12 +645,21 @@ public final class ParameterModuleTest {
                 "parameters.set",
                 params(Refs.parameter(eq, "mode", null), "{\"display\":\"Low-cut 3\"}"));
         assertTrue(none.getMessage().contains("[Off, Low-cut 1ᴾ"), none.getMessage());
-        f.mode.options.put("LOW-CUT 4P", 1.0);
+        f.mode.options.add(Map.entry("LOW-CUT 4P", 1.0));
         RpcException several = f.refused(
                 "unsupported_unit",
                 "parameters.set",
                 params(Refs.parameter(eq, "mode", null), "{\"display\":\"low-cut 4p\"}"));
         assertTrue(several.getMessage().startsWith("Several options match"), several.getMessage());
+        f.mode.options.add(Map.entry("Low-cut 1ᴾ", 2 / 14.0));
+        RpcException shared = f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"Low-cut 1ᴾ\"}"));
+        assertTrue(
+                shared.getMessage().startsWith("Several options match")
+                        && shared.getMessage().contains("Low-cut 6ᴾ, LOW-CUT 4P, Low-cut 1ᴾ]"),
+                "a label two options share is ambiguous, and both are listed: " + shared.getMessage());
         assertEquals(1, f.mode.writes);
     }
 
