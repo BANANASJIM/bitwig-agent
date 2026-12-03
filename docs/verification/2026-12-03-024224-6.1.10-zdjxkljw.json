@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "fa76c649",
+    "build": "fa76c649+1493be0a88ec"
+  },
+  "checks": [
+    {
+      "capability": "arrange.time-selection",
+      "methods": {
+        "arranger.selection.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "arranger.selection.set": "sha256:c334081e4a85c5ddee5cc8d60db9be9d397d846aaca696da8561025929220069"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:79b025e814d433c1"
+}

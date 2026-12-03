@@ -335,6 +335,12 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         return Math.abs(a - b) <= EPS;
     }
 
+    /** Whether {@code list} holds {@code item}, by identity. */
+    static boolean contains(List<?> list, Object item) {
+        for (Object o : list) if (o == item) return true;
+        return false;
+    }
+
     static RpcException mismatch(String what) {
         return Errors.unknown(Reason.READBACK_MISMATCH, "Native readback differs after dispatch: " + what);
     }

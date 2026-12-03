@@ -10,8 +10,8 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 |---|---:|
 | ● Verified | 91 |
 | ◔ Available, not yet verified | 0 |
-| ◑ Partial | 27 |
-| ○ Not supported | 1 |
+| ◑ Partial | 28 |
+| ○ Not supported | 0 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
@@ -25,7 +25,7 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 0 | 1 | `●●●●●●●●●●●●●●●●●●○○` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -59,7 +59,7 @@ Tasks marked † are less common and not counted above.
 | Rename a track | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Track mute, solo, arm, volume and pan | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Route a track's input or output to another track | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Make a time selection or clip selection | ○ Not supported | — |
+| Make a time selection or clip selection | ◑ Partial, verified on 6.1.10 Linux: Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. (also verified on 6.1.7 Linux) | [`arranger.selection.get`](../PROTOCOL.md#arranger-clips-version-gated), [`arranger.selection.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Arranger loop and punch in/out | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
 | Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |

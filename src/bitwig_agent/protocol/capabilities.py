@@ -358,6 +358,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.pitch": ("audio.reverse-pitch",),
     "clips.split": ("arranger-clips.split",),
     "clips.consolidate": ("arranger-clips.consolidate",),
+    "arranger.selection.get": ("arrange.time-selection",),
+    "arranger.selection.set": ("arrange.time-selection",),
     "notes.get": ("notes.read", "notes.expression", "operators.readback", "arranger-clips.edit-notes"),
     "notes.set": (
         "notes.draw",
@@ -403,6 +405,11 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
 """By exposed method, the capabilities it does (a composer like grid.apply carries its inner methods' tags)."""
 
 PARTIAL = {
+    "arrange.time-selection": Partial(
+        "scope",
+        "Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot "
+        "and the launcher selection is not read.",
+    ),
     "notes.quantize-to-key": Partial("scope", "The whole clip only, not a note selection."),
     "arranger-clips.quantize-audio": Partial("scope", "Arranger audio clips only; the other Quantize Audio settings stay at their defaults."),
     "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available."),

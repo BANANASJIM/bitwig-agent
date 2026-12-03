@@ -753,3 +753,12 @@ def test_consolidate_takes_arranger_clips_of_one_track():
     for bad in ([ARRANGER_CLIP_REF], [ARRANGER_CLIP_REF, ARRANGER_CLIP_REF], [CLIP_REF, ARRANGER_CLIP_REF]):
         with pytest.raises(ValidationError):
             validate_call("clips.consolidate", {"targets": bad})
+
+
+def test_arranger_selection_set_takes_clips_or_time():
+    assert validate_call("arranger.selection.set", {"clips": []})[0] == {"clips": []}
+    time = {"tracks": [TRACK_REF], "start": 4, "end": 8}
+    assert validate_call("arranger.selection.set", {"time": time})[0]["time"] == time
+    for bad in ({}, {"clips": [], "time": time}, {"time": {**time, "end": 4}}):
+        with pytest.raises(ValidationError):
+            validate_call("arranger.selection.set", bad)

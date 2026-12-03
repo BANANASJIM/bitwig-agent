@@ -130,6 +130,7 @@ final class ResultContractTest {
             Map.entry("devices.duplicate", DeviceChainModuleTest::duplicateExample),
             Map.entry("devices.replace", DeviceChainModuleTest::replaceExample),
             Map.entry("export.midi", MidiExportModuleTest::example),
+            Map.entry("arranger.selection.set", dev.bitwigagent.arranger.ArrangerSelectionTest::example),
             Map.entry("presets.save", PresetSaveModuleTest::example),
             Map.entry(
                     "devices.sampler.slices.insert", () -> SamplerModuleTest.example("devices.sampler.slices.insert")),
