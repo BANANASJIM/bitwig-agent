@@ -56,6 +56,11 @@ public final class ClipModule implements HostModule {
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
+    /** The clip's own groove settings (Inspector: Shuffle on/off, Accent amount), through the cursor clip. */
+    static final List<String> GROOVE_FIELDS = List.of("shuffle", "accent");
+    /** Written on the bound cursor clip after the launch fields, in this order. */
+    private static final List<String> CURSOR_FIELDS = List.of("name", "color", "loop", "shuffle", "accent");
+
     private static final Map<String, ValueMatch> EXPECT = Map.of(
             "name", ValueMatch.EXACT,
             "length", ValueMatch.EXACT,
@@ -289,6 +294,7 @@ public final class ClipModule implements HostModule {
     private static void validateSet(JsonObject p) {
         boolean arranger = isArranger(p.getAsJsonObject("target"));
         List<String> launcherOnly = new ArrayList<>(List.of("color"));
+        launcherOnly.addAll(GROOVE_FIELDS);
         launcherOnly.addAll(NEXT_ACTION);
         launcherOnly.addAll(LAUNCH_FIELDS);
         List<String> arrangerOnly = new ArrayList<>(List.of("length"));
@@ -923,7 +929,7 @@ public final class ClipModule implements HostModule {
             LauncherState.requireContent(target.slot);
             boolean nextAction = NEXT_ACTION.stream().anyMatch(p::has),
                     launch = LAUNCH_FIELDS.stream().anyMatch(p::has);
-            boolean cursor = launch || p.has("name") || p.has("color") || p.has("loop");
+            boolean cursor = launch || CURSOR_FIELDS.stream().anyMatch(p::has);
             state.requireResolved(target.id(), target.scene());
             if (nextAction) state.lock.requireNoCursorOperation();
             if (cursor) state.acquire(op);
@@ -977,7 +983,7 @@ public final class ClipModule implements HostModule {
         List<String> order = new ArrayList<>();
         for (String key : NEXT_ACTION) if (p.has(key)) order.add(key);
         for (String key : LAUNCH_FIELDS) if (p.has(key)) order.add(key);
-        for (String key : List.of("name", "color", "loop")) if (p.has(key)) order.add(key);
+        for (String key : CURSOR_FIELDS) if (p.has(key)) order.add(key);
         return order;
     }
 
@@ -1096,7 +1102,35 @@ public final class ClipModule implements HostModule {
         if (p.has("loop"))
             queue.add(done ->
                     resize(op, target, p.getAsJsonObject("loop").get("length").getAsDouble(), done));
+        if (p.has("shuffle")) {
+            boolean want = p.get("shuffle").getAsBoolean();
+            queue.add(done -> cursorField(
+                    op,
+                    target,
+                    "shuffle",
+                    p.get("shuffle"),
+                    () -> state.clip.getShuffle().get() == want,
+                    () -> state.clip.getShuffle().set(want),
+                    () -> new JsonPrimitive(state.clip.getShuffle().get()),
+                    done));
+        }
+        if (p.has("accent")) {
+            JsonElement want = p.get("accent");
+            queue.add(done -> cursorField(
+                    op,
+                    target,
+                    "accent",
+                    want,
+                    () -> ValueMatch.NORMALIZED.matches(want, accent()),
+                    () -> state.clip.getAccent().setImmediately(want.getAsDouble()),
+                    this::accent,
+                    done));
+        }
         drain(queue, fields, finish);
+    }
+
+    private JsonElement accent() {
+        return new JsonPrimitive(state.clip.getAccent().get());
     }
 
     private void drain(Deque<Consumer<Consumer<JsonObject>>> queue, JsonObject fields, Runnable finish) {

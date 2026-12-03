@@ -1,3 +1,5 @@
+from typing import Any
+
 import pytest
 from pydantic import ValidationError
 
@@ -33,6 +35,21 @@ def test_transport_guide_settings():
         {"punchOutEnabled": None},
         {"defaultLaunchQuantization": None},
         {"recordQuantizationGrid": ""},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("transport.set", bad)
+
+
+def test_the_groove_takes_enabled_and_normalized_values():
+    args = {"groove": {"enabled": True, "shuffleAmount": 0.75, "accentRate": 0.5}}
+    assert validate_call("transport.set", args)[0] == args
+    bad: dict[str, Any]
+    for bad in (
+        {"groove": {}},
+        {"groove": {"enabled": 1}},
+        {"groove": {"shuffleAmount": 1.5}},
+        {"groove": {"shuffleAmount": {"display": "75 %"}}},
+        {"groove": {"swing": 0.5}},
     ):
         with pytest.raises(ValidationError):
             validate_call("transport.set", bad)

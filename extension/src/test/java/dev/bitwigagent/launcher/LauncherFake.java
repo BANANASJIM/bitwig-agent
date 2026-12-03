@@ -131,6 +131,9 @@ public final class LauncherFake {
     int unreadableFromStep = -1;
     FakeHost recordNode;
     FakeHost trackIdentity;
+    /** The cursor clip's Shuffle switch and Accent amount. */
+    FakeHost shuffle, accent;
+
     private final FakeHost[] contentNodes = new FakeHost[HostLimits.SCENES];
     private final FakeHost[] nameNodes = new FakeHost[HostLimits.SCENES];
     private final FakeHost[] sceneNodes = new FakeHost[HostLimits.SCENES];
@@ -324,6 +327,8 @@ public final class LauncherFake {
             return null;
         });
         clip.on("useLoopStartAsQuantizationReference", a -> useLoop.proxy());
+        shuffle = clip.put("getShuffle", true);
+        accent = clip.put("getAccent", 0.5);
         clip.on("transpose", a -> {
             transposes++;
             if (applyClipOp) remap(k -> new int[] {k[0], k[1], k[2] + (Integer) a[0]});

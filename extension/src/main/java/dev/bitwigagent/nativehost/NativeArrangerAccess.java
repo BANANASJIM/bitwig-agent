@@ -181,19 +181,25 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
 
     /** One resolved main clip lane; every native call re-checks it against the proxy. */
     final class Lane {
-        final Object proxy, track, lane, timeline, project;
+        final Object proxy, track, channel, lane, timeline, project;
         final String trackId;
         final Object[] models;
         final String[] labels = {"timelineDeleted", "laneDeleted", "trackDeleted", "projectDeleted"};
         final NativeReadContext.Capture capture;
 
         Lane(Object proxy, String trackId, Runnable check) {
+            this(proxy, trackId, check, NativeTrackResolver.Kind.CHANNEL);
+        }
+
+        /** A group's lane is its channel alias's main lane, where Bounce in Place on the group puts its audio. */
+        Lane(Object proxy, String trackId, Runnable check, NativeTrackResolver.Kind... allowed) {
             a.documentThread();
             check.run();
             this.proxy = proxy;
             this.trackId = trackId;
-            track = resolver.resolve(proxy, trackId, NativeTrackResolver.Kind.CHANNEL);
-            lane = a.invoke(NativeArrangerAccess.this.lane, track);
+            track = resolver.resolve(proxy, trackId, allowed);
+            channel = resolver.channel(track);
+            lane = a.invoke(NativeArrangerAccess.this.lane, channel);
             timeline = lane == null ? null : a.invoke(NativeArrangerAccess.this.timeline, lane);
             if (timeline == null)
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no main arranger clip lane.");
@@ -208,7 +214,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             a.requireModelThread(timeline);
             context.guard(capture, models, labels, check);
             if (!resolver.same(proxy, track)
-                    || a.invoke(NativeArrangerAccess.this.lane, track) != lane
+                    || a.invoke(NativeArrangerAccess.this.lane, channel) != lane
                     || a.invoke(NativeArrangerAccess.this.timeline, lane) != timeline)
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Arranger lane changed during the native operation.");
         }
@@ -273,7 +279,8 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
 
     /** Native clip objects (identity) with their list rows, for callers that diff a lane across a native job. */
     RenderModule.Clips snapshot(Object trackProxy, String trackId, Runnable check) {
-        Lane lane = new Lane(trackProxy, trackId, check);
+        Lane lane =
+                new Lane(trackProxy, trackId, check, NativeTrackResolver.Kind.CHANNEL, NativeTrackResolver.Kind.GROUP);
         List<Object> clips = lane.clips();
         JsonArray rows = new JsonArray();
         for (int i = 0; i < clips.size(); i++) rows.add(describe(clips.get(i), i));

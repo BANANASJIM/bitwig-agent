@@ -4,6 +4,7 @@ import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
+import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostBridge;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.TestPaths;
@@ -733,6 +734,22 @@ public final class RenderModuleTest {
                         && job.get("reason").getAsString().equals("job_failed")
                         && slow.holds().isEmpty(),
                 "jobs.get decides it: nothing changed");
+    }
+
+    @Test
+    void aGroupBouncedToANewTrackGetsItAfterTheTracksInsideTheGroup() throws IOException {
+        Sim sim = new Sim();
+        sim.fixture.tracks[0].child("trackType").emit("Group");
+        FakeHost parent = sim.fixture.tracks[1].child("createParentTrack");
+        parent.child("exists").data = true;
+        parent.child("channelId").data = A;
+        sim.newTracks = List.of(C);
+        sim.shift = 1;
+        HostOperation op = sim.start("tracks.bounce", newTrack(A), 5000);
+        sim.drainUntil(op);
+        JsonObject track =
+                assertOutcome("applied", op).getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertEquals(Refs.track(C, "^Track 0"), track.get("newTrack"), "the track after the group's own tracks");
     }
 
     @Test

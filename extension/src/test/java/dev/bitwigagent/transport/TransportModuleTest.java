@@ -67,6 +67,37 @@ public final class TransportModuleTest {
     }
 
     @Test
+    void theGrooveReadsNestedWithParametersAtZeroSeededFromTheirDisplay() {
+        HostFixture f = new HostFixture();
+        JsonObject groove = f.call(f.services.transportModule(), "transport.get", new JsonObject())
+                .getAsJsonObject("groove");
+        assertFalse(groove.get("enabled").getAsBoolean(), "Enabled at 0 reads off without a value callback");
+        assertEquals(HostFixture.json("{\"value\":0.0,\"display\":\"1/4\"}"), groove.get("accentRate"));
+        assertEquals(HostFixture.json("{\"value\":0.5,\"display\":\"50.0 %\"}"), groove.get("shuffleAmount"));
+    }
+
+    @Test
+    void grooveWritesAreReadBackPerFieldUnderGroove() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        JsonObject result = f.call(
+                module, "transport.set", HostFixture.json("{\"groove\":{\"enabled\":true,\"shuffleAmount\":0.75}}"));
+        assertEquals("applied", result.get("outcome").getAsString());
+        JsonObject fields = result.getAsJsonObject("fields").getAsJsonObject("groove");
+        assertEquals("applied", fields.getAsJsonObject("enabled").get("outcome").getAsString());
+        assertEquals(
+                "applied",
+                fields.getAsJsonObject("shuffleAmount").get("outcome").getAsString());
+        assertEquals(1.0, f.groove.child("getEnabled").child("value").data);
+        assertEquals(0.75, f.groove.child("getShuffleAmount").child("value").data);
+        assertTrue(result.getAsJsonObject("groove").get("enabled").getAsBoolean(), "the snapshot nests the groove");
+        result = f.call(module, "transport.set", HostFixture.json("{\"groove\":{\"accentPhase\":0.5}}"));
+        assertEquals("already_matched", result.get("outcome").getAsString());
+        assertEquals(0, f.groove.child("getAccentPhase").child("value").writes, "a matching value is not written");
+        assertRpcError("invalid_params", f.submit(module, "transport.set", HostFixture.json("{\"groove\":{}}")));
+    }
+
+    @Test
     void optionalFieldsRemainUnchanged() {
         HostFixture f = new HostFixture();
         TransportModule module = f.services.transportModule();

@@ -22,6 +22,7 @@ import dev.bitwigagent.host.EnumOptions;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.*;
+import java.util.function.DoubleConsumer;
 
 /**
  * Absolute transport controls, including the recording and automation-write modes. Those modes stay writable while
@@ -44,6 +45,12 @@ public final class TransportModule implements HostModule {
         "preRoll",
         "defaultLaunchQuantization",
         "recordQuantizationGrid",
+        "grooveEnabled",
+        "shuffleAmount",
+        "shuffleRate",
+        "accentAmount",
+        "accentRate",
+        "accentPhase",
         "playing",
         "arrangerRecordEnabled",
         "arrangerOverdubEnabled",
@@ -64,6 +71,12 @@ public final class TransportModule implements HostModule {
      */
     private static final String LAUNCHER_AUTOMATION_WRITE = "clipLauncherAutomationWriteEnabled";
 
+    /** The wire nests the project groove as groove:{enabled, ...}; one flat key per Groove parameter. */
+    private static final String GROOVE = "groove", GROOVE_ENABLED = "grooveEnabled";
+    /** The Groove parameters written and read as normalized values with the host's display. */
+    private static final List<String> GROOVE_AMOUNTS =
+            List.of("shuffleAmount", "shuffleRate", "accentAmount", "accentRate", "accentPhase");
+
     private static final ValueMatch BEATS_AND_TEMPO = ValueMatch.raw(1e-6);
     private static final Set<String> BEATS_AND_TEMPO_KEYS = Set.of("tempo", "position", "loopStart", "loopLength");
     /** Fields every host reports at startup; a newer field that is not (yet) observed reads null instead of blocking the rest. */
@@ -77,10 +90,14 @@ public final class TransportModule implements HostModule {
     private final ProjectState projectState;
     private final Map<String, Sample> values = new LinkedHashMap<>();
     private final Map<String, SettableEnumValue> enums = new LinkedHashMap<>();
-    private final Sample volumeDisplay = new Sample();
+    /** Normalized host parameters (metronome volume, the Groove) and their displays. */
+    private final Map<String, SettableRangedValue> ranged = new LinkedHashMap<>();
+
+    private final Map<String, Sample> displays = new LinkedHashMap<>();
 
     public TransportModule(
             Transport transport,
+            Groove groove,
             Application application,
             Scheduler scheduler,
             TransportSafety transportSafety,
@@ -102,11 +119,7 @@ public final class TransportModule implements HostModule {
         observe("loopEnabled", transport.isArrangerLoopEnabled());
         observe("loopStart", transport.arrangerLoopStart());
         observe("loopLength", transport.arrangerLoopDuration());
-        Sample volume = sample("metronomeVolume");
-        transport.metronomeVolume().addValueObserver((DoubleValueChangedCallback) volume::number);
-        transport.metronomeVolume().displayedValue().markInterested();
-        transport.metronomeVolume().displayedValue().addValueObserver((StringValueChangedCallback)
-                v -> volumeDisplay.set(new JsonPrimitive((String) v)));
+        observeRanged("metronomeVolume", transport.metronomeVolume());
         observe("punchInEnabled", transport.isPunchInEnabled());
         observe("punchOutEnabled", transport.isPunchOutEnabled());
         observe("preRoll", transport.preRoll());
@@ -118,6 +131,32 @@ public final class TransportModule implements HostModule {
         observe("arrangerAutomationWriteEnabled", transport.isArrangerAutomationWriteEnabled());
         observe(LAUNCHER_AUTOMATION_WRITE, launcherAutomationWrite());
         observe("automationWriteMode", transport.automationWriteMode());
+        observeRanged(GROOVE_ENABLED, groove.getEnabled().value());
+        Parameter[] amounts = {
+            groove.getShuffleAmount(),
+            groove.getShuffleRate(),
+            groove.getAccentAmount(),
+            groove.getAccentRate(),
+            groove.getAccentPhase()
+        };
+        for (int i = 0; i < amounts.length; i++) observeRanged(GROOVE_AMOUNTS.get(i), amounts[i].value());
+    }
+
+    /**
+     * A normalized parameter; grooveEnabled reads as a boolean. Measured on 6.1.10: a Groove parameter still at 0 gets
+     * no value callback, only its display one, so the display's first callback seeds the value from the host.
+     */
+    private void observeRanged(String key, SettableRangedValue source) {
+        Sample value = sample(key), display = new Sample();
+        DoubleConsumer set = v -> value.set(key.equals(GROOVE_ENABLED) ? new JsonPrimitive(v > 0) : number(v));
+        ranged.put(key, source);
+        if (!key.equals(GROOVE_ENABLED)) displays.put(key, display);
+        source.addValueObserver((DoubleValueChangedCallback) set::accept);
+        source.displayedValue().markInterested();
+        source.displayedValue().addValueObserver((StringValueChangedCallback) v -> {
+            display.set(new JsonPrimitive((String) v));
+            if (value.sequence == 0) set.accept(source.get());
+        });
     }
 
     @SuppressWarnings("deprecation")
@@ -144,6 +183,8 @@ public final class TransportModule implements HostModule {
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS,
                     "timeSignature must be numerator/denominator: numerator 1..32, denominator 1, 2, 4, 8, 16 or 32.");
+        if (p.has(GROOVE) && p.getAsJsonObject(GROOVE).size() == 0)
+            throw Errors.notApplied(Reason.INVALID_PARAMS, "groove needs at least one field.");
         if (!p.has("loop")) return;
         JsonObject loop = p.getAsJsonObject("loop");
         if (loop.size() == 0) throw Errors.notApplied(Reason.INVALID_PARAMS, "loop needs start or length.");
@@ -156,26 +197,39 @@ public final class TransportModule implements HostModule {
             throw Errors.notApplied(Reason.INVALID_PARAMS, "Loop end must be finite.");
     }
 
-    /** The wire nests the arranger loop as loop:{start, length}; the samples keep one key per host value. */
+    /** Wire key of each nested sample key: loop:{start, length} and groove:{enabled, shuffleAmount, ...}. */
+    private static final Map<String, String[]> NESTED = nested();
+
+    private static Map<String, String[]> nested() {
+        Map<String, String[]> out = new LinkedHashMap<>();
+        out.put("loopStart", new String[] {"loop", "start"});
+        out.put("loopLength", new String[] {"loop", "length"});
+        out.put(GROOVE_ENABLED, new String[] {GROOVE, "enabled"});
+        for (String key : GROOVE_AMOUNTS) out.put(key, new String[] {GROOVE, key});
+        return out;
+    }
+
+    /** The samples keep one key per host value. */
     private static JsonObject flat(JsonObject params) {
         JsonObject out = new JsonObject();
-        for (Map.Entry<String, JsonElement> entry : params.entrySet()) {
-            if (!entry.getKey().equals("loop")) {
+        for (Map.Entry<String, JsonElement> entry : params.entrySet())
+            if (!entry.getKey().equals("loop") && !entry.getKey().equals(GROOVE))
                 out.add(entry.getKey(), entry.getValue());
-                continue;
-            }
-            JsonObject loop = entry.getValue().getAsJsonObject();
-            if (loop.has("start")) out.add("loopStart", loop.get("start"));
-            if (loop.has("length")) out.add("loopLength", loop.get("length"));
+        for (Map.Entry<String, String[]> key : NESTED.entrySet()) {
+            JsonElement group = params.get(key.getValue()[0]);
+            if (group != null && group.getAsJsonObject().has(key.getValue()[1]))
+                out.add(key.getKey(), group.getAsJsonObject().get(key.getValue()[1]));
         }
         return out;
     }
 
     private static void nest(JsonObject result) {
-        JsonObject loop = new JsonObject();
-        if (result.has("loopStart")) loop.add("start", result.remove("loopStart"));
-        if (result.has("loopLength")) loop.add("length", result.remove("loopLength"));
-        if (loop.size() > 0) result.add("loop", loop);
+        for (Map.Entry<String, String[]> key : NESTED.entrySet()) {
+            if (!result.has(key.getKey())) continue;
+            String group = key.getValue()[0];
+            if (!result.has(group)) result.add(group, new JsonObject());
+            result.getAsJsonObject(group).add(key.getValue()[1], result.remove(key.getKey()));
+        }
     }
 
     static boolean validSignature(String text) {
@@ -306,9 +360,8 @@ public final class TransportModule implements HostModule {
             case "loopEnabled":
                 transport.isArrangerLoopEnabled().set(value.getAsBoolean());
                 break;
-            // Absolute RPC target: no physical-controller pickup.
-            case "metronomeVolume":
-                transport.metronomeVolume().setImmediately(value.getAsDouble());
+            case GROOVE_ENABLED:
+                ranged.get(key).setImmediately(value.getAsBoolean() ? 1 : 0);
                 break;
             case "punchInEnabled":
                 transport.isPunchInEnabled().set(value.getAsBoolean());
@@ -341,7 +394,8 @@ public final class TransportModule implements HostModule {
                 transport.arrangerLoopDuration().set(value.getAsDouble());
                 break;
             default:
-                throw new IllegalArgumentException(key);
+                // Absolute RPC target: no physical-controller pickup.
+                ranged.get(key).setImmediately(value.getAsDouble());
         }
     }
 
@@ -451,6 +505,7 @@ public final class TransportModule implements HostModule {
         units.addProperty("position", "quarter_note_beats_current_play_position");
         units.addProperty("metronomeVolume", "normalized_0_1_not_db");
         units.addProperty("loop", "quarter_note_beats");
+        units.addProperty(GROOVE, "enabled boolean; the others normalized_0_1 with the host's display");
         nest(result);
         result.add("units", units);
         JsonArray outside = new JsonArray();
@@ -468,11 +523,11 @@ public final class TransportModule implements HostModule {
 
     /** A host-parameter read unit: the bare value, with its display or its option list. */
     private JsonElement unit(String key, JsonElement value) {
-        boolean volume = key.equals("metronomeVolume");
-        if (!volume && !enums.containsKey(key)) return value;
+        boolean display = displays.containsKey(key);
+        if (!display && !enums.containsKey(key)) return value;
         JsonObject unit = new JsonObject();
         unit.add("value", value);
-        if (volume) unit.add("display", volumeDisplay.value);
+        if (display) unit.add("display", displays.get(key).value);
         else unit.add("options", EnumOptions.json(enums.get(key)));
         return unit;
     }
@@ -511,13 +566,17 @@ public final class TransportModule implements HostModule {
     }
 
     static ValueMatch rule(String key) {
-        if (key.equals("metronomeVolume")) return ValueMatch.NORMALIZED;
+        if (key.equals("metronomeVolume") || GROOVE_AMOUNTS.contains(key)) return ValueMatch.NORMALIZED;
         if (BEATS_AND_TEMPO_KEYS.contains(key)) return BEATS_AND_TEMPO;
         return ValueMatch.EXACT;
     }
 
     private static boolean matches(String key, JsonElement observed, JsonElement requested) {
         return rule(key).matches(requested, observed);
+    }
+
+    private static JsonElement number(double value) {
+        return Double.isFinite(value) ? new JsonPrimitive(value) : JsonNull.INSTANCE;
     }
 
     private static final class Sample {
@@ -530,7 +589,7 @@ public final class TransportModule implements HostModule {
         }
 
         void number(double next) {
-            set(Double.isFinite(next) ? new JsonPrimitive(next) : JsonNull.INSTANCE);
+            set(TransportModule.number(next));
         }
     }
 }
