@@ -65,6 +65,11 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         Object shared = patterns.of(source.clip);
         List<Object> before = to.clips();
         lanes.requireFree(to, before, null, start, start + length);
+        NativeAutomationFollow carry = lanes.follow();
+        double from = lanes.start(source.clip), shift = start - from;
+        List<NativeAutomationFollow.Related> related = carry.related(source.lane.track, from, from + length);
+        boolean ownTrack = to.track == source.lane.track && mode != ArrangerCopies.Mode.MOVE;
+        if (ownTrack) carry.requireFree(related, shift);
         source.guard();
         to.guard(check);
         beforeWrite.run();
@@ -74,6 +79,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
             lanes.place(to, made[0], start);
             if (mode == ArrangerCopies.Mode.MOVE) lanes.remove(source.lane, source.clip);
             else if (mode == ArrangerCopies.Mode.COPY) a.invoke(makeUnique, made[0]);
+            if (ownTrack) carry.copy(related, shift, mode == ArrangerCopies.Mode.ALIAS);
         });
         to.guard(check);
         source.lane.guard(check);
@@ -93,6 +99,9 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(clip, after.indexOf(clip)));
         out.addProperty("patternClips", patterns.clips(now));
+        out.add(
+                "automationClips",
+                ownTrack ? carry.readBack(related, shift, false, true) : NativeAutomationFollow.stayed(related));
         a.provenance(out);
         return out;
     }

@@ -36,6 +36,8 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final Method setStart, setLength, insert, delete, newClip, newNote, addNote, noteTimeline, noteRows;
     private final Method rowChannel, rowKey, velocity, copy, arrangeLength, slotLane, clipSlot, begin, end;
     private final NativeClipTiming clipTiming;
+    private final LazyBinding<NativeAutomationFollow> follow =
+            new LazyBinding<>("Automation follow bindings unavailable: ");
     private final Object copyMode;
 
     /** The exact bindings, or native_unavailable when a descriptor does not match the loaded host. */
@@ -103,6 +105,10 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     @Override
     public void execute(Runnable work) {
         a.execute(work);
+    }
+
+    NativeAutomationFollow follow() {
+        return follow.get(() -> new NativeAutomationFollow(a));
     }
 
     /**
@@ -550,14 +556,22 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 double to = args.get("start").getAsDouble();
                 if (near(to, s)) return already(lane, op, clip, previous);
                 requireFree(lane, before, clip, to, to + l);
+                NativeAutomationFollow carry = follow();
+                List<NativeAutomationFollow.Related> related = carry.related(lane.track, s, s + l);
+                carry.requireFree(related, to - s);
                 lane.guard(check);
                 beforeWrite.run();
-                lane.transaction("Move Arranger Clip", () -> a.invoke(setStart, clip, to));
+                lane.transaction("Move Arranger Clip", () -> {
+                    a.invoke(setStart, clip, to);
+                    carry.move(related, to - s);
+                });
                 lane.guard(check);
                 if (!lane.clips().contains(clip)
                         || !near((Double) a.invoke(start, clip), to)
                         || !near((Double) a.invoke(length, clip), l)) throw mismatch("start/length after move");
-                return written(lane, op, clip, previous);
+                JsonObject out = written(lane, op, clip, previous);
+                out.add("automationClips", carry.readBack(related, to - s, false, false));
+                return out;
             }
             case "resize": {
                 double to = args.get("length").getAsDouble();
@@ -583,15 +597,21 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 return written(lane, op, clip, previous);
             }
             case "delete": {
+                NativeAutomationFollow carry = follow();
+                List<NativeAutomationFollow.Related> related = carry.related(lane.track, s, s + l);
                 lane.guard(check);
                 beforeWrite.run();
-                a.invoke(delete, lane.timeline, new ArrayList<>(List.of(clip)));
+                lane.transaction("Delete Arranger Clip", () -> {
+                    a.invoke(delete, lane.timeline, new ArrayList<>(List.of(clip)));
+                    carry.delete(related);
+                });
                 lane.guard(check);
                 List<Object> after = lane.clips();
                 if (after.contains(clip) || after.size() != before.size() - 1)
                     throw mismatch("clip still present or other clips changed");
                 JsonObject out = written(lane, op, null, previous);
                 out.addProperty("removed", true);
+                out.add("automationClips", carry.readBack(related, 0, true, false));
                 return out;
             }
             default:
