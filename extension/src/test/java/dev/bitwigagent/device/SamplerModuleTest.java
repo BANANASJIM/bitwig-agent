@@ -48,9 +48,21 @@ public final class SamplerModuleTest {
         return out;
     }
 
-    /** An applied example of each slice edit for the result contract. */
+    /** An applied example of each Sampler edit for the result contract. */
     public static JsonObject example(String method) {
         SamplerModuleTest test = new SamplerModuleTest();
+        if (method.equals(SamplerModule.SLICING))
+            return test.run(method, "mode", "divisions", "divisions", 4).result.join();
+        if (method.equals(SamplerModule.LOAD)) {
+            test.fake.audioFiles.add(VOCAL);
+            return test.run(method, "file", VOCAL).result.join();
+        }
+        if (method.equals(SamplerModule.ZONE)) {
+            test.multisample();
+            return test.run(method, "index", 0, "lowKey", 12, "expect", test.zoneExpect(2))
+                    .result
+                    .join();
+        }
         Object[] fields = method.endsWith("insert")
                 ? new Object[] {"start", 0.25}
                 : method.endsWith("move") ? new Object[] {"index", 1, "start", 0.75} : new Object[] {"index", 1};
@@ -92,7 +104,7 @@ public final class SamplerModuleTest {
         assertFalse(result.has("slices"));
 
         FakeSampler.Resource multi = new FakeSampler.Resource(SamplerModule.Kind.MULTISAMPLE);
-        multi.zones.add(new SamplerModule.Zone(0, 47, 1, 127, kick));
+        multi.zones.add(new FakeSampler.Zone(new SamplerModule.Zone(0, 47, 1, 127, kick)));
         fake.sampler(root).resource = multi;
         JsonObject zone =
                 f.finish(run(SamplerModule.GET)).getAsJsonArray("zones").get(0).getAsJsonObject();
@@ -202,5 +214,204 @@ public final class SamplerModuleTest {
                 assertOutcome("unknown", run(SamplerModule.DELETE, "index", 0, "expect", expect(0, 0.5, 1)));
         assertEquals("readback_mismatch", result.get("reason").getAsString());
         assertArrayEquals(new double[] {0, 0.5, 1}, starts(result));
+    }
+
+    static final String VOCAL = "/samples/vocal.wav";
+    private static final SamplerModule.Sample KICK = new SamplerModule.Sample("Kick", 36, 0, 0.5);
+
+    /** The Sampler plays a two-zone multisample: Kick on 0..47 and a copy on 48..127, both velocities 1..127. */
+    private FakeSampler.Resource multisample() {
+        FakeSampler.Resource multi = new FakeSampler.Resource(SamplerModule.Kind.MULTISAMPLE);
+        multi.zones.add(new FakeSampler.Zone(new SamplerModule.Zone(0, 47, 1, 127, KICK)));
+        multi.zones.add(new FakeSampler.Zone(new SamplerModule.Zone(48, 127, 1, 127, KICK)));
+        fake.sampler(root).resource = multi;
+        return multi;
+    }
+
+    /** The first zone of {@link #multisample} as an expect, with this zone count. */
+    private JsonObject zoneExpect(int count) {
+        return params(
+                "count",
+                count,
+                "lowKey",
+                0,
+                "highKey",
+                47,
+                "lowVelocity",
+                1,
+                "highVelocity",
+                127,
+                "rootKey",
+                36,
+                "start",
+                0,
+                "end",
+                0.5);
+    }
+
+    @Test
+    void setsTheSlicingModeAndItsSettingInOneUndoStep() {
+        JsonObject result = assertOutcome("applied", run(SamplerModule.SLICING, "mode", "divisions", "divisions", 4));
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(4, result.getAsJsonObject("slicing").get("divisions").getAsInt());
+        assertArrayEquals(new double[] {0, 0.5, 1, 1.5}, starts(result), "the computed slices of the new setting");
+        assertEquals(1, fake.transactions);
+        assertTrue(result.get("settled").getAsBoolean());
+        JsonObject onsets = assertOutcome("applied", run(SamplerModule.SLICING, "mode", "onsets", "sensitivity", 0.4));
+        assertFalse(onsets.get("settled").getAsBoolean(), "no computed slice read yet: Bitwig may still be analysing");
+        assertEquals("onsets", onsets.getAsJsonObject("slicing").get("mode").getAsString());
+        assertEquals(
+                0.4, onsets.getAsJsonObject("slicing").get("onsetSensitivity").getAsDouble());
+        assertEquals(
+                0.7, onsets.getAsJsonObject("slicing").get("pitchSensitivity").getAsDouble(), "pitch keeps its own");
+        JsonObject beats = assertOutcome("applied", run(SamplerModule.SLICING, "mode", "beats", "beat", "1/8T"));
+        assertEquals("1/8T", beats.getAsJsonObject("slicing").get("beat").getAsString());
+        assertOutcome("applied", run(SamplerModule.SLICING, "mode", "pitch", "sensitivity", 0.5));
+        assertEquals(4, fake.edits);
+    }
+
+    @Test
+    void slicingAlreadyAsAskedWritesNothing() {
+        assertOutcome("already_matched", run(SamplerModule.SLICING, "mode", "divisions"));
+        assertOutcome("already_matched", run(SamplerModule.SLICING, "mode", "divisions", "divisions", 8));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void slicingThatDoesNotReadBackIsUnknown() {
+        fake.misreport = true;
+        JsonObject result = assertOutcome("unknown", run(SamplerModule.SLICING, "mode", "manual"));
+        assertEquals("readback_mismatch", result.get("reason").getAsString());
+        assertEquals("divisions", result.getAsJsonObject("slicing").get("mode").getAsString());
+    }
+
+    @Test
+    void refusesASettingOfAnotherModeAndASamplerWithoutSlices() {
+        assertRpcError("invalid_params", run(SamplerModule.SLICING, "mode", "beats", "divisions", 4));
+        assertRpcError("invalid_params", run(SamplerModule.SLICING, "mode", "divisions", "sensitivity", 0.5));
+        fake.sampler(root).resource = new FakeSampler.Resource(SamplerModule.Kind.MULTISAMPLE);
+        assertRpcError("invalid_target", run(SamplerModule.SLICING, "mode", "manual"));
+        fake.sampler(root).resource = null;
+        assertRpcError("invalid_target", run(SamplerModule.SLICING, "mode", "manual"));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void aSamplerPlayingOneSampleBecomesASlicedOneInTheModeAsked() {
+        fake.sampler(root).resource = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
+        JsonObject result = assertOutcome("applied", run(SamplerModule.SLICING, "mode", "divisions", "divisions", 2));
+        assertEquals("sliced", fake.kind(fake.resource(fake.sampler(root))).wire());
+        assertArrayEquals(new double[] {0, 1}, starts(result));
+        assertEquals(1, fake.transactions, "the slicing and the setting in one Undo step");
+    }
+
+    @Test
+    void loadsAnAudioFileInPlaceOfWhatTheSamplerPlays() {
+        fake.audioFiles.add(VOCAL);
+        JsonObject result = assertOutcome("applied", run(SamplerModule.LOAD, "file", VOCAL, "keyTracking", false));
+        assertEquals("native_readback", result.get("verification").getAsString());
+        JsonObject resource = result.getAsJsonObject("resource");
+        assertEquals("sample", resource.get("kind").getAsString());
+        assertEquals("vocal.wav", resource.getAsJsonObject("sample").get("name").getAsString());
+        assertEquals(target(), result.getAsJsonObject("ref"));
+    }
+
+    @Test
+    void refusesARelativeOrMissingFileAndADeviceThatIsNotASampler() {
+        assertRpcError("invalid_params", run(SamplerModule.LOAD, "file", "samples/vocal.wav"));
+        assertRpcError("invalid_target", run(SamplerModule.LOAD, "file", VOCAL));
+        fake.audioFiles.add(VOCAL);
+        fake.samplers.clear();
+        assertRpcError("invalid_target", run(SamplerModule.LOAD, "file", VOCAL));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void aLoadThatDoesNotReadBackIsUnknown() {
+        fake.audioFiles.add(VOCAL);
+        fake.misreport = true;
+        JsonObject result = assertOutcome("unknown", run(SamplerModule.LOAD, "file", VOCAL));
+        assertEquals("readback_mismatch", result.get("reason").getAsString());
+        assertEquals("sliced", result.getAsJsonObject("resource").get("kind").getAsString());
+    }
+
+    @Test
+    void editsAZonesRangesRootKeyAndRegionInOneUndoStep() {
+        multisample();
+        JsonObject result = assertOutcome(
+                "applied",
+                run(
+                        SamplerModule.ZONE,
+                        "index",
+                        0,
+                        "lowKey",
+                        24,
+                        "highKey",
+                        35,
+                        "lowVelocity",
+                        64,
+                        "rootKey",
+                        30,
+                        "start",
+                        0.1,
+                        "end",
+                        0.4,
+                        "expect",
+                        zoneExpect(2)));
+        assertEquals("native_readback", result.get("verification").getAsString());
+        JsonObject zone = result.getAsJsonObject("zone");
+        assertEquals(24, zone.get("lowKey").getAsInt());
+        assertEquals(35, zone.get("highKey").getAsInt());
+        assertEquals(64, zone.get("lowVelocity").getAsInt());
+        assertEquals(30, zone.getAsJsonObject("sample").get("rootKey").getAsInt());
+        assertEquals(0.4, zone.getAsJsonObject("sample").get("end").getAsDouble());
+        assertEquals(1, fake.transactions);
+    }
+
+    @Test
+    void aZoneAlreadyAsAskedWritesNothing() {
+        multisample();
+        assertOutcome("already_matched", run(SamplerModule.ZONE, "index", 0, "lowKey", 0, "expect", zoneExpect(2)));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void refusesAZoneThatChangedARangeThatEndsBeforeItStartsAndASamplerWithoutZones() {
+        multisample();
+        JsonObject observed = assertRpcError(
+                        "target_changed", run(SamplerModule.ZONE, "index", 0, "lowKey", 3, "expect", zoneExpect(3)))
+                .observed;
+        assertEquals(2, observed.get("count").getAsInt());
+        assertEquals(47, observed.getAsJsonObject("zone").get("highKey").getAsInt());
+        JsonObject moved = zoneExpect(2);
+        moved.addProperty("highKey", 50);
+        assertRpcError("target_changed", run(SamplerModule.ZONE, "index", 0, "lowKey", 3, "expect", moved));
+        assertRpcError("invalid_params", run(SamplerModule.ZONE, "index", 0, "lowKey", 60, "expect", zoneExpect(2)));
+        assertRpcError(
+                "invalid_params",
+                run(SamplerModule.ZONE, "index", 0, "lowVelocity", 128, "highVelocity", 100, "expect", zoneExpect(2)));
+        assertRpcError("invalid_params", run(SamplerModule.ZONE, "index", 0, "start", 0.5, "expect", zoneExpect(2)));
+        assertRpcError("invalid_params", run(SamplerModule.ZONE, "index", 2, "expect", zoneExpect(2)));
+        fake.sliced(root, 0);
+        assertRpcError("invalid_target", run(SamplerModule.ZONE, "index", 0, "lowKey", 3, "expect", zoneExpect(2)));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void aZoneEditThatDoesNotReadBackIsUnknown() {
+        multisample();
+        fake.misreport = true;
+        JsonObject result =
+                assertOutcome("unknown", run(SamplerModule.ZONE, "index", 1, "highKey", 100, "expect", second()));
+        assertEquals("readback_mismatch", result.get("reason").getAsString());
+        assertEquals(127, result.getAsJsonObject("zone").get("highKey").getAsInt());
+    }
+
+    /** The second zone of {@link #multisample} as an expect. */
+    private JsonObject second() {
+        JsonObject expect = zoneExpect(2);
+        expect.addProperty("lowKey", 48);
+        expect.addProperty("highKey", 127);
+        return expect;
     }
 }

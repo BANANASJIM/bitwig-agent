@@ -4,8 +4,14 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.device.SamplerModule;
+import dev.bitwigagent.device.SlicingSettings;
+import java.io.File;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,9 +23,21 @@ import java.util.Map;
  * resource is a sliced sample, a multisample or a single sample (6.1.7 native probe: "Slice to sliced Sampler" makes a
  * sliced one). The slice edits are the sliced resource's public insert, move and remove manual slice operations behind
  * the host's "Create sample slice", "Move sample slice" and "Delete sample slice" mouse actions; each opens its own
- * named transaction, one Undo step. Times are seconds from the start of the sample. Only the keys that find the
- * resource bind up front; the slice reads, slice edits, single-sample reads and zone reads bind on first use, so a key
- * a host lacks fails only its own part.
+ * named transaction, one Undo step. Times are seconds from the start of the sample.
+ *
+ * <p>A Sampler playing a single sample becomes a sliced one by the Sampler factory's slicing ({@code
+ * sampler.factory.slice}), the step Bitwig's Ctrl-drop of a sample ("Insert sliced Sampler") and its Slice to sliced
+ * Sampler take after making the Sampler. The slicing mode and each mode's setting are the sliced resource's own setters
+ * behind the Slicing panel; each
+ * opens its own named transaction ("set_slicing_mode", "set_slicing_count", "set_slicing_rate",
+ * "set_onset_sensitivity", "set_pitch_segment_sensitivity") and recomputes the computed slices, but a mode's setting
+ * does so only while that mode is active, so the mode is set first. Load Sample is the resource component's own load
+ * of a whole audio file (its "Load Sample" transaction), the call Bitwig's Sampler factory makes; the boolean picks the
+ * new sample's key tracking. Zone ranges are the zone's setters and the root key and played region its sample's, as the
+ * zone editor's inspector writes them. Several edits run in one document transaction, so they make one Undo step (the
+ * transaction manager reports only the outermost begin and end). Only the keys that find the resource bind up front;
+ * the slice reads, slice edits, slicing setters, single-sample reads, zone reads and edits and the load bind on first
+ * use, so a key a host lacks fails only its own part.
  */
 final class NativeSamplerAccess implements SamplerModule.Access {
     static final String PLAYER = "SAMPLE_PLAYER";
@@ -27,9 +45,15 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     private final Class<?> atomicType, samplerType, slicedType, multisampleType, singleType;
     private final Method contents, find, component, resource;
     private final LazyBinding<Slices> slices = new LazyBinding<>("Exact Sampler slice bindings unavailable: ");
+    private final LazyBinding<Rates> rates = new LazyBinding<>("Exact Sampler slicing rate bindings unavailable: ");
     private final LazyBinding<Edits> edits = new LazyBinding<>("Exact Sampler slice edit bindings unavailable: ");
     private final LazyBinding<Single> single = new LazyBinding<>("Exact Sampler sample bindings unavailable: ");
     private final LazyBinding<Zones> zones = new LazyBinding<>("Exact Sampler zone bindings unavailable: ");
+    private final LazyBinding<Setters> setters = new LazyBinding<>("Exact Sampler slicing setters unavailable: ");
+    private final LazyBinding<ZoneSetters> zoneSetters = new LazyBinding<>("Exact Sampler zone setters unavailable: ");
+    private final LazyBinding<Loading> loading = new LazyBinding<>("Exact Sampler load bindings unavailable: ");
+    private final LazyBinding<Transaction> transaction =
+            new LazyBinding<>("Exact Sampler transaction bindings unavailable: ");
 
     NativeSamplerAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -44,10 +68,20 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         resource = a.exactMethod("sampler.resourceSlot.resource", a.type("sample.resource"), false);
     }
 
+    /** The host's slicing mode constant of each mode. */
+    private static final Map<SlicingSettings.Mode, String> MODES = Map.of(
+            SlicingSettings.Mode.DIVISIONS, "EQUAL_DIVISION",
+            SlicingSettings.Mode.BEATS, "BEAT_DIVISION",
+            SlicingSettings.Mode.ONSETS, "ONSETS",
+            SlicingSettings.Mode.PITCH, "PITCH",
+            SlicingSettings.Mode.MANUAL, "MANUAL");
+
     /** A sliced resource's slicing settings and slices. */
     private static final class Slices {
-        final Method list, mode, divisions, onsetSensitivity, rangeStart, rangeEnd, start, end, manual;
-        final Map<Object, SamplerModule.Mode> modes = new IdentityHashMap<>();
+        final Method list, mode, divisions, onsetSensitivity, rangeStart, rangeEnd;
+        final Method start, end, manual;
+        final Map<Object, SlicingSettings.Mode> modes = new IdentityHashMap<>();
+        final Map<SlicingSettings.Mode, Object> modeConstants = new EnumMap<>(SlicingSettings.Mode.class);
 
         Slices(NativeHost.Access a) throws ReflectiveOperationException {
             Class<?> modeType = a.type("sample.slicingMode");
@@ -60,13 +94,84 @@ final class NativeSamplerAccess implements SamplerModule.Access {
             start = a.exactMethod("sample.slice.start", double.class, false);
             end = a.exactMethod("sample.slice.end", double.class, false);
             manual = a.exactMethod("sample.sliceBase.manual", boolean.class, false);
-            Map<String, Object> constants = NativeHost.constants(
-                    modeType, List.of("EQUAL_DIVISION", "BEAT_DIVISION", "ONSETS", "PITCH", "MANUAL"));
-            modes.put(constants.get("EQUAL_DIVISION"), SamplerModule.Mode.DIVISIONS);
-            modes.put(constants.get("BEAT_DIVISION"), SamplerModule.Mode.BEATS);
-            modes.put(constants.get("ONSETS"), SamplerModule.Mode.ONSETS);
-            modes.put(constants.get("PITCH"), SamplerModule.Mode.PITCH);
-            modes.put(constants.get("MANUAL"), SamplerModule.Mode.MANUAL);
+            Map<String, Object> constants = NativeHost.constants(modeType, MODES.values());
+            for (Map.Entry<SlicingSettings.Mode, String> each : MODES.entrySet()) {
+                modes.put(constants.get(each.getValue()), each.getKey());
+                modeConstants.put(each.getKey(), constants.get(each.getValue()));
+            }
+        }
+    }
+
+    /** The Beats length and pitch sensitivity reads, added after the slice reads shipped. */
+    private static final class Rates {
+        final Method beat, pitchSensitivity;
+        final Map<Object, SlicingSettings.Beat> beats = new IdentityHashMap<>();
+        final Map<SlicingSettings.Beat, Object> beatConstants = new EnumMap<>(SlicingSettings.Beat.class);
+
+        Rates(NativeHost.Access a) throws ReflectiveOperationException {
+            Class<?> beatType = a.type("sample.beatRate");
+            beat = a.exactMethod("sample.slicedBase.beatRate", beatType, false);
+            pitchSensitivity = a.exactMethod("sample.slicedBase.pitchSensitivity", double.class, false);
+            List<String> beatNames = new ArrayList<>();
+            for (SlicingSettings.Beat each : SlicingSettings.Beat.values()) beatNames.add(each.name());
+            Map<String, Object> rates = NativeHost.constants(beatType, beatNames);
+            for (SlicingSettings.Beat each : SlicingSettings.Beat.values()) {
+                beats.put(rates.get(each.name()), each);
+                beatConstants.put(each, rates.get(each.name()));
+            }
+        }
+    }
+
+    /** The sliced resource's slicing setters, and the factory's slicing of a single-sample Sampler. */
+    private static final class Setters {
+        final Method slice, mode, divisions, beat, onsetSensitivity, pitchSensitivity;
+
+        Setters(NativeHost.Access a) throws ReflectiveOperationException {
+            slice = a.exactMethod("sampler.factory.slice", void.class, true, a.type("sampler.device"));
+            mode = a.exactMethod("sample.slicedBase.setMode", void.class, false, a.type("sample.slicingMode"));
+            divisions = a.exactMethod("sample.slicedBase.setDivisions", void.class, false, int.class);
+            beat = a.exactMethod("sample.slicedBase.setBeatRate", void.class, false, a.type("sample.beatRate"));
+            onsetSensitivity = a.exactMethod("sample.slicedBase.setOnsetSensitivity", void.class, false, double.class);
+            pitchSensitivity = a.exactMethod("sample.slicedBase.setPitchSensitivity", void.class, false, double.class);
+        }
+    }
+
+    /** A zone's range setters and its sample's root key and region setters. */
+    private static final class ZoneSetters {
+        final Method lowKey, highKey, lowVelocity, highVelocity, rootKey, start, end;
+
+        ZoneSetters(NativeHost.Access a) throws ReflectiveOperationException {
+            lowKey = a.exactMethod("sample.zoneBase.setLowKey", void.class, false, int.class);
+            highKey = a.exactMethod("sample.zoneBase.setHighKey", void.class, false, int.class);
+            lowVelocity = a.exactMethod("sample.zoneBase.setLowVelocity", void.class, false, int.class);
+            highVelocity = a.exactMethod("sample.zoneBase.setHighVelocity", void.class, false, int.class);
+            rootKey = a.exactMethod("sample.single.setRootKey", void.class, false, int.class);
+            start = a.exactMethod("sample.single.setStart", void.class, false, double.class);
+            end = a.exactMethod("sample.single.setEnd", void.class, false, double.class);
+        }
+    }
+
+    /** Opening an audio file and the resource component's Load Sample. */
+    private static final class Loading {
+        final Constructor<?> path;
+        final Method open, load;
+
+        Loading(NativeHost.Access a) throws ReflectiveOperationException {
+            Class<?> media = a.type("media.file");
+            path = a.exactConstructor("io.file", File.class);
+            open = a.exactMethod("media.file.open", media, true, a.type("io.file"));
+            load = a.exactMethod("sampler.resourceComponent.load", void.class, false, media, boolean.class);
+        }
+    }
+
+    /** The device's document and its transaction. */
+    private static final class Transaction {
+        final Method document, begin, end;
+
+        Transaction(NativeHost.Access a) throws ReflectiveOperationException {
+            document = a.exactMethod("device.base.document", a.type("document"), false);
+            begin = a.exactMethod("document.begin", void.class, false, String.class, boolean.class);
+            end = a.exactMethod("document.end", void.class, false, boolean.class);
         }
     }
 
@@ -112,6 +217,10 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         return slices.get(() -> new Slices(a));
     }
 
+    private Rates rates() {
+        return rates.get(() -> new Rates(a));
+    }
+
     private Edits edits() {
         return edits.get(() -> new Edits(a));
     }
@@ -151,10 +260,14 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public SamplerModule.Slicing slicing(Object sliced) {
         Slices b = slices();
+        Rates r = rates();
         return new SamplerModule.Slicing(
-                b.modes.get(a.invoke(b.mode, sliced)),
-                (Integer) a.invoke(b.divisions, sliced),
-                (Double) a.invoke(b.onsetSensitivity, sliced),
+                new SlicingSettings(
+                        b.modes.get(a.invoke(b.mode, sliced)),
+                        (Integer) a.invoke(b.divisions, sliced),
+                        r.beats.get(a.invoke(r.beat, sliced)),
+                        (Double) a.invoke(b.onsetSensitivity, sliced),
+                        (Double) a.invoke(r.pitchSensitivity, sliced)),
                 (Double) a.invoke(b.rangeStart, sliced),
                 (Double) a.invoke(b.rangeEnd, sliced));
     }
@@ -215,6 +328,89 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public void delete(Object sliced, Object slice) {
         a.invoke(edits().delete, sliced, slice);
+    }
+
+    @Override
+    public void transaction(Object device, String label, Runnable work) {
+        Transaction b = transaction.get(() -> new Transaction(a));
+        Object document = a.invoke(b.document, device);
+        a.invoke(b.begin, document, label, false);
+        try {
+            work.run();
+        } finally {
+            a.invoke(b.end, document, false);
+        }
+    }
+
+    @Override
+    public void requireSlicing() {
+        setters.get(() -> new Setters(a));
+        rates();
+    }
+
+    @Override
+    public void sliceSample(Object device) {
+        a.invoke(setters.get(() -> new Setters(a)).slice, null, device);
+    }
+
+    @Override
+    public void slicing(Object sliced, SlicingSettings from, SlicingSettings to) {
+        Setters b = setters.get(() -> new Setters(a));
+        if (to.mode != from.mode)
+            a.invoke(b.mode, sliced, slices().modeConstants.get(to.mode));
+        switch (to.mode) {
+            case DIVISIONS:
+                if (to.divisions != from.divisions) a.invoke(b.divisions, sliced, to.divisions);
+                break;
+            case BEATS:
+                if (to.beat != from.beat)
+                    a.invoke(b.beat, sliced, rates().beatConstants.get(to.beat));
+                break;
+            case ONSETS:
+                if (to.onsetSensitivity != from.onsetSensitivity)
+                    a.invoke(b.onsetSensitivity, sliced, to.onsetSensitivity);
+                break;
+            case PITCH:
+                if (to.pitchSensitivity != from.pitchSensitivity)
+                    a.invoke(b.pitchSensitivity, sliced, to.pitchSensitivity);
+                break;
+            default:
+        }
+    }
+
+    @Override
+    public Object file(String path) {
+        if (!Files.isRegularFile(Path.of(path)))
+            throw Errors.notApplied(Reason.INVALID_TARGET, "No file at " + path + ".");
+        Loading b = loading.get(() -> new Loading(a));
+        return a.invoke(b.open, null, a.construct(b.path, new File(path)));
+    }
+
+    @Override
+    public void load(Object sampler, Object file, boolean keyTracking) {
+        a.invoke(loading.get(() -> new Loading(a)).load, a.invoke(component, sampler), file, keyTracking);
+    }
+
+    @Override
+    public void requireZoneEdits() {
+        zoneSetters.get(() -> new ZoneSetters(a));
+    }
+
+    @Override
+    public void zone(Object zone, SamplerModule.Zone from, SamplerModule.Zone to) {
+        ZoneSetters b = zoneSetters.get(() -> new ZoneSetters(a));
+        Object sample = a.invoke(zones().sample, zone);
+        // Widen before narrowing, so a range never passes through low above high on the way.
+        if (to.highKey > from.highKey) a.invoke(b.highKey, zone, to.highKey);
+        if (to.lowKey != from.lowKey) a.invoke(b.lowKey, zone, to.lowKey);
+        if (to.highKey < from.highKey) a.invoke(b.highKey, zone, to.highKey);
+        if (to.highVelocity > from.highVelocity) a.invoke(b.highVelocity, zone, to.highVelocity);
+        if (to.lowVelocity != from.lowVelocity) a.invoke(b.lowVelocity, zone, to.lowVelocity);
+        if (to.highVelocity < from.highVelocity) a.invoke(b.highVelocity, zone, to.highVelocity);
+        if (to.sample.rootKey != from.sample.rootKey) a.invoke(b.rootKey, sample, to.sample.rootKey);
+        if (to.sample.end > from.sample.end) a.invoke(b.end, sample, to.sample.end);
+        if (to.sample.start != from.sample.start) a.invoke(b.start, sample, to.sample.start);
+        if (to.sample.end < from.sample.end) a.invoke(b.end, sample, to.sample.end);
     }
 
     @Override
