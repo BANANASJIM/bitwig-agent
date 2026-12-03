@@ -612,6 +612,48 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void anOptionParametersLabelIsWrittenAsItsValueInOneWrite() {
+        Fixture f = new Fixture();
+        f.mode.options = new LinkedHashMap<>();
+        for (String label : List.of("Off", "Low-cut 1ᴾ", "Low-cut 2ᴾ", "Low-cut 4ᴾ", "Low-cut 6ᴾ"))
+            f.mode.options.put(label, f.mode.options.size() / 14.0);
+        f.mode.display = v -> f.mode.options.entrySet().stream()
+                .filter(e -> Math.abs(e.getValue() - v) < 1e-4)
+                .findFirst()
+                .orElseThrow()
+                .getKey();
+        f.host.transport.child("isPlaying").emit(true);
+        for (String text : List.of("Low-cut 4ᴾ", " low-cut  4p", "Low-cut 4P")) {
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"" + text + "\"}"));
+            assertEquals(
+                    f.mode.writes == 1 ? "applied" : "already_matched",
+                    result.get("outcome").getAsString());
+            assertEquals("Low-cut 4ᴾ", observed(result).get("display").getAsString(), text);
+            assertEquals(
+                    text,
+                    result.getAsJsonObject("fields")
+                            .getAsJsonObject("value")
+                            .getAsJsonObject("requested")
+                            .get("display")
+                            .getAsString());
+        }
+        assertEquals(1, f.mode.writes, "one write, also while playing: nothing is probed");
+        RpcException none = f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"Low-cut 3\"}"));
+        assertTrue(none.getMessage().contains("[Off, Low-cut 1ᴾ"), none.getMessage());
+        f.mode.options.put("LOW-CUT 4P", 1.0);
+        RpcException several = f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"low-cut 4p\"}"));
+        assertTrue(several.getMessage().startsWith("Several options match"), several.getMessage());
+        assertEquals(1, f.mode.writes);
+    }
+
+    @Test
     void aDisplayThatIsNotANumberInTheParametersUnitIsRefusedBeforeAnyWrite() {
         Fixture f = new Fixture();
         for (String text : List.of("LP 12", "800", "800 ms", "loud", "-6 dB")) {

@@ -96,6 +96,8 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
          * Bitwig 6.1.4 did with Arpeggiator Octave Range (4 steps: 0.25 read back as 0.333).
          */
         int steps;
+        /** An option parameter's labels and normalized values, as its automation value range lists them; else null. */
+        Map<String, Double> options;
         /**
          * What the controller API learns of each write: the value a plug-in's display text is made from when the API
          * is next asked for it; it pushes no new text while observed (6.1.10).
@@ -236,6 +238,11 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
     public String display(Object parameter) {
         Param param = (Param) parameter;
         return param.display.apply(param.value);
+    }
+
+    @Override
+    public Map<String, Double> options(Object parameter) {
+        return ((Param) parameter).options;
     }
 
     @Override

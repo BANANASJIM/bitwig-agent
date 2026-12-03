@@ -11,6 +11,7 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -61,6 +62,9 @@ public final class NativeChains {
         String display(Object parameter);
 
         boolean writable(Object parameter);
+
+        /** An option parameter's labels in order with their normalized values; null when it has no options. */
+        Map<String, Double> options(Object parameter);
 
         void write(Object parameter, double normalized);
 

@@ -57,6 +57,7 @@ public final class NativeChainAccess implements NativeChains.Access {
     private final Object copy, noModifiers, copyModifier;
     private final LazyBinding<Layers> layers = new LazyBinding<>("Native layer binding unavailable: ");
     private final LazyBinding<Method> presetName = new LazyBinding<>("Native preset name binding unavailable: ");
+    private final LazyBinding<Options> options = new LazyBinding<>("Native option list binding unavailable: ");
 
     public NativeChainAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -222,6 +223,38 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public String display(Object parameter) {
         return displayed.isInstance(parameter) ? (String) a.invoke(display, parameter) : null;
+    }
+
+    /**
+     * A parameter's options as its automation value range lists them ({@code automation.reference.range}, an {@code
+     * parameter.enumDefinition} for an option parameter), the bindings automation uses; bound on first use.
+     */
+    private final class Options {
+        final Class<?> enumDefinition;
+        final Method reference, range, list, optionValue, optionLabel, normalizedOf;
+
+        Options() throws ReflectiveOperationException {
+            enumDefinition = a.type("parameter.enumDefinition");
+            reference =
+                    a.exactMethod("automation.reference.of", a.type("automation.reference"), true, a.type("parameter"));
+            range = a.exactMethod("automation.reference.range", a.type("parameter.range"), false);
+            list = a.exactMethod("parameter.enumDefinition.options", List.class, false);
+            optionValue = a.exactMethod("parameter.option.value", int.class, false);
+            optionLabel = a.exactMethod("parameter.option.label", String.class, false);
+            normalizedOf = a.exactMethod("parameter.enumDefinition.normalizedOf", double.class, false, int.class);
+        }
+    }
+
+    @Override
+    public Map<String, Double> options(Object parameter) {
+        Options o = options.get(Options::new);
+        Object range = a.invoke(o.range, a.invoke(o.reference, null, parameter));
+        if (!o.enumDefinition.isInstance(range)) return null;
+        Map<String, Double> out = new LinkedHashMap<>();
+        for (Object option : (List<?>) a.invoke(o.list, range))
+            out.put((String) a.invoke(o.optionLabel, option), (Double)
+                    a.invoke(o.normalizedOf, range, (Integer) a.invoke(o.optionValue, option)));
+        return out;
     }
 
     @Override
