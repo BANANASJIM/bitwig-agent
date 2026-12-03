@@ -140,6 +140,7 @@ final class ResultContractTest {
             Map.entry("devices.sampler.slicing.set", () -> SamplerModuleTest.example("devices.sampler.slicing.set")),
             Map.entry("devices.sampler.load", () -> SamplerModuleTest.example("devices.sampler.load")),
             Map.entry("devices.sampler.zones.set", () -> SamplerModuleTest.example("devices.sampler.zones.set")),
+            Map.entry("devices.sampler.set", () -> SamplerModuleTest.example("devices.sampler.set")),
             Map.entry("tracks.convert", TrackReshapeModuleTest::convertExample),
             Map.entry("tracks.ungroup", TrackReshapeModuleTest::ungroupExample),
             Map.entry("arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example),

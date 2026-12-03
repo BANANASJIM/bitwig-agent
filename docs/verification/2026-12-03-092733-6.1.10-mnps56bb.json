@@ -1,0 +1,46 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "920e318f",
+    "build": "920e318f+c2986205d218"
+  },
+  "checks": [
+    {
+      "capability": "devices.sampler-sliced",
+      "methods": {
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5",
+        "devices.sampler.get": "sha256:bdfdccbe78d2755471a3624513af8a5b25dc9efbae216938ea58199664098e42",
+        "devices.sampler.slices.insert": "sha256:16d35f915ce8544afdf7225259696999419829f421a935e114b44f0e199ac314",
+        "devices.sampler.slices.move": "sha256:81b54fb18c6a8460fd295e4112f06145759824fef874ac41b8496cdb1e6cd49d",
+        "devices.sampler.slices.delete": "sha256:2531f0022a764951db82509da9e14d50140597ccf6e4f903c8bda03e37b89744",
+        "devices.sampler.slicing.set": "sha256:9201fc95fd09f018764694a9e05666a598accdd664a0d9b845a56e8fe0187fcf",
+        "devices.sampler.set": "sha256:d11af20e196226a96bb4494219a6881d633797bc8171aa5172abd68bbda3fe4d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.sampler-zones",
+      "methods": {
+        "devices.sampler.zones.set": "sha256:0d3b601364c6ed9bdf5c28324c4e5a21ccb15fe0c3946590ef6f53e0d3f05503"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.sampler-load",
+      "methods": {
+        "devices.sampler.load": "sha256:1f9898a7a64606a3244acb0c135f2431ffaeb923fec94e61f61a4341f376b0f4"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:4c9b40a3604d45b3"
+}

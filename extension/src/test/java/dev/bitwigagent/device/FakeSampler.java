@@ -38,6 +38,11 @@ final class FakeSampler implements SamplerModule.Access {
         final List<Slice> slices = new ArrayList<>();
         final List<Zone> zones = new ArrayList<>();
         SamplerModule.Sample sample;
+        /**
+         * A sliced sample's root key, key tracking and slice trigger: C3, on and by every key, as a Sampler sliced from a
+         * dropped file reads (6.1.10).
+         */
+        SamplerModule.Tuning tuning = new SamplerModule.Tuning(60, true, SamplerModule.SliceTrigger.KEY_CHROMATIC);
 
         Resource(SamplerModule.Kind kind) {
             this.kind = kind;
@@ -63,6 +68,8 @@ final class FakeSampler implements SamplerModule.Access {
     int edits, transactions;
     /** The files the fake host opens as audio, by path. */
     final java.util.Set<String> audioFiles = new java.util.HashSet<>();
+    /** The root key a file gives, by path (Bitwig reads a note in the file name); files not listed give none. */
+    final Map<String, Integer> fileRootKeys = new java.util.HashMap<>();
 
     /** Makes {@code device} a Sampler playing a sliced sample with these slice starts, each a second long. */
     Resource sliced(FakeChains.Node device, double... starts) {
@@ -196,8 +203,11 @@ final class FakeSampler implements SamplerModule.Access {
         edits++;
         if (misreport) return;
         Resource single = new Resource(SamplerModule.Kind.SAMPLE);
+        // 6.1.10: with key tracking the root key is the one the file gives (a note in its name: tone_C5.wav reads 84),
+        // else C3 (60); without key tracking it is C3 whatever the file gives.
+        int rootKey = keyTracking ? fileRootKeys.getOrDefault(file, 60) : 60;
         single.sample = new SamplerModule.Sample(
-                java.nio.file.Path.of((String) file).getFileName().toString(), 60, 0, 2);
+                java.nio.file.Path.of((String) file).getFileName().toString(), rootKey, keyTracking, 0, 2);
         ((Sampler) sampler).resource = single;
     }
 
@@ -208,6 +218,28 @@ final class FakeSampler implements SamplerModule.Access {
     public void zone(Object zone, SamplerModule.Zone from, SamplerModule.Zone to) {
         edits++;
         if (!misreport) ((Zone) zone).now = to;
+    }
+
+    @Override
+    public SamplerModule.Tuning tuning(Object resource) {
+        Resource r = (Resource) resource;
+        return r.kind == SamplerModule.Kind.SLICED
+                ? r.tuning
+                : new SamplerModule.Tuning(r.sample.rootKey, r.sample.keyTracking, null);
+    }
+
+    @Override
+    public void requireTuning() {}
+
+    @Override
+    public void tune(Object resource, SamplerModule.Tuning from, SamplerModule.Tuning to) {
+        edits++;
+        if (misreport) return;
+        Resource r = (Resource) resource;
+        if (r.kind == SamplerModule.Kind.SLICED) r.tuning = to;
+        else
+            r.sample =
+                    new SamplerModule.Sample(r.sample.name, to.rootKey, to.keyTracking, r.sample.start, r.sample.end);
     }
 
     @Override

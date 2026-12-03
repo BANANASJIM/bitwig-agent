@@ -172,7 +172,9 @@ class NoteFeatures(StrictModel):
     pan: Bipolar | None = nullable("Expression at the note start -1..1; native only; null: 0.")
     gain: Unit | None = nullable("Expression at the note start 0..1 (0.5 = 0 dB); native only; null: 0.5.")
     transpose: Annotated[float, Field(ge=-96, le=96)] | None = nullable(
-        "Expression at the note start in semitones -96..96; native only; null: 0."
+        "Expression at the note start in semitones -96..96; native only; null: 0. Heard only where the instrument "
+        "pitches the note: a Sampler sample or zone with keyTracking off, or a slice picked by key, ignores it "
+        "(devices.sampler.set, devices.sampler.zones.set)."
     )
 
 
