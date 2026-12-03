@@ -10,6 +10,9 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.launcher.AudioReadback;
+import dev.bitwigagent.launcher.NativeNotes;
+import dev.bitwigagent.launcher.Note;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -63,6 +66,13 @@ public final class ArrangerCopies {
         JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite);
 
         /**
+         * Bitwig's Reverse on the clip {@code ref} names, a note or audio clip, in one Undo step ({@code admit} runs
+         * right before it with the clip's row and may refuse): each audio event's sample range ({start, end}, swapped
+         * by Reverse) before and after; empty for a note clip.
+         */
+        Reversed reverse(Object trackProxy, JsonObject ref, Runnable check, Consumer<JsonObject> admit);
+
+        /**
          * Copies the launcher clips behind {@code slotProxies} (a scene's clips, one on each track behind {@code
          * trackProxies}) onto those tracks' main lanes at {@code start} in one Undo step, refusing an overlap on any
          * of them before anything changes, and reads every lane back: {clips: each new clip's row, in track order}.
@@ -76,6 +86,16 @@ public final class ArrangerCopies {
                 Runnable beforeWrite);
     }
 
+    /** A reversed clip's audio events: each one's sample range before and after; none for a note clip. */
+    public static final class Reversed {
+        final List<double[]> before, after;
+
+        public Reversed(List<double[]> before, List<double[]> after) {
+            this.before = before;
+            this.after = after;
+        }
+    }
+
     /** The track types whose main lane takes a clip of each arranger.list kind. */
     private static final Map<String, Set<String>> LANES =
             Map.of("instrument", Set.of("Instrument", "Hybrid"), "audio", Set.of("Audio", "Hybrid"));
@@ -85,11 +105,17 @@ public final class ArrangerCopies {
     private final Scheduler scheduler;
     private final ArrangerModule arranger;
     private final PortHandle<Access> port;
+    private final PortHandle<NativeNotes.Access> notes;
 
-    public ArrangerCopies(Scheduler scheduler, ArrangerModule arranger, PortHandle<Access> port) {
+    public ArrangerCopies(
+            Scheduler scheduler,
+            ArrangerModule arranger,
+            PortHandle<Access> port,
+            PortHandle<NativeNotes.Access> notes) {
         this.scheduler = scheduler;
         this.arranger = arranger;
         this.port = port;
+        this.notes = notes;
     }
 
     /** clips.copy from an arranger clip: onto {@code to.track}'s timeline at {@code to.start}, alias when asked. */
@@ -229,6 +255,19 @@ public final class ArrangerCopies {
      * whose pattern is already its own is already_matched with nothing written.
      */
     public void makeUnique(HostOperation op, JsonArray refs, Consumer<JsonObject> done) {
+        batch(op, refs, this::unique, done);
+    }
+
+    /**
+     * clips.transform reverse on arranger clips ({@link ArrangerBatch}), Bitwig's own Reverse on each clip with no
+     * selection or focus: a note clip is verified by its notes changing, an audio clip by every audio event's sample
+     * range read back swapped.
+     */
+    public void reverse(HostOperation op, JsonArray refs, Consumer<JsonObject> done) {
+        batch(op, refs, this::reverse, done);
+    }
+
+    private void batch(HostOperation op, JsonArray refs, ArrangerBatch.Entry entry, Consumer<JsonObject> done) {
         ArrangerBatch.run(
                 scheduler,
                 op,
@@ -242,8 +281,99 @@ public final class ArrangerCopies {
                             () -> kind(access.locate(s.track, ref, s.check)),
                             kind -> check.result.complete(new JsonObject()));
                 },
-                this::unique,
+                entry,
                 done);
+    }
+
+    private void reverse(HostOperation op, JsonObject ref, Consumer<JsonObject> done) {
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        NativeNotes.Access reader = notes.get(op);
+        List<List<Note>> read = new ArrayList<>();
+        double[] range = new double[2];
+        write(
+                op,
+                s,
+                access,
+                () -> {
+                    Reversed reversed = access.reverse(s.track, ref, s.check, row -> {
+                        if (kind(row).equals("instrument")) {
+                            System.arraycopy(mirrorRange(row), 0, range, 0, 2);
+                            read.add(plain(reader.readArranger(s.track, ref, s.check).notes));
+                            if (read.get(0).isEmpty())
+                                throw Errors.notApplied(
+                                        Reason.NO_NOTES, "The clip has no notes to reverse; nothing was sent.");
+                        }
+                        s.beforeWrite.run();
+                    });
+                    if (!read.isEmpty()) read.add(plain(reader.readArranger(s.track, ref, s.check).notes));
+                    return reversed;
+                },
+                reversed -> {
+                    boolean notes = !read.isEmpty();
+                    JsonObject compared = new JsonObject();
+                    boolean matched;
+                    if (notes) {
+                        matched = read.get(1).equals(mirrored(read.get(0), range[0] + range[1]));
+                        compared.addProperty("notesBefore", read.get(0).size());
+                        compared.addProperty("notesAfter", read.get(1).size());
+                    } else {
+                        matched = AudioReadback.reversed(reversed.before, reversed.after);
+                        compared.addProperty("events", reversed.after.size());
+                    }
+                    JsonObject out;
+                    if (matched) {
+                        s.settled();
+                        out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                    } else
+                        out = s.unresolved(
+                                Reason.READBACK_MISMATCH,
+                                "Bitwig's Reverse ran but the clip did not read back reversed; arranger writes are"
+                                        + " held.");
+                    out.add("compared", compared);
+                    out.add("ref", ref);
+                    out.addProperty("op", "reverse");
+                    undoStep(out, true);
+                    return out;
+                },
+                done);
+    }
+
+    /**
+     * The range Bitwig mirrors a clip's notes in (its clip reverse, 6.1.10 static analysis): the loop when the clip
+     * loops, else its play range; a note at b lasting d moves to start + end - b - d (natively on 6.1.10 and 6.1.7, a
+     * 4-beat clip mirrored 60@0, 64@1, 67@2.5 to 67@0.5, 64@2.5, 60@3.5).
+     */
+    static double[] mirrorRange(JsonObject row) {
+        if (row.get("loopEnabled").getAsBoolean()) {
+            JsonObject loop = row.getAsJsonObject("loop");
+            double start = loop.get("start").getAsDouble();
+            return new double[] {start, start + loop.get("length").getAsDouble()};
+        }
+        return new double[] {
+            row.get("playStart").getAsDouble(), row.get("playStop").getAsDouble()
+        };
+    }
+
+    /** {@code notes} mirrored in a range whose ends add up to {@code ends}, sorted. */
+    static List<Note> mirrored(List<Note> notes, double ends) {
+        List<Note> out = new ArrayList<>();
+        for (Note n : notes)
+            out.add(Note.canonical(
+                    n.channel, n.pitch, ends - n.beatValue() - n.durationValue(), n.durationValue(), n.velocity));
+        out.sort(Note.ORDER);
+        return out;
+    }
+
+    /**
+     * The notes without their operators and expressions, sorted: Reverse also reverses expression curves, so a note's
+     * start values may change.
+     */
+    private static List<Note> plain(List<Note> notes) {
+        List<Note> out = new ArrayList<>();
+        for (Note n : notes) out.add(Note.canonical(n.channel, n.pitch, n.beatValue(), n.durationValue(), n.velocity));
+        out.sort(Note.ORDER);
+        return out;
     }
 
     private void unique(HostOperation op, JsonObject ref, Consumer<JsonObject> done) {
@@ -286,12 +416,12 @@ public final class ArrangerCopies {
      * Runs {@code work} on the native thread and shapes its result on the controller thread; a failure after the write
      * was dispatched is unknown with the quarantine's next step, one before it is the request's error.
      */
-    private void write(
+    private <T> void write(
             HostOperation op,
             ArrangerModule.Session s,
             Access access,
-            Supplier<JsonObject> work,
-            Function<JsonObject, JsonObject> shape,
+            Supplier<T> work,
+            Function<T, JsonObject> shape,
             Consumer<JsonObject> done) {
         HostOperation step = op.child();
         step.result.whenComplete((result, error) -> {

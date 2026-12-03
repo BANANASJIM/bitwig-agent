@@ -153,6 +153,7 @@ TAXONOMY = (
     Capability("audio.event-tempo", "Detect an audio event's tempo, set it as the project tempo"),
     Capability("audio.slice-in-place", "Slice audio in place"),
     Capability("audio.fades", "Set fades and fade curves"),
+    Capability("audio.reverse-pitch", "Reverse an audio event or change its pitch", tier="medium"),
     Capability("notes.draw", "Draw notes in a launcher clip"),
     Capability("notes.read", "Read a launcher clip's notes"),
     Capability("notes.velocity", "Set note velocity in a launcher clip"),
@@ -339,6 +340,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "launcher.clip-commands",
         "notes.quantize-to-key",
         "audio.fades",
+        "audio.reverse-pitch",
         "arranger-clips.alias",
         "audio.event-tempo",
     ),
@@ -347,6 +349,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.stretch": ("audio.event-tempo",),
     "clips.fades.set": ("audio.fades",),
     "clips.gain": ("launcher.clip-commands",),
+    "clips.pitch": ("audio.reverse-pitch",),
     "clips.split": ("arranger-clips.split",),
     "notes.get": ("notes.read", "notes.expression", "operators.readback", "arranger-clips.edit-notes"),
     "notes.set": (

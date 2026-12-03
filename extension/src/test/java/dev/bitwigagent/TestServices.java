@@ -45,6 +45,7 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LaunchClock;
@@ -406,10 +407,10 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo) {
-        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null);
+        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null, null);
     }
 
-    /** {@code fades} null: the clip fade bindings are tried on the test host, which fails closed. */
+    /** {@code fades} or {@code pitch} null: those bindings are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -420,9 +421,11 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo,
-            ClipFades.Access fades) {
+            ClipFades.Access fades,
+            ClipPitch.Access pitch) {
         ArrangerModule lanes = arranger(arranger);
-        ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
+        ArrangerCopies arrangerCopies = new ArrangerCopies(
+                scheduler, lanes, port(copies, natives.arrangerCopies()), port(notes, natives.noteWrites()));
         return new ClipModule(
                 launcherState(),
                 trackRefs,
@@ -454,7 +457,8 @@ public final class TestServices {
                         port(slices, natives.clipSlices()),
                         port(notes, natives.noteWrites())),
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
-                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())));
+                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
+                new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */

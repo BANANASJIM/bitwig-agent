@@ -22,6 +22,7 @@ import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LauncherCopies;
@@ -107,6 +108,8 @@ public final class NativePorts {
             port("Exact clip tempo bindings unavailable: ", NativeClipTempoAccess::new);
     private final PortHandle<ClipFades.Access> clipFades =
             port("Exact clip fade bindings unavailable: ", NativeClipFadeAccess::new);
+    private final PortHandle<ClipPitch.Access> clipPitch =
+            port("Exact audio pitch bindings unavailable: ", NativeClipPitchAccess::new);
     private final PortHandle<Dialogs.Access> dialogs =
             port("Exact dialog bindings unavailable: ", NativeDialogAccess::new);
 
@@ -244,6 +247,10 @@ public final class NativePorts {
         return clipFades;
     }
 
+    public PortHandle<ClipPitch.Access> clipPitch() {
+        return clipPitch;
+    }
+
     /** Every port, for the check that each binds on each shipped entry's jar (compat layer §3.2). */
     List<PortHandle<?>> all() {
         return List.of(
@@ -275,6 +282,7 @@ public final class NativePorts {
                 clipSlices,
                 clipTempo,
                 clipFades,
+                clipPitch,
                 dialogs);
     }
 

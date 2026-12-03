@@ -10,6 +10,7 @@ import dev.bitwigagent.core.Reason;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Exact bindings for copies of arranger clips and the pattern each clip uses. Bitwig copies a timeline event by
@@ -21,16 +22,24 @@ import java.util.List;
  * one transaction: the moved clip keeps its content (its notes read back equal after the move) but not the source's
  * pattern object (PR 182 native E2E, 6.1.4 and 6.1.7), so a move is read back by the new clip and the source being gone. No selection is read or changed.
  * A scene goes onto the arranger through Bitwig's copy of launcher clips to the arranger, given all its slots.
+ *
+ * <p>Reverse: Bitwig's Reverse on an arranger clip selection runs, in a "Reverse" transaction, the clip event's own
+ * reverse ({@code clip.event.reverse}) on each selected clip with a pattern not already reversed, passing the
+ * selection's editor; it mirrors the clip's pattern, notes or audio events (each audio event's sample start and end
+ * swap). Here it runs on the clip a ref names, given the project's arranger editor, with no selection read or changed
+ * (6.1.10 static analysis). Bound on first use.
  */
 public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     static final String COPY_LABEL = "Copy Arranger Clip",
             MOVE_LABEL = "Move Arranger Clip",
-            UNIQUE_LABEL = "Make Unique";
+            UNIQUE_LABEL = "Make Unique",
+            REVERSE_LABEL = "Reverse";
 
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
     private final NativePatterns patterns;
     private final Method copy, makeUnique;
+    private final LazyBinding<Reversing> reversing = new LazyBinding<>("Exact arranger reverse bindings unavailable: ");
 
     public NativeArrangerCopyAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -132,6 +141,42 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         out.addProperty("patternClips", patterns.clips(now));
         a.provenance(out);
         return out;
+    }
+
+    /** The clip reverse, and an audio clip's events with their sample start and end. */
+    private final class Reversing {
+        final NativeAudioClip audio = new NativeAudioClip(a);
+        final Class<?> audioClip = a.type("clip.audio");
+        final Method reverse, start, end;
+
+        Reversing() throws ReflectiveOperationException {
+            audio.model();
+            reverse = a.exactMethod("clip.event.reverse", void.class, false, a.type("selection.editor"));
+            start = a.exactMethod("audio.event.sampleStart", double.class, false);
+            end = a.exactMethod("audio.event.sampleEnd", double.class, false);
+        }
+
+        List<double[]> ranges(Object clip) {
+            List<double[]> out = new ArrayList<>();
+            if (audioClip.isInstance(clip))
+                for (Object event : audio.events(clip))
+                    out.add(new double[] {(Double) a.invoke(start, event), (Double) a.invoke(end, event)});
+            return out;
+        }
+    }
+
+    @Override
+    public ArrangerCopies.Reversed reverse(
+            Object trackProxy, JsonObject ref, Runnable check, Consumer<JsonObject> admit) {
+        Reversing b = reversing.get(Reversing::new);
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        List<double[]> before = b.ranges(clip.clip);
+        Object editor = b.audio.arrangerEditor(clip.lane.project);
+        clip.guard();
+        admit.accept(clip.row());
+        clip.lane.transaction(REVERSE_LABEL, () -> a.invoke(b.reverse, clip.clip, editor));
+        clip.guard();
+        return new ArrangerCopies.Reversed(before, b.ranges(clip.clip));
     }
 
     @Override

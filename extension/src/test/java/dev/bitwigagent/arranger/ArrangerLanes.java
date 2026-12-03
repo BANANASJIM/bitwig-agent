@@ -140,6 +140,12 @@ final class ArrangerLanes implements ArrangerCopies.Access, ArrangerTime.Access 
     com.google.gson.JsonArray automationClips = new com.google.gson.JsonArray();
 
     @Override
+    public ArrangerCopies.Reversed reverse(
+            Object trackProxy, JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
+        throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: reverse is simulated by ArrangerTimeline");
+    }
+
+    @Override
     public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
         check.run();
         Clip clip = find(ref);

@@ -57,7 +57,8 @@ final class ArrangerCopiesTest {
     // ---- a scene onto the arranger ----
 
     private HostOperation scene(double start, ArrangerLanes.Clip... slots) {
-        ArrangerCopies copies = new ArrangerCopies(f.services.scheduler, f.services.arranger(null), op -> lanes);
+        ArrangerCopies copies =
+                new ArrangerCopies(f.services.scheduler, f.services.arranger(null), op -> lanes, op -> null);
         HostOperation op = new HostOperation(Long.MAX_VALUE);
         copies.fromScene(
                 op,
