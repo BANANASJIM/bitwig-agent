@@ -345,7 +345,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
 
     /**
      * A send's level, bound on first use: the controller Send proxy's target is the native send, whose level is the
-     * parameter the proxy writes ({@code mixer.send.level}).
+     * parameter the proxy writes ({@code mixer.send.level}). The native send must be one of the target track's.
      */
     final class Sends {
         final Method target, level;
@@ -357,10 +357,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             level = a.exactMethod("mixer.send.level", a.type("mixer.sendLevel"), false);
         }
 
-        Object level(Object sendProxy) {
+        Object level(Object sendProxy, Object channel) {
             Object found = a.invoke(target, sendProxy);
-            if (!send.isInstance(found))
-                throw Errors.notApplied(Reason.TARGET_CHANGED, "The send is not attached to a native send.");
+            if (!send.isInstance(found) || resolver.owner(found, resolver.channelType()) != channel)
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "The send is not a native send of the target track.");
             return a.invoke(level, found);
         }
     }
@@ -609,7 +609,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 case DEVICE:
                     return parameters.device(spec.ref, spec.device, check)[1];
                 case SEND:
-                    return sends().level(spec.send);
+                    return sends().level(spec.send, owner);
                 default:
                     return parameters.mixer(owner, spec.parameterId());
             }

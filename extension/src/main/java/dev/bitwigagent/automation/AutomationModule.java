@@ -58,7 +58,7 @@ public final class AutomationModule implements HostModule {
         /** The arranger clip ref whose place {@link #automationClip} is; null otherwise. */
         public final JsonObject arrangerClip;
         /** The controller Send proxy whose level is the parameter; null for every other kind. */
-        public Object send;
+        public final Object send;
 
         public enum Kind {
             VOLUME,
@@ -85,7 +85,7 @@ public final class AutomationModule implements HostModule {
 
         /** The arranger lane of a transport parameter ref. */
         public static Target transport(JsonObject ref) {
-            return new Target(Kind.TRANSPORT, null, ref, null, null, null);
+            return new Target(Kind.TRANSPORT, null, ref, null, null, null, null);
         }
 
         Target(
@@ -94,20 +94,20 @@ public final class AutomationModule implements HostModule {
                 JsonObject ref,
                 Clip clip,
                 AutomationLane.Span automationClip,
-                JsonObject arrangerClip) {
+                JsonObject arrangerClip,
+                Object send) {
             this.kind = kind;
             this.device = device;
             this.ref = ref;
             this.clip = clip;
             this.automationClip = automationClip;
             this.arrangerClip = arrangerClip;
+            this.send = send;
         }
 
         /** This arranger clip target at the clip's place, as read on the lane. */
         Target at(AutomationLane.Span place) {
-            Target out = new Target(kind, device, ref, null, place, arrangerClip);
-            out.send = send;
-            return out;
+            return new Target(kind, device, ref, null, place, arrangerClip, send);
         }
 
         public UUID moduleId() {
@@ -123,13 +123,16 @@ public final class AutomationModule implements HostModule {
         }
     }
 
-    /** A send a send ref names: its track's window slot, its controller Send proxy and the name it shows now. */
+    /**
+     * A send a send ref names: its track's window slot, its controller Send proxy, and the snapshot of what located it
+     * (track, send window offset, the slot's existence and name), so a send that moves or is replaced is target_changed.
+     */
     public interface Send {
         int trackSlot();
 
         Object proxy();
 
-        String name();
+        RequestSnapshot snapshot();
     }
 
     /**
@@ -498,15 +501,8 @@ public final class AutomationModule implements HostModule {
                 : device == null ? ((ParameterResolver.TrackParameter) resolved).slot : device.track.slot;
         Track track = window.at(index);
         String id = track.channelId().get();
-        RequestSnapshot snapshot = send == null
-                ? resolved.snapshot()
-                : new RequestSnapshot()
-                        .with(() -> window.at(index).channelId().get())
-                        .with(send::name);
-        Function<Target, Target> sent = target -> {
-            if (send != null) target.send = send.proxy();
-            return target;
-        };
+        RequestSnapshot snapshot = send == null ? resolved.snapshot() : send.snapshot();
+        Object sendProxy = send == null ? null : send.proxy();
         long epoch = epochs.get(index);
         Runnable check = () -> {
             scheduler.check(op);
@@ -525,7 +521,7 @@ public final class AutomationModule implements HostModule {
                     op,
                     p,
                     method,
-                    sent.apply(new Target(kind, device, ref, null, automationClip, null)),
+                    new Target(kind, device, ref, null, automationClip, null, sendProxy),
                     track,
                     id,
                     check,
@@ -535,7 +531,7 @@ public final class AutomationModule implements HostModule {
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
             throw Errors.notApplied(Reason.INVALID_TARGET, "scope.clip must be a clip on the parameter's own track.");
         if (clip.has("lane")) {
-            run(op, p, method, sent.apply(new Target(kind, device, ref, null, null, clip)), track, id, check, after);
+            run(op, p, method, new Target(kind, device, ref, null, null, clip, sendProxy), track, id, check, after);
             return;
         }
         launcher.targets.enterClip(op, clip, false, at -> {
@@ -548,12 +544,13 @@ public final class AutomationModule implements HostModule {
                     ref,
                     new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene),
                     null,
-                    null);
+                    null,
+                    sendProxy);
             run(
                     op,
                     p,
                     method,
-                    sent.apply(target),
+                    target,
                     track,
                     id,
                     () -> {

@@ -22,6 +22,7 @@ import dev.bitwigagent.core.ValueInput;
 import dev.bitwigagent.core.ValueMatch;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.EnumOptions;
+import dev.bitwigagent.host.RequestSnapshot;
 import dev.bitwigagent.host.SelectionLease;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
@@ -483,8 +484,13 @@ public final class MixModule implements HostModule {
         }
 
         @Override
-        public String name() {
-            return send.name().get();
+        public RequestSnapshot snapshot() {
+            return new RequestSnapshot()
+                    .with(() -> window.at(trackSlot).channelId().get())
+                    .with(() -> state.meta("sendOffset"))
+                    .with(() -> state.meta(prefix + "exists"))
+                    .with(() -> state.meta(prefix + "name"))
+                    .with(() -> send.name().get());
         }
     }
 

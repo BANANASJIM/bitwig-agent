@@ -831,6 +831,7 @@ public final class AutomationModuleTest {
         host.tracks[0].child("channelId").emit(ID);
         host.transport.child("isPlaying").emit(false);
         Object proxy = new Object();
+        String[] name = {"FX 1"};
         JsonObject[] asked = {null};
         host.services.sends = ref -> {
             asked[0] = ref;
@@ -846,8 +847,8 @@ public final class AutomationModuleTest {
                 }
 
                 @Override
-                public String name() {
-                    return "FX 1";
+                public dev.bitwigagent.host.RequestSnapshot snapshot() {
+                    return new dev.bitwigagent.host.RequestSnapshot().with(() -> name[0]);
                 }
             };
         };
@@ -863,6 +864,10 @@ public final class AutomationModuleTest {
         assertTrue(
                 lane.lastTarget.kind == AutomationModule.Target.Kind.SEND && lane.lastTarget.send == proxy,
                 "the adapter gets the Send proxy");
+        HostOperation moved = host.start(module, "automation.points.get", p);
+        name[0] = "FX 2";
+        host.drain();
+        assertRpcError("target_changed", moved);
     }
 
     static JsonObject get(String kind) {
