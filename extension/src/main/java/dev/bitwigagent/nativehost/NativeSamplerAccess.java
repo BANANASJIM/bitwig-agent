@@ -144,7 +144,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
 
     /** A zone's range setters and its sample's root key and region setters. */
     private static final class ZoneSetters {
-        final Method lowKey, highKey, lowVelocity, highVelocity, rootKey, start, end;
+        final Method lowKey, highKey, lowVelocity, highVelocity, rootKey, keyTrack, start, end;
 
         ZoneSetters(NativeHost.Access a) throws ReflectiveOperationException {
             lowKey = a.exactMethod("sample.zoneBase.setLowKey", void.class, false, int.class);
@@ -152,6 +152,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
             lowVelocity = a.exactMethod("sample.zoneBase.setLowVelocity", void.class, false, int.class);
             highVelocity = a.exactMethod("sample.zoneBase.setHighVelocity", void.class, false, int.class);
             rootKey = a.exactMethod("sample.single.setRootKey", void.class, false, int.class);
+            keyTrack = a.exactMethod("sample.single.setKeyTrack", void.class, false, double.class);
             start = a.exactMethod("sample.single.setStart", void.class, false, double.class);
             end = a.exactMethod("sample.single.setEnd", void.class, false, double.class);
         }
@@ -169,6 +170,8 @@ final class NativeSamplerAccess implements SamplerModule.Access {
             singleKeyTrack = a.exactMethod("sample.single.keyTrack", double.class, false);
             slicedRootKey = a.exactMethod("sample.slicedBase.rootKey", int.class, false);
             slicedKeyTrack = a.exactMethod("sample.slicedBase.keyTrack", double.class, false);
+            // The slice assignment enum has exactly these five constants on 6.1.4, 6.1.7 and 6.1.10 (javap of each
+            // jar).
             Class<?> type = a.type("sample.sliceAssignment");
             trigger = a.exactMethod("sample.slicedBase.sliceAssignment", type, false);
             List<String> names = new ArrayList<>();
@@ -440,7 +443,6 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public void requireZoneEdits() {
         zoneSetters.get(() -> new ZoneSetters(a));
-        tuners();
     }
 
     @Override
@@ -456,7 +458,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         if (to.highVelocity < from.highVelocity) a.invoke(b.highVelocity, zone, to.highVelocity);
         if (to.sample.rootKey != from.sample.rootKey) a.invoke(b.rootKey, sample, to.sample.rootKey);
         if (to.sample.keyTracking != from.sample.keyTracking)
-            a.invoke(tuners().singleKeyTrack, sample, to.sample.keyTracking ? 1.0 : 0.0);
+            a.invoke(b.keyTrack, sample, to.sample.keyTracking ? 1.0 : 0.0);
         if (to.sample.end > from.sample.end) a.invoke(b.end, sample, to.sample.end);
         if (to.sample.start != from.sample.start) a.invoke(b.start, sample, to.sample.start);
         if (to.sample.end < from.sample.end) a.invoke(b.end, sample, to.sample.end);

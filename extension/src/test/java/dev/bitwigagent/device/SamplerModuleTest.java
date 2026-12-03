@@ -353,6 +353,17 @@ public final class SamplerModuleTest {
     }
 
     @Test
+    void aSliceTriggerChangeReadsBackInTheSamplersReading() {
+        JsonObject set = assertOutcome("applied", run(SamplerModule.SET, "sliceTrigger", "select"));
+        assertEquals(
+                "select", set.getAsJsonObject("resource").get("sliceTrigger").getAsString());
+        JsonObject read = f.finish(run(SamplerModule.GET));
+        assertEquals("select", read.get("sliceTrigger").getAsString());
+        assertTrue(read.get("keyTracking").getAsBoolean(), "the other settings stay");
+        assertEquals(60, read.get("rootKey").getAsInt());
+    }
+
+    @Test
     void setsASingleSamplesRootKey() {
         FakeSampler.Resource single = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
         single.sample = KICK;
