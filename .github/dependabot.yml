@@ -1,0 +1,14 @@
+# Dependabot cannot read pixi.lock yet (dependabot/dependabot-core#2227), so it
+# covers only the SHA-pinned GitHub Actions. The cooldown keeps the repository's
+# rule of adopting releases at least two weeks old.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    groups:
+      github-actions:
+        patterns: ["*"]
