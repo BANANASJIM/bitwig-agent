@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from bitwig_agent.protocol.annotations import ADD, EDIT, SET, STEER
 from bitwig_agent.protocol.base import (
     NOT_RECORDING,
+    STOPPED,
     UTF16_BYTES_PER_UNIT,
     Nonempty,
     StatusArgs,
@@ -83,6 +84,18 @@ class ProjectSaveAsArgs(StrictModel):
         return self
 
 
+class ProjectOpenArgs(StatusArgs):
+    timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
+    path: str = Field(max_length=4096, description="An existing .bwproject file. Absolute; no ~ expansion.")
+
+    @model_validator(mode="after")
+    def validate_path(self) -> Self:
+        path = validate_local_path(self.path)
+        if not path.name.endswith(PROJECT_EXTENSION) or path.name == PROJECT_EXTENSION:
+            raise ValueError(f"path must name a {PROJECT_EXTENSION} file")
+        return self
+
+
 MIDI_EXTENSIONS = (".mid", ".midi")
 
 
@@ -131,6 +144,20 @@ PROJECT_SAVE_AS_DESCRIPTION = (
     + str(LONG_DEFAULT_TIMEOUT_MS)
     + " ms."
 )
+PROJECT_OPEN_DESCRIPTION = (
+    "Open a project file without a dialog, through Bitwig's own open of a document by path: Bitwig opens it in a new "
+    "project tab and selects it, and the controller follows the selected project; the project open before stays open "
+    "in its tab, unsaved edits kept. A file already open in another tab selects that tab. The selected project's own "
+    "file is already_matched, nothing sent. Refused before dispatch: a path that is not an existing .bwproject file "
+    "(invalid_target), a playing transport or recording (unsafe_state). outcome applied only with Bitwig's completion "
+    "callback and the controller's projectName equal to the file name (the result has file, expectedProjectName, "
+    "projectName); host_refused (an error) when Bitwig refused; a failed open is outcome unknown, reason job_failed; "
+    "no confirmation before the deadline is outcome unknown, reason not_observed (a dialog, for missing files or a "
+    "newer version, may be waiting). Inspect status, never retry. A newly opened project's audio engine may be "
+    "inactive: check status.engineActive and use project.activateEngine. The call waits up to "
+    + str(LONG_DEFAULT_TIMEOUT_MS)
+    + " ms."
+)
 PROJECT_ACTIVATE_ENGINE_DESCRIPTION = 'Activate the audio engine for the current project (native "Activate Engine For Project" action, dispatched once, never retried). After a Bitwig restart the recovered project can have engineActive=false: clip launches then return not_observed and captures are silent. outcome applied only when hasActiveEngine is observed true within the request deadline (already_matched if it already was); otherwise outcome unknown, reason not_observed. clips.launch, audio.capture and grid.probe refuse with engine_inactive until this succeeds.'
 
 PROJECT_KEY_GET_DESCRIPTION = "Read the project Key Signature (the transport bar's Root Key and Scale) from Bitwig's native model: root and scale are {value, label, options:[{value, label}]} with Bitwig's own option lists (root 0..11; scale value is a pitch-class bit mask, e.g. Major 2741, Minor 1453; label null for a mask outside the list), scaleName is Bitwig's own name of the current scale ('minor', or 'custom [...]'). verification native_readback. Needs the native gate (exact supported Bitwig and JAR hash): native_unavailable otherwise, the public API has no key signature."
@@ -161,6 +188,14 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"path": "/home/me/Music/Exports/Agent Sketch.mid"},),
         annotations=ADD,
+    ),
+    "project.open": ToolSpec(
+        ProjectOpenArgs,
+        PROJECT_OPEN_DESCRIPTION,
+        False,
+        examples=({"path": "/home/me/Bitwig Studio/Projects/Agent Sketch/Agent Sketch.bwproject"},),
+        requires=STOPPED,
+        annotations=STEER,
     ),
     "project.activateEngine": ToolSpec(StatusArgs, PROJECT_ACTIVATE_ENGINE_DESCRIPTION, False, annotations=STEER),
     "project.key.get": ToolSpec(StatusArgs, PROJECT_KEY_GET_DESCRIPTION, True),

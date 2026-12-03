@@ -1,6 +1,7 @@
 {
  "classes": {
   "app": "com.bitwig.flt.app.TL",
+  "app.openFlag": "com.bitwig.flt.app.Adh",
   "app.projectWindow": "com.bitwig.flt.app.eD",
   "application": "com.bitwig.flt.app.CHR",
   "arranger.clipFunctions": "com.bitwig.flt.document.core.master.SUv",
@@ -266,6 +267,7 @@
   "preset.document": "F2",
   "preset.metadata": "fA3",
   "project": "com.bitwig.flt.document.core.master.g2L",
+  "project.delegate": "com.bitwig.flt.document.core.master.MUF",
   "project.keySignature": "OIT",
   "project.keySignatureBase": "Hz2",
   "project.missingFileSet": "com.bitwig.flt.document.core.master.cjy",
@@ -439,6 +441,7 @@
   "app.documentWindow": {"owner": "app", "name": "hUR", "desc": "(Lcom/bitwig/flt/document/core/master/g2L;)Lcom/bitwig/flt/app/eD;"},
   "app.exportMidi": {"owner": "app", "name": "cfM", "desc": "(LaBF;Ljava/io/File;Ljava/lang/Runnable;)V"},
   "app.isDocumentThread": {"owner": "app", "name": "isEventDispatchThread", "desc": "()Z"},
+  "app.openProject": {"owner": "app", "name": "cfM", "desc": "(Ljava/lang/String;Lcom/bitwig/flt/document/core/master/MUF;Ljava/util/Set;Lcom/bitwig/base/async/oRV;)V"},
   "app.presetCreator": {"owner": "app", "name": "Ktv", "desc": "()Ljava/lang/String;"},
   "app.projectsRoot": {"owner": "app", "name": "iW2", "desc": "()Ljava/io/File;"},
   "app.resource": {"owner": "app", "name": "cfM", "desc": "(Ljava/util/UUID;)Ljava/io/File;"},
