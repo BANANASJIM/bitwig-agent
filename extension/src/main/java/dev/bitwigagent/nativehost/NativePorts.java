@@ -15,6 +15,7 @@ import dev.bitwigagent.device.ModulatorAdapter;
 import dev.bitwigagent.device.ModulatorEditor;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.PresetSaveModule;
+import dev.bitwigagent.device.SamplerModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.launcher.ClipCommands;
@@ -74,6 +75,8 @@ public final class NativePorts {
             port("Exact MIDI export bindings unavailable: ", NativeMidiExportAccess::new);
     private final PortHandle<PresetSaveModule.Access> presetSave =
             port("Exact preset save bindings unavailable: ", NativePresetAccess::new);
+    private final PortHandle<SamplerModule.Access> sampler =
+            port("Exact Sampler bindings unavailable: ", NativeSamplerAccess::new);
     private final PortHandle<KeySignatureModule.Access> keySignature = port(
             "Exact key signature bindings unavailable: ",
             a -> new NativeKeySignatureAccess(gated(a, "The project key signature needs the native gate: ")));
@@ -172,6 +175,10 @@ public final class NativePorts {
         return presetSave;
     }
 
+    public PortHandle<SamplerModule.Access> sampler() {
+        return sampler;
+    }
+
     public PortHandle<KeySignatureModule.Access> keySignature() {
         return keySignature;
     }
@@ -233,6 +240,7 @@ public final class NativePorts {
                 saveAs,
                 midiExport,
                 presetSave,
+                sampler,
                 keySignature,
                 arranger,
                 automation,

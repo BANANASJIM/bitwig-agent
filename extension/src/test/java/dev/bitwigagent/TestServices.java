@@ -30,6 +30,7 @@ import dev.bitwigagent.device.ParameterModule;
 import dev.bitwigagent.device.ParameterResolver;
 import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.device.RemoteModule;
+import dev.bitwigagent.device.SamplerModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
@@ -513,6 +514,10 @@ public final class TestServices {
 
     public PresetSaveModule presetSave(PresetSaveModule.Access access) {
         return new PresetSaveModule(scheduler, chains, port(access, natives.presetSave()));
+    }
+
+    public SamplerModule sampler(SamplerModule.Access access) {
+        return new SamplerModule(scheduler, chains, port(access, natives.sampler()));
     }
 
     public MidiExportModule midiExport(MidiExportModule.Access access) {
