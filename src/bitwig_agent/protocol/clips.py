@@ -1364,7 +1364,9 @@ CLIPS_CONSOLIDATE_DESCRIPTION = (
     "Operator Functions) it prints note operators into fixed notes: a clip with a fixed Seed (a recorded one) has its "
     "Chance and Spread printed, Recurrence and Occurrence results are flattened, Repeats are kept; for note clips "
     "baked lists the operators the replaced notes carried and no note of the new clip does, with a warning when it is "
-    "not empty (notes.set the source notes back to keep them). A result that does not read back is unknown "
+    "not empty (notes.set the source notes back to keep them). baked is a lower bound: an operator some notes of the "
+    "new clip keep is not listed even when other notes lost it; compare notes.get of the new clip with the source "
+    "notes to see each note. A result that does not read back is unknown "
     "and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport."
 )
 CLIPS_PITCH_DESCRIPTION = (

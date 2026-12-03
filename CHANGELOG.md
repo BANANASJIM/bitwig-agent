@@ -18,6 +18,7 @@ The Python package and the Java extension are released as a matched pair: update
 ### Fixed
 
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
+- `clips.consolidate`: the help and the warning say `baked` is a lower bound. An operator that some notes of the new clip keep while others lost it is not listed, so the warning now reads "printed at least these note operators".
 - `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
 
 ## [0.6.0] - 2026-12-03
