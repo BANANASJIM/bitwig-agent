@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "4f5b3070",
+    "build": "4f5b3070+d5fdc9d782d2"
+  },
+  "checks": [
+    {
+      "capability": "project.export-audio",
+      "methods": {
+        "export.audio": "sha256:97253dc5ef92f430a0d9226b21dfd94dd877d7dfc7ce9f7ae806f33b92ab2100"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:1c9c99ef7c956c17"
+}
