@@ -95,7 +95,7 @@ Tasks marked † are less common and not counted above.
 | Quantize a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Quantize audio to beat markers | ◑ Partial, verified on 6.1.10 Linux: Arranger audio clips only; the other Quantize Audio settings stay at their defaults. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Record into the arranger | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Record into the arranger, also a launcher performance | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls), [`launcher.stop`](../PROTOCOL.md#domain-controls), [`clips.launch`](../PROTOCOL.md#domain-controls), [`scenes.launch`](../PROTOCOL.md#scenes) |
 | Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.10 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
@@ -105,8 +105,8 @@ Tasks marked † are less common and not counted above.
 | Read launcher slots and clip properties | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`launcher.list`](../PROTOCOL.md#domain-controls) |
 | Launch a clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.launch`](../PROTOCOL.md#domain-controls) |
 | Launch a scene | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`scenes.launch`](../PROTOCOL.md#scenes) |
-| Stop the clips on a track | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
-| Stop all clips | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
+| Stop the clips on a track | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
+| Stop all clips | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
 | Switch playback back to the arranger | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`launcher.returnToArrangement`](../PROTOCOL.md#domain-controls) |
 | Add, rename, duplicate and delete scenes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`scenes.list`](../PROTOCOL.md#scenes), [`scenes.insert`](../PROTOCOL.md#scenes), [`scenes.set`](../PROTOCOL.md#scenes), [`scenes.duplicate`](../PROTOCOL.md#scenes), [`scenes.delete`](../PROTOCOL.md#scenes) |
 | Set a launcher clip's name and color | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
@@ -162,8 +162,8 @@ Tasks marked † are less common and not counted above.
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.10 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◑ Partial, verified on 6.1.10 Linux: Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig versions in status supportedBitwig): plug-in values are read and written natively, elsewhere native_unavailable. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Configure a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Parameters, the slicing mode and its setting (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed. (also verified on 6.1.7 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls) |
-| Load a sample into an existing Sampler † | ◔ Available, not yet verified | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
-| Edit a Sampler's multisample zones † | ◑ Partial, not yet verified: A zone's key and velocity ranges, root key and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
+| Load a sample into an existing Sampler † | ● Verified on 6.1.10 Linux | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
+| Edit a Sampler's multisample zones † | ◑ Partial, verified on 6.1.10 Linux: A zone's key and velocity ranges, root key and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
 | Move a device in its chain † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
 ## Automation

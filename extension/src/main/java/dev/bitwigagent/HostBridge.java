@@ -45,6 +45,7 @@ import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
+import dev.bitwigagent.launcher.LaunchClock;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherModule;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
@@ -151,8 +152,9 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new SamplerModule(scheduler, chains, natives.sampler()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
-        LauncherState launcher =
-                new LauncherState(host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets);
+        LaunchClock launchClock = new LaunchClock(transportModule, scheduler, transportSafety);
+        LauncherState launcher = new LauncherState(
+                host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets, launchClock);
         register(new LauncherModule(launcher, trackRefs, application, transport));
         RenderModule render = new RenderModule(
                 scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher);
@@ -193,7 +195,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 new ClipSlicer(launcher, trackRefs, arranger, natives.clipSlices(), natives.noteWrites()),
                 new ClipTempo(launcher, arranger, natives.clipTempo(), transport),
                 new ClipFades(launcher, arranger, natives.clipFades())));
-        register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project));
+        register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project, launchClock));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);

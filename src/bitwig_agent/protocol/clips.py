@@ -24,7 +24,14 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
+from bitwig_agent.protocol.launcher import (
+    ARRANGER_CLIP_REF,
+    CLIP_REF,
+    SCENE_REF,
+    SLOT_REF,
+    TRACK_REF,
+    ScheduledArgs,
+)
 from bitwig_agent.protocol.limits import (
     BEAT_GRID,
     DURATION_RESOLUTION,
@@ -386,6 +393,10 @@ Destination = Annotated[
 
 
 class ClipTargetArgs(StatusArgs):
+    target: LauncherClipRef
+
+
+class ClipsLaunchArgs(ScheduledArgs):
     target: LauncherClipRef
 
 
@@ -1045,7 +1056,8 @@ CLIPS_COPY_DESCRIPTION = (
     "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
     "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
     "on any track is refused; an empty scene is target_not_found), one Undo "
-    "step, read back natively per track (clips[]: ref and values). A part of the arranger (from {range: {tracks, "
+    "step, read back natively per track (clips[]: ref and values); launcher automation clips under them come along as "
+    "arranger automation clips on their lanes (automation.points.get lists them). A part of the arranger (from {range: {tracks, "
     "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
     'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
     "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
@@ -1073,11 +1085,11 @@ CLIPS_RECORD_DESCRIPTION = (
 )
 
 CLIPS_LAUNCH_DESCRIPTION = (
-    "Launch an existing launcher clip. Can start playback and produce audio. Recording and both automation-write "
-    "flags must be observed false; modes are never silently disabled. Outcome applied means the clip was observed "
+    "Launch an existing launcher clip. Can start playback and produce audio. With Global Record on (transport.set "
+    "arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied means the clip was observed "
     "playing, not that audio is heard. Queued playback returns outcome sent; observe launcher.list before dependent "
-    "edits. Missing queue/playback observation returns outcome unknown (reason not_observed): stop the writer, "
-    "never blindly retry."
+    "edits. With at it starts exactly on that beat (see at), read back there. Missing "
+    "queue/playback observation returns outcome unknown (reason not_observed): stop the writer, never blindly retry."
 )
 CLIPS_TRANSPOSE_DESCRIPTION = (
     "Transpose every note of every channel of one launcher clip by semitones (-48..48, nonzero; no observed loop "
@@ -1386,13 +1398,13 @@ SPECS: dict[str, ToolSpec] = {
         summary="Move an arranger clip to to.start, on its own track or another (to.track); overlaps are refused. Read back natively; a move to another track returns the new ref.",
     ),
     "clips.launch": ToolSpec(
-        ClipTargetArgs,
+        ClipsLaunchArgs,
         CLIPS_LAUNCH_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF},),
-        requires=ENGINE + NOT_RECORDING,
+        examples=({"target": CLIP_REF}, {"target": CLIP_REF, "at": 32}),
+        requires=ENGINE,
         annotations=RETRIGGER,
-        summary="Launch a launcher clip; can start playback. Needs the engine active and recording/automation write off. applied: observed playing; sent: queued; unknown: not observed, stop the writer and never retry blindly.",
+        summary="Launch a launcher clip; can start playback, and with Global Record on it is recorded into the arranger. at places it on that beat via launch quantization. applied: observed playing; sent: queued; unknown: not observed, stop the writer and never retry blindly.",
     ),
     "clips.record": ToolSpec(
         ClipRecordArgs,

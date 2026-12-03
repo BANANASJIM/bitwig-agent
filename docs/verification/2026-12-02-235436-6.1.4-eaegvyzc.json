@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "8710a397",
+    "build": "8710a397+af2d4e11e181"
+  },
+  "checks": [
+    {
+      "capability": "arranger-clips.record",
+      "methods": {
+        "transport.set": "sha256:34c6b6b06e4d4d329ed56e0b9c8c1b8cdaf74a9be57c03b6df75803673db59ec",
+        "launcher.stop": "sha256:eff471e53c5b1ee95e25afe8dd96162e79d60ce822ee27d61c6da2b14ddb020d",
+        "clips.launch": "sha256:398c8f5d9c49f531320c27794ba8968484405c41fe67a57824cf6055a1376173",
+        "scenes.launch": "sha256:56fb1b5252dd860519811bf6c8e5214175e8abebb648b63596ce9d40d1d3c715"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.launch-clip",
+      "methods": {
+        "clips.launch": "sha256:398c8f5d9c49f531320c27794ba8968484405c41fe67a57824cf6055a1376173"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.launch-scene",
+      "methods": {
+        "scenes.launch": "sha256:56fb1b5252dd860519811bf6c8e5214175e8abebb648b63596ce9d40d1d3c715"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.stop-track",
+      "methods": {
+        "launcher.stop": "sha256:eff471e53c5b1ee95e25afe8dd96162e79d60ce822ee27d61c6da2b14ddb020d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.stop-all",
+      "methods": {
+        "launcher.stop": "sha256:eff471e53c5b1ee95e25afe8dd96162e79d60ce822ee27d61c6da2b14ddb020d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:eabbed7bb97f0889"
+}

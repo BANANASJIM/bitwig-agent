@@ -353,7 +353,7 @@ public final class ClipModule implements HostModule {
                 else move(op, p);
                 break;
             case "clips.launch":
-                launch(op, p.getAsJsonObject("target"));
+                launch(op, p);
                 break;
             case "clips.record":
                 record(op, p.getAsJsonObject("target"));
@@ -679,16 +679,21 @@ public final class ClipModule implements HostModule {
 
     // ---- launch ----
 
-    private void launch(HostOperation op, JsonObject ref) {
-        state.targets.enterClip(op, ref, false, at -> {
+    private void launch(HostOperation op, JsonObject p) {
+        state.targets.enterClip(op, p.getAsJsonObject("target"), false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
-            LauncherState.requireContent(target.slot);
-            state.guard(op, target);
-            transportSafety.recheck(op);
-            op.markDispatched();
-            target.slot.api.launch();
-            state.awaitPlayback(op, target, target.slot, state.clipRef(target));
+            state.clock.hold(
+                    op,
+                    p,
+                    () -> state.guard(op, target),
+                    quantization -> {
+                        LauncherState.requireContent(target.slot);
+                        state.guard(op, target);
+                        op.markDispatched();
+                        LaunchClock.launch(target.slot.api, quantization);
+                    },
+                    scheduled -> state.awaitPlayback(op, target, target.slot, state.clipRef(target), scheduled));
         });
     }
 

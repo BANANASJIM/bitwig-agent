@@ -1218,7 +1218,8 @@ def test_a_kind_flag_that_does_not_match_is_the_unknown_argument_error(method, f
     with pytest.raises(ValueError, match=rf"Unknown argument for {method}") as error:
         args_of(method, [f"--{flag}={text}"])
     if views.subject(method):
-        assert f"Accepted: {views.subject(method)}" in str(error.value)
+        accepted = str(error.value).split("Accepted: ")[1].split(".")[0].split(", ")
+        assert views.subject(method) in accepted
 
 
 def test_a_kind_flag_and_the_field_together_are_a_duplicate():

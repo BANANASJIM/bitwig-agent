@@ -34,6 +34,14 @@ public final class SafetyObservation {
         if (playing) throw Errors.notApplied(Reason.UNSAFE_STATE, "Transport is playing; stop it first.");
     }
 
+    public void requirePlaying() {
+        if (playing == null)
+            throw Errors.notApplied(Reason.NOT_READY, "Transport playing state has not been observed.");
+        if (!playing)
+            throw Errors.notApplied(
+                    Reason.UNSAFE_STATE, "Transport is stopped, so the play position does not move; start it first.");
+    }
+
     public void requireStopped() {
         if (playing == null || recording == null || arrangerAutomation == null)
             throw Errors.notApplied(

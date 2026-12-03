@@ -837,11 +837,12 @@ public final class ClipModuleTest {
     }
 
     @Test
-    void launchRefusesUnsafeTransportsAndAbsentScenes() {
+    void launchWorksWhileRecordingAndRefusesAbsentScenes() {
         LauncherFake f = new LauncherFake(true, true, false);
         occupy(f, 0, "Riff");
-        assertRpcError("unsafe_state", f.startAndDrain("clips.launch", clipParams(f, 0)));
-        assertEquals(0, f.playbackDispatches);
+        assertEquals(
+                "sent", f.call("clips.launch", clipParams(f, 0)).get("outcome").getAsString());
+        assertEquals(1, f.playbackDispatches, "Global Record records the launch into the arranger");
         LauncherFake g = new LauncherFake();
         JsonObject far = Refs.launcherClip(g.track(), Refs.scene(40, null), "x");
         assertRpcError("target_not_found", g.startAndDrain("clips.launch", params("target", far)));

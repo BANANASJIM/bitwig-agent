@@ -3,8 +3,8 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import TOOLS, invalid_params_reason, validate_call
 from bitwig_agent.protocol.annotations import resolve
-from bitwig_agent.protocol.launcher import SCENE_REF, TRACK_REF
-from bitwig_agent.protocol.limits import SCENE_WINDOW
+from bitwig_agent.protocol.launcher import CLIP_REF, SCENE_REF, TRACK_REF
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, SCENE_WINDOW
 from bitwig_agent.protocol.scenes import MAX_SCENES_PER_INSERT
 
 
@@ -20,6 +20,20 @@ def test_launcher_list_and_stop_take_a_track_ref():
     assert resolve("launcher.returnToArrangement", TOOLS["launcher.returnToArrangement"].annotations) == resolve(
         "launcher.stop", TOOLS["launcher.stop"].annotations
     )
+
+
+@pytest.mark.parametrize(
+    ("method", "target"), [("clips.launch", CLIP_REF), ("scenes.launch", SCENE_REF), ("launcher.stop", "all")]
+)
+def test_launches_and_stops_take_a_beat_and_a_timeout_long_enough_to_wait_for_it(method, target):
+    params, timeout_ms = validate_call(method, {"target": target, "at": 64, "timeoutMs": LONG_TIMEOUT_MS})
+    assert (params, timeout_ms) == ({"target": target, "at": 64}, LONG_TIMEOUT_MS)
+    for bad in ({"at": -1}, {"at": "64"}, {"timeoutMs": LONG_TIMEOUT_MS + 1}):
+        with pytest.raises(ValidationError):
+            validate_call(method, {"target": target, **bad})
+    assert validate_call("launcher.returnToArrangement", {"target": "all"})[0] == {"target": "all"}
+    with pytest.raises(ValidationError):
+        validate_call("launcher.returnToArrangement", {"target": "all", "at": 64})
 
 
 @pytest.mark.parametrize(
