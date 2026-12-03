@@ -395,13 +395,39 @@ final class ArrangerEditsTest {
                 .getAsJsonObject();
         assertEquals("applied", entry.get("outcome").getAsString(), entry.toString());
         assertEquals("native_readback", entry.get("verification").getAsString());
-        assertEquals(List.of(Note.canonical(0, 60, 2.75, 1, 100), Note.canonical(1, 64, 2, 0.5, 90)), verse.notes);
+        assertEquals(List.of(Note.canonical(1, 64, 2, 0.5, 90), Note.canonical(0, 60, 2.75, 1, 100)), verse.notes);
         assertEquals(2, entry.getAsJsonObject("compared").get("notesAfter").getAsInt());
         assertEquals("none", entry.get("selectionSideEffect").getAsString());
         assertEquals(List.of(intro), timeline.selection());
         assertEquals(0, timeline.selects);
         assertEquals(List.of(), f.actions);
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aClipThatReadsTheSameReversedIsApplied() {
+        verse.notes.clear();
+        verse.notes.add(Note.canonical(0, 60, 0, 4, 100));
+        JsonObject entry = f.call("clips.transform", params("targets", array(verse()), "op", "reverse"))
+                .getAsJsonArray("entries")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals("applied", entry.get("outcome").getAsString(), "one note filling the clip mirrors onto itself");
+        verse.loopEnabled = false;
+        verse.playStart = 1;
+        verse.playStop = 3;
+        verse.notes.clear();
+        verse.notes.add(Note.canonical(0, 60, 1, 1, 100));
+        timeline.applyReverse = false;
+        assertEquals(
+                "unknown",
+                f.call("clips.transform", params("targets", array(verse()), "op", "reverse"))
+                        .getAsJsonArray("entries")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("outcome")
+                        .getAsString(),
+                "without a loop the play range 1..3 mirrors 1..2 to 2..3, so unchanged notes do not match");
     }
 
     @Test

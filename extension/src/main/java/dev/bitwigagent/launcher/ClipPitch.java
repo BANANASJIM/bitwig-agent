@@ -118,8 +118,8 @@ public final class ClipPitch {
                     if (shifted.after.stream().anyMatch(e -> UNPITCHED.contains(e.stretchMode)))
                         out.addProperty(
                                 "note",
-                                "an event's stretch mode (raw or repitch) stores the pitch without playing it; choose"
-                                        + " another stretch mode in the Inspector to hear it");
+                                "an event with audible false is in a stretch mode (raw or repitch) that stores the pitch"
+                                        + " without playing it; choose another stretch mode in the Inspector to hear it");
                     out.add("ref", target);
                     step.result.complete(out);
                 },
@@ -154,6 +154,7 @@ public final class ClipPitch {
         for (int i = 0; i < s.after.size(); i++) {
             JsonObject event = new JsonObject();
             event.addProperty("stretchMode", wire(s.after.get(i).stretchMode));
+            event.addProperty("audible", !UNPITCHED.contains(s.after.get(i).stretchMode));
             JsonObject pitch = new JsonObject();
             pitch.add("before", values(i < s.before.size() ? s.before.get(i).pitch : new double[0]));
             pitch.add("after", values(s.after.get(i).pitch));

@@ -68,6 +68,8 @@ final class ClipPitchTest {
         JsonObject out = f.call("clips.pitch", params("target", clip(f), "cents", 50));
         assertEquals("applied", out.get("outcome").getAsString(), out.toString());
         assertEquals("elastiquePro", event(out, 0).get("stretchMode").getAsString());
+        assertTrue(event(out, 0).get("audible").getAsBoolean());
+        assertFalse(event(out, 1).get("audible").getAsBoolean());
         assertEquals(values(1.5, 2.5), event(out, 0).getAsJsonObject("pitch").get("after"));
         assertTrue(out.get("note").getAsString().contains("raw or repitch"));
     }
@@ -94,6 +96,19 @@ final class ClipPitchTest {
         assertEquals("readback_mismatch", out.get("reason").getAsString());
         assertRpcError("unresolved", f.startAndDrain("clips.pitch", params("target", clip(f), "semitones", 1)));
         assertEquals(1, f.pitch.dispatched, "never sent again");
+    }
+
+    @Test
+    void aFailureAfterTheDispatchIsUnknownWithTheHoldsNext() {
+        LauncherFake f = fixture();
+        f.pitch.afterWrite = () -> {
+            throw dev.bitwigagent.core.Errors.notApplied(
+                    dev.bitwigagent.core.Reason.TARGET_CHANGED, "fixture: the second event's write failed");
+        };
+        JsonObject out = f.call("clips.pitch", params("target", clip(f), "semitones", 1));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertRpcError("unresolved", f.startAndDrain("clips.pitch", params("target", clip(f), "semitones", 1)));
     }
 
     @Test

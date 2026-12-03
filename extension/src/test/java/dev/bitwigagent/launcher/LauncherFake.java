@@ -1192,6 +1192,8 @@ public final class LauncherFake {
         public boolean audio = true, apply = true;
         public List<ClipPitch.Event> events = new ArrayList<>(List.of(new ClipPitch.Event("STRETCH", new double[0])));
         public int dispatched;
+        /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
+        public Runnable afterWrite = () -> {};
 
         @Override
         public void execute(Runnable work) {
@@ -1213,6 +1215,7 @@ public final class LauncherFake {
                                 : java.util.Arrays.stream(e.pitch)
                                         .map(v -> v + semitones)
                                         .toArray()));
+            afterWrite.run();
             return new ClipPitch.Shifted(before, List.copyOf(events));
         }
     }

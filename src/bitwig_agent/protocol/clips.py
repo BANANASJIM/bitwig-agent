@@ -1148,7 +1148,8 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     + " (as Bitwig commands), and makeUnique and reverse as native calls on the clip, nothing selected or focused, "
     "one Undo step each: makeUnique is verified by the clip's pattern changing and no longer being shared (pattern "
     "{clips} in the result; a clip whose pattern is not shared is already_matched); reverse takes note and audio "
-    "clips and is verified as above (notes changed, or every audio event's sample range swapped). "
+    "clips, mirrors only the clip's content (not automation over it) and is verified by the notes reading back "
+    "mirrored in the clip's loop or play range, or every audio event's sample range swapped. "
     + NATIVE_COMMAND
     + " "
     + ARRANGER_COMMAND
@@ -1234,10 +1235,10 @@ CLIPS_PITCH_DESCRIPTION = (
     "every point of every audio event's Pitch expression moves by the shift, as Bitwig's Transpose functions move "
     "it (User Guide, Audio Event Functions), here also by cents; an event without a Pitch point gets one at 0 first. "
     "No selection or focus; one Undo step. Verified by native readback of every point (events: per event its "
-    "stretchMode and pitch {before, after} in semitones). Bitwig keeps pitch within -96..96 semitones: a shift that "
+    "stretchMode, audible and pitch {before, after} in semitones). Bitwig keeps pitch within -96..96 semitones: a shift that "
     "would take a point outside is out_of_bounds, nothing sent. Pitch is heard only in stretch modes that play it: "
-    "raw and repitch store it but do not play it (User Guide, Inspecting Audio Clips), and the result's note says so "
-    "when an event is in one of them. A clip that is not audio or has no audio events is not_applied/"
+    "raw and repitch store it but do not play it (User Guide, Inspecting Audio Clips): such an event has audible "
+    "false and the result's note says so. A clip that is not audio or has no audio events is not_applied/"
     "unsupported_scope. A shift that does not read back is unknown and holds the launcher slot or arranger writes; "
     "inspect and ack, never retry. Note clips: clips.transpose."
 )
