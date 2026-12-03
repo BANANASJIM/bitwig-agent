@@ -424,7 +424,7 @@ PARTIAL = {
     "devices.list-select": Partial("scope", "Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back."),
     "grid.modulator-out": Partial("fields", "The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable."),
     "devices.sampler-sliced": Partial("fields", "Parameters, and slices: read with the slicing mode, divisions, onset sensitivity and sliced range, and inserted, moved and deleted by hand; the slicing mode and settings and per-slice settings cannot be changed."),
-    "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
+    "automation.any-parameter": Partial("scope", "Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
     "grid.module-files": Partial("fields", "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),
 }  # fmt: skip
