@@ -624,10 +624,11 @@ public final class ParameterModuleTest {
                 .getKey();
         f.host.transport.child("isPlaying").emit(true);
         for (String text : List.of("Low-cut 4ᴾ", " low-cut  4p", "Low-cut 4P")) {
+            int before = f.mode.writes;
             JsonObject result =
                     f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"" + text + "\"}"));
             assertEquals(
-                    f.mode.writes == 1 ? "applied" : "already_matched",
+                    before == 0 ? "applied" : "already_matched",
                     result.get("outcome").getAsString());
             assertEquals("Low-cut 4ᴾ", observed(result).get("display").getAsString(), text);
             assertEquals(
