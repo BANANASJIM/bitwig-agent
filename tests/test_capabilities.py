@@ -27,9 +27,9 @@ def test_capability_ids_are_unique_well_formed_and_in_guide_chapter_order():
     assert set(chapters) == CHAPTERS.keys()
 
 
-def test_the_headline_counts_117_high_tier_capabilities_weighing_146_in_the_weighted_task_list():
-    assert len(HIGH) == 117
-    assert sum(capability.weight for capability in HIGH) == 146
+def test_the_headline_counts_119_high_tier_capabilities_weighing_148_in_the_weighted_task_list():
+    assert len(HIGH) == 119
+    assert sum(capability.weight for capability in HIGH) == 148
 
 
 def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer_task():

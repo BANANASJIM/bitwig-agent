@@ -213,6 +213,13 @@ final class ResultContractTest {
                         f.slots[0].content = true;
                         f.slots[0].name = "Loop";
                         return HostFixture.json("{\"target\":" + f.clip(0) + ",\"to\":\"slicedSampler\"}");
+                    },
+            "clips.consolidate",
+                    f -> {
+                        f.arranger.add(8, 4, "Verse");
+                        f.arranger.add(12, 4, "Chorus");
+                        return HostFixture.json("{\"targets\":[" + Refs.arrangerClip(f.track(), 8, "Verse") + ","
+                                + Refs.arrangerClip(f.track(), 12, "Chorus") + "]}");
                     });
 
     /** Track B duplicates into a new audio track C right after it. */

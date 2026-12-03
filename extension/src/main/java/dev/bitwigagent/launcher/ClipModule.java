@@ -53,7 +53,8 @@ public final class ClipModule implements HostModule {
             "clips.fades.set",
             "clips.pitch",
             "clips.gain",
-            "clips.split");
+            "clips.split",
+            "clips.consolidate");
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
@@ -168,6 +169,9 @@ public final class ClipModule implements HostModule {
                     throw Errors.notApplied(
                             Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an arranger audio clip");
                 break;
+            case "clips.consolidate":
+                validateConsolidate(p.getAsJsonArray("targets"));
+                break;
             case "clips.split":
                 JsonArray at = p.getAsJsonArray("at");
                 for (int i = 1; i < at.size(); i++)
@@ -176,6 +180,19 @@ public final class ClipModule implements HostModule {
                 break;
             default:
         }
+    }
+
+    /** Consolidate takes distinct clips of one track (the schema says arranger clip refs, two or more). */
+    private static void validateConsolidate(JsonArray targets) {
+        Set<String> tracks = new HashSet<>();
+        Set<JsonElement> clips = new HashSet<>();
+        for (JsonElement t : targets) {
+            tracks.add(t.getAsJsonObject().getAsJsonObject("track").get("id").getAsString());
+            clips.add(t);
+        }
+        if (tracks.size() > 1)
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "consolidate clips of one track per call");
+        if (clips.size() < targets.size()) throw Errors.invalid("targets must be distinct");
     }
 
     /**
@@ -405,6 +422,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.split":
                 edits.split(op, p, op.result::complete);
+                break;
+            case "clips.consolidate":
+                edits.consolidate(op, p, op.result::complete);
                 break;
             case "clips.transpose":
                 if (isArranger(p.getAsJsonObject("target"))) edits.transpose(op, p, op.result::complete);

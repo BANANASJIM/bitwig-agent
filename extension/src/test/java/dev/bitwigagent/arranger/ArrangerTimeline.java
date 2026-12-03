@@ -90,7 +90,9 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     /** Runs at each cut of a split, with its beat. */
     public java.util.function.DoubleConsumer onCut = at -> {};
     /** Whether Bitwig's Reverse lands, and how often it ran. */
-    public boolean applyReverse = true;
+    public boolean applyReverse = true, applyConsolidate = true;
+
+    public int consolidates;
 
     public int reverses;
 
@@ -232,6 +234,39 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         return new ArrangerCopies.Reversed(before, ranges(clip));
     }
 
+    /**
+     * Bitwig's Consolidate as the 6.1.10 native run observed it: one clip without a name from the first clip's start to
+     * the last clip's end replaces every clip in that span, holding their notes at their places in it; Bitwig selects
+     * the new clip. Lands when {@link #applyConsolidate}.
+     */
+    @Override
+    public JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite) {
+        check.run();
+        List<Clip> targets = new ArrayList<>();
+        for (com.google.gson.JsonElement ref : refs) targets.add(find(ref.getAsJsonObject()));
+        double from = targets.stream().mapToDouble(c -> c.start).min().getAsDouble();
+        double to = targets.stream().mapToDouble(c -> c.start + c.length).max().getAsDouble();
+        beforeWrite.run();
+        consolidates++;
+        JsonArray replaced = new JsonArray();
+        if (!applyConsolidate) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no clip over the span");
+        Clip made = new Clip(from, to - from, "");
+        for (Clip clip : new ArrayList<>(clips))
+            if (clip.start >= from && clip.start + clip.length <= to) {
+                replaced.add(row(clip));
+                for (Note n : clip.notes)
+                    made.notes.add(Note.canonical(
+                            n.channel, n.pitch, n.beatValue() + clip.start - from, n.durationValue(), n.velocity));
+                clips.remove(clip);
+            }
+        clips.add(made);
+        select(List.of(made));
+        JsonObject out = new JsonObject();
+        out.add("clip", row(made));
+        out.add("replaced", replaced);
+        return out;
+    }
+
     private static List<double[]> ranges(Clip clip) {
         List<double[]> out = new ArrayList<>();
         for (double[] r : clip.ranges) out.add(r.clone());
@@ -275,11 +310,13 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         if (restoreThrows) throw new IllegalStateException("fixture restore failure");
         Object[] p = (Object[]) prior;
         @SuppressWarnings("unchecked")
-        List<Clip> before = (List<Clip>) p[0];
+        List<Clip> before = new ArrayList<>((List<Clip>) p[0]);
+        // As the native restore: a clip the step deleted is not put back, and then the selection is not as it was.
+        boolean whole = before.removeIf(clip -> !clips.contains(clip));
         select(before);
         timeFrom = (Double) p[1];
         timeTo = (Double) p[2];
-        return true;
+        return !whole;
     }
 
     @Override

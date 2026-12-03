@@ -35,7 +35,7 @@ class Capability:
     tier: Literal["high", "medium", "low"] = "high"
     """How often producers use it; only high-tier capabilities count in the headline."""
     weight: int = 1
-    """Its weight in the weighted task list: how many common tasks it merges (146 in all)."""
+    """Its weight in the weighted task list: how many common tasks it merges (148 in all)."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,7 @@ TAXONOMY = (
     Capability("arranger-clips.resize", "Resize a timeline clip", weight=2),
     Capability("arranger-clips.delete-rename", "Delete or rename a timeline clip"),
     Capability("arranger-clips.split", "Split a timeline clip"),
+    Capability("arranger-clips.consolidate", "Consolidate timeline clips into one"),
     Capability("arranger-clips.loop", "Set a timeline clip's loop on/off, start and length"),
     Capability("arranger-clips.edit-notes", "Edit the notes of an existing timeline clip", weight=2),
     Capability("arranger-clips.quantize", "Quantize a timeline clip"),
@@ -153,7 +154,7 @@ TAXONOMY = (
     Capability("audio.event-tempo", "Detect an audio event's tempo, set it as the project tempo"),
     Capability("audio.slice-in-place", "Slice audio in place"),
     Capability("audio.fades", "Set fades and fade curves"),
-    Capability("audio.reverse-pitch", "Reverse an audio event or change its pitch", tier="medium"),
+    Capability("audio.reverse-pitch", "Reverse an audio event or change its pitch"),
     Capability("notes.draw", "Draw notes in a launcher clip"),
     Capability("notes.read", "Read a launcher clip's notes"),
     Capability("notes.velocity", "Set note velocity in a launcher clip"),
@@ -351,6 +352,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.gain": ("launcher.clip-commands",),
     "clips.pitch": ("audio.reverse-pitch",),
     "clips.split": ("arranger-clips.split",),
+    "clips.consolidate": ("arranger-clips.consolidate",),
     "notes.get": ("notes.read", "notes.expression", "operators.readback", "arranger-clips.edit-notes"),
     "notes.set": (
         "notes.draw",
