@@ -38,8 +38,11 @@ final class FakeSampler implements SamplerModule.Access {
         final List<Slice> slices = new ArrayList<>();
         final List<Zone> zones = new ArrayList<>();
         SamplerModule.Sample sample;
-        /** A sliced sample's root key and key tracking: C3 and off, as a new sliced Sampler reads (6.1.10). */
-        SamplerModule.Tuning tuning = new SamplerModule.Tuning(60, false);
+        /**
+         * A sliced sample's root key, key tracking and slice trigger: C3, on and by every key, as a Sampler sliced from a
+         * dropped file reads (6.1.10).
+         */
+        SamplerModule.Tuning tuning = new SamplerModule.Tuning(60, true, SamplerModule.SliceTrigger.KEY_CHROMATIC);
 
         Resource(SamplerModule.Kind kind) {
             this.kind = kind;
@@ -222,7 +225,7 @@ final class FakeSampler implements SamplerModule.Access {
         Resource r = (Resource) resource;
         return r.kind == SamplerModule.Kind.SLICED
                 ? r.tuning
-                : new SamplerModule.Tuning(r.sample.rootKey, r.sample.keyTracking);
+                : new SamplerModule.Tuning(r.sample.rootKey, r.sample.keyTracking, null);
     }
 
     @Override

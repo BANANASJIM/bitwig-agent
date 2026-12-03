@@ -113,9 +113,9 @@ def test_zone_edit_takes_key_tracking_and_compares_it_when_expected():
 
 
 def test_sample_edit_takes_key_tracking_or_a_root_key():
-    for fields in ({"keyTracking": True}, {"rootKey": 82}, {"keyTracking": False, "rootKey": 36}):
+    for fields in ({"keyTracking": True}, {"rootKey": 82}, {"sliceTrigger": "velocity", "rootKey": 36}):
         call = {**TARGET, **fields}
         assert validate_call("devices.sampler.set", call)[0] == call
-    for bad in ({}, {"rootKey": 128}, {"keyTracking": "on"}):
+    for bad in ({}, {"rootKey": 128}, {"keyTracking": "on"}, {"sliceTrigger": "pedal"}):
         with pytest.raises(ValidationError):
             validate_call("devices.sampler.set", {**TARGET, **bad})

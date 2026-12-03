@@ -88,7 +88,8 @@ public final class SamplerModuleTest {
         assertEquals(1, first.get("end").getAsDouble());
         assertFalse(first.get("manual").getAsBoolean());
         assertEquals(60, result.get("rootKey").getAsInt());
-        assertFalse(result.get("keyTracking").getAsBoolean(), "a new sliced Sampler does not key-track");
+        assertTrue(result.get("keyTracking").getAsBoolean());
+        assertEquals("key_chromatic", result.get("sliceTrigger").getAsString());
         assertEquals(target(), result.getAsJsonObject("ref"));
         assertEquals("fake", result.get("nativeVersion").getAsString());
     }
@@ -367,6 +368,11 @@ public final class SamplerModuleTest {
     @Test
     void refusesASampleEditWithoutAFieldOrOnAMultisampleOrNothing() {
         assertRpcError("invalid_params", run(SamplerModule.SET));
+        assertRpcError("invalid_params", run(SamplerModule.SET, "sliceTrigger", "pedal"));
+        FakeSampler.Resource single = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
+        single.sample = KICK;
+        fake.sampler(root).resource = single;
+        assertRpcError("invalid_target", run(SamplerModule.SET, "sliceTrigger", "velocity"));
         multisample();
         assertRpcError("invalid_target", run(SamplerModule.SET, "keyTracking", true));
         fake.sampler(root).resource = null;
@@ -377,9 +383,9 @@ public final class SamplerModuleTest {
     @Test
     void aSampleEditThatDoesNotReadBackIsUnknown() {
         fake.misreport = true;
-        JsonObject result = assertOutcome("unknown", run(SamplerModule.SET, "keyTracking", true));
+        JsonObject result = assertOutcome("unknown", run(SamplerModule.SET, "keyTracking", false));
         assertEquals("readback_mismatch", result.get("reason").getAsString());
-        assertFalse(result.getAsJsonObject("resource").get("keyTracking").getAsBoolean());
+        assertTrue(result.getAsJsonObject("resource").get("keyTracking").getAsBoolean());
     }
 
     @Test

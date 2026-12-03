@@ -51,28 +51,56 @@ public final class SamplerModule implements HostModule {
     }
 
     /**
-     * The root key and key tracking of a single or sliced sample as read now. Key tracking is Bitwig's Keytrack
-     * toggle: on, the sample follows the keys from its root key; off, every key plays it at its own pitch.
+     * How a sliced sample's notes pick a slice (Bitwig 6.1 release notes, Sampler): by key from the First Slice Note on
+     * every key, the white keys or the black keys, by the Select parameter at note-on, or by velocity. Only a slice
+     * picked by Select or velocity is transposed by its key and the transpose expression, with key tracking on.
+     */
+    public enum SliceTrigger {
+        KEY_CHROMATIC("key_chromatic"),
+        KEY_WHITE("key_white"),
+        KEY_BLACK("key_black"),
+        SELECT_KNOB("select"),
+        VELOCITY("velocity");
+
+        public final String wire;
+
+        SliceTrigger(String wire) {
+            this.wire = wire;
+        }
+
+        static SliceTrigger of(String wire) {
+            for (SliceTrigger each : values()) if (each.wire.equals(wire)) return each;
+            throw Errors.invalid("Unknown sliceTrigger " + wire + ".");
+        }
+    }
+
+    /**
+     * The root key and key tracking of a single or sliced sample as read now, and a sliced sample's slice trigger
+     * (null for a single sample). Key tracking is Bitwig's Keytrack toggle: on, the sample follows the keys from its
+     * root key; off, every key plays it at its own pitch.
      */
     public static final class Tuning {
         public final int rootKey;
         public final boolean keyTracking;
+        public final SliceTrigger trigger;
 
-        public Tuning(int rootKey, boolean keyTracking) {
+        public Tuning(int rootKey, boolean keyTracking, SliceTrigger trigger) {
             this.rootKey = rootKey;
             this.keyTracking = keyTracking;
+            this.trigger = trigger;
         }
 
         @Override
         public boolean equals(Object other) {
             return other instanceof Tuning
                     && ((Tuning) other).rootKey == rootKey
-                    && ((Tuning) other).keyTracking == keyTracking;
+                    && ((Tuning) other).keyTracking == keyTracking
+                    && ((Tuning) other).trigger == trigger;
         }
 
         @Override
         public int hashCode() {
-            return rootKey * 2 + (keyTracking ? 1 : 0);
+            return java.util.Objects.hash(rootKey, keyTracking, trigger);
         }
     }
 
@@ -201,13 +229,13 @@ public final class SamplerModule implements HostModule {
          */
         void zone(Object zone, Zone from, Zone to);
 
-        /** The root key and key tracking of a single or sliced sample resource. */
+        /** The root key and key tracking of a single or sliced sample resource, and a sliced one's slice trigger. */
         Tuning tuning(Object resource);
 
-        /** Binds the root key and key tracking setters before anything is written. */
+        /** Binds the root key, key tracking and slice trigger setters before anything is written. */
         void requireTuning();
 
-        /** Sets the root key and key tracking of a single or sliced sample where {@code to} differs from {@code from}. */
+        /** Sets what differs between {@code from} and {@code to}: root key, key tracking, a sliced sample's trigger. */
         void tune(Object resource, Tuning from, Tuning to);
 
         void provenance(JsonObject out);
@@ -235,8 +263,8 @@ public final class SamplerModule implements HostModule {
     @Override
     public void validate(String method, JsonObject params) {
         if (method.equals(LOAD)) Params.absoluteFilePath(params, "file");
-        if (method.equals(SET) && !params.has("rootKey") && !params.has("keyTracking"))
-            throw Errors.invalid("Give rootKey, keyTracking or both.");
+        if (method.equals(SET) && !params.has("rootKey") && !params.has("keyTracking") && !params.has("sliceTrigger"))
+            throw Errors.invalid("Give rootKey, keyTracking or sliceTrigger.");
         if (method.equals(SLICING))
             for (Map.Entry<String, Set<String>> setting : SETTINGS.entrySet())
                 if (params.has(setting.getKey())
@@ -402,8 +430,8 @@ public final class SamplerModule implements HostModule {
     }
 
     /**
-     * Sets the root key and key tracking of the single or sliced sample the Sampler plays in one Undo step and reads
-     * them back; a multisample's are its zones' (devices.sampler.zones.set).
+     * Sets the root key and key tracking of the single or sliced sample the Sampler plays, and a sliced one's slice
+     * trigger, in one Undo step and reads them back; a multisample's are its zones' (devices.sampler.zones.set).
      */
     private void tune(HostOperation op, Access bridge, JsonObject target, JsonObject params) {
         chains.run(op, target, walk -> {
@@ -415,10 +443,15 @@ public final class SamplerModule implements HostModule {
                         resource == null
                                 ? "The Sampler plays nothing."
                                 : "The Sampler plays a multisample: set each zone's with devices.sampler.zones.set.");
+            if (params.has("sliceTrigger") && bridge.kind(resource) != Kind.SLICED)
+                throw Errors.notApplied(Reason.INVALID_TARGET, "sliceTrigger takes a Sampler playing a sliced sample.");
             Tuning before = bridge.tuning(resource);
             Tuning after = new Tuning(
                     params.has("rootKey") ? params.get("rootKey").getAsInt() : before.rootKey,
-                    params.has("keyTracking") ? params.get("keyTracking").getAsBoolean() : before.keyTracking);
+                    params.has("keyTracking") ? params.get("keyTracking").getAsBoolean() : before.keyTracking,
+                    params.has("sliceTrigger")
+                            ? SliceTrigger.of(params.get("sliceTrigger").getAsString())
+                            : before.trigger);
             JsonObject result;
             if (after.equals(before)) result = Results.alreadyMatched();
             else {
@@ -428,7 +461,8 @@ public final class SamplerModule implements HostModule {
                 result = bridge.tuning(resource).equals(after)
                         ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
                         : Errors.unknownResult(Errors.unknown(
-                                Reason.READBACK_MISMATCH, "The root key or key tracking read back differs."));
+                                Reason.READBACK_MISMATCH,
+                                "The root key, key tracking or slice trigger read back differs."));
             }
             result.add("ref", target);
             result.add("resource", read(bridge, resource));
@@ -469,6 +503,7 @@ public final class SamplerModule implements HostModule {
             Tuning tuning = bridge.tuning(resource);
             out.addProperty("rootKey", tuning.rootKey);
             out.addProperty("keyTracking", tuning.keyTracking);
+            out.addProperty("sliceTrigger", tuning.trigger.wire);
             out.add("slices", rows(bridge, bridge.slices(resource)));
         } else if (kind == Kind.SAMPLE) out.add("sample", sample(bridge.sample(resource)));
         else {

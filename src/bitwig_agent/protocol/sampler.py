@@ -135,18 +135,26 @@ class ZoneSetArgs(StatusArgs):
         return self
 
 
+SliceTrigger = Literal["key_chromatic", "key_white", "key_black", "select", "velocity"]
+
+
 class SamplerSetArgs(StatusArgs):
     target: DeviceRef = Field(description="A Sampler playing a single sample or a sliced sample.")
     keyTracking: bool = omitted(
-        description="Bitwig's Keytrack toggle. true: notes transpose the sample (each slice of a sliced sample) from its "
-        "root key, and a note's transpose expression is heard; false: every key plays it at its own pitch."
+        description="Bitwig's Keytrack toggle. true: the key (from rootKey) and a note's transpose expression pitch the "
+        "sample; false: every note plays it at its own pitch. A slice picked by key never follows its key or transpose."
     )
     rootKey: Key = omitted(description="The key that plays the sample at its own pitch when it key-tracks.")
+    sliceTrigger: SliceTrigger = omitted(
+        description="Sliced sample only: what picks the slice. key_chromatic (default), key_white, key_black: the key, "
+        "from the First Slice Note up; select: the Select parameter at note-on; velocity: the note's velocity. With "
+        "select or velocity the key and transpose then pitch the slice when keyTracking is true."
+    )
 
     @model_validator(mode="after")
     def validate_fields(self) -> Self:
-        if self.keyTracking is None and self.rootKey is None:
-            raise ValueError("give keyTracking, rootKey or both")
+        if self.keyTracking is None and self.rootKey is None and self.sliceTrigger is None:
+            raise ValueError("give keyTracking, rootKey or sliceTrigger")
         return self
 
 
