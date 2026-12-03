@@ -35,8 +35,8 @@ class DialogAnswerArgs(StatusArgs):
 
 DIALOG_ANSWER_DESCRIPTION = (
     "Answer the modal dialog Bitwig shows (status.dialog {title, message, buttons}; while one is open status says "
-    "projectReady=false, projectReadyReason modal_dialog, and project writes are refused dialog_open with the dialog "
-    "in details). Presses button through Bitwig's own dialog actions; pass expect {title} to answer only the dialog "
+    "projectReady=false, projectReadyReason modal_dialog, and project writes are refused dialog_open, the message "
+    "naming the dialog). Presses button through Bitwig's own dialog actions; pass expect {title} to answer only the dialog "
     "you read. What a button does is the dialog's, so ask the user unless the answer is part of their request. "
     "Refused (nothing pressed): no dialog open (target_not_found), a button the dialog does not show "
     "(invalid_params), another title (target_changed). outcome applied once that dialog is observed closed "
