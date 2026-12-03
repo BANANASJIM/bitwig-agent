@@ -5,9 +5,7 @@ import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
-import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
-import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import java.util.ArrayList;
 import java.util.List;
@@ -27,6 +25,10 @@ final class ClipCommandsTest {
         f.commands.kind = kind;
         f.selected = -1;
         return f;
+    }
+
+    private static JsonElement json(String text) {
+        return JsonParser.parseString(text);
     }
 
     private static JsonArray targets(LauncherFake f, int... scenes) {
@@ -82,7 +84,7 @@ final class ClipCommandsTest {
         f.selected = 2;
         List<Integer> selected = selections(f);
         JsonObject out = f.call("clips.gain", params("target", f.clip(3), "deltaDb", 1));
-        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
         assertEquals(List.of(3, 2), selected);
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals("restored", out.get("focusSideEffect").getAsString());
@@ -133,13 +135,13 @@ final class ClipCommandsTest {
     void anUnverifiableOpOnSeveralClipsIsSentOncePerClip() {
         LauncherFake f = clips(ClipCommands.Kind.AUDIO, 1, 2, 3);
         List<Integer> selected = selections(f);
-        JsonObject out = transform(f, "normalize", 1, 2, 3);
+        JsonObject out = transform(f, "autoFade", 1, 2, 3);
         assertEquals("sent", out.get("outcome").getAsString());
         for (JsonElement entry : out.getAsJsonArray("entries")) {
             assertEquals("sent", entry.getAsJsonObject().get("outcome").getAsString());
             assertFalse(entry.getAsJsonObject().has("verification"));
         }
-        assertEquals(List.of("normalize", "normalize", "normalize"), f.actions);
+        assertEquals(List.of("auto_fade", "auto_fade", "auto_fade"), f.actions);
         assertEquals(List.of(1, 2, 3), selected);
     }
 
@@ -181,23 +183,154 @@ final class ClipCommandsTest {
     }
 
     @Test
-    void duplicateIsVerifiedByTheNewClipOfTheSameName() {
+    void duplicateIsVerifiedByTheNewClipOfTheSameNameAndItsPattern() {
         for (boolean alias : new boolean[] {false, true}) {
             LauncherFake f = clips(ClipCommands.Kind.NOTES, 4);
-            f.onAction = id -> {
-                f.slots[5].name = "Riff";
-                f.observeContent(5, true);
-            };
+            f.onAction = id -> duplicated(f, 4, 5, alias);
             JsonObject p = params("target", f.clip(4));
             if (alias) p.addProperty("alias", true);
             JsonObject out = f.call("clips.duplicate", p);
             assertEquals("applied", out.get("outcome").getAsString());
-            assertEquals("api_readback", out.get("verification").getAsString());
+            assertEquals("native_readback", out.get("verification").getAsString());
             JsonArray created = new JsonArray();
             created.add(f.clip(5));
             assertEquals(created, out.get("created"));
             assertEquals(List.of(alias ? "Duplicate Reference" : "Duplicate"), f.actions);
+            assertEquals(
+                    alias ? 2 : 1, out.getAsJsonObject("pattern").get("clips").getAsInt());
+            assertEquals(alias ? f.clip(4) : null, out.get("aliasOf"));
         }
+    }
+
+    /** Bitwig's duplicate: a clip of the source's name in the slot below, sharing the source's pattern when an alias. */
+    private static void duplicated(LauncherFake f, int source, int copy, boolean alias) {
+        f.slots[copy].name = f.slots[source].name;
+        if (alias) f.slots[copy].pattern = f.slots[source].pattern;
+        f.observeContent(copy, true);
+    }
+
+    @Test
+    void aDuplicateWhosePatternIsNotAsAskedIsUnknown() {
+        for (boolean alias : new boolean[] {false, true}) {
+            LauncherFake f = clips(ClipCommands.Kind.AUDIO, 4);
+            f.onAction = id -> duplicated(f, 4, 5, !alias);
+            JsonObject p = params("target", f.clip(4));
+            if (alias) p.addProperty("alias", true);
+            JsonObject out = f.call("clips.duplicate", p);
+            assertEquals("unknown", out.get("outcome").getAsString());
+            assertEquals("readback_mismatch", out.get("reason").getAsString());
+            assertRpcError("unresolved", f.startAndDrain("clips.duplicate", params("target", f.clip(4))));
+        }
+    }
+
+    @Test
+    void anAudioReverseIsVerifiedByEveryEventsSampleRangeSwapped() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        JsonObject entry = entry(transform(f, "reverse", 2), 0);
+        assertEquals("applied", entry.get("outcome").getAsString());
+        assertEquals("native_readback", entry.get("verification").getAsString());
+        assertEquals(1, entry.getAsJsonObject("compared").get("events").getAsInt());
+        assertArrayEquals(new double[] {2, 0}, f.slots[2].ranges.get(0));
+        f.commands.inert = true;
+        JsonObject lost = entry(transform(f, "reverse", 2), 0);
+        assertEquals("unknown", lost.get("outcome").getAsString());
+        assertEquals("not_observed", lost.get("reason").getAsString());
+    }
+
+    @Test
+    void normalizeIsAppliedWhenTheGainChangesAndSentWhenItDoesNot() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        JsonObject first = entry(transform(f, "normalize", 2), 0);
+        assertEquals("applied", first.get("outcome").getAsString());
+        assertEquals(json("{\"before\":[0.0],\"after\":[0.16]}"), first.get("gainDb"));
+        JsonObject again = entry(transform(f, "normalize", 2), 0);
+        assertEquals("sent", again.get("outcome").getAsString(), "an unchanged gain cannot tell normalized from unrun");
+        assertFalse(again.has("verification"));
+        assertEquals(List.of(), f.services.holds.list(), "an unchanged normalize holds nothing");
+    }
+
+    @Test
+    void aGainIsClampedAsBitwigClampsItAndAnUnexpectedGainIsAMismatch() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        f.slots[2].gains.set(0, new double[] {1.5});
+        JsonObject out = f.call("clips.gain", params("target", f.clip(2), "deltaDb", 24));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(json("{\"before\":[10.57],\"after\":[18.06]}"), out.get("gainDb"));
+        f.onAction = id -> f.slots[2].gains.set(0, new double[] {1});
+        out = f.call("clips.gain", params("target", f.clip(2), "deltaDb", -6));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
+        assertEquals(json("{\"before\":[18.06],\"after\":[0.0]}"), out.get("gainDb"));
+        f.services.holds.list().forEach(h -> f.services.holds.ack(h.id));
+        f.onAction = id -> {};
+        f.commands.inert = true;
+        out = f.call("clips.gain", params("target", f.clip(2), "deltaDb", -6));
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertEquals(json("[null]"), AudioReadback.decibels(List.of(new double[] {0})), "silence has no dB value");
+    }
+
+    @Test
+    void aGainThatCannotChangeTheClipIsAlreadyMatchedWithNothingSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2, 3);
+        f.slots[2].gains.set(0, new double[] {AudioReadback.MAX_GAIN});
+        f.slots[3].gains.set(0, new double[] {0});
+        JsonObject clamped = f.call("clips.gain", params("target", f.clip(2), "deltaDb", 6));
+        assertEquals("already_matched", clamped.get("outcome").getAsString());
+        assertEquals("native_readback", clamped.get("verification").getAsString());
+        assertEquals(json("{\"before\":[18.06],\"after\":[18.06]}"), clamped.get("gainDb"));
+        JsonObject silent = f.call("clips.gain", params("target", f.clip(3), "deltaDb", -6));
+        assertEquals("already_matched", silent.get("outcome").getAsString());
+        assertEquals(List.of(), f.actions, "nothing is sent");
+        assertEquals(-1, f.selected, "nothing is selected");
+        JsonObject lowered = f.call("clips.gain", params("target", f.clip(2), "deltaDb", -1));
+        assertEquals("applied", lowered.get("outcome").getAsString());
+    }
+
+    @Test
+    void anAudioCommandOnAClipWithoutEventsIsRefusedBeforeAnythingIsSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        f.slots[2].ranges.clear();
+        f.slots[2].gains.clear();
+        for (String op : List.of("reverse", "normalize")) {
+            JsonObject entry = entry(transform(f, op, 2), 0);
+            assertEquals("not_applied", entry.get("outcome").getAsString());
+            assertEquals("unsupported_scope", entry.get("reason").getAsString());
+        }
+        assertRpcError("unsupported_scope", f.startAndDrain("clips.gain", params("target", f.clip(2), "deltaDb", 6)));
+        assertEquals(List.of(), f.actions);
+    }
+
+    @Test
+    void aDuplicateWhosePatternCannotBeReadIsRefusedBeforeItIsSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 4);
+        f.onAction = id -> duplicated(f, 4, 5, true);
+        f.commands.unreadable = true;
+        JsonObject p = params("target", f.clip(4));
+        p.addProperty("alias", true);
+        assertRpcError("native_unavailable", f.startAndDrain("clips.duplicate", p));
+        assertEquals(List.of(), f.actions, "no clip is made that could not be read back");
+        assertFalse(f.slots[5].content);
+    }
+
+    @Test
+    void makeUniqueIsVerifiedByThePatternAndLeavesAnUnsharedClipAlone() {
+        LauncherFake f = clips(ClipCommands.Kind.NOTES, 2, 3);
+        JsonObject alone = entry(transform(f, "makeUnique", 2), 0);
+        assertEquals("already_matched", alone.get("outcome").getAsString());
+        assertEquals("native_readback", alone.get("verification").getAsString());
+        assertEquals(1, alone.getAsJsonObject("pattern").get("clips").getAsInt());
+        assertEquals(List.of(), f.actions, "nothing is sent");
+        assertEquals(-1, f.selected, "nothing is selected");
+        f.slots[3].pattern = f.slots[2].pattern;
+        JsonObject made = entry(transform(f, "makeUnique", 2), 0);
+        assertEquals("applied", made.get("outcome").getAsString());
+        assertEquals(1, made.getAsJsonObject("pattern").get("clips").getAsInt());
+        assertEquals(List.of("make_unique"), f.actions);
+        f.slots[3].pattern = f.slots[2].pattern;
+        f.commands.inert = true;
+        assertEquals(
+                "not_observed",
+                entry(transform(f, "makeUnique", 2), 0).get("reason").getAsString());
     }
 
     @Test
@@ -221,64 +354,21 @@ final class ClipCommandsTest {
     }
 
     @Test
-    void sliceIsVerifiedByTheNewTrackAfterTheSource() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.onAction = id -> f.trackCount = 2;
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("applied", out.get("outcome").getAsString());
-        assertEquals("api_readback", out.get("verification").getAsString());
-        assertEquals(Refs.track("track-1", "Track"), out.get("track"));
-        assertEquals(List.of("slice_to_sliced_sampler_track"), f.actions);
-    }
-
-    @Test
-    void aSliceIsFoundByItsNewTrackIdWhereverBitwigAppendsIt() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.trackCount = 3;
-        f.onAction = id -> f.trackCount = 4;
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("applied", out.get("outcome").getAsString());
-        assertEquals(Refs.track("track-3", "Track"), out.get("track"), "the source is track 0 of 3; the slice is 3");
-        assertTrue(f.services.holds.list().isEmpty(), "the factory hold is released once the track is attributed");
-    }
-
-    @Test
-    void aSlicedSamplerThatFailsAfterItsDispatchLeavesAnAckableFactoryHold() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        f.onAction = id -> {
-            throw new IllegalStateException("fixture action failure");
-        };
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("unknown", out.get("outcome").getAsString());
-        assertTrue(
-                f.services.holds.list().stream().anyMatch(h -> h.id.equals("clips.slice") && h.ackable),
-                "the slice's hold can be acked, not stuck in flight");
-        f.services.holds.ack("clips.slice");
-        assertTrue(f.services.holds.list().stream().noneMatch(h -> h.id.equals("clips.slice")));
-    }
-
-    @Test
-    void anUnobservedSlicedSamplerHoldsTheSlotAndTheTrackFactories() {
-        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
-        JsonObject out = f.call("clips.slice", params("target", f.clip(0), "to", "slicedSampler"));
-        assertEquals("unknown", out.get("outcome").getAsString());
-        assertTrue(out.get("next").getAsString().contains("also ack clips.slice"));
-        assertRpcError("unresolved", f.startAndDrain("clips.slice", params("target", f.clip(0), "to", "drumMachine")));
-    }
-
-    @Test
-    void stretchAndGainAreSentAsBitwigsCommands() {
+    void stretchIsSentAndGainReadBackAsBitwigsCommands() {
         LauncherFake f = clips(ClipCommands.Kind.AUDIO, 0);
         JsonObject out = f.call("clips.stretch", params("target", f.clip(0), "tempo", "project"));
         assertEquals("sent", out.get("outcome").getAsString());
         assertEquals(List.of("stretch_to_project_tempo"), strings(out.getAsJsonArray("actions")));
         out = f.call("clips.gain", params("target", f.clip(0), "deltaDb", 13));
-        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("native_readback", out.get("verification").getAsString());
         assertEquals(
                 List.of("increase_gain_6db", "increase_gain_6db", "increase_gain_1db"),
                 strings(out.getAsJsonArray("actions")));
+        assertEquals(json("{\"before\":[0.0],\"after\":[13.0]}"), out.get("gainDb"), "an empty curve is 0 dB");
         out = f.call("clips.gain", params("target", f.clip(0), "deltaDb", -7));
         assertEquals(List.of("reduce_gain_6db", "reduce_gain_1db"), strings(out.getAsJsonArray("actions")));
+        assertEquals(json("{\"before\":[13.0],\"after\":[6.0]}"), out.get("gainDb"));
         out = f.call("clips.stretch", params("target", f.clip(0), "tempo", "detected"));
         assertEquals(List.of("stretch_to_analyzed_tempo"), strings(out.getAsJsonArray("actions")));
         assertRpcError("invalid_params", f.start("clips.gain", params("target", f.clip(0), "deltaDb", 0)));
@@ -293,13 +383,13 @@ final class ClipCommandsTest {
         f.commands.refocusThrows = true;
         List<Integer> selected = selections(f);
         JsonObject out = f.call("clips.gain", params("target", f.clip(1), "deltaDb", 1));
-        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
         assertEquals("launcher", out.get("focusSideEffect").getAsString());
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals("gain", out.get("op").getAsString());
         assertEquals(List.of("increase_gain_1db"), strings(out.getAsJsonArray("actions")));
         selected.clear();
-        out = transform(f, "normalize", 1, 2);
+        out = transform(f, "autoFade", 1, 2);
         assertEquals("sent", out.get("outcome").getAsString());
         assertEquals(List.of(1, 0, 2, 0), selected);
         for (int i = 0; i < 2; i++) {
@@ -379,25 +469,11 @@ final class ClipCommandsTest {
         f.selected = 2;
         f.commands.refocusMs = 300;
         JsonObject out = f.call("clips.gain", params("target", f.clip(1), "deltaDb", 1));
-        assertEquals("sent", out.get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
         assertEquals("launcher", out.get("focusSideEffect").getAsString());
         assertEquals("replaced", out.get("selectionSideEffect").getAsString());
         assertEquals("gain", out.get("op").getAsString());
         assertEquals(1, f.selected);
-    }
-
-    @Test
-    void aSliceIntoAFullTrackWindowIsRefused() {
-        LauncherState.Target last =
-                new LauncherState.Target(new LauncherTargets.Loc(HostLimits.TRACKS - 1, 0, 0, null, null), null, null);
-        RpcException refused = assertThrows(
-                RpcException.class,
-                () -> ClipCommands.admit(ClipCommands.slice(), ClipCommands.Kind.AUDIO, last, true));
-        assertEquals("outside_window", refused.reason.wire());
-        assertEquals(
-                ClipCommands.Verify.TRACKS,
-                ClipCommands.admit(ClipCommands.slice(), ClipCommands.Kind.AUDIO, last, false),
-                "a source on the window's last track is fine: the new track is found by its id");
     }
 
     @Test
@@ -406,7 +482,7 @@ final class ClipCommandsTest {
         f.scenes = 40;
         f.slots[5].name = "Other";
         f.selected = 5;
-        JsonObject out = transform(f, "normalize", 1, 30);
+        JsonObject out = transform(f, "autoFade", 1, 30);
         assertEquals("sent", out.get("outcome").getAsString());
         assertEquals("restored", entry(out, 0).get("selectionSideEffect").getAsString());
         assertEquals("replaced", entry(out, 1).get("selectionSideEffect").getAsString());
@@ -430,12 +506,12 @@ final class ClipCommandsTest {
         f.commands.kindMs = 620;
         f.commands.refocusMs = 100;
         HostOperation op = new HostOperation(f.tasks.after(2000));
-        JsonObject out = f.startAndDrain(op, "clips.transform", params("targets", targets(f, 1, 30), "op", "normalize"))
+        JsonObject out = f.startAndDrain(op, "clips.transform", params("targets", targets(f, 1, 30), "op", "autoFade"))
                 .result
                 .join();
         assertTrue(out.has("entries"), out.toString());
         assertEquals("sent", entry(out, 0).get("outcome").getAsString());
         assertEquals("not_reached", entry(out, 1).get("reason").getAsString());
-        assertEquals(List.of("normalize"), f.actions);
+        assertEquals(List.of("auto_fade"), f.actions);
     }
 }

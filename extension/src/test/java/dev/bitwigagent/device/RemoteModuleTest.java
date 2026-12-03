@@ -10,6 +10,7 @@ import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -839,14 +840,30 @@ public final class RemoteModuleTest {
     }
 
     @Test
-    void aDeviceInsideAChainHasNoRemoteControls() {
+    void aDeviceInsideAChainHasItsPagesReadNativelyButNoControlWrittenByPage() {
         DeviceFixture f = new DeviceFixture();
         f.top.seed("Rack");
         DeviceFixture.Rack rack = f.rack(0);
         rack.layer(0, DeviceFixture.LAYER_A, "Pad", "Delay");
         f.start();
-        assertRpcError(
-                "unsupported_scope", f.run(f.remote, "devices.remote.get", params("target", rack.deviceRef(0, 0))));
+        List<JsonObject> sent = new ArrayList<>();
+        f.remote.nativePages = new HostModule() {
+            @Override
+            public Set<String> methods() {
+                return Set.of("devices.remote.get");
+            }
+
+            @Override
+            public void validate(String method, JsonObject params) {}
+
+            @Override
+            public void dispatch(HostOperation op, String method, JsonObject p) {
+                sent.add(p.getAsJsonObject("target"));
+                op.result.complete(new JsonObject());
+            }
+        };
+        f.run(f.remote, "devices.remote.get", params("target", rack.deviceRef(0, 0)));
+        assertEquals(List.of(rack.deviceRef(0, 0)), sent, "read natively, like Track Controls");
         JsonObject page = Refs.remotePage(rack.deviceRef(0, 0), 0, "Main");
         assertRpcError("unsupported_scope", run(f, Refs.parameter(page, "0", "Gain"), .5));
     }

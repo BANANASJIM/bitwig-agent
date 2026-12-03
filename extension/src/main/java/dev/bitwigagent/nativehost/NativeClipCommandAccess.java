@@ -2,6 +2,7 @@ package dev.bitwigagent.nativehost;
 
 import dev.bitwigagent.launcher.ClipCommands;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
@@ -31,9 +32,8 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
     /** The arranger timeline's widget links, bound on first use so launcher commands never depend on them. */
     private final LazyBinding<Method[]> timeline =
             new LazyBinding<>("Exact arranger timeline focus bindings unavailable: ");
-    /** The project's top-level tracks, bound on first use so commands that make no track never depend on them. */
-    private final LazyBinding<NativeTrackList> tracks =
-            new LazyBinding<>("Exact top-level track list bindings unavailable: ");
+    /** The audio and pattern readbacks, bound on first use so commands that read neither never depend on them. */
+    private final LazyBinding<Readback> readback = new LazyBinding<>("Exact clip readback bindings unavailable: ");
 
     private final Method requestFocus, focusState, focusedWidget, isInside;
 
@@ -70,14 +70,65 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
                 : audioClip.isInstance(clip) ? ClipCommands.Kind.AUDIO : null;
     }
 
-    @Override
-    public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
-        return trackList().ids(launcher.clip(slot, trackId, expectedName, check).project);
+    /**
+     * What clip commands read back: an audio event's sample range ({@code audio.event.sampleStart}, {@code
+     * audio.event.sampleEnd}, swapped by Reverse) and the values of its gain curve ({@code audio.event.expressions},
+     * then {@code audio.eventExpressions.gain}, an expression curve whose points carry the values the gain commands
+     * scale), and the clip's pattern.
+     */
+    final class Readback {
+        final NativeAudioClip audio;
+        final NativePatterns patterns;
+        final Method sampleStart, sampleEnd, expressions, gain, points, value;
+
+        Readback() throws ReflectiveOperationException {
+            audio = new NativeAudioClip(a);
+            audio.model();
+            patterns = new NativePatterns(a);
+            sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
+            sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
+            expressions = a.exactMethod("audio.event.expressions", a.type("audio.eventExpressions"), false);
+            gain = a.exactMethod("audio.eventExpressions.gain", a.type("audio.gainCurve"), false);
+            points = a.exactMethod("note.expressionCurve.points", List.class, false);
+            value = a.exactMethod("note.expressionPoint.value", double.class, false);
+        }
+
+        double[] range(Object event) {
+            return new double[] {(Double) a.invoke(sampleStart, event), (Double) a.invoke(sampleEnd, event)};
+        }
+
+        double[] gain(Object event) {
+            List<?> curve = (List<?>) a.invoke(points, a.invoke(gain, a.invoke(expressions, event)));
+            double[] out = new double[curve.size()];
+            for (int i = 0; i < out.length; i++) out[i] = (Double) a.invoke(value, curve.get(i));
+            return out;
+        }
     }
 
-    /** The top-level track list, bound on first use. */
-    NativeTrackList trackList() {
-        return tracks.get(() -> new NativeTrackList(a, launcher.resolver));
+    /** The readback bindings, bound on first use. */
+    Readback readback() {
+        return readback.get(Readback::new);
+    }
+
+    @Override
+    public ClipCommands.Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check) {
+        Readback r = readback();
+        Object clip = launcher.clip(slot, trackId, expectedName, check).clip;
+        List<double[]> ranges = new ArrayList<>(), gains = new ArrayList<>();
+        if (audioClip.isInstance(clip))
+            for (Object event : r.audio.events(clip)) {
+                ranges.add(r.range(event));
+                gains.add(r.gain(event));
+            }
+        return new ClipCommands.Snapshot(ranges, gains, r.patterns.clips(r.patterns.of(clip)));
+    }
+
+    @Override
+    public ClipCommands.Copied copied(Object slot, Object copy, String trackId, String expectedName, Runnable check) {
+        NativePatterns patterns = readback().patterns;
+        Object source = patterns.of(launcher.clip(slot, trackId, expectedName, check).clip);
+        Object made = patterns.of(launcher.clip(copy, trackId, expectedName, check).clip);
+        return new ClipCommands.Copied(made == source, patterns.clips(made));
     }
 
     @Override

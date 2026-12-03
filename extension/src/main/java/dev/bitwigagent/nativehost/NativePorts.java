@@ -11,18 +11,23 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.DeviceModule;
 import dev.bitwigagent.device.ModulatorAdapter;
 import dev.bitwigagent.device.ModulatorEditor;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.PresetSaveModule;
+import dev.bitwigagent.device.SamplerModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridRemotePageWriter;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.launcher.ClipCommands;
+import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LauncherCopies;
 import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.NativeNotes;
+import dev.bitwigagent.mix.MixModule;
 import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.project.KeySignatureModule;
@@ -55,6 +60,10 @@ public final class NativePorts {
             port("Exact track group descriptors unavailable: ", NativeTrackGroupAccess::new);
     private final PortHandle<TrackReshapeModule.Access> trackReshape =
             port("Exact track command descriptors unavailable: ", NativeTrackReshapeAccess::new);
+    private final PortHandle<MixModule.Selection> trackSelection =
+            port("Exact track selection descriptors unavailable: ", NativeTrackSelectionAccess::new);
+    private final PortHandle<DeviceModule.Selection> deviceSelection =
+            port("Exact device selection descriptors unavailable: ", NativeDeviceSelectionAccess::new);
     private final PortHandle<NativeChains.Access> chains =
             port("Native chain binding unavailable: ", NativeChainAccess::new);
     private final PortHandle<GridRemotePageWriter.Access> remotePages =
@@ -73,6 +82,8 @@ public final class NativePorts {
             port("Exact MIDI export bindings unavailable: ", NativeMidiExportAccess::new);
     private final PortHandle<PresetSaveModule.Access> presetSave =
             port("Exact preset save bindings unavailable: ", NativePresetAccess::new);
+    private final PortHandle<SamplerModule.Access> sampler =
+            port("Exact Sampler bindings unavailable: ", NativeSamplerAccess::new);
     private final PortHandle<KeySignatureModule.Access> keySignature = port(
             "Exact key signature bindings unavailable: ",
             a -> new NativeKeySignatureAccess(gated(a, "The project key signature needs the native gate: ")));
@@ -94,6 +105,10 @@ public final class NativePorts {
             port("Exact clip slice bindings unavailable: ", NativeClipSliceAccess::new);
     private final PortHandle<ClipTempo.Access> clipTempo =
             port("Exact clip tempo bindings unavailable: ", NativeClipTempoAccess::new);
+    private final PortHandle<ClipFades.Access> clipFades =
+            port("Exact clip fade bindings unavailable: ", NativeClipFadeAccess::new);
+    private final PortHandle<Dialogs.Access> dialogs =
+            port("Exact dialog bindings unavailable: ", NativeDialogAccess::new);
 
     /** The gate opens on the first request that needs it: hashing the jar checks that request for cancellation. */
     public NativePorts(ControllerHost host, Scheduler scheduler) {
@@ -133,6 +148,18 @@ public final class NativePorts {
         return trackReshape;
     }
 
+    public PortHandle<MixModule.Selection> trackSelection() {
+        return trackSelection;
+    }
+
+    public PortHandle<DeviceModule.Selection> deviceSelection() {
+        return deviceSelection;
+    }
+
+    public PortHandle<Dialogs.Access> dialogs() {
+        return dialogs;
+    }
+
     public PortHandle<NativeChains.Access> chains() {
         return chains;
     }
@@ -167,6 +194,10 @@ public final class NativePorts {
 
     public PortHandle<PresetSaveModule.Access> presetSave() {
         return presetSave;
+    }
+
+    public PortHandle<SamplerModule.Access> sampler() {
+        return sampler;
     }
 
     public PortHandle<KeySignatureModule.Access> keySignature() {
@@ -209,6 +240,10 @@ public final class NativePorts {
         return clipTempo;
     }
 
+    public PortHandle<ClipFades.Access> clipFades() {
+        return clipFades;
+    }
+
     /** Every port, for the check that each binds on each shipped entry's jar (compat layer §3.2). */
     List<PortHandle<?>> all() {
         return List.of(
@@ -217,6 +252,8 @@ public final class NativePorts {
                 launcherSettings,
                 trackGroup,
                 trackReshape,
+                trackSelection,
+                deviceSelection,
                 chains,
                 remotePages,
                 noteWrites,
@@ -226,6 +263,7 @@ public final class NativePorts {
                 saveAs,
                 midiExport,
                 presetSave,
+                sampler,
                 keySignature,
                 arranger,
                 automation,
@@ -235,7 +273,9 @@ public final class NativePorts {
                 launcherCopies,
                 arrangerTime,
                 clipSlices,
-                clipTempo);
+                clipTempo,
+                clipFades,
+                dialogs);
     }
 
     /** A port whose binding refuses a closed gate as {@code native_unavailable}, not the gate's own host mismatch. */

@@ -34,8 +34,9 @@ public interface GridAdapter {
 
     JsonObject deleteRemotePage(DeviceSources.Owner source, JsonObject page, Runnable check, Runnable dispatch);
 
-    /** devices.remote.get of a track's Track Controls, read natively. */
-    JsonObject readRemotePages(DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check);
+    /** devices.remote.get of a track's Track Controls or of a device inside a chain below source, read natively. */
+    JsonObject readRemotePages(
+            DeviceSources.Owner source, JsonObject device, Integer page, ReachedRefs reached, Runnable check);
 
     JsonObject setParameter(
             DeviceSources.Source source,

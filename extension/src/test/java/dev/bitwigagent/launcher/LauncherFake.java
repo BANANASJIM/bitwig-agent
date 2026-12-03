@@ -57,6 +57,7 @@ public final class LauncherFake {
     public final CommandsAccess commands = new CommandsAccess();
     public final SlicesAccess slices = new SlicesAccess();
     public final TempoAccess tempo = new TempoAccess();
+    public final FadeAccess fades = new FadeAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -423,6 +424,7 @@ public final class LauncherFake {
             return FakeHost.of(Action.class, "action")
                     .on("invoke", b -> {
                         actions.add(id);
+                        commands.effect(id);
                         onAction.accept(id);
                         return null;
                     })
@@ -484,7 +486,8 @@ public final class LauncherFake {
                 sceneCopies,
                 launcherCopies,
                 slices,
-                tempo);
+                tempo,
+                fades);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -703,6 +706,10 @@ public final class LauncherFake {
         }
     }
 
+    /** The dB each of Bitwig's gain commands adds. */
+    private static final Map<String, Integer> GAIN =
+            Map.of("increase_gain_6db", 6, "increase_gain_1db", 1, "reduce_gain_6db", -6, "reduce_gain_1db", -1);
+
     /**
      * The clip command bindings: each clip's kind ({@link #kinds} by scene, else {@link #kind}) and the window's
      * keyboard focus, which reaches the Clip Launcher when {@link #focusable} and goes back when {@link #refocusable}.
@@ -716,6 +723,12 @@ public final class LauncherFake {
         public long kindMs, refocusMs;
 
         public Object focus = "device panel";
+        /** Whether the commands change nothing (an effect that is never observed). */
+        public boolean inert;
+        /** Whether the readback bindings are missing on this host (snapshot and copied refuse). */
+        public boolean unreadable;
+        /** The gain curve value Normalize gives the clip: the one observed for a drum loop on 6.1.7. */
+        public double normalized = 1.0062208075946188;
 
         @Override
         public void execute(Runnable work) {
@@ -736,9 +749,62 @@ public final class LauncherFake {
         }
 
         @Override
-        public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
-            nativeNotes.target(slot, trackId, expectedName, check);
-            return trackIds();
+        public ClipCommands.Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check) {
+            unbound();
+            int scene = nativeNotes.target(slot, trackId, expectedName, check);
+            SlotData data = slots[scene];
+            boolean audio = kinds.getOrDefault(scene, kind) == ClipCommands.Kind.AUDIO;
+            return new ClipCommands.Snapshot(
+                    audio ? copies(data.ranges) : List.of(),
+                    audio ? copies(data.gains) : List.of(),
+                    users(data.pattern));
+        }
+
+        @Override
+        public ClipCommands.Copied copied(
+                Object slot, Object copy, String trackId, String expectedName, Runnable check) {
+            unbound();
+            Object source = slots[nativeNotes.target(slot, trackId, expectedName, check)].pattern;
+            Object made = slots[nativeNotes.target(copy, trackId, expectedName, check)].pattern;
+            return new ClipCommands.Copied(made == source, users(made));
+        }
+
+        private void unbound() {
+            if (unreadable) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: no readback bindings");
+        }
+
+        /** How many clips use {@code pattern}. */
+        private int users(Object pattern) {
+            int out = 0;
+            for (SlotData data : slots) if (data.content && data.pattern == pattern) out++;
+            return out;
+        }
+
+        private List<double[]> copies(List<double[]> rows) {
+            List<double[]> out = new ArrayList<>();
+            for (double[] row : rows) out.add(row.clone());
+            return out;
+        }
+
+        /**
+         * What Bitwig's audio commands do to the selected clip, as read natively (6.1.7): Reverse swaps each event's
+         * sample range; a gain step multiplies each gain value by 10^(dB/60), clamped at 2, after giving an empty curve
+         * one point at 1; Normalize sets the gain the audio's peak calls for ({@link #normalized}); Make Unique gives the
+         * clip a pattern of its own. {@link #inert} drops every effect.
+         */
+        void effect(String id) {
+            if (inert || selected < 0) return;
+            SlotData data = slots[selected];
+            if (id.equals("reverse")) data.ranges.replaceAll(range -> new double[] {range[1], range[0]});
+            else if (GAIN.containsKey(id))
+                data.gains.replaceAll(curve -> {
+                    double[] values = curve.length == 0 ? new double[] {1} : curve.clone();
+                    for (int i = 0; i < values.length; i++)
+                        values[i] = Math.min(2, values[i] * Math.pow(10, GAIN.get(id) / 60.0));
+                    return values;
+                });
+            else if (id.equals("normalize")) data.gains.replaceAll(curve -> new double[] {normalized});
+            else if (id.equals("make_unique")) data.pattern = new Object();
         }
 
         @Override
@@ -898,7 +964,9 @@ public final class LauncherFake {
     /**
      * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
      * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
-     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7).
+     * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7). A slice to a sliced Sampler does the
+     * same with a Sampler holding the clip's event (grid8: two seconds over four beats) in Divisions 8 from key C1 and
+     * the note clip the plan makes from its slices (6.1.7 native probe).
      */
     public final class SlicesAccess implements ClipSlicer.Access {
         /**
@@ -909,6 +977,17 @@ public final class LauncherFake {
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
+        /** The sliced Sampler's source: its audio events and whether its one event's warp map is linear. */
+        public int events = 1;
+
+        public boolean linear = true;
+        /**
+         * The sliced Sampler's note clip reads back one note short, which only exercises that branch (the harness
+         * cannot stage it).
+         */
+        public boolean dropNote;
+        /** The notes the last sliced Sampler planned. */
+        public List<Note> planned;
         /**
          * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
          * returns null, which only exercises that branch (the harness cannot stage it).
@@ -926,12 +1005,38 @@ public final class LauncherFake {
         @Override
         public String slice(
                 AudioClipWrite.Clip clip, ClipSlicer.Slice slice, Runnable check, AudioClipWrite.Admit admit) {
+            return slice(slice, admit, noteClip(clip, check));
+        }
+
+        @Override
+        public ClipSlicer.Sampled sampler(
+                AudioClipWrite.Clip clip,
+                Runnable check,
+                ClipSlicer.Shape admit,
+                java.util.function.BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
+            Runnable noteClip = noteClip(clip, check);
+            admit.admit(audio, events, linear);
+            dispatched++;
+            List<String> before = trackIds();
+            trackCount++;
+            List<SamplerNotes.Slice> slices = new ArrayList<>();
+            for (int i = 0; i < 8; i++) slices.add(new SamplerNotes.Slice(i * .25, (i + 1) * .25, 36 + i));
+            planned = plan.apply(new SamplerNotes.Event(0, 4, 0, 2), slices);
+            noteClip.run();
+            notes = planned.size() - (dropNote ? 1 : 0);
+            made = "track-" + (trackCount - 1);
+            return new ClipSlicer.Sampled(
+                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()), "Sampler", slices.size());
+        }
+
+        /** Locates the clip; what makes its note clip seen on the new track (the launcher slot's content). */
+        private Runnable noteClip(AudioClipWrite.Clip clip, Runnable check) {
             if (clip.arrangerRef != null) {
                 check.run();
-                return slice(slice, admit, () -> {});
+                return () -> {};
             }
             int scene = nativeNotes.target(clip.proxy, clip.trackId, clip.name, check);
-            return slice(slice, admit, () -> extraContent[scene] = true);
+            return () -> extraContent[scene] = true;
         }
 
         private String slice(ClipSlicer.Slice slice, AudioClipWrite.Admit admit, Runnable noteClip) {
@@ -1007,6 +1112,7 @@ public final class LauncherFake {
                 double seconds = keepEnd ? SECONDS : Math.min(SECONDS, 60 * eventLength / tempo);
                 eventLength = (float) (seconds * tempo / 60);
                 eventTempo = 60 * eventLength / seconds;
+                linear = true;
             }
             afterWrite.run();
             return new ClipTempo.Stretched(before, events());
@@ -1017,7 +1123,7 @@ public final class LauncherFake {
                     ? new ClipTempo.Events(
                             events ? new double[] {eventTempo} : new double[0],
                             events ? new double[] {eventLength} : new double[0],
-                            linear)
+                            events ? new boolean[] {linear} : new boolean[0])
                     : null;
         }
 
@@ -1029,6 +1135,49 @@ public final class LauncherFake {
                 if (apply) base.transport.child("tempo").child("value").data = clipTempo;
             }
             return clipTempo;
+        }
+    }
+
+    /**
+     * An arranger audio clip's clip-level fades (native readback, 6.1.7 and 6.1.4): no fade, S-curve, level 1 on an
+     * imported clip; a write sets the fields given. The clip is audio when {@link #audio}; the write takes effect when
+     * {@link #apply}.
+     */
+    public final class FadeAccess implements ClipFades.Access {
+        public boolean audio = true, apply = true;
+        public ClipFades.Fades fades = new ClipFades.Fades(imported(), imported());
+        public double length = 8;
+        public int dispatched;
+        /** Runs right after the write, before its readback: a failure there is one after the dispatch. */
+        public Runnable afterWrite = () -> {};
+
+        private ClipFades.Fade imported() {
+            return new ClipFades.Fade(0.0, ClipFades.Shape.S_CURVE, 1.0);
+        }
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public ClipFades.Faded set(
+                AudioClipWrite.Clip clip, ClipFades.Fades patch, Runnable check, ClipFades.Admit admit) {
+            check.run();
+            ClipFades.Observed before = audio ? new ClipFades.Observed(fades, length) : null;
+            if (!admit.admit(before)) return new ClipFades.Faded(before, fades);
+            dispatched++;
+            if (apply) fades = new ClipFades.Fades(patched(fades.in, patch.in), patched(fades.out, patch.out));
+            afterWrite.run();
+            return new ClipFades.Faded(before, fades);
+        }
+
+        private ClipFades.Fade patched(ClipFades.Fade state, ClipFades.Fade patch) {
+            if (patch == null) return state;
+            return new ClipFades.Fade(
+                    patch.length != null ? Note.beats(Note.ticks(patch.length)) : state.length,
+                    patch.shape != null ? patch.shape : state.shape,
+                    patch.level != null ? patch.level : state.level);
         }
     }
 
@@ -1589,6 +1738,11 @@ public final class LauncherFake {
         public String name = "";
         double length = 4, playStop = 4;
         final JsonObject nextAction = new JsonObject();
+        /** An audio clip's events: each one's sample range {start, end} and its gain curve values (empty: 0 dB). */
+        public final List<double[]> ranges = new ArrayList<>(List.of(new double[] {0, 2})),
+                gains = new ArrayList<>(List.of(new double[0]));
+        /** The pattern the clip uses; clips that share one are aliases. */
+        public Object pattern = new Object();
 
         SlotData copy() {
             SlotData out = new SlotData();

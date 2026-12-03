@@ -101,6 +101,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         DirectParameters.Lookup direct();
         /** What a Track Controls modulator reaches beyond its own device. */
         TrackParameters reach();
+        /** The parameter Remote Controls slot {@code slot} of the page a remotePage ref names maps. */
+        Object remoteSlot(DeviceSources.Owner owner, JsonObject page, int slot, Runnable check);
         /** {graph, module, parameter} for a Grid module control on this device, or null when it has none now. */
         Object[] gridParameter(DeviceSources.Source source, UUID moduleId, String parameterId, Runnable check);
 
@@ -160,6 +162,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
      */
     static final class TargetRef {
         final boolean direct;
+        /** The remotePage ref of a Remote Control target, or null. */
+        final JsonObject page;
+
         final UUID moduleId, modulatorId;
         final String parameterId;
         /** The control's name as the ref read it, or null when the ref carries none. */
@@ -181,6 +186,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 DeviceSources.TrackState track) {
             this.ref = ref;
             this.direct = direct;
+            page = ParameterRefs.REMOTE_PAGE.equals(Refs.kind(ref.getAsJsonObject("owner")))
+                    ? ref.getAsJsonObject("owner")
+                    : null;
             this.moduleId = moduleId;
             this.modulatorId = modulatorId;
             this.parameterId = parameterId;
@@ -506,6 +514,13 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             if (!a.isTarget(bound[2]))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This Grid control is not a modulation target.");
             found = new Resolved(bound[2], bound[0], bound[1]);
+        } else if (ref.page != null) {
+            Object parameter = a.remoteSlot(s.source, ref.page, Integer.parseInt(ref.parameterId), s.check);
+            if (!a.isTarget(parameter))
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE, "This Remote Control's parameter is not a modulation target.");
+            Object owner = a.owner(parameter, Owner.DEVICE);
+            found = new Resolved(parameter, owner, owner);
         } else if (ref.direct) {
             Object parameter = DirectParameters.resolve(a.direct(), s.device, s.deviceRef, ref.ref);
             if (!a.isTarget(parameter))
@@ -519,7 +534,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                         Reason.UNSUPPORTED_SCOPE, "This modulator control is not a supported modulation target.");
             found = new Resolved(parameter, s.collection, modulator);
         }
-        if (!ref.direct && ref.name != null && !ref.name.equals(parameterName(found.parameter)))
+        if (!ref.direct && ref.page == null && ref.name != null && !ref.name.equals(parameterName(found.parameter)))
             throw Errors.targetChanged("The control was renamed since it was read.", describe(s, found.parameter));
         return found;
     }
@@ -838,8 +853,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         Object source = source(modulator, r.outputId);
         String outputId = a.identifier(source);
         Resolved target = resolve(s, r.target);
-        JsonObject targetRef =
-                r.target.root != null || r.target.track != null ? r.target.ref : describe(s, target.parameter);
+        JsonObject targetRef = r.target.root != null || r.target.track != null || r.target.page != null
+                ? r.target.ref
+                : describe(s, target.parameter);
         Object existing = mapping(source, target.parameter);
         JsonObject previous = existing == null ? null : mappingRow(s, existing);
         expect(r, existing);
@@ -859,7 +875,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                         Reason.UNSUPPORTED_SCOPE,
                         s.source instanceof DeviceSources.Controls
                                 ? "The target is outside this modulator's reach: its track and the tracks inside it (the master track's: the whole project)."
-                                : "Bitwig does not accept this output/target pair (for example a modulator modulating itself).");
+                                : "Bitwig does not accept this output/target pair: a device's modulator reaches its own device and the devices inside its chains, not itself or another top-level device.");
             transfer = r.transfer != null ? r.transfer : existing == null ? "linear" : a.transfer(existing);
             enabled = r.enabled != null ? r.enabled : existing == null || a.enabled(existing);
         }

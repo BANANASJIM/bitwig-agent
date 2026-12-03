@@ -1,5 +1,10 @@
 """clips.import: a local audio or MIDI file into an empty launcher slot, or onto the arranger at a beat.
 
+A MIDI file is read here (midi_file) and written as one track's notes: clips.insert makes the clip in an empty slot or
+on the arranger, or notes.set replaces the notes of a given clip; with tempo, transport.set then sets the file's first
+tempo and time signature. Bitwig's own MIDI import is not used: it adds a track per MIDI track, asks about tempo in a
+modal dialog and clears scene names.
+
 The public API has no arranger insertion point, so an arranger import goes through a launcher slot: clips.import into
 the track's first empty slot, clips.copy of that clip onto the timeline at start, then clips.delete of the slot clip.
 Each runs as the standalone call would, with its own verification and holds, one entry each (three Undo steps); the
@@ -12,10 +17,13 @@ from __future__ import annotations
 from pathlib import PurePath
 from typing import Any
 
+from bitwig_agent import midi_file
 from bitwig_agent.configured_insert import Call, run
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.errors import NOT_REACHED, bridge_error
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, shared_verification, worst
+from bitwig_agent.protocol.clips import MAX_CLIP_NAME, is_midi
 
 
 def describe(path: str) -> dict[str, Any]:
@@ -79,7 +87,78 @@ def finish(entries: list[dict[str, Any]], clip: dict[str, Any] | None, track: di
     return f"The arranger clip is in this result; the launcher clip {dumps(clip)} remains: delete it with clips.delete."
 
 
+def verdict(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    """Outcome the worst entry, verification by the leaf rule."""
+    outcome = worst(entry["outcome"] for entry in entries)
+    result: dict[str, Any] = {"outcome": outcome.value}
+    shared = shared_verification(entries) if outcome is Outcome.APPLIED else None
+    if shared is not None:
+        result["verification"] = shared.value
+    return result
+
+
+def midi_write(song: midi_file.Song, chosen: midi_file.Track, to: dict[str, Any], name: str) -> Call:
+    """The call that writes the track's notes: a new clip in a slot or on the arranger, or a given clip's notes."""
+    if to.get("kind") == "clip":
+        return Call("notes", "notes.set", {"target": to, "notes": chosen.notes, "range": "all"})
+    length = song.length(chosen)
+    shape = {"loop": {"length": length}} if "kind" in to else {"length": length}
+    return Call("clip", "clips.insert", {"to": to, "name": name, **shape, "notes": chosen.notes})
+
+
+async def midi_import(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    song = midi_file.read(args["path"])
+    chosen = song.pick(args.get("track"))
+    name = (chosen.name or PurePath(args["path"]).stem)[:MAX_CLIP_NAME]
+    write = midi_write(song, chosen, args["to"], name)
+    # an error from the write changed nothing: it stays the call's error
+    written: dict[str, Any] = {"step": write.name, **await client.call(write.method, write.params, timeout_ms)}
+    entries = [written]
+    if args.get("tempo"):
+        meter = "/".join(map(str, song.meter))
+        tempo = Call(
+            "tempo", "transport.set", {"tempo": (song.tempos or [midi_file.DEFAULT_BPM])[0], "timeSignature": meter}
+        )
+        applied = Outcome(written["outcome"]) in SUCCEEDED
+        entries.append(await run(client, tempo, timeout_ms) if applied else {"step": "tempo", **NOT_REACHED})
+    file = {
+        "name": name,
+        "track": {**chosen.summary(), "dropped": chosen.dropped, "shortened": chosen.shortened},
+        "meter": list(song.meter),
+        "tempos": song.tempos,
+    }
+    return midi_report(entries, file, write.method)
+
+
+def midi_report(entries: list[dict[str, Any]], file: dict[str, Any], method: str) -> dict[str, Any]:
+    result = verdict(entries)
+    outcome = Outcome(result["outcome"])
+    written = entries[0]
+    if "ref" in written:
+        result["ref"] = written["ref"]
+    if outcome not in SUCCEEDED:
+        failed = next(e for e in entries if Outcome(e["outcome"]) not in SUCCEEDED)
+        result["reason"] = failed["reason"]
+        result["next"] = midi_finish(failed, method)
+    return result | {"file": file, "entries": entries}
+
+
+def midi_finish(failed: dict[str, Any], method: str) -> str:
+    """What is left after the first step that did not succeed: the write's own next, or the tempo still to set."""
+    if failed["step"] != "tempo":
+        own = f"Inspect with {TOOLS[method].inspect} before any further write; never resend {method} or clips.import."
+        return str(failed.get("next", own))
+    if failed["outcome"] == Outcome.UNKNOWN:
+        return (
+            "The notes are written; tempo is unknown: inspect transport.get before any further write; never "
+            "resend transport.set or clips.import."
+        )
+    return "The notes are written; the tempo was not set: set it with transport.set; do not repeat clips.import."
+
+
 async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    if is_midi(args["path"]):
+        return await midi_import(client, args, timeout_ms)
     to = args["to"]
     if "kind" in to:  # a slot: the host's own import
         return dict(await client.call("clips.import", args, timeout_ms))
@@ -105,11 +184,8 @@ def report(
     entries: list[dict[str, Any]], imported: dict[str, Any], file: dict[str, Any], track: dict[str, Any]
 ) -> dict[str, Any]:
     """Outcome the worst entry, verification by the leaf rule, the arranger clip's ref and the file."""
-    outcome = worst(entry["outcome"] for entry in entries)
-    result: dict[str, Any] = {"outcome": outcome.value}
-    shared = shared_verification(entries) if outcome is Outcome.APPLIED else None
-    if shared is not None:
-        result["verification"] = shared.value
+    result = verdict(entries)
+    outcome = Outcome(result["outcome"])
     copied = entries[1]
     if Outcome(copied["outcome"]) is Outcome.APPLIED:
         result["ref"] = copied["ref"]

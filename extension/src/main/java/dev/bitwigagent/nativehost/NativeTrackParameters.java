@@ -33,9 +33,18 @@ final class NativeTrackParameters implements TrackParameters {
 
     @Override
     public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
-        NativeChainAccess access = chains();
-        NativeChains.Finder finder = new NativeChains.Finder(access, access.root(root, check), root.ref());
+        NativeChains.Finder finder = finder(root, check);
         return new Object[] {finder.owner(ref.getAsJsonObject("owner")), finder.parameter(ref)};
+    }
+
+    @Override
+    public Object owner(JsonObject deviceRef, DeviceSources.Source root, Runnable check) {
+        return finder(root, check).owner(deviceRef);
+    }
+
+    private NativeChains.Finder finder(DeviceSources.Source root, Runnable check) {
+        NativeChainAccess access = chains();
+        return new NativeChains.Finder(access, access.root(root, check), root.ref());
     }
 
     @Override

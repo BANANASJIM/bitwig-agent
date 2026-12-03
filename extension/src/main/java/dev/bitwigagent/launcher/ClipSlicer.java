@@ -16,15 +16,18 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackRefs;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
  * Bitwig's Slice to Drum Machine and Slice to Multisample on one audio clip, launcher or arranger, without the dialog,
  * a selection or keyboard focus: the clip is cut into slices and a new instrument track is made with them and a note
- * clip that plays them. The native task names the new track by its id; the result waits for that track in the window
- * and reads its note clip back natively. A slice is a track factory: it holds {@link TrackFactories#SLICE} until its
- * track is attributed.
+ * clip that plays them. A slice to a sliced Sampler makes the track with a Sampler holding the clip's audio event in
+ * Bitwig's default slicing and a note clip that plays its slices ({@link SamplerNotes}). The native task names the new
+ * track by its id; the result waits for that track in the window and reads its note clip back natively. A slice is a
+ * track factory: it holds {@link TrackFactories#SLICE} until its track is attributed.
  */
 public final class ClipSlicer {
     /** The native slice; every method but {@link #execute} runs on the native document thread. */
@@ -34,6 +37,55 @@ public final class ClipSlicer {
          * when it did not add exactly one.
          */
         String slice(AudioClipWrite.Clip clip, Slice slice, Runnable check, AudioClipWrite.Admit admit);
+
+        /**
+         * Makes a Sampler holding the clip's audio event, sliced, and the instrument track with it and the note clip
+         * {@code notes} plans from the event and the Sampler's slices, in one Undo step; what it made.
+         */
+        Sampled sampler(
+                AudioClipWrite.Clip clip,
+                Runnable check,
+                Shape admit,
+                BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> notes);
+    }
+
+    /** Runs right before the sliced Sampler is made with the clip's kind and audio events: refuses, or dispatches. */
+    @FunctionalInterface
+    public interface Shape {
+        void admit(boolean audio, int events, boolean linear);
+    }
+
+    /** What a slice to a sliced Sampler made. */
+    public static final class Sampled {
+        /** The id of the one top-level track it added; null when it did not add exactly one. */
+        final String track;
+        /** The Sampler's name. */
+        final String device;
+        /** The slices the Sampler holds. */
+        final int slices;
+
+        public Sampled(String track, String device, int slices) {
+            this.track = track;
+            this.device = device;
+            this.slices = slices;
+        }
+    }
+
+    /** How a read-back note clip on the new track becomes the result: settles the write, or keeps its hold. */
+    @FunctionalInterface
+    private interface Finish {
+        JsonObject finish(AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes);
+    }
+
+    /** What a native slice made: the new track's id (null when not exactly one) and how its note clip is reported. */
+    private static final class Made {
+        final String track;
+        final Finish finish;
+
+        Made(String track, Finish finish) {
+            this.track = track;
+            this.finish = finish;
+        }
     }
 
     /** How to slice: Bitwig's slicing mode (its enum constant's name), the onset sensitivity and the slice limit. */
@@ -51,7 +103,7 @@ public final class ClipSlicer {
         }
     }
 
-    static final String METHOD = "clips.slice";
+    static final String METHOD = "clips.slice", SLICED_SAMPLER = "slicedSampler";
     /** Bitwig's slicing modes by wire name; its dialog's own defaults below. */
     public static final Map<String, String> MODES = Map.of(
             "onset", "ONSET",
@@ -110,7 +162,28 @@ public final class ClipSlicer {
     /** Slices the target clip of {@code p}; {@code done} gets the result. */
     public void run(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         JsonObject ref = p.getAsJsonObject("target");
-        Slice slice = slice(p);
+        AudioClipWrite.Body<Access, Made> body;
+        if (p.get("to").getAsString().equals(SLICED_SAMPLER))
+            body = (access, write, dispatch) -> {
+                Sampled made = access.sampler(
+                        write.clip,
+                        write.check,
+                        (audio, events, linear) -> {
+                            admitSampler(audio, events, linear);
+                            dispatch.run();
+                        },
+                        SamplerNotes::notes);
+                return new Made(made.track, (w, track, clip, notes) -> sampled(w, track, clip, notes, made));
+            };
+        else {
+            Slice slice = slice(p);
+            body = (access, write, dispatch) -> new Made(
+                    access.slice(write.clip, slice, write.check, audio -> {
+                        AudioClipWrite.requireAudio(audio, METHOD);
+                        dispatch.run();
+                    }),
+                    ClipSlicer::cut);
+        }
         boolean onArranger = ArrangerEdits.isArranger(ref);
         NativeNotes.Access[] reader = new NativeNotes.Access[1];
         writes.run(
@@ -123,10 +196,7 @@ public final class ClipSlicer {
                     claim(op);
                 },
                 port,
-                (access, write, dispatch) -> access.slice(write.clip, slice, write.check, audio -> {
-                    AudioClipWrite.requireAudio(audio, METHOD);
-                    dispatch.run();
-                }),
+                body,
                 (step, write, made) -> {
                     if (onArranger)
                         awaitArranger(
@@ -134,6 +204,40 @@ public final class ClipSlicer {
                     else awaitLauncher(step, write, reader[0], made);
                 },
                 out -> done.accept(onArranger ? withSliceNext(out) : out));
+    }
+
+    /**
+     * A sliced Sampler takes an audio clip with one audio event whose warp map is linear (its two end anchors: the
+     * event's beats map to its sample seconds in proportion).
+     */
+    static void admitSampler(boolean audio, int events, boolean linear) {
+        AudioClipWrite.requireAudio(audio, METHOD);
+        if (events != 1)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    SLICED_SAMPLER + " takes an audio clip with one audio event; this one has " + events + ".");
+        if (!linear)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    SLICED_SAMPLER + " takes an audio event that is not warped: its warp map has beat markers between"
+                            + " its ends.");
+    }
+
+    /**
+     * The sliced Sampler's result once its note clip is read back: applied when it holds one note per slice of the
+     * Sampler; otherwise unknown, with the clip's hold kept.
+     */
+    private static JsonObject sampled(
+            AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes, Sampled made) {
+        if (notes != made.slices)
+            return write.unresolved(
+                    Reason.READBACK_MISMATCH,
+                    "The sliced Sampler track was made but read back with " + made.slices + " slices and " + notes
+                            + " notes; inspect devices.sampler.get and notes.get before anything else.");
+        write.settle();
+        JsonObject out = applied(track, clip, notes);
+        out.add("device", Refs.device(track, 0, made.device));
+        return out;
     }
 
     /**
@@ -150,9 +254,9 @@ public final class ClipSlicer {
     }
 
     /** Waits for the new track and its clip in the source's scene, then reads that clip's notes natively. */
-    private void awaitLauncher(HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, String made) {
+    private void awaitLauncher(HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, Made made) {
         Runnable unobserved = () -> step.result.complete(write.unresolved(Reason.NOT_OBSERVED, unobserved()));
-        if (made == null) {
+        if (made.track == null) {
             unobserved.run();
             return;
         }
@@ -161,7 +265,7 @@ public final class ClipSlicer {
                 step,
                 state.until(step),
                 () -> {
-                    int track = state.window.find(made);
+                    int track = state.window.find(made.track);
                     return track >= 0
                             && state.slots[track][at.position()]
                                     .api
@@ -169,17 +273,16 @@ public final class ClipSlicer {
                                     .get();
                 },
                 () -> {
-                    int track = state.window.find(made);
+                    int track = state.window.find(made.track);
                     LauncherState.Slot slot = state.slots[track][at.position()];
                     String name = slot.api.name().get();
                     scheduler.afterNative(
-                            step, reader::execute, () -> reader.read(slot.api, made, name, write.check), clip -> {
-                                write.settle();
+                            step, reader::execute, () -> reader.read(slot.api, made.track, name, write.check), clip -> {
                                 state.holds.release(TrackFactories.SLICE);
                                 LauncherTargets.Loc where = new LauncherTargets.Loc(
                                         track, at.scene, at.offset, trackRefs.ref(track), at.sceneRef);
-                                step.result.complete(
-                                        applied(where.trackRef, state.targets.clipRef(where, name), clip.notes.size()));
+                                step.result.complete(made.finish.finish(
+                                        write, where.trackRef, state.targets.clipRef(where, name), clip.notes.size()));
                             });
                 },
                 unobserved);
@@ -187,25 +290,24 @@ public final class ClipSlicer {
 
     /** Waits for the new track, then reads its note clip at the source clip's start natively. */
     private void awaitArranger(
-            HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, String made, double start) {
+            HostOperation step, AudioClipWrite.Write write, NativeNotes.Access reader, Made made, double start) {
         Runnable unobserved = () -> step.result.complete(write.unresolved(Reason.NOT_OBSERVED, unobserved()));
-        if (made == null) {
+        if (made.track == null) {
             unobserved.run();
             return;
         }
         scheduler.poll(
                 step,
                 state.until(step),
-                () -> state.window.find(made) >= 0,
+                () -> state.window.find(made.track) >= 0,
                 () -> {
-                    int track = state.window.find(made);
+                    int track = state.window.find(made.track);
                     Track api = state.window.at(track);
                     JsonObject trackRef = trackRefs.ref(track), clip = Refs.arrangerClip(trackRef, start, NOTE_CLIP);
                     scheduler.afterNative(
                             step, reader::execute, () -> reader.readArranger(api, clip, write.check), read -> {
-                                write.settle();
                                 state.holds.release(TrackFactories.SLICE);
-                                step.result.complete(applied(trackRef, clip, read.notes.size()));
+                                step.result.complete(made.finish.finish(write, trackRef, clip, read.notes.size()));
                             });
                 },
                 unobserved);
@@ -217,6 +319,12 @@ public final class ClipSlicer {
             out.addProperty(
                     "next", TrackFactories.next(state.holds, out.get("next").getAsString()));
         return out;
+    }
+
+    /** A slice's result once its note clip is read back. */
+    private static JsonObject cut(AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes) {
+        write.settle();
+        return applied(track, clip, notes);
     }
 
     private static JsonObject applied(JsonObject track, JsonObject clip, int slices) {

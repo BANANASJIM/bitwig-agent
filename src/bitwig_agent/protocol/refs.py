@@ -371,7 +371,7 @@ AutomationParameterRef = Annotated[
     _scope("automation.points", remotePage="parameters.list"),
 ]
 MappingParameterRef = Annotated[
-    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER | _MIXER_PARAMETER,
+    _GRID_PARAMETER | _MODULATOR_PARAMETER | _DEVICE_PARAMETER | _REMOTE_PARAMETER | _MIXER_PARAMETER,
     Discriminator(tag),
     _scope("modulators.map/unmap"),
 ]

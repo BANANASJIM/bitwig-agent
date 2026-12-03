@@ -237,7 +237,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
         doomed.computeIfAbsent(at[0], r -> new ArrayList<>()).add(at[1]);
     }
 
-    private void transaction(Object project, String label, Runnable work) {
+    void transaction(Object project, String label, Runnable work) {
         a.invoke(begin, project, label, false);
         try {
             work.run();
@@ -246,7 +246,7 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
         }
     }
 
-    private void add(Object clip, Note n) {
+    void add(Object clip, Note n) {
         Object note = a.invoke(newNote, null, n.beatValue(), n.durationValue(), (double) (n.velocity * VELOCITY));
         a.invoke(addNote, clip, note, n.channel, n.pitch, null);
         features.writeNew(clip, note, n.features);

@@ -14,6 +14,9 @@ public interface TrackParameters {
     /** {device, parameter}: a device-owned parameter ref's native parameter and the device it is on. */
     Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check);
 
+    /** The native device a device ref names: {@code root} itself or a device inside one of its chains. */
+    Object owner(JsonObject deviceRef, DeviceSources.Source root, Runnable check);
+
     /** A track's volume or pan ({@code id}), on the track itself or a group's own channel. */
     Object mixer(Object trackProxy, String trackId, String id, Runnable check);
 
