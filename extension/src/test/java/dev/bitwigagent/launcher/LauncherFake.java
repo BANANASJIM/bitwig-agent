@@ -1319,7 +1319,7 @@ public final class LauncherFake {
         /** Runs inside the copy, like a Bitwig model change the copy causes or races with. */
         Runnable onCopy = () -> {};
 
-        List<double[]> notes = List.of();
+        List<Note> notes = List.of();
 
         @Override
         public void execute(Runnable work) {
@@ -1356,7 +1356,7 @@ public final class LauncherFake {
                 double clipStart,
                 double clipLength,
                 String name,
-                List<double[]> noteList,
+                List<Note> noteList,
                 Runnable check,
                 Runnable beforeWrite) {
             beforeWrite.run();

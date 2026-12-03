@@ -14,6 +14,7 @@ import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.ValueMatch;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.NativeReadContext;
+import dev.bitwigagent.launcher.Note;
 import dev.bitwigagent.render.RenderModule;
 import java.lang.reflect.Method;
 import java.util.*;
@@ -24,8 +25,8 @@ import java.util.*;
  * {@code arranger.clipLane.timeline()} timeline, {@code arranger.noteClip.create(start,length)} new note clip,
  * {@code timeline.insert(event,..)} "Insert Event", {@code timeline.delete(Collection)} "Delete Events",
  * {@code arranger.lane.copyFromLauncher(slots,anchor,time,COPY,..)} "copy launcher clips to arranger" (one slot, or a
- * scene's slots on their own tracks). No UI
- * selection is read or passed.
+ * scene's slots on their own tracks). A created clip's notes get their operators and expressions after the add, in
+ * the same transaction ({@link NativeNoteFeatures}). No UI selection is read or passed.
  */
 public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final NativeHost.Access a;
@@ -36,6 +37,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final Method setStart, setLength, insert, delete, newClip, newNote, addNote, noteTimeline, noteRows;
     private final Method rowChannel, rowKey, velocity, copy, arrangeLength, slotLane, clipSlot, begin, end;
     private final NativeClipTiming clipTiming;
+    private final NativeNoteFeatures features;
     private final LazyBinding<NativeAutomationFollow> follow =
             new LazyBinding<>("Automation follow bindings unavailable: ");
     private final Object copyMode;
@@ -99,6 +101,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
         end = a.exactMethod("project.end", void.class, false, boolean.class);
         clipTiming = new NativeClipTiming(a);
+        features = new NativeNoteFeatures(a);
         copyMode = NativeHost.constant(mode, "COPY");
     }
 
@@ -359,7 +362,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             double clipStart,
             double clipLength,
             String clipName,
-            List<double[]> notes,
+            List<Note> notes,
             Runnable check,
             Runnable beforeWrite) {
         Lane lane = new Lane(trackProxy, trackId, check);
@@ -373,6 +376,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             created[0] = clip;
             a.invoke(insert, lane.timeline, clip, false, false, null);
             a.invoke(rename, clip, clipName);
+            features.requireExpressions(clip, notes);
             ArrangerNotes.write(noteHost, clip, notes);
         });
         lane.guard(check);
@@ -414,13 +418,10 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
 
     private final ArrangerNotes.Host noteHost = new ArrangerNotes.Host() {
         @Override
-        public Object newNote(double beat, double duration, double velocity01) {
-            return a.invoke(newNote, null, beat, duration, velocity01);
-        }
-
-        @Override
-        public void addNote(Object clip, Object note, int channel, int key) {
-            a.invoke(NativeArrangerAccess.this.addNote, clip, note, channel, key, null);
+        public void add(Object clip, Note n) {
+            Object note = a.invoke(newNote, null, n.beatValue(), n.durationValue(), n.velocity / 127.0);
+            a.invoke(addNote, clip, note, n.channel, n.pitch, null);
+            features.writeNew(clip, note, n.features);
         }
 
         @Override
@@ -444,18 +445,14 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         }
 
         @Override
-        public double start(Object note) {
-            return (Double) a.invoke(start, note);
-        }
-
-        @Override
-        public double length(Object note) {
-            return (Double) a.invoke(length, note);
-        }
-
-        @Override
-        public double velocity01(Object note) {
-            return (Double) a.invoke(velocity, note);
+        public Note read(int channel, int key, Object note) {
+            return Note.read(
+                    channel,
+                    key,
+                    (Double) a.invoke(start, note),
+                    (Double) a.invoke(length, note),
+                    (Double) a.invoke(velocity, note),
+                    features.read(note));
         }
     };
 

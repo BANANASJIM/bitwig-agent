@@ -316,16 +316,6 @@ public final class NoteModuleTest {
     }
 
     @Test
-    void anArrangerInsertTakesNoOperators() {
-        JsonArray notes = array(obj("{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1,\"chance\":0.5}"));
-        assertRpcError("unsupported_scope", () -> dev.bitwigagent.arranger.ArrangerModule.notes(notes, 4));
-        assertEquals(
-                1,
-                dev.bitwigagent.arranger.ArrangerModule.notes(array(note(0, 60, 90, 1)), 4)
-                        .size());
-    }
-
-    @Test
     void withARangeTheRangeBecomesTheListedNotesAndAReplayConverges() {
         LauncherFake f = riff();
         JsonObject p = set(f, 0, range(0, 2), note(0, 60, 100, 1), note(.5, 62, 70, .5));

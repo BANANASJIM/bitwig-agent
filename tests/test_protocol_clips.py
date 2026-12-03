@@ -612,13 +612,13 @@ def test_operator_values_outside_bitwigs_ranges_are_refused(feature):
         validate_call("notes.set", {"target": CLIP_REF, "notes": [note(**feature)]})
 
 
-def test_a_new_note_turning_repeats_on_needs_a_count_and_arranger_notes_take_no_operators():
+def test_a_new_note_turning_repeats_on_needs_a_count_and_arranger_notes_take_operators():
     insert = {"to": SLOT, "loop": {"length": 4}, "name": "Sketch"}
     text = message("clips.insert", {**insert, "notes": [note(repeat={"curve": 0.2})]})
     assert "notes[0] repeat is off on this note: give repeat.count to turn it on" in text
-    arranger = {"to": START, "length": 16, "name": "Verse", "notes": [note(chance=0.5)]}
-    assert reason("clips.insert", arranger) == "unsupported_scope"
-    assert validate_call("clips.insert", {**arranger, "notes": [note()]})[0]["notes"] == [note()]
+    featured = note(chance=0.5, velocitySpread=0.25, timbre=0.3)
+    arranger = {"to": START, "length": 16, "name": "Verse", "notes": [featured]}
+    assert validate_call("clips.insert", arranger)[0]["notes"] == [featured]
 
 
 @pytest.mark.parametrize(

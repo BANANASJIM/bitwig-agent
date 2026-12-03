@@ -108,17 +108,6 @@ Occurrence = Literal[
     "fill",
     "not_fill",
 ]
-EXPRESSIONS = ("timbre", "pressure", "pan", "gain", "transpose")
-FEATURES = (
-    "chance",
-    "velocitySpread",
-    "releaseVelocity",
-    "repeat",
-    "recurrence",
-    "occurrence",
-    "muted",
-    *EXPRESSIONS,
-)
 
 
 def nullable(description: str) -> Any:
@@ -445,12 +434,6 @@ class ClipInsertArgs(StatusArgs):
                 "notes",
                 [f"notes[{i}] {REPEAT_OFF}" for i, note in enumerate(self.notes) if repeat_without_count(note)],
             )
-            if not launcher and any(note.model_fields_set & set(FEATURES) for note in self.notes):
-                raise ReasonError(
-                    "unsupported_scope",
-                    "notes on an arranger clip take beat, pitch, velocity, duration and channel only: operators and "
-                    "expressions are written into launcher clips in this version",
-                )
         return self
 
 
