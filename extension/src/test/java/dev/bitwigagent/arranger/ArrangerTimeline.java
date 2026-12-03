@@ -29,6 +29,8 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         public final List<Note> notes = new ArrayList<>();
         /** An audio clip's beat markers: {sample time, tempo}. */
         public final List<double[]> markers = new ArrayList<>();
+        /** An audio clip's events: each one's sample range {start, end}. */
+        public final List<double[]> ranges = new ArrayList<>();
 
         Clip(double start, double length, String name) {
             this.start = start;
@@ -87,6 +89,10 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public java.util.function.Consumer<Clip> onSelect = clip -> {};
     /** Runs at each cut of a split, with its beat. */
     public java.util.function.DoubleConsumer onCut = at -> {};
+    /** Whether Bitwig's Reverse lands, and how often it ran. */
+    public boolean applyReverse = true;
+
+    public int reverses;
 
     private final Supplier<String> trackId;
     private final ScheduledTasks tasks;
@@ -202,6 +208,33 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
             return clip;
         }
         throw Errors.targetNotFound(ref, "fixture: no arranger clip starts there");
+    }
+
+    /**
+     * Bitwig's Reverse on the clip {@code ref} names, as the 6.1.10 native run observed it on clips that do not loop:
+     * each note mirrored inside the clip (a note at b lasting d moves to length - b - d), each audio event's sample
+     * start and end swapped. Runs {@code admit} with the clip's row first.
+     */
+    public ArrangerCopies.Reversed reverse(
+            JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
+        check.run();
+        Clip clip = find(ref);
+        List<double[]> before = ranges(clip);
+        admit.accept(row(clip));
+        reverses++;
+        if (applyReverse) {
+            long length = Note.ticks(clip.length);
+            clip.notes.replaceAll(n -> Note.canonical(
+                    n.channel, n.pitch, Note.beats(length - n.beat - n.duration), n.durationValue(), n.velocity));
+            clip.ranges.replaceAll(r -> new double[] {r[1], r[0]});
+        }
+        return new ArrangerCopies.Reversed(before, ranges(clip));
+    }
+
+    private static List<double[]> ranges(Clip clip) {
+        List<double[]> out = new ArrayList<>();
+        for (double[] r : clip.ranges) out.add(r.clone());
+        return out;
     }
 
     public JsonObject row(Clip clip) {

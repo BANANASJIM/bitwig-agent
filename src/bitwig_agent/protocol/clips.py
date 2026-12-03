@@ -711,7 +711,7 @@ class ClipOp(NamedTuple):
 
 
 CLIP_OPS: dict[str, ClipOp] = {
-    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "reversed"}, arranger=True),
+    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "reversed"}),
     "reversePattern": ClipOp("reverse_pattern", {"notes": "notes"}),
     "legato": ClipOp("legato", {"notes": "notes"}, arranger=True),
     "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}, arranger=True),
@@ -727,7 +727,7 @@ SET_PROJECT_TEMPO_NOTE = (
     "Set Project Tempo temporarily overrides tempo automation, as in Bitwig (the result's note says so)."
 )
 TRANSFORM_OPS = ("doubleContent", SET_PROJECT_TEMPO, *CLIP_OPS)
-NATIVE_ARRANGER_OPS = ("makeUnique",)
+NATIVE_ARRANGER_OPS = ("makeUnique", "reverse")
 """Ops an arranger clip takes through a native model call on the clip, not a Bitwig command under focus."""
 
 
@@ -776,6 +776,22 @@ class ClipTransformArgs(StatusArgs):
                 f"{self.op} takes launcher clips only; arranger clips take "
                 f"{', '.join(ARRANGER_OPS + NATIVE_ARRANGER_OPS)}",
             )
+        return self
+
+
+MAX_PITCH_SEMITONES = 48
+CENTS = 100
+
+
+class ClipPitchArgs(StatusArgs):
+    target: ClipRef = Field(description="An audio clip: launcher (slot ref) or arranger (lane ref).")
+    semitones: int = omitted(ge=-MAX_PITCH_SEMITONES, le=MAX_PITCH_SEMITONES, description="Whole semitones to add.")
+    cents: int = omitted(ge=1 - CENTS, le=CENTS - 1, description="Cents to add, with semitones or alone.")
+
+    @model_validator(mode="after")
+    def validate_shift(self) -> Self:
+        if not (self.semitones or self.cents):
+            raise ValueError("give a nonzero semitones or cents")
         return self
 
 
@@ -1129,9 +1145,10 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     "not_applied/unsupported_scope. "
     "Arranger clips take "
     + ", ".join(ARRANGER_OPS)
-    + " (as Bitwig commands) and makeUnique: a native call on the clip, nothing selected or focused, one Undo step "
-    "each, verified by the clip's pattern changing and no longer being shared (pattern {clips} in the result); a clip "
-    "whose pattern is not shared is already_matched. "
+    + " (as Bitwig commands), and makeUnique and reverse as native calls on the clip, nothing selected or focused, "
+    "one Undo step each: makeUnique is verified by the clip's pattern changing and no longer being shared (pattern "
+    "{clips} in the result; a clip whose pattern is not shared is already_matched); reverse takes note and audio "
+    "clips and is verified as above (notes changed, or every audio event's sample range swapped). "
     + NATIVE_COMMAND
     + " "
     + ARRANGER_COMMAND
@@ -1211,6 +1228,18 @@ CLIPS_FADES_SET_DESCRIPTION = (
     "requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. "
     "Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown "
     "and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport."
+)
+CLIPS_PITCH_DESCRIPTION = (
+    "Shift the pitch of one audio clip, launcher or arranger, by semitones plus cents (relative, not idempotent): "
+    "every point of every audio event's Pitch expression moves by the shift, as Bitwig's Transpose functions move "
+    "it (User Guide, Audio Event Functions), here also by cents; an event without a Pitch point gets one at 0 first. "
+    "No selection or focus; one Undo step. Verified by native readback of every point (events: per event its "
+    "stretchMode and pitch {before, after} in semitones). Bitwig keeps pitch within -96..96 semitones: a shift that "
+    "would take a point outside is out_of_bounds, nothing sent. Pitch is heard only in stretch modes that play it: "
+    "raw and repitch store it but do not play it (User Guide, Inspecting Audio Clips), and the result's note says so "
+    "when an event is in one of them. A clip that is not audio or has no audio events is not_applied/"
+    "unsupported_scope. A shift that does not read back is unknown and holds the launcher slot or arranger writes; "
+    "inspect and ack, never retry. Note clips: clips.transpose."
 )
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
@@ -1416,7 +1445,7 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "setProjectTempo"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger), makeUnique (arranger, native) or setProjectTempo (one audio clip; overrides tempo automation). Checks every target first; stops at the first entry that fails.",
+        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger; arranger reverse and makeUnique are native) or setProjectTempo (one audio clip; overrides tempo automation). Checks all targets first; stops at the first failure.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
@@ -1465,6 +1494,14 @@ SPECS: dict[str, ToolSpec] = {
         annotations=EDIT,
         requires=STOPPED,
         summary="Set an arranger audio clip's fade in/out length (beats), curve (slope, sCurve) and level (midpoint gain); one Undo step, no selection, read back natively (fades before and after). Needs a stopped transport.",
+    ),
+    "clips.pitch": ToolSpec(
+        ClipPitchArgs,
+        CLIPS_PITCH_DESCRIPTION,
+        False,
+        examples=({"target": ARRANGER_CLIP_REF, "semitones": -12}, {"target": CLIP_REF, "semitones": 3, "cents": -20}),
+        annotations=EDIT,
+        summary="Shift an audio clip's pitch by semitones and cents (relative; launcher or arranger): every audio event's Pitch expression, one Undo step, no selection, read back natively per event with its stretch mode.",
     ),
     "clips.gain": ToolSpec(
         ClipGainArgs,

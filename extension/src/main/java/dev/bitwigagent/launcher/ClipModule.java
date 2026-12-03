@@ -51,6 +51,7 @@ public final class ClipModule implements HostModule {
             "clips.slice",
             "clips.stretch",
             "clips.fades.set",
+            "clips.pitch",
             "clips.gain",
             "clips.split");
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
@@ -65,7 +66,7 @@ public final class ClipModule implements HostModule {
             "nextActionLinkToLoop", ValueMatch.EXACT,
             "nextActionLoopCount", ValueMatch.EXACT,
             "nextActionDelay", ValueMatch.raw(1e-8));
-    private static final String SET_PROJECT_TEMPO = "setProjectTempo";
+    private static final String SET_PROJECT_TEMPO = "setProjectTempo", REVERSE = "reverse";
     private static final Set<String> LOOP_KEYS = Set.of("loopLength", "loopStart", "fields");
 
     private final LauncherState state;
@@ -82,6 +83,7 @@ public final class ClipModule implements HostModule {
     private final ClipSlicer slicer;
     private final ClipTempo tempo;
     private final ClipFades fades;
+    private final ClipPitch pitch;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -96,7 +98,8 @@ public final class ClipModule implements HostModule {
             LauncherCopies launcherCopies,
             ClipSlicer slicer,
             ClipTempo tempo,
-            ClipFades fades) {
+            ClipFades fades,
+            ClipPitch pitch) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -111,6 +114,7 @@ public final class ClipModule implements HostModule {
         this.slicer = slicer;
         this.tempo = tempo;
         this.fades = fades;
+        this.pitch = pitch;
         this.launcherCopies = launcherCopies;
     }
 
@@ -155,6 +159,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.fades.set":
                 ClipFades.validate(p);
+                break;
+            case "clips.pitch":
+                ClipPitch.validate(p);
                 break;
             case "clips.quantize":
                 if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
@@ -362,6 +369,8 @@ public final class ClipModule implements HostModule {
                             op,
                             p.getAsJsonArray("targets"),
                             commands.op(p.get("op").getAsString()));
+                else if (p.get("op").getAsString().equals(REVERSE))
+                    copies.reverse(op, p.getAsJsonArray("targets"), op.result::complete);
                 else if (commands.op(p.get("op").getAsString()).arrangerNative)
                     copies.makeUnique(op, p.getAsJsonArray("targets"), op.result::complete);
                 else
@@ -387,6 +396,9 @@ public final class ClipModule implements HostModule {
                 break;
             case "clips.fades.set":
                 fades.set(op, p, op.result::complete);
+                break;
+            case "clips.pitch":
+                pitch.shift(op, p, op.result::complete);
                 break;
             case "clips.gain":
                 command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));

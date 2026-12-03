@@ -58,6 +58,7 @@ public final class LauncherFake {
     public final SlicesAccess slices = new SlicesAccess();
     public final TempoAccess tempo = new TempoAccess();
     public final FadeAccess fades = new FadeAccess();
+    public final PitchAccess pitch = new PitchAccess();
     /** The Bitwig action ids invoked, in order; {@link #onAction} runs each one's effect. */
     public final List<String> actions = new ArrayList<>();
 
@@ -487,7 +488,8 @@ public final class LauncherFake {
                 launcherCopies,
                 slices,
                 tempo,
-                fades);
+                fades,
+                pitch);
         sceneModule = services.scene();
         for (HostModule module : List.of(launcher, noteModule, clipModule, sceneModule))
             for (String method : module.methods()) modules.put(method, module);
@@ -1181,6 +1183,40 @@ public final class LauncherFake {
         }
     }
 
+    /**
+     * An audio clip's Pitch expression as the 6.1.10 native run read it: an imported clip has one event in stretch mode
+     * STRETCH without Pitch points; a shift gives an event without points one at the shift and moves every point by
+     * it. The clip is audio when {@link #audio}; the shift takes effect when {@link #apply}.
+     */
+    public final class PitchAccess implements ClipPitch.Access {
+        public boolean audio = true, apply = true;
+        public List<ClipPitch.Event> events = new ArrayList<>(List.of(new ClipPitch.Event("STRETCH", new double[0])));
+        public int dispatched;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public ClipPitch.Shifted shift(
+                AudioClipWrite.Clip clip, double semitones, Runnable check, ClipPitch.Admit admit) {
+            check.run();
+            List<ClipPitch.Event> before = audio ? List.copyOf(events) : null;
+            admit.admit(before);
+            dispatched++;
+            if (apply)
+                events.replaceAll(e -> new ClipPitch.Event(
+                        e.stretchMode,
+                        e.pitch.length == 0
+                                ? new double[] {semitones}
+                                : java.util.Arrays.stream(e.pitch)
+                                        .map(v -> v + semitones)
+                                        .toArray()));
+            return new ClipPitch.Shifted(before, List.copyOf(events));
+        }
+    }
+
     /** A lane of arranger clips, in memory. */
     final class LaneAccess implements ArrangerModule.Access {
         final List<double[]> clips = new ArrayList<>();
@@ -1400,7 +1436,8 @@ public final class LauncherFake {
 
         @Override
         public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
-            throw unavailable();
+            check.run();
+            return arranger.row(arranger.find(ref));
         }
 
         @Override
@@ -1419,6 +1456,12 @@ public final class LauncherFake {
         @Override
         public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
             throw unavailable();
+        }
+
+        @Override
+        public ArrangerCopies.Reversed reverse(
+                Object trackProxy, JsonObject ref, Runnable check, java.util.function.Consumer<JsonObject> admit) {
+            return arranger.reverse(ref, check, admit);
         }
 
         private RuntimeException unavailable() {

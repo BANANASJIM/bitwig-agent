@@ -240,6 +240,7 @@ final class ResultContractTest {
             "clips.transform", f -> "{\"targets\":[" + f.clip(0) + "],\"op\":\"doubleContent\"}",
             "clips.fades.set",
                     f -> "{\"target\":" + Refs.arrangerClip(f.track(), 8, "Verse") + ",\"out\":{\"length\":1}}",
+            "clips.pitch", f -> "{\"target\":" + f.clip(0) + ",\"semitones\":-12}",
             "clips.split",
                     f -> {
                         f.arranger.add(8, 8, "Verse");

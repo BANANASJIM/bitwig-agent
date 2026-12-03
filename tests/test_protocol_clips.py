@@ -13,6 +13,7 @@ from bitwig_agent.protocol.clips import (
     MAX_EVENT_TEMPO,
     MAX_FADE_LEVEL,
     MAX_GAIN_DB,
+    MAX_PITCH_SEMITONES,
     MAX_TRANSFORM_TARGETS,
     MIN_EVENT_TEMPO,
     TRANSFORM_OPS,
@@ -365,8 +366,8 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     assert bundled["reverse"] == {
         "action": "reverse",
         "verifiedBy": {"notes": "notes", "audio": "reversed"},
-        "arranger": True,
-        "arrangerNative": False,
+        "arranger": False,
+        "arrangerNative": True,
     }
     assert bundled["makeUnique"]["arranger"] is False
     assert bundled["makeUnique"]["arrangerNative"] is True
@@ -393,6 +394,9 @@ def test_clip_commands():
         ("clips.stretch", {"target": CLIP_REF, "tempo": MIN_EVENT_TEMPO}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": MAX_EVENT_TEMPO}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": -MAX_GAIN_DB}),
+        ("clips.pitch", {"target": ARRANGER_CLIP_REF, "semitones": -MAX_PITCH_SEMITONES}),
+        ("clips.pitch", {"target": CLIP_REF, "cents": 99}),
+        ("clips.pitch", {"target": CLIP_REF, "semitones": 0, "cents": -99}),
     ):
         assert validate_call(*args)[0] == args[1]
         assert TOOLS[args[0]].annotations == EDIT
@@ -413,6 +417,11 @@ def test_clip_commands():
         ("clips.gain", {"target": CLIP_REF, "deltaDb": 0}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": MAX_GAIN_DB + 1}),
         ("clips.gain", {"target": CLIP_REF, "deltaDb": 1.5}),
+        ("clips.pitch", {"target": CLIP_REF}),
+        ("clips.pitch", {"target": CLIP_REF, "semitones": 0, "cents": 0}),
+        ("clips.pitch", {"target": CLIP_REF, "semitones": MAX_PITCH_SEMITONES + 1}),
+        ("clips.pitch", {"target": CLIP_REF, "cents": 100}),
+        ("clips.pitch", {"target": CLIP_REF, "semitones": 0.5}),
     ):
         with pytest.raises(ValidationError):
             validate_call(method, bad)
