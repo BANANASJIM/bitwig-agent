@@ -559,8 +559,12 @@ def test_the_monitor_waits_for_the_sandbox_and_any_closing_down_before_it_ends(t
     sandbox_fd = lock.hold(lock.sandbox_path(tmp_path))
     closing = lock.take(lock.closing_path(tmp_path))
     ended = threading.Event()
-    watcher = threading.Thread(target=lambda: (lock.wait_ended(tmp_path), ended.set()), daemon=True)
-    watcher.start()
+
+    def watch() -> None:
+        lock.wait_ended(tmp_path)
+        ended.set()
+
+    threading.Thread(target=watch, daemon=True).start()
     assert not ended.wait(0.2)
     os.close(sandbox_fd)  # the sandbox is gone, but a native-down is still closing the run
     assert not ended.wait(0.2)
@@ -935,11 +939,15 @@ def test_up_refuses_an_extension_without_the_adapter_of_the_host(tmp_path, deskt
     assert desktop.spawned == []
 
 
+def install(cfg: config.Config, entry: str) -> None:
+    """An extension holding only entry, installed in the isolated home."""
+    with zipfile.ZipFile(cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION, "w") as archive:
+        archive.writestr(entry, b"")
+
+
 def test_up_refuses_an_installed_extension_without_the_adapter(tmp_path, desktop, monkeypatch):
     cfg = prepared(tmp_path, desktop, monkeypatch)
-    installed = cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION
-    with zipfile.ZipFile(installed, "w") as archive:
-        archive.writestr("META-INF/MANIFEST.MF", b"")
+    install(cfg, "META-INF/MANIFEST.MF")
     with pytest.raises(SystemExit, match=re.escape("has no BitwigAgentGridInsertion_6_1_7.class")):
         harness.up(cfg, "6.1.7", "")
 
@@ -955,14 +963,11 @@ def test_up_refuses_a_missing_extension_before_it_creates_anything(tmp_path, des
 
 def test_a_queued_up_checks_the_extension_again_once_it_holds_the_lock(tmp_path, desktop, monkeypatch):
     cfg = prepared(tmp_path, desktop, monkeypatch)
-    installed = cfg.iso(cfg.host("6.1.7")) / "BWS/Extensions" / harness.EXTENSION
-    with zipfile.ZipFile(installed, "w") as archive:
-        archive.writestr("BitwigAgentGridInsertion_6_1_7.class", b"adapter")
+    install(cfg, "BitwigAgentGridInsertion_6_1_7.class")
     take_lock = harness.take_lock
 
     def previous_run_swaps_the_extension(wait):
-        with zipfile.ZipFile(installed, "w") as archive:
-            archive.writestr("META-INF/MANIFEST.MF", b"")
+        install(cfg, "META-INF/MANIFEST.MF")
         return take_lock(wait)
 
     monkeypatch.setattr(harness, "take_lock", previous_run_swaps_the_extension)
