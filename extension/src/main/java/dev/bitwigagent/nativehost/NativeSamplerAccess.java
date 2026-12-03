@@ -35,7 +35,9 @@ import java.util.Map;
  * of a whole audio file (its "Load Sample" transaction), the call Bitwig's Sampler factory makes; the boolean picks the
  * new sample's key tracking. Zone ranges are the zone's setters and the root key and played region its sample's, as the
  * zone editor's inspector writes them. Several edits run in one document transaction, so they make one Undo step (the
- * transaction manager reports only the outermost begin and end). Only the keys that find the resource bind up front;
+ * transaction manager reports only the outermost begin and end). A single or sliced sample's root key and key tracking
+ * (Bitwig's Keytrack toggle, a value 0..1 the inspector writes as 0 or 1 and the host reads as on when it is not 0) are
+ * its own getters and setters, the ones Bitwig's own project API wraps. Only the keys that find the resource bind up front;
  * the slice reads, slice edits, slicing setters, single-sample reads, zone reads and edits and the load bind on first
  * use, so a key a host lacks fails only its own part.
  */
@@ -52,6 +54,8 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     private final LazyBinding<Setters> setters = new LazyBinding<>("Exact Sampler slicing setters unavailable: ");
     private final LazyBinding<ZoneSetters> zoneSetters = new LazyBinding<>("Exact Sampler zone setters unavailable: ");
     private final LazyBinding<Loading> loading = new LazyBinding<>("Exact Sampler load bindings unavailable: ");
+    private final LazyBinding<Tuning> tuning = new LazyBinding<>("Exact Sampler key tracking bindings unavailable: ");
+    private final LazyBinding<Tuners> tuners = new LazyBinding<>("Exact Sampler key tracking setters unavailable: ");
     private final LazyBinding<Transaction> transaction =
             new LazyBinding<>("Exact Sampler transaction bindings unavailable: ");
 
@@ -151,6 +155,30 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         }
     }
 
+    /** A single and a sliced sample's root key and key tracking reads. */
+    private static final class Tuning {
+        final Method singleRootKey, singleKeyTrack, slicedRootKey, slicedKeyTrack;
+
+        Tuning(NativeHost.Access a) throws ReflectiveOperationException {
+            singleRootKey = a.exactMethod("sample.single.rootKey", int.class, false);
+            singleKeyTrack = a.exactMethod("sample.single.keyTrack", double.class, false);
+            slicedRootKey = a.exactMethod("sample.slicedBase.rootKey", int.class, false);
+            slicedKeyTrack = a.exactMethod("sample.slicedBase.keyTrack", double.class, false);
+        }
+    }
+
+    /** A single and a sliced sample's root key and key tracking setters. */
+    private static final class Tuners {
+        final Method singleRootKey, singleKeyTrack, slicedRootKey, slicedKeyTrack;
+
+        Tuners(NativeHost.Access a) throws ReflectiveOperationException {
+            singleRootKey = a.exactMethod("sample.single.setRootKey", void.class, false, int.class);
+            singleKeyTrack = a.exactMethod("sample.single.setKeyTrack", void.class, false, double.class);
+            slicedRootKey = a.exactMethod("sample.slicedBase.setRootKey", void.class, false, int.class);
+            slicedKeyTrack = a.exactMethod("sample.slicedBase.setKeyTrack", void.class, false, double.class);
+        }
+    }
+
     /** Opening an audio file and the resource component's Load Sample. */
     private static final class Loading {
         final Constructor<?> path;
@@ -187,13 +215,14 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         }
     }
 
-    /** A single sample's name, root key and played region. */
+    /** A single sample's name, root key, key tracking and played region. */
     private static final class Single {
-        final Method name, rootKey, start, end;
+        final Method name, rootKey, keyTrack, start, end;
 
         Single(NativeHost.Access a) throws ReflectiveOperationException {
             name = a.exactMethod("sample.single.name", String.class, false);
             rootKey = a.exactMethod("sample.single.rootKey", int.class, false);
+            keyTrack = a.exactMethod("sample.single.keyTrack", double.class, false);
             start = a.exactMethod("sample.single.start", double.class, false);
             end = a.exactMethod("sample.single.end", double.class, false);
         }
@@ -290,6 +319,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         return new SamplerModule.Sample(
                 (String) a.invoke(b.name, sample),
                 (Integer) a.invoke(b.rootKey, sample),
+                (Double) a.invoke(b.keyTrack, sample) != 0,
                 (Double) a.invoke(b.start, sample),
                 (Double) a.invoke(b.end, sample));
     }
@@ -394,6 +424,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public void requireZoneEdits() {
         zoneSetters.get(() -> new ZoneSetters(a));
+        tuners();
     }
 
     @Override
@@ -408,9 +439,38 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         if (to.lowVelocity != from.lowVelocity) a.invoke(b.lowVelocity, zone, to.lowVelocity);
         if (to.highVelocity < from.highVelocity) a.invoke(b.highVelocity, zone, to.highVelocity);
         if (to.sample.rootKey != from.sample.rootKey) a.invoke(b.rootKey, sample, to.sample.rootKey);
+        if (to.sample.keyTracking != from.sample.keyTracking)
+            a.invoke(tuners().singleKeyTrack, sample, to.sample.keyTracking ? 1.0 : 0.0);
         if (to.sample.end > from.sample.end) a.invoke(b.end, sample, to.sample.end);
         if (to.sample.start != from.sample.start) a.invoke(b.start, sample, to.sample.start);
         if (to.sample.end < from.sample.end) a.invoke(b.end, sample, to.sample.end);
+    }
+
+    private Tuners tuners() {
+        return tuners.get(() -> new Tuners(a));
+    }
+
+    @Override
+    public SamplerModule.Tuning tuning(Object resource) {
+        Tuning b = tuning.get(() -> new Tuning(a));
+        boolean sliced = slicedType.isInstance(resource);
+        return new SamplerModule.Tuning(
+                (Integer) a.invoke(sliced ? b.slicedRootKey : b.singleRootKey, resource),
+                (Double) a.invoke(sliced ? b.slicedKeyTrack : b.singleKeyTrack, resource) != 0);
+    }
+
+    @Override
+    public void requireTuning() {
+        tuners();
+    }
+
+    @Override
+    public void tune(Object resource, SamplerModule.Tuning from, SamplerModule.Tuning to) {
+        Tuners b = tuners();
+        boolean sliced = slicedType.isInstance(resource);
+        if (to.rootKey != from.rootKey) a.invoke(sliced ? b.slicedRootKey : b.singleRootKey, resource, to.rootKey);
+        if (to.keyTracking != from.keyTracking)
+            a.invoke(sliced ? b.slicedKeyTrack : b.singleKeyTrack, resource, to.keyTracking ? 1.0 : 0.0);
     }
 
     @Override

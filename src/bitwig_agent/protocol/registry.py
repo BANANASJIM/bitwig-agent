@@ -84,6 +84,7 @@ INSPECT: dict[str, str] = {
     "devices.sampler.slicing.set": "devices.sampler.get",
     "devices.sampler.load": "devices.sampler.get",
     "devices.sampler.zones.set": "devices.sampler.get",
+    "devices.sampler.set": "devices.sampler.get",
     "markers.insert": "markers.list",
     "markers.set": "markers.list",
     "markers.delete": "markers.list",

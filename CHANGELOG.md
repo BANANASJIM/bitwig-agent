@@ -6,6 +6,14 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- Sampler key tracking: `devices.sampler.set {target, keyTracking?, rootKey?}` sets the root key and the Keytrack toggle of the single or sliced sample a Sampler plays, and `devices.sampler.zones.set` takes `keyTracking` for a multisample zone (`expect.keyTracking` is compared when given). `devices.sampler.get` reads `keyTracking` in every sample, and `rootKey` and `keyTracking` on a sliced sample. One Undo step each, read back natively. A sliced Sampler and the zones `clips.slice to:multisample` makes do not key-track by default, which is why notes and the `transpose` expression did not change a slice's pitch.
+
+### Fixed
+
+- `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
+
 ## [0.6.0] - 2026-12-03
 
 ### Breaking changes

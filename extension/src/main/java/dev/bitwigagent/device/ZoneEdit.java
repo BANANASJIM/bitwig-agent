@@ -1,6 +1,7 @@
 package dev.bitwigagent.device;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -10,8 +11,8 @@ import dev.bitwigagent.core.Verification;
 import java.util.List;
 
 /**
- * devices.sampler.zones.set: one multisample zone's key and velocity ranges and its sample's root key and played
- * region (seconds), compare-and-set against the zone as read, in one Undo step, read back natively.
+ * devices.sampler.zones.set: one multisample zone's key and velocity ranges and its sample's root key, key tracking and
+ * played region (seconds), compare-and-set against the zone as read, in one Undo step, read back natively.
  */
 final class ZoneEdit {
     private final int index;
@@ -66,6 +67,7 @@ final class ZoneEdit {
                 new SamplerModule.Sample(
                         z.sample.name,
                         integer("rootKey", z.sample.rootKey),
+                        p.has("keyTracking") ? p.get("keyTracking").getAsBoolean() : z.sample.keyTracking,
                         number("start", z.sample.start),
                         number("end", z.sample.end)));
         if (out.lowKey > out.highKey) throw Errors.invalid("lowKey must not be above highKey.");
@@ -90,16 +92,23 @@ final class ZoneEdit {
         out.addProperty("lowVelocity", z.lowVelocity);
         out.addProperty("highVelocity", z.highVelocity);
         out.addProperty("rootKey", z.sample.rootKey);
+        out.addProperty("keyTracking", z.sample.keyTracking);
         out.addProperty("start", z.sample.start);
         out.addProperty("end", z.sample.end);
         return out;
     }
 
+    /** Whether the zone has every field {@code fields} names; an expect may leave out keyTracking. */
     private static boolean matches(SamplerModule.Zone z, JsonObject fields) {
         if (z == null) return false;
         JsonObject read = row(z);
-        for (String key : read.keySet())
-            if (read.get(key).getAsDouble() != fields.get(key).getAsDouble()) return false;
+        for (String key : fields.keySet()) {
+            if (!read.has(key)) continue;
+            JsonPrimitive now = read.getAsJsonPrimitive(key), wanted = fields.getAsJsonPrimitive(key);
+            if (now.isBoolean()
+                    ? now.getAsBoolean() != wanted.getAsBoolean()
+                    : now.getAsDouble() != wanted.getAsDouble()) return false;
+        }
         return true;
     }
 }

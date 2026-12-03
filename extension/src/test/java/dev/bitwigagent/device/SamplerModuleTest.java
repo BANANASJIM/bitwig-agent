@@ -57,6 +57,8 @@ public final class SamplerModuleTest {
             test.fake.audioFiles.add(VOCAL);
             return test.run(method, "file", VOCAL).result.join();
         }
+        if (method.equals(SamplerModule.SET))
+            return test.run(method, "keyTracking", true).result.join();
         if (method.equals(SamplerModule.ZONE)) {
             test.multisample();
             return test.run(method, "index", 0, "lowKey", 12, "expect", test.zoneExpect(2))
@@ -85,13 +87,15 @@ public final class SamplerModuleTest {
         assertEquals(0, first.get("index").getAsInt());
         assertEquals(1, first.get("end").getAsDouble());
         assertFalse(first.get("manual").getAsBoolean());
+        assertEquals(60, result.get("rootKey").getAsInt());
+        assertFalse(result.get("keyTracking").getAsBoolean(), "a new sliced Sampler does not key-track");
         assertEquals(target(), result.getAsJsonObject("ref"));
         assertEquals("fake", result.get("nativeVersion").getAsString());
     }
 
     @Test
     void readsASingleSampleAMultisampleAndNothing() {
-        SamplerModule.Sample kick = new SamplerModule.Sample("Kick", 36, 0, 0.5);
+        SamplerModule.Sample kick = new SamplerModule.Sample("Kick", 36, false, 0, 0.5);
         FakeSampler.Resource single = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
         single.sample = kick;
         fake.sampler(root).resource = single;
@@ -100,6 +104,7 @@ public final class SamplerModuleTest {
         JsonObject sample = result.getAsJsonObject("sample");
         assertEquals("Kick", sample.get("name").getAsString());
         assertEquals(36, sample.get("rootKey").getAsInt());
+        assertFalse(sample.get("keyTracking").getAsBoolean());
         assertEquals(0.5, sample.get("end").getAsDouble());
         assertFalse(result.has("slices"));
 
@@ -217,7 +222,7 @@ public final class SamplerModuleTest {
     }
 
     static final String VOCAL = "/samples/vocal.wav";
-    private static final SamplerModule.Sample KICK = new SamplerModule.Sample("Kick", 36, 0, 0.5);
+    private static final SamplerModule.Sample KICK = new SamplerModule.Sample("Kick", 36, false, 0, 0.5);
 
     /** The Sampler plays a two-zone multisample: Kick on 0..47 and a copy on 48..127, both velocities 1..127. */
     private FakeSampler.Resource multisample() {
@@ -314,6 +319,83 @@ public final class SamplerModuleTest {
         assertEquals("sample", resource.get("kind").getAsString());
         assertEquals("vocal.wav", resource.getAsJsonObject("sample").get("name").getAsString());
         assertEquals(target(), result.getAsJsonObject("ref"));
+    }
+
+    @Test
+    void aKeyTrackedLoadTakesTheRootKeyTheFileGives() {
+        String named = "/samples/tone_C5.wav";
+        fake.audioFiles.add(named);
+        fake.fileRootKeys.put(named, 84);
+        JsonObject tracked = assertOutcome("applied", run(SamplerModule.LOAD, "file", named))
+                .getAsJsonObject("resource")
+                .getAsJsonObject("sample");
+        assertEquals(84, tracked.get("rootKey").getAsInt());
+        assertTrue(tracked.get("keyTracking").getAsBoolean());
+        JsonObject fixed = assertOutcome("applied", run(SamplerModule.LOAD, "file", named, "keyTracking", false))
+                .getAsJsonObject("resource")
+                .getAsJsonObject("sample");
+        assertEquals(60, fixed.get("rootKey").getAsInt());
+        assertFalse(fixed.get("keyTracking").getAsBoolean());
+    }
+
+    @Test
+    void setsASlicedSamplesKeyTrackingAndRootKeyInOneUndoStep() {
+        JsonObject result = assertOutcome("applied", run(SamplerModule.SET, "keyTracking", true, "rootKey", 36));
+        assertEquals("native_readback", result.get("verification").getAsString());
+        JsonObject resource = result.getAsJsonObject("resource");
+        assertEquals("sliced", resource.get("kind").getAsString());
+        assertTrue(resource.get("keyTracking").getAsBoolean());
+        assertEquals(36, resource.get("rootKey").getAsInt());
+        assertEquals(1, fake.transactions);
+        assertOutcome("already_matched", run(SamplerModule.SET, "keyTracking", true));
+        assertEquals(1, fake.edits);
+    }
+
+    @Test
+    void setsASingleSamplesRootKey() {
+        FakeSampler.Resource single = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
+        single.sample = KICK;
+        fake.sampler(root).resource = single;
+        JsonObject sample = assertOutcome("applied", run(SamplerModule.SET, "rootKey", 48))
+                .getAsJsonObject("resource")
+                .getAsJsonObject("sample");
+        assertEquals(48, sample.get("rootKey").getAsInt());
+        assertFalse(sample.get("keyTracking").getAsBoolean());
+        assertEquals("Kick", sample.get("name").getAsString());
+    }
+
+    @Test
+    void refusesASampleEditWithoutAFieldOrOnAMultisampleOrNothing() {
+        assertRpcError("invalid_params", run(SamplerModule.SET));
+        multisample();
+        assertRpcError("invalid_target", run(SamplerModule.SET, "keyTracking", true));
+        fake.sampler(root).resource = null;
+        assertRpcError("invalid_target", run(SamplerModule.SET, "keyTracking", true));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void aSampleEditThatDoesNotReadBackIsUnknown() {
+        fake.misreport = true;
+        JsonObject result = assertOutcome("unknown", run(SamplerModule.SET, "keyTracking", true));
+        assertEquals("readback_mismatch", result.get("reason").getAsString());
+        assertFalse(result.getAsJsonObject("resource").get("keyTracking").getAsBoolean());
+    }
+
+    @Test
+    void setsAZonesKeyTrackingAndChecksItAgainstTheExpect() {
+        multisample();
+        JsonObject zone = assertOutcome(
+                        "applied", run(SamplerModule.ZONE, "index", 0, "keyTracking", true, "expect", zoneExpect(2)))
+                .getAsJsonObject("zone");
+        assertTrue(zone.getAsJsonObject("sample").get("keyTracking").getAsBoolean());
+        JsonObject stale = zoneExpect(2);
+        stale.addProperty("keyTracking", false);
+        assertRpcError("target_changed", run(SamplerModule.ZONE, "index", 0, "lowKey", 3, "expect", stale));
+        JsonObject current = zoneExpect(2);
+        current.addProperty("keyTracking", true);
+        assertOutcome("already_matched", run(SamplerModule.ZONE, "index", 0, "keyTracking", true, "expect", current));
+        assertEquals(1, fake.edits);
     }
 
     @Test

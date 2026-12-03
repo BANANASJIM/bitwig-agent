@@ -105,3 +105,17 @@ def test_zone_edit_takes_the_zone_read_and_its_fields():
     ):
         with pytest.raises(ValidationError):
             validate_call("devices.sampler.zones.set", {**TARGET, **bad})
+
+
+def test_zone_edit_takes_key_tracking_and_compares_it_when_expected():
+    call = {**TARGET, "index": 0, "keyTracking": True, "expect": {**ZONE, "keyTracking": False}}
+    assert validate_call("devices.sampler.zones.set", call)[0] == call
+
+
+def test_sample_edit_takes_key_tracking_or_a_root_key():
+    for fields in ({"keyTracking": True}, {"rootKey": 82}, {"keyTracking": False, "rootKey": 36}):
+        call = {**TARGET, **fields}
+        assert validate_call("devices.sampler.set", call)[0] == call
+    for bad in ({}, {"rootKey": 128}, {"keyTracking": "on"}):
+        with pytest.raises(ValidationError):
+            validate_call("devices.sampler.set", {**TARGET, **bad})
