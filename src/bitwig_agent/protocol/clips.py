@@ -1342,7 +1342,11 @@ CLIPS_CONSOLIDATE_DESCRIPTION = (
     "(listed in replaced). One Undo step. Verified by reading the lane back: exactly one new clip over that span and "
     "every target gone; clip is the new clip {ref, start, length}, replaced the clips it took the place of. Bitwig "
     "selects the new clip; the user's arranger clip selection and the play position are put back afterwards "
-    "(selectionSideEffect, positionSideEffect). Note and audio clips. A result that does not read back is unknown "
+    "(selectionSideEffect, positionSideEffect). Note and audio clips. Like Bitwig's own Consolidate (User Guide, "
+    "Operator Functions) it prints note operators into fixed notes: a clip with a fixed Seed (a recorded one) has its "
+    "Chance and Spread printed, Recurrence and Occurrence results are flattened, Repeats are kept; for note clips "
+    "baked lists the operators the replaced notes carried and no note of the new clip does, with a warning when it is "
+    "not empty (notes.set the source notes back to keep them). A result that does not read back is unknown "
     "and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport."
 )
 CLIPS_PITCH_DESCRIPTION = (

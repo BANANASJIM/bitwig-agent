@@ -8,6 +8,7 @@ import com.google.gson.*;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.launcher.LauncherFake;
 import dev.bitwigagent.launcher.Note;
+import dev.bitwigagent.launcher.NoteFeatures;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -490,6 +491,26 @@ final class ArrangerEditsTest {
         assertEquals("restored", out.get("selectionSideEffect").getAsString());
         assertEquals(3, timeline.find(ref(8, "")).notes.size());
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void consolidateReportsTheNoteOperatorsBitwigPrintedIntoFixedNotes() {
+        ArrangerTimeline.Clip chorus = timeline.add(14, 4, "Chorus");
+        NoteFeatures.Builder skipsFirst = new NoteFeatures.Builder();
+        skipsFirst.recurrence = new NoteFeatures.Recurrence(2, 0b10);
+        NoteFeatures.Builder chance = new NoteFeatures.Builder();
+        chance.chance = 0.5;
+        chorus.notes.add(Note.canonical(0, 50, 1, 1, 100).with(skipsFirst.build()));
+        chorus.notes.add(Note.canonical(0, 52, 2, 1, 100).with(chance.build()));
+        JsonObject out = f.call("clips.consolidate", params("targets", array(verse(), ref(14, "Chorus"))));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals(array("recurrence"), out.get("baked"), "Chance stayed, so only Recurrence is listed");
+        assertTrue(out.getAsJsonArray("warnings").get(0).getAsString().startsWith(ArrangerEdits.BAKED), out.toString());
+        timeline.add(20, 2, "Bridge");
+        timeline.add(24, 2, "Outro");
+        out = f.call("clips.consolidate", params("targets", array(ref(20, "Bridge"), ref(24, "Outro"))));
+        assertEquals(array(), out.get("baked"));
+        assertFalse(out.has("warnings"), "nothing printed: no warning");
     }
 
     @Test
