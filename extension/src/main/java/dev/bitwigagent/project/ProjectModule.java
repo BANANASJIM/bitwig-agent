@@ -342,7 +342,13 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             return;
         }
         if (opening.done && name.equals(application.projectName().get())) {
-            op.result.complete(opened(Results.outcome(Outcome.APPLIED, Verification.API_READBACK), name, file, bridge));
+            bridge.execute(() -> {
+                try {
+                    selected(op, file, name, bridge);
+                } catch (RuntimeException | Error error) {
+                    op.fail(error);
+                }
+            });
             return;
         }
         JsonObject result = Errors.unknownResult(Errors.unknown(
@@ -351,6 +357,22 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                         + " but the controller's project name is not " + name
                         + " yet. A dialog (missing files, a newer version) may be waiting; inspect status.projectName,"
                         + " never retry."));
+        op.result.complete(opened(result, name, file, bridge));
+    }
+
+    /**
+     * Applied only when the selected project is the file itself: a project already selected may carry the same name
+     * (another folder). Native document thread.
+     */
+    private void selected(HostOperation op, Path file, String name, SaveAsAccess bridge) {
+        Path selected = bridge.projectFile(project);
+        JsonObject result = file.equals(selected)
+                ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
+                : Errors.unknownResult(Errors.unknown(
+                        Reason.READBACK_MISMATCH,
+                        "Bitwig reported the project open, but the selected project's file is " + selected
+                                + ", not this one (a project of the same name). Inspect status, never retry."));
+        result.addProperty("selectedFile", selected == null ? null : selected.toString());
         op.result.complete(opened(result, name, file, bridge));
     }
 

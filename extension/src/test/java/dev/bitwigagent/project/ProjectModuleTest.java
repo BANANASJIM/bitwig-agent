@@ -477,8 +477,25 @@ public final class ProjectModuleTest {
                         && result.get("expectedProjectName").getAsString().equals("Other")
                         && result.get("file").getAsString().equals(other.toString()),
                 "the controller reads the opened project's name: " + result);
+        assertEquals(other.toString(), result.get("selectedFile").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
         assertOutcome("already_matched", sim.open(sim.file, 5000));
         assertEquals(1, sim.dispatches, "the open project's own file sends nothing");
+    }
+
+    @Test
+    void anOpenIsAppliedOnlyWhenTheSelectedProjectIsTheFileNotOneOfTheSameName() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Song");
+        Path same = sim.root.resolve("Elsewhere/Song.bwproject");
+        Files.createDirectories(same.getParent());
+        Files.write(same, new byte[] {1});
+        sim.selects = false;
+        JsonObject result = assertUnknown("readback_mismatch", sim.open(same, 5000));
+        assertEquals(sim.file.toString(), result.get("selectedFile").getAsString(), "the project still selected");
+        sim.selects = true;
+        assertOutcome("applied", sim.open(same, 5000));
+        assertEquals(2, sim.dispatches);
     }
 
     @Test
@@ -493,6 +510,7 @@ public final class ProjectModuleTest {
         assertUnknown("job_failed", sim.open(other, 5000));
         sim.failure = null;
         sim.renames = false;
+        sim.selects = false;
         assertUnknown("not_observed", sim.open(other, 150));
         sim.renames = true;
         sim.silent = true;
@@ -566,6 +584,9 @@ public final class ProjectModuleTest {
         boolean[] collected;
         int dispatches;
         boolean renames = true, silent, executeFails, throwAfter;
+        /** Whether an open selects the opened project (its file becomes the selected project's file), as natively. */
+        boolean selects = true;
+
         String refusal, failure;
         ProjectModule.Completion late;
 
@@ -652,6 +673,7 @@ public final class ProjectModuleTest {
                         fixture.application
                                 .child("projectName")
                                 .emit(path.getFileName().toString().replace(".bwproject", ""));
+                    if (selects) file = path;
                     if (silent) late = done;
                     else done.completed();
                 }
