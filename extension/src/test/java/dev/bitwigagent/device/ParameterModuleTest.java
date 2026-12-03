@@ -95,40 +95,74 @@ public final class ParameterModuleTest {
     }
 
     private static final class Fixture {
-        final HostFixture host = new HostFixture();
-        final FakeHost bank = host.tracks[0].child("createDeviceBank");
-        final FakeHost eqNode = bank.item(0), compNode = bank.item(1), rackNode = bank.item(2);
-        final Direct eqParameters = new Direct(eqNode), compParameters = new Direct(compNode);
-        /** The device inside the rack's chain, in the simulated native document. */
-        final FakeChains.Node synth = new FakeChains.Node("Polysynth", "instrument");
+        final HostFixture host;
+        final FakeHost bank;
+        final FakeHost eqNode, compNode, rackNode;
+        final Direct eqParameters, compParameters;
+        /** The root devices and the device inside the rack's chain, in the simulated native document. */
+        final FakeChains.Node eqNative = new FakeChains.Node("EQ+", "audio-effect"),
+                compNative = new FakeChains.Node("Comp", "audio-effect"),
+                synth = new FakeChains.Node("Polysynth", "instrument");
 
+        final FakeChains.Param gain, freq, mode, ratio;
         final ParameterModule parameters;
-        final DeviceSources sources = host.services.sources;
+        final DeviceSources sources;
 
         Fixture() {
+            this(new HostFixture());
+        }
+
+        Fixture(HostFixture host) {
+            this.host = host;
+            bank = host.tracks[0].child("createDeviceBank");
+            eqNode = bank.item(0);
+            compNode = bank.item(1);
+            rackNode = bank.item(2);
+            eqParameters = new Direct(eqNode);
+            compParameters = new Direct(compNode);
+            sources = host.services.sources;
+            compParameters.later = host.tasks;
             eqParameters.later = host.tasks;
-            eqParameters.values.put("gain", .5);
-            eqParameters.names.put("gain", "Gain");
-            eqParameters.displays.put("gain", v -> String.format("%.1f dB", -24 + 36 * v));
-            eqParameters.values.put("freq", .25);
-            eqParameters.names.put("freq", "Frequency");
-            eqParameters.displays.put("freq", v -> String.format("%.0f Hz", 20 * Math.pow(1000, v)));
-            eqParameters.values.put("mode", 0.0);
-            eqParameters.names.put("mode", "Mode");
-            eqParameters.displays.put("mode", v -> "LP 24");
-            compParameters.values.put("ratio", .1);
-            compParameters.names.put("ratio", "Ratio");
+            gain = param(eqParameters, eqNative, "gain", "Gain", .5, v -> String.format("%.1f dB", -24 + 36 * v));
+            freq = param(eqParameters, eqNative, "freq", "Frequency", .25, Fixture::hertz);
+            mode = param(eqParameters, eqNative, "mode", "Mode", 0, v -> "LP 24");
+            ratio = param(
+                    compParameters, compNative, "ratio", "Ratio", .1, v -> String.format("%.2f dB", -60 + 66 * v));
+            ratio.reported = v -> compParameters.values.put("ratio", v);
             device(eqNode, 0, "EQ+", "audio-effect");
             device(compNode, 1, "Comp", "audio-effect");
             device(rackNode, 2, "Instrument Layer", "instrument");
             bank.child("itemCount").emit(3);
-            host.services
-                    .nativeChains
-                    .root(0, 2, FakeChains.device("Instrument Layer").layered())
-                    .chain(LAYER, "Pad", synth);
-            synth.param("cutoff", "Cutoff", .5).display = v -> String.format("%.0f Hz", 20 * Math.pow(1000, v));
+            FakeChains chains = host.services.nativeChains;
+            if (chains != null) {
+                chains.root(0, 0, eqNative);
+                chains.root(0, 1, compNative);
+                chains.root(0, 2, FakeChains.device("Instrument Layer").layered())
+                        .chain(LAYER, "Pad", synth);
+            }
+            synth.param("cutoff", "Cutoff", .5).display = Fixture::hertz;
             RemoteModule remotes = host.services.remote();
             parameters = host.services.parameters(remotes);
+        }
+
+        static String hertz(double v) {
+            return String.format("%.0f Hz", 20 * Math.pow(1000, v));
+        }
+
+        /** One parameter as the API reports it and as the native document holds it. */
+        static FakeChains.Param param(
+                Direct api, FakeChains.Node node, String id, String name, double value, DoubleFunction<String> shown) {
+            api.values.put(id, value);
+            api.names.put(id, name);
+            api.displays.put(id, shown);
+            FakeChains.Param param = node.param(id, name, value);
+            param.display = shown;
+            return param;
+        }
+
+        /** Makes the Comp a plug-in. */
+        void plugin() {
+            compNode.child("isPlugin").emit(true);
         }
 
         static void device(FakeHost node, int position, String name, String type) {
@@ -158,6 +192,11 @@ public final class ParameterModuleTest {
             finish(op);
             return assertRpcError(reason, op);
         }
+
+        /** Writes of either kind to the EQ: through the proxy and natively. */
+        int eqWrites() {
+            return eqParameters.writes + gain.writes + freq.writes + mode.writes;
+        }
     }
 
     private static JsonObject params(JsonObject target, String value) {
@@ -171,6 +210,14 @@ public final class ParameterModuleTest {
         JsonObject p = new JsonObject();
         p.add("target", parent);
         return p;
+    }
+
+    private static JsonObject observed(JsonObject result) {
+        return result.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
+    }
+
+    private static String solvedDisplay(JsonObject result) {
+        return result.getAsJsonObject("displayWrite").get("observedDisplay").getAsString();
     }
 
     @Test
@@ -226,7 +273,7 @@ public final class ParameterModuleTest {
                     back.get("outcome").getAsString(),
                     parameter.get("name").getAsString());
         }
-        assertEquals(0, f.eqParameters.writes, "writing the read value back sends nothing");
+        assertEquals(0, f.eqWrites(), "writing the read value back sends nothing");
     }
 
     @Test
@@ -265,61 +312,79 @@ public final class ParameterModuleTest {
     }
 
     @Test
-    void aPluginParameterIsWrittenAndReadBackNativelyAndItsDisplayIsNotSolved() {
+    void aRootDeviceParameterIsWrittenNativelyOnceAndComesBackWithItsDisplay() {
         Fixture f = new Fixture();
-        f.compNode.child("isPlugin").emit(true);
-        FakeChains.Param ratio = f.host.services
-                .nativeChains
-                .root(0, 1, FakeChains.device("Comp"))
-                .param("ratio", "Ratio", .1);
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.75"));
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(Refs.parameter(eq, "gain", "Gain"), result.get("ref"));
+        JsonObject value = result.getAsJsonObject("fields").getAsJsonObject("value");
+        assertEquals(.75, value.get("requested").getAsDouble());
+        assertEquals("3.0 dB", observed(result).get("display").getAsString(), "the display the write produced");
+        assertEquals(.75, f.gain.value, 1e-4);
+        assertEquals(0, f.eqParameters.writes, "never through the proxy");
+        JsonObject again = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        assertEquals("3.0 dB", observed(again).get("display").getAsString());
+        assertEquals(1, f.gain.writes, "nothing is sent when the value is already there");
+    }
+
+    @Test
+    void aWriteNeedsNoListingFirstAndAWriteTheHostDoesNotKeepIsUnknown() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(comp));
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.25"));
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals(.25, f.gain.value, 1e-4);
+        f.gain.sticks = .4;
+        JsonObject lost = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
+        assertEquals("unknown", lost.get("outcome").getAsString());
+        assertEquals("readback_mismatch", lost.get("reason").getAsString());
+        assertEquals(.4, observed(lost).get("value").getAsDouble());
+    }
+
+    @Test
+    void aPluginParameterIsWrittenNativelyAndCarriesTheDisplayTheApiReportsAfterTheWrite() {
+        Fixture f = new Fixture();
+        f.plugin();
         JsonObject written = f.run("parameters.set", params(Refs.parameter(comp, "ratio", "Ratio"), "0.5"));
         assertEquals("applied", written.get("outcome").getAsString(), written.toString());
         assertEquals("native_readback", written.get("verification").getAsString());
-        assertEquals(.5, ratio.value, 1e-4);
-        JsonObject observed =
-                written.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
-        assertFalse(observed.has("display"), "a plug-in's display lags its write: " + observed);
+        assertEquals(.5, f.ratio.value, 1e-4);
+        assertEquals("-27.00 dB", observed(written).get("display").getAsString(), "the API's text of the new value");
         assertEquals(0, f.compParameters.writes, "the proxy, which never reports a plug-in's new value, is not used");
+        assertNull(f.compParameters.observed, "the display observation ends with the request");
         JsonObject row = f.run("parameters.list", list(comp))
                 .getAsJsonArray("parameters")
                 .get(0)
                 .getAsJsonObject();
         assertEquals(.5, row.getAsJsonObject("value").get("value").getAsDouble(), 1e-4, "listed natively: " + row);
-        assertEquals(
-                "already_matched",
-                f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"))
-                        .get("outcome")
-                        .getAsString());
-        f.refused(
-                "unsupported_scope",
-                "parameters.set",
-                params(Refs.parameter(comp, "ratio", null), "{\"display\":\"4:1\"}"));
-        assertEquals(1, ratio.writes, "a display is refused before any write");
-    }
-
-    @Test
-    void aBareValueIsWrittenOnceAndAMatchingOneIsNotWritten() {
-        Fixture f = new Fixture();
-        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.75"));
-        assertEquals("applied", result.get("outcome").getAsString());
-        assertEquals(Refs.parameter(eq, "gain", "Gain"), result.get("ref"));
-        JsonObject value = result.getAsJsonObject("fields").getAsJsonObject("value");
-        assertEquals(.75, value.get("requested").getAsDouble());
-        assertEquals("applied", value.get("outcome").getAsString());
-        assertEquals(1, f.eqParameters.writes);
-        JsonObject again = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
+        JsonObject again = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"));
         assertEquals("already_matched", again.get("outcome").getAsString());
-        assertEquals(1, f.eqParameters.writes, "nothing is sent when the value is already there");
+        assertEquals("-27.00 dB", observed(again).get("display").getAsString());
+        f.compParameters.displays.clear();
+        JsonObject unshown = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.25"));
+        assertEquals("applied", unshown.get("outcome").getAsString());
+        assertFalse(observed(unshown).has("display"), "no display the host did not report");
     }
 
     @Test
-    void aWriteNeedsNoListingFirstAndAnotherDevicesListingDoesNotInvalidateIt() {
+    void aPluginDisplayIsSolvedOnItsNativeValueAgainstTheTextTheApiReportsEvenWhenLate() {
         Fixture f = new Fixture();
-        f.run("parameters.list", list(eq));
-        f.run("parameters.list", list(comp));
-        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.25"));
-        assertEquals("applied", result.get("outcome").getAsString());
-        assertEquals(.25, f.eqParameters.values.get("gain"), 1e-4);
+        f.plugin();
+        f.compParameters.delayMs = 120;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals("-3.00 dB", solvedDisplay(result));
+        assertEquals("-3.00 dB", f.ratio.display.apply(f.ratio.value), "the text belongs to the value now held");
+        assertEquals(0, f.compParameters.writes);
+        f = new Fixture();
+        f.plugin();
+        f.compParameters.displays.clear();
+        f.refused("not_ready", "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"2 dB\"}"));
+        assertNull(f.compParameters.observed, "the observation is released when the request fails");
     }
 
     /**
@@ -372,31 +437,52 @@ public final class ParameterModuleTest {
     /** The same parameters with another value: an expect of the old value is stale and nothing is written. */
     @Test
     void aValueReportedWhileTheSlotIsEmptyIsTheOneExpectComparesWith() {
-        Fixture f = new Fixture();
-        f.run("parameters.list", list(eq));
-        f.eqNode.child("exists").emit(false);
-        f.eqParameters.values.put("gain", .9);
-        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
-        f.eqNode.child("exists").emit(true);
-        JsonObject gain = f.run("parameters.list", list(eq))
-                .getAsJsonArray("parameters")
-                .get(0)
-                .getAsJsonObject();
-        assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
-        JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
-        p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
-        f.refused("target_changed", "parameters.set", p);
-        assertEquals(0, f.eqParameters.writes, "a stale expectation writes nothing");
+        for (Fixture f : List.of(new Fixture(), new Fixture(HostFixture.withoutNativeAccess()))) {
+            f.run("parameters.list", list(eq));
+            f.eqNode.child("exists").emit(false);
+            f.eqParameters.values.put("gain", .9);
+            f.gain.value = .9;
+            f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
+            f.eqNode.child("exists").emit(true);
+            JsonObject gain = f.run("parameters.list", list(eq))
+                    .getAsJsonArray("parameters")
+                    .get(0)
+                    .getAsJsonObject();
+            assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
+            JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
+            p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
+            f.refused("target_changed", "parameters.set", p);
+            assertEquals(0, f.eqWrites(), "a stale expectation writes nothing");
+        }
     }
 
     @Test
-    void aWriteThatTheHostDoesNotShowIsUnknownWithItsReason() {
+    void aPluginWriteWhoseTextDoesNotChangeSaysItsDisplayMayBeTheOneBefore() {
         Fixture f = new Fixture();
-        f.eqParameters.ignoredWrites.add("gain");
-        JsonObject lost = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
-        assertEquals("unknown", lost.get("outcome").getAsString());
-        assertEquals("not_observed", lost.get("reason").getAsString());
-        assertEquals(1, f.eqParameters.writes);
+        f.plugin();
+        f.ratio.display = v -> String.format("%.0f dB", -60 + 66 * v);
+        f.compParameters.displays.put("ratio", f.ratio.display);
+        JsonObject same = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.102"));
+        assertEquals("applied", same.get("outcome").getAsString());
+        assertEquals("-53 dB", observed(same).get("display").getAsString());
+        assertTrue(observed(same).get("displayStale").getAsBoolean(), same.toString());
+        JsonObject moved = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"));
+        assertEquals("-27 dB", observed(moved).get("display").getAsString());
+        assertFalse(observed(moved).has("displayStale"));
+    }
+
+    @Test
+    void aPluginDisplayWhoseAdjacentValuesShareTextIsSolvedOnlyOnTextThatFollowedAProbe() {
+        Fixture f = new Fixture();
+        f.plugin();
+        f.ratio.display = v -> String.format("%.0f dB", -60 + 66 * v);
+        f.compParameters.displays.put("ratio", f.ratio.display);
+        f.compParameters.delayMs = 120;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("-3 dB", solvedDisplay(result));
+        assertEquals("-3 dB", f.ratio.display.apply(f.ratio.value), "the text belongs to the value held");
     }
 
     @Test
@@ -414,7 +500,7 @@ public final class ParameterModuleTest {
         RpcException replaced =
                 f.refused("target_changed", "parameters.set", params(Refs.parameter(eq, "gain", null), "0.5"));
         assertEquals(Refs.device(track, 0, "Eq-Three"), replaced.current);
-        assertEquals(0, f.eqParameters.writes);
+        assertEquals(0, f.eqWrites());
     }
 
     @Test
@@ -424,7 +510,10 @@ public final class ParameterModuleTest {
         p.add("expect", HostFixture.json("{\"value\":0.4}"));
         RpcException mismatch = f.refused("target_changed", "parameters.set", p);
         assertEquals(.5, mismatch.observed.get("value").getAsDouble());
-        assertEquals(0, f.eqParameters.writes);
+        p.add("value", HostFixture.json("{\"display\":\"6 dB\"}"));
+        f.refused("target_changed", "parameters.set", p);
+        assertEquals(0, f.eqWrites());
+        p.add("value", JsonParser.parseString("0.9"));
         p.add("expect", HostFixture.json("{\"value\":0.5}"));
         assertEquals("applied", f.run("parameters.set", p).get("outcome").getAsString());
     }
@@ -435,61 +524,91 @@ public final class ParameterModuleTest {
         JsonObject result =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
         assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
         JsonObject solved = result.getAsJsonObject("displayWrite");
         assertTrue(solved.get("matched").getAsBoolean());
         assertEquals("800 Hz", solved.get("observedDisplay").getAsString());
         assertEquals("bisection_on_observed_display", solved.get("method").getAsString());
         assertTrue(solved.get("probes").getAsInt() <= DisplaySolver.MAX_PROBES);
-        assertEquals("800 Hz", f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq")));
-        assertEquals(
-                "800 Hz",
-                result.getAsJsonObject("fields")
-                        .getAsJsonObject("value")
-                        .getAsJsonObject("observed")
-                        .get("display")
-                        .getAsString());
-        assertNull(f.eqParameters.observed, "the display observation ends with the request");
-        double kept = f.eqParameters.values.get("freq");
+        assertEquals("800 Hz", f.freq.display.apply(f.freq.value));
+        assertEquals("800 Hz", observed(result).get("display").getAsString());
+        assertEquals(0, f.eqParameters.writes, "never through the proxy");
+        double kept = f.freq.value;
         JsonObject far =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900000 Hz\"}"));
         assertEquals("not_applied", far.get("outcome").getAsString());
         assertEquals("readback_mismatch", far.get("reason").getAsString());
-        assertEquals(kept, f.eqParameters.values.get("freq"), 1e-4, "the value before the probes is put back");
+        assertEquals(kept, f.freq.value, 1e-4, "the value before the probes is put back");
         assertTrue(far.getAsJsonObject("displayWrite").get("restored").getAsBoolean());
     }
 
     @Test
-    void aDisplayWriteIsAlreadyMatchedWhenTheFirstProbeShowsIt() {
+    void aDisplayWriteIsAlreadyMatchedWithoutAWriteWhenTheParameterShowsIt() {
         Fixture f = new Fixture();
-        f.eqParameters.values.put("freq", .5);
-        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("freq", .5);
+        f.freq.value = .5;
         int shown = (int) Math.round(20 * Math.pow(1000, .5));
         JsonObject result =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + shown + " Hz\"}"));
         assertEquals("already_matched", result.get("outcome").getAsString());
-        assertEquals(0, f.eqParameters.writes);
+        assertEquals(0, result.getAsJsonObject("displayWrite").get("probes").getAsInt());
+        assertEquals(0, f.eqWrites());
     }
 
     @Test
     void aParameterWhoseDisplayFallsAsItsValueRisesIsSolvedToo() {
         Fixture f = new Fixture();
-        f.eqParameters.displays.put("freq", v -> String.format("%.0f Hz", 20000 - 15000 * v));
+        f.freq.display = v -> String.format("%.0f Hz", 20000 - 15000 * v);
         JsonObject result =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"8000 Hz\"}"));
         assertEquals("applied", result.get("outcome").getAsString());
-        assertEquals("8000 Hz", f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq")));
+        assertEquals("8000 Hz", f.freq.display.apply(f.freq.value));
     }
 
     @Test
     void aKiloHertzDisplayMeansTheSameFrequencyAsHertz() {
         Fixture f = new Fixture();
-        f.eqParameters.displays.put("freq", v -> String.format("%.2f kHz", 0.02 * Math.pow(1000, v)));
+        f.freq.display = v -> String.format("%.2f kHz", 0.02 * Math.pow(1000, v));
         JsonObject result =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
         assertEquals("applied", result.get("outcome").getAsString());
-        assertEquals(
-                "0.80 kHz",
-                result.getAsJsonObject("displayWrite").get("observedDisplay").getAsString());
+        assertEquals("0.80 kHz", solvedDisplay(result));
+    }
+
+    @Test
+    void aPlainNumberIsSolvedOnAParameterThatShowsOne() {
+        Fixture f = new Fixture();
+        FakeChains.Param pitch = Fixture.param(
+                f.eqParameters, f.eqNative, "pitch", "Pitch", .5, v -> String.format("%.2f", (v - .5) * 72));
+        f.eqParameters.idCallback.valueChanged(f.eqParameters.values.keySet().toArray(new String[0]));
+        f.eqParameters.nameCallback.directParameterNameChanged("pitch", "Pitch");
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "pitch", null), "{\"display\":\"-4.00\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("-4.00", solvedDisplay(result));
+        assertEquals("-4.00", pitch.display.apply(pitch.value));
+        f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "pitch", null), "{\"display\":\"-4 st\"}"));
+    }
+
+    @Test
+    void aSteppedParametersDisplayIsSolvedOnTheStepTheHostSnapsTo() {
+        Fixture f = new Fixture();
+        f.mode.steps = 4;
+        f.mode.display = v -> Math.round(v * 3 + 1) + " oct";
+        for (String target : List.of("2 oct", "4 oct", "3 oct", "1 oct", "3 oct")) {
+            JsonObject result = f.run(
+                    "parameters.set", params(Refs.parameter(eq, "mode", null), "{\"display\":\"" + target + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), target + ": " + result);
+            assertEquals(target, solvedDisplay(result));
+            assertEquals(target, observed(result).get("display").getAsString());
+            assertEquals(
+                    f.mode.value,
+                    result.getAsJsonObject("displayWrite").get("normalized").getAsDouble(),
+                    1e-9,
+                    "the step the host holds, not the probe written");
+        }
     }
 
     @Test
@@ -501,14 +620,12 @@ public final class ParameterModuleTest {
                     "parameters.set",
                     params(Refs.parameter(eq, "mode", null), "{\"display\":\"" + text + "\"}"));
         }
-        f.refused(
-                "unsupported_unit",
-                "parameters.set",
-                params(Refs.parameter(eq, "freq", null), "{\"display\":\"6 dB\"}"));
-        f.refused(
-                "unsupported_unit", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"Hz\"}"));
-        assertEquals(0, f.eqParameters.writes);
-        assertNull(f.eqParameters.observed);
+        for (String text : List.of("6 dB", "Hz", "800"))
+            f.refused(
+                    "unsupported_unit",
+                    "parameters.set",
+                    params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + text + "\"}"));
+        assertEquals(0, f.eqWrites());
     }
 
     @Test
@@ -519,6 +636,11 @@ public final class ParameterModuleTest {
                 "parameters.set",
                 params(Refs.parameter(eq, "mode", null), "{\"display\":\"800 Hz\"}"));
         assertTrue(error.getMessage().contains("displaying \"LP 24\""), error.getMessage());
+        RpcException word = f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"Random\"}"));
+        assertTrue(word.getMessage().contains("a plain number where the parameter shows one"), word.getMessage());
     }
 
     @Test
@@ -527,85 +649,100 @@ public final class ParameterModuleTest {
         f.host.transport.child("isPlaying").emit(true);
         f.refused(
                 "unsafe_state", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
-        assertEquals(0, f.eqParameters.writes);
+        assertEquals(0, f.eqWrites());
         JsonObject bare = f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "0.6"));
         assertEquals("applied", bare.get("outcome").getAsString(), "a bare value may be written while playing");
     }
 
     @Test
-    void aDisplayWriteInAChainDeviceAndTheHostNeverShowingADisplayAreAnswered() {
+    void aDisplayWriteInAChainDeviceIsSolvedTheSameWay() {
         Fixture f = new Fixture();
         JsonObject chained =
                 f.run("parameters.set", params(Refs.parameter(synth, "cutoff", null), "{\"display\":\"800 Hz\"}"));
         assertEquals("applied", chained.get("outcome").getAsString());
-        assertEquals(
-                "800 Hz",
-                chained.getAsJsonObject("displayWrite").get("observedDisplay").getAsString());
+        assertEquals("800 Hz", solvedDisplay(chained));
         assertEquals("800 Hz", f.synth.params.get("cutoff").display.apply(f.synth.params.get("cutoff").value));
-        f.compParameters.displays.clear();
-        f.refused("not_ready", "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"2 dB\"}"));
-        assertEquals(0, f.compParameters.writes);
-        assertNull(f.compParameters.observed, "the observation is released when the request fails");
     }
 
     @Test
     void aSolveThatTheTargetInterruptsIsUnknownAndSaysWhyAfterTheProbesWereWritten() {
         Fixture f = new Fixture();
+        f.plugin();
+        f.compParameters.delayMs = 60;
         HostOperation op =
-                f.start("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
-        f.eqParameters.delayMs = 60;
-        while (f.eqParameters.writes < 1) f.host.next();
-        f.eqNode.child("name").emit("Eq-Three");
+                f.start("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        while (f.ratio.writes < 1) f.host.next();
+        f.compNode.child("name").emit("Comp-Two");
         f.finish(op);
         JsonObject result = op.result.join();
-        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals("unknown", result.get("outcome").getAsString(), result.toString());
         assertEquals("target_changed", result.get("reason").getAsString());
         JsonObject solved = result.getAsJsonObject("displayWrite");
+        assertNotNull(solved, result.toString());
         assertFalse(solved.get("matched").getAsBoolean());
         assertEquals("target_changed", solved.get("failure").getAsString());
-        assertEquals(1, f.eqParameters.writes, "nothing is written once the target is no longer the one asked for");
-    }
-
-    @Test
-    void theSameDisplayAgainIsAlreadyMatchedWithoutAWrite() {
-        Fixture f = new Fixture();
-        JsonObject first =
-                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
-        assertEquals("applied", first.get("outcome").getAsString());
-        int writes = f.eqParameters.writes;
-        JsonObject again =
-                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
-        assertEquals("already_matched", again.get("outcome").getAsString());
-        assertEquals(writes, f.eqParameters.writes, "a display the parameter already shows is not probed");
-        assertEquals(0, again.getAsJsonObject("displayWrite").get("probes").getAsInt());
-    }
-
-    @Test
-    void aDisplayThatTheHostReportsLateIsNeverTakenForTheTextOfTheValueBefore() {
-        Fixture f = new Fixture();
-        f.eqParameters.delayMs = 120;
-        JsonObject result =
-                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
-        assertEquals("applied", result.get("outcome").getAsString());
-        String shownNow = f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq"));
-        assertEquals("800 Hz", shownNow);
-        assertEquals(
-                shownNow,
-                result.getAsJsonObject("displayWrite").get("observedDisplay").getAsString());
+        assertEquals(1, f.ratio.writes, "nothing is written once the target is no longer the one asked for");
     }
 
     @Test
     void anEndOfTheScaleThatReadsOffIsOutOfRangeNotAFailure() {
         Fixture f = new Fixture();
-        f.eqParameters.values.put("freq", .5);
-        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("freq", .5);
-        f.eqParameters.displays.put("freq", v -> v < 0.3 ? "Off" : String.format("%.0f Hz", 20 * Math.pow(1000, v)));
+        f.freq.value = .5;
+        f.freq.display = v -> v < 0.3 ? "Off" : Fixture.hertz(v);
         JsonObject result =
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"300 Hz\"}"));
         assertEquals("applied", result.get("outcome").getAsString());
-        assertEquals(
-                "300 Hz",
-                result.getAsJsonObject("displayWrite").get("observedDisplay").getAsString());
+        assertEquals("300 Hz", solvedDisplay(result));
+    }
+
+    @Test
+    void withoutNativeAccessARootParameterIsWrittenThroughTheProxyAndComesBackWithTheApisDisplay() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "gain", "Gain"), "0.75"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("api_readback", result.get("verification").getAsString());
+        assertEquals("3.0 dB", observed(result).get("display").getAsString());
+        assertEquals(1, f.eqParameters.writes);
+        assertEquals(0, f.gain.writes, "nothing native");
+        assertNull(f.eqParameters.observed, "the display observation ends with the request");
+        JsonObject again = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.75"));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        assertEquals("3.0 dB", observed(again).get("display").getAsString());
+        f.eqParameters.ignoredWrites.add("gain");
+        JsonObject lost = f.run("parameters.set", params(Refs.parameter(eq, "gain", null), "0.25"));
+        assertEquals("unknown", lost.get("outcome").getAsString());
+        assertEquals("not_observed", lost.get("reason").getAsString());
+        f.eqParameters.ignoredWrites.clear();
+        JsonObject p = params(Refs.parameter(eq, "gain", null), "0.9");
+        p.add("expect", HostFixture.json("{\"value\":0.4}"));
+        f.refused("target_changed", "parameters.set", p);
+        f.compParameters.values.put("ratio", .1);
+        f.plugin();
+        f.refused("host_mismatch", "parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"));
+    }
+
+    @Test
+    void withoutNativeAccessARootDisplayIsSolvedOnTheProxysValueAndText() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        f.eqParameters.delayMs = 40;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("api_readback", result.get("verification").getAsString());
+        assertEquals("800 Hz", solvedDisplay(result));
+        assertEquals("800 Hz", f.eqParameters.displays.get("freq").apply(f.eqParameters.values.get("freq")));
+        JsonObject again =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        f.refused(
+                "unsupported_unit",
+                "parameters.set",
+                params(Refs.parameter(eq, "mode", null), "{\"display\":\"LP 12\"}"));
+        f.eqParameters.displays.remove("freq");
+        f.refused("not_ready", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900 Hz\"}"));
+        f.host.transport.child("isPlaying").emit(true);
+        f.refused(
+                "unsafe_state", "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
     }
 
     @Test

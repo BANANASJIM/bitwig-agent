@@ -93,7 +93,7 @@ public final class TestServices {
     public final TrackRefs trackRefs;
     public final DeviceSources sources;
     final NativePorts natives;
-    /** The simulated native document behind {@link #chains}. */
+    /** The simulated native document behind {@link #chains}, or null for a host without native access. */
     public final FakeChains nativeChains;
 
     public final NativeChains chains;
@@ -126,7 +126,7 @@ public final class TestServices {
         trackRefs = new TrackRefs(window);
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
-        chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);

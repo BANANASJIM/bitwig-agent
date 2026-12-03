@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from bitwig_agent.configured_insert import Refused, param_steps
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import bridge_error, unknown_result
 from bitwig_agent.protocol import TOOLS, export_bundle, validate_call
@@ -226,6 +227,38 @@ def test_modulators_insert_sets_controls_then_maps_from_the_new_modulator():
         ("parameters.set", {"target": LFO_ROW["parameters"][0]["ref"], "value": -0.60206}),
         ("modulators.map", {"source": LFO, "target": GRID_PARAMETER_REF, "amount": 0.3, "transfer": "cubic"}),
     ]
+
+
+def test_a_param_is_keyed_by_its_ref_id_as_well_as_its_name_and_a_map_may_give_a_depth():
+    host = Host()
+    args = {
+        "to": GRID_DEVICE,
+        "typeName": "LFO",
+        "params": {"RATE": {"display": "2.0 Hz"}},
+        "map": [{"target": GRID_PARAMETER_REF, "depth": -0.25}],
+    }
+    result = call(host, "modulators.insert", args)
+    assert steps(result) == [("insert", "applied", None), ("params.RATE", "applied", None), ("map[0]", "applied", None)]
+    assert host.calls[1:] == [
+        ("parameters.set", {"target": LFO_ROW["parameters"][0]["ref"], "value": {"display": "2.0 Hz"}}),
+        ("modulators.map", {"source": LFO, "target": GRID_PARAMETER_REF, "depth": -0.25}),
+    ]
+
+
+def test_a_key_that_is_one_rows_name_and_another_rows_id_is_ambiguous():
+    rows = [parameter(NEW_DEVICE, "GAIN", "Level"), parameter(NEW_DEVICE, "OUT", "GAIN")]
+    (step,) = param_steps({"GAIN": 0.5}, rows)
+    assert isinstance(step, Refused)
+    assert step.refusal["reason"] == "ambiguous_name"
+    assert step.refusal["candidates"] == [rows[0]["ref"], rows[1]["ref"]]
+
+
+@pytest.mark.parametrize("depth", [{}, {"amount": 0.3, "depth": 0.3}, {"depth": 1.5}])
+def test_a_mapping_gives_exactly_one_depth_within_range(depth):
+    args = {"to": GRID_DEVICE, "typeName": "LFO", "map": [{"target": GRID_PARAMETER_REF, **depth}]}
+    host = Host()
+    refusal(host, "modulators.insert", args)
+    assert host.calls == []
 
 
 def test_a_failed_mapping_names_modulators_map_as_the_finish():

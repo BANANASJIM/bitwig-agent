@@ -25,14 +25,16 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * parameters.list and parameters.set: one parameter of a device by its ref. Direct parameters of a root device are
  * observed through its proxy and every callback is taken, also while the slot has no device: the host reports to the
  * proxy only what differs from what it reported last, so the last reported ids, names and values are the current ones
- * of whatever device is in the slot; those of a device inside a chain are read and written natively through
- * {@link NativeChains} on each request, and so are a root plug-in's values and writes, whose new value the proxy never
- * reports. A Remote Control and a modulator control are written by their own modules.
+ * of whatever device is in the slot. Those of a device inside a chain are listed natively through {@link NativeChains},
+ * and so are a root plug-in's values, whose new value the proxy never reports. Every device parameter is written and
+ * read back natively where the host has native access; elsewhere a root built-in device's parameter is written through
+ * its proxy. A Remote Control and a modulator control are written by their own modules.
  */
 public final class ParameterModule implements HostModule, ParameterResolver.DirectParameters {
     static final Set<String> METHODS = Set.of("parameters.list", "parameters.set");
@@ -236,47 +238,302 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     "parameters.set does not take a parameter owned by a " + owner + ".",
                     owner.equals(ParameterRefs.TRACK) ? "tracks.set" : "grid.apply");
         ParameterResolver.Resolved resolved = resolver.resolve(target);
-        if (resolved instanceof ParameterResolver.Nested) nativeSet(op, target, input, expect, false);
-        else if (resolved instanceof ParameterResolver.Direct)
-            direct(op, (ParameterResolver.Direct) resolved, target, input, expect);
-        else if (resolved instanceof ParameterResolver.Remote)
+        if (resolved instanceof ParameterResolver.Remote)
             remotes.setControl(op, (ParameterResolver.Remote) resolved, target, input, expect);
-        else modulators.setParameter(op, (ParameterResolver.ModuleParameter) resolved, target, input, expect);
+        else if (resolved instanceof ParameterResolver.ModuleParameter)
+            modulators.setParameter(op, (ParameterResolver.ModuleParameter) resolved, target, input, expect);
+        else if (resolved instanceof ParameterResolver.Direct && ((ParameterResolver.Direct) resolved).device.plugin())
+            pluginSet(op, parameterSources.get(((ParameterResolver.Direct) resolved).device), target, input, expect);
+        else if (resolved instanceof ParameterResolver.Direct && !chains.bound(op))
+            publicSet(op, (ParameterResolver.Direct) resolved, target, input, expect);
+        else nativeSet(op, target, input, expect);
     }
 
-    private void direct(
-            HostOperation op, ParameterResolver.Direct target, JsonObject ref, ValueInput input, JsonObject expect) {
-        if (target.device.plugin()) {
-            // The API never reports a plug-in parameter's new value (only its display), so the value is written and
-            // read back natively, and a display, which is solved against the reported value, is not taken.
-            if (input.form == ValueInput.Form.DISPLAY)
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "A plug-in parameter takes a normalized value: Bitwig does not report its new value, which"
-                                + " solving a display needs.");
-            nativeSet(op, ref, input, expect, true);
+    /**
+     * A built-in device's parameter, at the root or inside a chain: written and read back natively in one
+     * document-thread pass, where the value and the display text follow the write at once.
+     */
+    private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect) {
+        JsonObject owner = ref.getAsJsonObject("owner");
+        if (input.form == ValueInput.Form.DISPLAY)
+            solve(
+                    op,
+                    ref,
+                    input.text,
+                    expect,
+                    safety ->
+                            new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
+        else chains.run(op, owner, walk -> write(walk, ref, input, expect, true));
+    }
+
+    /**
+     * A plug-in's parameter: its value is written and read back natively, since Bitwig's API never reports a plug-in
+     * parameter's new value; its display text is the one the API reports when asked afresh after the write, since the
+     * native one follows only later and the API pushes no new text for a native write while the parameter is observed
+     * (6.1.10: it kept "0.00 dB" after a write that a fresh listing showed as "-24.03 dB").
+     */
+    private void pluginSet(
+            HostOperation op, ParameterSource source, JsonObject ref, ValueInput input, JsonObject expect) {
+        JsonObject owner = ref.getAsJsonObject("owner");
+        ParameterState shown = source.parameter(ref.get("id").getAsString());
+        observeDisplay(op, source, shown, reported -> {
+            if (input.form == ValueInput.Form.DISPLAY) {
+                if (!reported)
+                    throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+                solve(
+                        op,
+                        ref,
+                        input.text,
+                        expect,
+                        safety ->
+                                new NativeParameterPort(
+                                        chains, scheduler, op, owner, walk -> walk.parameter(ref), safety) {
+                                    @Override
+                                    public JsonElement display() {
+                                        return new JsonPrimitive(shown.display);
+                                    }
+
+                                    /** Counts the texts that followed this solve's writes. */
+                                    private long followed;
+
+                                    @Override
+                                    public long displaySeq() {
+                                        return followed;
+                                    }
+
+                                    @Override
+                                    void written() {
+                                        scheduler.schedule(
+                                                op,
+                                                () -> awaitPluginDisplay(op, source, shown, changed -> {
+                                                    if (changed) followed++;
+                                                }),
+                                                0);
+                                    }
+                                });
+                return;
+            }
+            chains.async(
+                    op,
+                    owner,
+                    walk -> {
+                        JsonObject result = write(walk, ref, input, expect, false);
+                        scheduler.schedule(op, () -> withDisplay(op, source, shown, reported, result), 0);
+                    },
+                    op::fail);
+        });
+    }
+
+    /** Has the host report one parameter's display text while the request runs; {@code then} learns whether it did. */
+    private void observeDisplay(
+            HostOperation op, ParameterSource source, ParameterState parameter, Consumer<Boolean> then) {
+        if (source.displayOwner != null)
+            throw Errors.notApplied(Reason.BUSY, "Another request is reading this device's display texts.");
+        long mark = displaySequence;
+        claimDisplays(op, source);
+        source.displays.setObservedParameterIds(new String[] {parameter.id});
+        scheduler.poll(
+                op,
+                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                () -> parameter.displaySequence > mark,
+                then::accept);
+    }
+
+    /** Completes a plug-in write with the display text the host reports when asked again after the write. */
+    private void withDisplay(
+            HostOperation op, ParameterSource source, ParameterState shown, boolean reported, JsonObject result) {
+        if (result.get("outcome").getAsString().equals(Outcome.ALREADY_MATCHED.wire())) {
+            if (reported) observed(result).addProperty("display", shown.display);
+            op.result.complete(result);
             return;
         }
+        awaitPluginDisplay(op, source, shown, changed -> {
+            JsonObject observed = observed(result);
+            if (reported) observed.addProperty("display", shown.display);
+            if (reported && !changed) observed.addProperty("displayStale", true);
+            op.result.complete(result);
+        });
+    }
+
+    /**
+     * Waits for the display text that follows a native write to a plug-in. The API pushes none while the parameter is
+     * observed, and a fresh observation right after the write may still report the text before it (6.1.10), so the
+     * parameter is observed afresh on each poll, and a text counts as the write's once two reports in a row show the
+     * same text other than the one before (a late report of an earlier value is followed by a different one).
+     * {@code then} learns whether that happened: false when the text did not change within the wait, which leaves it
+     * unknown whether the text is the write's or the one before.
+     */
+    private void awaitPluginDisplay(
+            HostOperation op, ParameterSource source, ParameterState shown, Consumer<Boolean> then) {
+        String before = shown.display;
+        long[] seen = {shown.displaySequence};
+        String[] last = {before};
+        scheduler.poll(
+                op,
+                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                () -> {
+                    if (shown.displaySequence > seen[0]) {
+                        seen[0] = shown.displaySequence;
+                        if (!shown.display.equals(before) && shown.display.equals(last[0])) return true;
+                        last[0] = shown.display;
+                    }
+                    source.displays.setObservedParameterIds(null);
+                    source.displays.setObservedParameterIds(new String[] {shown.id});
+                    return false;
+                },
+                then);
+    }
+
+    /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */
+    private static JsonObject write(
+            NativeChains.Walk walk, JsonObject ref, ValueInput input, JsonObject expect, boolean display) {
+        double applied = step(input.normalized("value"));
+        Object parameter = walk.parameter(ref);
+        double before = walk.a.value(parameter);
+        requireExpected(expect, before);
+        if (Math.abs(before - applied) <= TOLERANCE)
+            return result(
+                    ref,
+                    input.bare,
+                    before,
+                    display ? walk.a.display(parameter) : null,
+                    Outcome.ALREADY_MATCHED,
+                    null,
+                    Verification.NATIVE_READBACK);
+        if (!walk.a.writable(parameter))
+            throw Errors.notApplied(Reason.INVALID_TARGET, "The host does not let this parameter be written now.");
+        walk.dispatch();
+        walk.a.write(parameter, applied);
+        double seen = walk.a.value(parameter);
+        boolean ok = Math.abs(seen - applied) <= TOLERANCE;
+        JsonObject result = result(
+                ref,
+                input.bare,
+                seen,
+                display ? walk.a.display(parameter) : null,
+                ok ? Outcome.APPLIED : Outcome.UNKNOWN,
+                ok ? null : Reason.READBACK_MISMATCH,
+                Verification.NATIVE_READBACK);
+        if (ok) walk.a.provenance(result);
+        return result;
+    }
+
+    /** The value as the host stores it: the nearest of its fixed steps. */
+    private static double step(double requested) {
+        return Math.round(requested * (RESOLUTION - 1)) / (double) (RESOLUTION - 1);
+    }
+
+    private static void requireExpected(JsonObject expect, double value) {
+        if (expect == null) return;
+        JsonObject observed = new JsonObject();
+        observed.addProperty("value", value);
+        ValueMatch.requireExpected(expect, observed, Map.of("value", ValueMatch.NORMALIZED));
+    }
+
+    // ---------------------------------------------------------------- display writes
+
+    /**
+     * {display: "800 Hz"}: the host has no display-to-value setter, so the value is found by bisection against the
+     * display text the host reports, each probe a native write and read-back. Only a numeric display in the unit the
+     * parameter shows (or a plain number where it shows one) is solved, and only while the transport is stopped,
+     * because every probe is a real write that may be heard.
+     */
+    private void solve(
+            HostOperation op,
+            JsonObject ref,
+            String text,
+            JsonObject expect,
+            Function<Runnable, NativeParameterPort> ports) {
+        DisplayScale.Quantity wanted = DisplayScale.quantity(text);
+        Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
+        NativeParameterPort port = ports.apply(safety);
+        chains.async(
+                op,
+                ref.getAsJsonObject("owner"),
+                walk -> {
+                    requireExpected(expect, walk.a.value(port.bind(walk)));
+                    if (wanted == null)
+                        throw DisplaySolver.unsupportedUnit(unparsed(text), port.value(), port.display());
+                    scheduler.schedule(
+                            op,
+                            () -> new DisplaySolver(
+                                            scheduler,
+                                            op,
+                                            port,
+                                            wanted,
+                                            outcome -> finishSolve(
+                                                    op,
+                                                    ref,
+                                                    text,
+                                                    wanted,
+                                                    port.observed(),
+                                                    outcome,
+                                                    Verification.NATIVE_READBACK,
+                                                    port::provenance))
+                                    .start(),
+                            0);
+                },
+                op::fail);
+    }
+
+    private static String unparsed(String text) {
+        return "A display write takes a number and its unit (\"800 Hz\", \"-6 dB\"), a plain number where the parameter"
+                + " shows one (\"-4.00\") or a ratio (\"1:4\"), not \"" + text + "\"";
+    }
+
+    private static void finishSolve(
+            HostOperation op,
+            JsonObject ref,
+            String text,
+            DisplayScale.Quantity wanted,
+            Double value,
+            DisplaySolver.Result solved,
+            Verification how,
+            Consumer<JsonObject> provenance) {
+        JsonObject asked = new JsonObject();
+        asked.addProperty("display", text);
+        Outcome outcome = solved.ok
+                ? solved.dispatched ? Outcome.APPLIED : Outcome.ALREADY_MATCHED
+                : !solved.dispatched || solved.restored ? Outcome.NOT_APPLIED : Outcome.UNKNOWN;
+        JsonObject result =
+                result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
+        if (outcome == Outcome.APPLIED) provenance.accept(result);
+        result.add("displayWrite", solved.json(text, wanted.value));
+        op.result.complete(result);
+    }
+
+    // ---------------------------------------------------------------- public API writes
+
+    /**
+     * A root built-in device's parameter on a host without native access: written through the device proxy and
+     * verified by its own later value callback, then given the display text the API reports for the value.
+     */
+    private void publicSet(
+            HostOperation op, ParameterResolver.Direct target, JsonObject ref, ValueInput input, JsonObject expect) {
         ParameterSource source = parameterSources.get(target.device);
         ParameterState parameter = source.parameters == null ? null : source.parameters.get(target.id);
         if (parameter == null || parameter.value == null)
             throw Errors.notApplied(Reason.NOT_READY, "Parameter has no readable value.");
         RequestSnapshot snapshot = target.snapshot();
-        if (expect != null) {
-            JsonObject observed = new JsonObject();
-            observed.addProperty("value", parameter.value);
-            ValueMatch.requireExpected(expect, observed, Map.of("value", ValueMatch.NORMALIZED));
-        }
+        requireExpected(expect, parameter.value);
         if (input.form == ValueInput.Form.DISPLAY) {
-            solve(op, target, ref, input.text, snapshot, source, parameter);
+            publicSolve(op, target, ref, input.text, snapshot, source, parameter);
             return;
         }
-        double requested = input.normalized("value");
-        double applied = step(requested);
-        JsonElement asked = input.bare;
+        double applied = step(input.normalized("value"));
         if (Math.abs(parameter.value - applied) <= TOLERANCE) {
-            op.result.complete(result(
-                    ref, asked, parameter.value, null, Outcome.ALREADY_MATCHED, null, Verification.API_READBACK));
+            withPublicDisplay(
+                    op,
+                    source,
+                    parameter,
+                    result(
+                            ref,
+                            input.bare,
+                            parameter.value,
+                            null,
+                            Outcome.ALREADY_MATCHED,
+                            null,
+                            Verification.API_READBACK));
             return;
         }
         long before = parameter.sequence;
@@ -297,19 +554,38 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     Double seen = observedAfter(parameter, before);
                     JsonObject result = result(
                             ref,
-                            asked,
+                            input.bare,
                             seen,
                             null,
                             observed ? Outcome.APPLIED : Outcome.UNKNOWN,
                             observed ? null : seen != null ? Reason.READBACK_MISMATCH : Reason.NOT_OBSERVED,
                             Verification.API_READBACK);
-                    op.result.complete(result);
+                    if (seen == null) op.result.complete(result);
+                    else withPublicDisplay(op, source, parameter, result);
                 });
     }
 
-    /** The value as the host stores it: the nearest of its fixed steps. */
-    private static double step(double requested) {
-        return Math.round(requested * (RESOLUTION - 1)) / (double) (RESOLUTION - 1);
+    /**
+     * Completes a proxy write with the display text the host reports for the value it now holds, asked for once the
+     * value is observed; without it (another request reads this device's texts, or none came) the result has none.
+     */
+    private void withPublicDisplay(
+            HostOperation op, ParameterSource source, ParameterState parameter, JsonObject result) {
+        if (source.displayOwner != null) {
+            op.result.complete(result);
+            return;
+        }
+        long mark = displaySequence;
+        claimDisplays(op, source);
+        source.displays.setObservedParameterIds(new String[] {parameter.id});
+        scheduler.poll(
+                op,
+                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                () -> parameter.displaySequence > mark,
+                reported -> {
+                    if (reported) observed(result).addProperty("display", parameter.display);
+                    op.result.complete(result);
+                });
     }
 
     private static void write(ParameterResolver.Direct target, double normalized) {
@@ -322,14 +598,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         return parameter.sequence > before && parameter.value != null ? parameter.value : null;
     }
 
-    // ---------------------------------------------------------------- display writes
-
-    /**
-     * {display: "800 Hz"}: the host has no display-to-value setter, so the value is found by bisection against the
-     * display text the host reports. Only a numeric display in the unit the parameter shows is solved, and only while
-     * the transport is stopped, because every probe is a real write that may be heard.
-     */
-    private void solve(
+    /** The same display solve on the proxy's value and display callbacks, each probe a proxy write. */
+    private void publicSolve(
             HostOperation op,
             ParameterResolver.Direct target,
             JsonObject ref,
@@ -341,101 +611,63 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         if (wanted == null)
             throw DisplaySolver.unsupportedUnit(
                     unparsed(text),
-                    parameter.value == null ? null : new JsonPrimitive(parameter.value),
+                    new JsonPrimitive(parameter.value),
                     parameter.display == null ? null : new JsonPrimitive(parameter.display));
         Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
-        if (source.displayOwner != null)
-            throw Errors.notApplied(Reason.BUSY, "Another request is reading this device's display texts.");
-        long mark = displaySequence;
-        claimDisplays(op, source);
-        source.displays.setObservedParameterIds(new String[] {target.id});
-        scheduler.poll(
-                op,
-                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
-                () -> parameter.displaySequence > mark,
-                shown -> {
-                    if (!shown)
-                        throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
-                    DisplaySolver.Port port = new DisplaySolver.Port() {
-                        @Override
-                        public long valueSeq() {
-                            return parameter.sequence;
-                        }
+        observeDisplay(op, source, parameter, shown -> {
+            if (!shown) throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+            DisplaySolver.Port port = new DisplaySolver.Port() {
+                @Override
+                public long valueSeq() {
+                    return parameter.sequence;
+                }
 
-                        @Override
-                        public JsonElement value() {
-                            return parameter.value == null ? JsonNull.INSTANCE : new JsonPrimitive(parameter.value);
-                        }
+                @Override
+                public JsonElement value() {
+                    return parameter.value == null ? JsonNull.INSTANCE : new JsonPrimitive(parameter.value);
+                }
 
-                        @Override
-                        public JsonElement display() {
-                            return parameter.display == null || parameter.displaySequence <= mark
-                                    ? JsonNull.INSTANCE
-                                    : new JsonPrimitive(parameter.display);
-                        }
+                @Override
+                public JsonElement display() {
+                    return new JsonPrimitive(parameter.display);
+                }
 
-                        @Override
-                        public long displaySeq() {
-                            return parameter.displaySequence;
-                        }
+                @Override
+                public long displaySeq() {
+                    return parameter.displaySequence;
+                }
 
-                        @Override
-                        public void write(double x) {
-                            ParameterModule.write(target, x);
-                        }
+                @Override
+                public void write(double x) {
+                    ParameterModule.write(target, x);
+                }
 
-                        @Override
-                        public void guard() {
-                            safety.run();
-                            scheduler.check(op);
-                            snapshot.require(op);
-                        }
-                    };
-                    new DisplaySolver(
-                                    scheduler,
+                @Override
+                public void guard() {
+                    safety.run();
+                    scheduler.check(op);
+                    snapshot.require(op);
+                }
+            };
+            new DisplaySolver(
+                            scheduler,
+                            op,
+                            port,
+                            wanted,
+                            outcome -> finishSolve(
                                     op,
-                                    port,
+                                    ref,
+                                    text,
                                     wanted,
-                                    outcome -> finishSolve(
-                                            op,
-                                            ref,
-                                            text,
-                                            wanted,
-                                            parameter,
-                                            outcome,
-                                            Verification.API_READBACK,
-                                            result -> {}))
-                            .start();
-                });
+                                    parameter.value,
+                                    outcome,
+                                    Verification.API_READBACK,
+                                    r -> {}))
+                    .start();
+        });
     }
 
-    private static String unparsed(String text) {
-        return "A display write takes a number and its unit (\"800 Hz\", \"-6 dB\") or a ratio (\"1:4\"), not \"" + text
-                + "\"";
-    }
-
-    private void finishSolve(
-            HostOperation op,
-            JsonObject ref,
-            String text,
-            DisplayScale.Quantity wanted,
-            ParameterState parameter,
-            DisplaySolver.Result solved,
-            Verification how,
-            Consumer<JsonObject> provenance) {
-        JsonElement asked = new JsonObject();
-        ((JsonObject) asked).addProperty("display", text);
-        Outcome outcome = solved.ok
-                ? solved.dispatched ? Outcome.APPLIED : Outcome.ALREADY_MATCHED
-                : !solved.dispatched || solved.restored ? Outcome.NOT_APPLIED : Outcome.UNKNOWN;
-        JsonObject result = result(
-                ref, asked, parameter.value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
-        if (outcome == Outcome.APPLIED) provenance.accept(result);
-        result.add("displayWrite", solved.json(text, wanted.value));
-        op.result.complete(result);
-    }
-
-    // ---------------------------------------------------------------- devices inside chains, and plug-in writes
+    // ---------------------------------------------------------------- devices inside chains
 
     /** Every direct parameter of a device inside a chain, with value and display, read natively in one pass. */
     private void nestedList(HostOperation op, JsonObject parentRef) {
@@ -460,103 +692,15 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         });
     }
 
-    /**
-     * A parameter of a device inside a chain, or a plug-in's: written and read back in one document-thread pass; the
-     * native value reflects the write at once. A plug-in's display text follows only later, so its result has none.
-     */
-    private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect, boolean plugin) {
-        if (input.form == ValueInput.Form.DISPLAY) {
-            nestedSolve(op, ref, input.text, expect);
-            return;
-        }
-        double applied = step(input.normalized("value"));
-        JsonElement asked = input.bare;
-        chains.run(op, ref.getAsJsonObject("owner"), walk -> {
-            Object parameter = walk.parameter(ref);
-            double before = walk.a.value(parameter);
-            requireExpected(expect, before);
-            if (Math.abs(before - applied) <= TOLERANCE)
-                return result(
-                        ref,
-                        asked,
-                        before,
-                        walk.a.display(parameter),
-                        Outcome.ALREADY_MATCHED,
-                        null,
-                        Verification.NATIVE_READBACK);
-            if (!walk.a.writable(parameter))
-                throw Errors.notApplied(Reason.INVALID_TARGET, "The host does not let this parameter be written now.");
-            walk.dispatch();
-            walk.a.write(parameter, applied);
-            double seen = walk.a.value(parameter);
-            boolean ok = Math.abs(seen - applied) <= TOLERANCE;
-            JsonObject result = result(
-                    ref,
-                    asked,
-                    seen,
-                    plugin ? null : walk.a.display(parameter),
-                    ok ? Outcome.APPLIED : Outcome.UNKNOWN,
-                    ok ? null : Reason.READBACK_MISMATCH,
-                    Verification.NATIVE_READBACK);
-            if (ok) walk.a.provenance(result);
-            return result;
-        });
-    }
-
-    private static void requireExpected(JsonObject expect, double value) {
-        if (expect == null) return;
-        JsonObject observed = new JsonObject();
-        observed.addProperty("value", value);
-        ValueMatch.requireExpected(expect, observed, Map.of("value", ValueMatch.NORMALIZED));
-    }
-
-    /** A display write on a device inside a chain: the same bisection, each probe a native write and read-back. */
-    private void nestedSolve(HostOperation op, JsonObject ref, String text, JsonObject expect) {
-        DisplayScale.Quantity wanted = DisplayScale.quantity(text);
-        Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
-        JsonObject owner = ref.getAsJsonObject("owner");
-        NativeParameterPort port =
-                new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety);
-        chains.async(
-                op,
-                owner,
-                walk -> {
-                    requireExpected(expect, walk.a.value(port.bind(walk)));
-                    if (wanted == null)
-                        throw DisplaySolver.unsupportedUnit(unparsed(text), port.value(), port.display());
-                    scheduler.schedule(
-                            op,
-                            () -> new DisplaySolver(
-                                            scheduler,
-                                            op,
-                                            port,
-                                            wanted,
-                                            outcome -> finishSolve(
-                                                    op,
-                                                    ref,
-                                                    text,
-                                                    wanted,
-                                                    observed(ref, port),
-                                                    outcome,
-                                                    Verification.NATIVE_READBACK,
-                                                    port::provenance))
-                                    .start(),
-                            0);
-                },
-                op::fail);
-    }
-
-    private static ParameterState observed(JsonObject ref, NativeParameterPort port) {
-        ParameterState state = new ParameterState(ref.get("id").getAsString());
-        state.value = port.observed();
-        return state;
-    }
-
     private static Double finite(double value) {
         return Double.isFinite(value) ? value : null;
     }
 
     // ---------------------------------------------------------------- results
+
+    private static JsonObject observed(JsonObject result) {
+        return result.getAsJsonObject("fields").getAsJsonObject("value").getAsJsonObject("observed");
+    }
 
     /** {outcome, ref, fields:{value}}: what was asked, and what the host shows when that differs. */
     private static JsonObject result(
