@@ -311,18 +311,18 @@ public final class ClipModule implements HostModule {
                     slot
                             ? "a launcher slot takes loop:{length}, not length"
                             : "an arranger position takes length, not loop");
-        if (!p.has("notes")) return;
-        if (!slot)
-            ArrangerModule.notes(p.getAsJsonArray("notes"), p.get("length").getAsDouble());
-        else launcherNotes(p);
+        insertNotes(p);
     }
 
-    /** The notes a launcher insert writes; every rule they break is refused together. */
-    private static List<Note> launcherNotes(JsonObject p) {
+    /** The notes an insert writes, launcher or arranger; every rule they break is refused together. */
+    private static List<Note> insertNotes(JsonObject p) {
         return p.has("notes")
                 ? NoteModule.insertNotes(
                         p.getAsJsonArray("notes"),
-                        p.getAsJsonObject("loop").get("length").getAsBigDecimal())
+                        (isSlot(p.getAsJsonObject("to"))
+                                        ? p.getAsJsonObject("loop").get("length")
+                                        : p.get("length"))
+                                .getAsBigDecimal())
                 : List.of();
     }
 
@@ -479,13 +479,19 @@ public final class ClipModule implements HostModule {
 
     private void insertArranger(HostOperation op, JsonObject p) {
         JsonObject to = p.getAsJsonObject("to");
+        if (p.has("notes")) {
+            List<NotePlan.Listed> listed = NotePlan.listed(p.getAsJsonArray("notes"));
+            // Operators and expressions are written with the note bindings, as arranger notes.set writes them.
+            if (listed.stream().anyMatch(l -> l.features != NoteFeatures.Patch.NONE))
+                NoteModule.refuseUnread(listed, notes.natives.port.get(op).unread(), true);
+        }
         arranger.create(
                 op,
                 to.getAsJsonObject("track"),
                 to.get("start").getAsDouble(),
                 p.get("length").getAsDouble(),
                 p.get("name").getAsString(),
-                p.has("notes") ? p.getAsJsonArray("notes") : null,
+                insertNotes(p),
                 op.result::complete);
     }
 
@@ -537,7 +543,7 @@ public final class ClipModule implements HostModule {
     private void insertNative(HostOperation op, LauncherState.Target target, JsonObject p, NativeNotes.Access access) {
         int length = p.getAsJsonObject("loop").get("length").getAsInt();
         String id = target.id(), name = p.get("name").getAsString();
-        List<Note> requested = launcherNotes(p);
+        List<Note> requested = insertNotes(p);
         Runnable check = state.nativeCheck(op, target);
         scheduler.afterNative(
                 op,
