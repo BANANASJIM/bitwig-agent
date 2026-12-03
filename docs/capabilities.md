@@ -62,7 +62,7 @@ Tasks marked † are less common and not counted above.
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Tempo, time signature, key and scale automation lanes | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Insert silence, remove or duplicate time across tracks † | ◑ Partial, not yet verified: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
@@ -168,13 +168,14 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ Partial, not yet verified: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ◔ Available, not yet verified | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ◔ Available, not yet verified | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ Partial, not yet verified: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ Partial, not yet verified: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ Partial, not yet verified: Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, not yet verified: CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automation inside note and audio clips, which moves and copies with the clip † | ◑ Partial, not yet verified: Launcher and timeline clips; the automation is copied with a clip between launcher and arranger and inside the launcher, but stays behind when a timeline clip is moved, copied or deleted on the arranger. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 

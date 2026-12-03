@@ -76,6 +76,11 @@ public final class MixModuleTest {
             }
 
             @Override
+            public AutomationLane.Span place(Object proxy, String trackId, JsonObject clip, Runnable check) {
+                throw new AssertionError();
+            }
+
+            @Override
             public AutomationLane.Observed read(
                     Object proxy, String id, AutomationModule.Target target, List<String> displays, Runnable check) {
                 throw new AssertionError();
