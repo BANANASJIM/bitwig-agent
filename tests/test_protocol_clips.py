@@ -138,7 +138,7 @@ def test_an_arranger_import_is_composed_by_the_client_and_never_reaches_the_host
     assert validate_call("clips.import", args)[0] == args
     with pytest.raises(ValidationError):
         validate_call("clips.import", args, host=True)
-    assert TOOLS["clips.import"].host_examples == TOOLS["clips.import"].examples[:1]
+    assert TOOLS["clips.import"].host_examples == TOOLS["clips.import"].examples[:2]
 
 
 @pytest.mark.parametrize("field", ["to", "path"])

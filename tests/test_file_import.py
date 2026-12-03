@@ -204,5 +204,11 @@ def test_an_arranger_import_passes_the_stretch_to_the_slot_import_and_reports_it
 
 
 def test_a_stretch_is_for_audio_files_only():
-    assert run(Host(), {"to": SLOT_REF, "path": "/absolute/path/song.mid", "stretch": "raw"}).error["code"] == "invalid_params"
-    assert run(Host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"] == "invalid_params"
+    assert (
+        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/song.mid", "stretch": "raw"}).error["code"]
+        == "invalid_params"
+    )
+    assert (
+        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"]
+        == "invalid_params"
+    )
