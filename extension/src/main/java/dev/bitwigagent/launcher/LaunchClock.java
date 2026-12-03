@@ -20,23 +20,23 @@ import java.util.function.Consumer;
  * beat 0 in bars of the current time signature.
  */
 public final class LaunchClock {
-    static final String NO_QUANTIZATION = "none";
+    private static final String NO_QUANTIZATION = "none";
     private static final double GRID_TOLERANCE = 1e-6;
 
     private final Transport transport;
     private final Scheduler scheduler;
     private final TransportSafety safety;
     /** Set by each value's first observer call; getter defaults before it are not evidence. */
-    private volatile boolean position, tempo, signature, quantization;
+    private volatile boolean seenPosition, seenTempo, seenSignature, seenQuantization;
 
     public LaunchClock(Transport transport, Scheduler scheduler, TransportSafety safety) {
         this.transport = transport;
         this.scheduler = scheduler;
         this.safety = safety;
-        transport.playPosition().addValueObserver((DoubleValueChangedCallback) v -> position = true);
-        transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> tempo = true);
-        transport.timeSignature().addValueObserver((StringValueChangedCallback) v -> signature = true);
-        transport.defaultLaunchQuantization().addValueObserver((EnumValueChangedCallback) v -> quantization = true);
+        transport.playPosition().addValueObserver((DoubleValueChangedCallback) v -> seenPosition = true);
+        transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> seenTempo = true);
+        transport.timeSignature().addValueObserver((StringValueChangedCallback) v -> seenSignature = true);
+        transport.defaultLaunchQuantization().addValueObserver((EnumValueChangedCallback) v -> seenQuantization = true);
     }
 
     /**
@@ -99,7 +99,7 @@ public final class LaunchClock {
     /** The default launch quantization, once the transport state that scheduling reads is observed and usable. */
     private String quantization() {
         safety.observation().requirePlaying();
-        if (!position || !tempo || !signature || !quantization)
+        if (!seenPosition || !seenTempo || !seenSignature || !seenQuantization)
             throw Errors.notApplied(
                     Reason.NOT_READY, "Play position, tempo, time signature or launch quantization not observed.");
         String value = transport.defaultLaunchQuantization().get();
