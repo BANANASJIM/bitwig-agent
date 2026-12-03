@@ -17,6 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `project.saveAs` into a plain folder whose name is not the project's states Bitwig's rule and the path that works: Bitwig names a new project's folder after the project, so `<dir>/<Name>/<Name>.bwproject` (or a file inside an existing project folder) is the target. The `path` help and PROTOCOL.md say so.
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
 - `modulators.list` and `modulators.get` reported a Note Sidechain or Audio Sidechain modulator's source as an unsupported control (`complete:false`). The row now lists the chooser in `sidechains` (Note Sidechain `["SOURCE"]`, Audio Sidechain `["SIDECHAIN"]`), and the help says that `devices.sidechain.get` gives its sidechain ref and `devices.sidechain.set` sets it, a Note Sidechain to another track's notes (`track_notes`, native run 6.1.10).
 - `clips.consolidate`: the help and the warning say `baked` is a lower bound. An operator that some notes of the new clip keep while others lost it is not listed, so the warning now reads "printed at least these note operators".
