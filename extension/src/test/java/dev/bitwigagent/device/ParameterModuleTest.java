@@ -437,21 +437,23 @@ public final class ParameterModuleTest {
     /** The same parameters with another value: an expect of the old value is stale and nothing is written. */
     @Test
     void aValueReportedWhileTheSlotIsEmptyIsTheOneExpectComparesWith() {
-        Fixture f = new Fixture();
-        f.run("parameters.list", list(eq));
-        f.eqNode.child("exists").emit(false);
-        f.eqParameters.values.put("gain", .9);
-        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
-        f.eqNode.child("exists").emit(true);
-        JsonObject gain = f.run("parameters.list", list(eq))
-                .getAsJsonArray("parameters")
-                .get(0)
-                .getAsJsonObject();
-        assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
-        JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
-        p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
-        f.refused("target_changed", "parameters.set", p);
-        assertEquals(0, f.eqParameters.writes, "a stale expectation writes nothing");
+        for (Fixture f : List.of(new Fixture(), new Fixture(HostFixture.withoutNativeAccess()))) {
+            f.run("parameters.list", list(eq));
+            f.eqNode.child("exists").emit(false);
+            f.eqParameters.values.put("gain", .9);
+            f.gain.value = .9;
+            f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
+            f.eqNode.child("exists").emit(true);
+            JsonObject gain = f.run("parameters.list", list(eq))
+                    .getAsJsonArray("parameters")
+                    .get(0)
+                    .getAsJsonObject();
+            assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
+            JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
+            p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
+            f.refused("target_changed", "parameters.set", p);
+            assertEquals(0, f.eqWrites(), "a stale expectation writes nothing");
+        }
     }
 
     @Test
