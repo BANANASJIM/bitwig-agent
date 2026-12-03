@@ -13,7 +13,7 @@ import dev.bitwigagent.host.ProjectState;
 import org.junit.jupiter.api.Test;
 
 /** The arranger clip and time selections on two simulated tracks; consumer tests, never native evidence. */
-final class ArrangerSelectionTest {
+public final class ArrangerSelectionTest {
     private static final String A = HostFixture.A, B = HostFixture.B;
     private final HostFixture f = new HostFixture();
     private final ArrangerLanes lanes = new ArrangerLanes();
@@ -45,6 +45,12 @@ final class ArrangerSelectionTest {
         JsonArray out = new JsonArray();
         for (Object item : items) out.add(toJson(item));
         return out;
+    }
+
+    /** An applied arranger.selection.set, for the result contract. */
+    public static JsonObject example() {
+        ArrangerSelectionTest test = new ArrangerSelectionTest();
+        return test.call("arranger.selection.set", params("clips", array(ref(A, 8, "Verse"))));
     }
 
     @Test
