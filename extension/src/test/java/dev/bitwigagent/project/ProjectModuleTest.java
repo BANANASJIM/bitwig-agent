@@ -156,6 +156,13 @@ public final class ProjectModuleTest {
         assertRpcError(
                 "invalid_target",
                 () -> ProjectSaveAsPlan.resolve(root.resolve("Song.bwproject"), root, home, false, false));
+        Files.createDirectories(root.resolve("plain"));
+        RpcException plain = assertRpcError(
+                "invalid_target",
+                () -> ProjectSaveAsPlan.resolve(root.resolve("plain/Song.bwproject"), root, home, false, false));
+        assertTrue(
+                plain.getMessage().contains("save to " + root.resolve("plain/Song/Song.bwproject")),
+                "the refusal names the path that works: " + plain.getMessage());
         assertRpcError(
                 "invalid_target",
                 () -> ProjectSaveAsPlan.resolve(root.resolve("Song/Other.bwproject"), root, home, false, false));

@@ -108,17 +108,6 @@ Occurrence = Literal[
     "fill",
     "not_fill",
 ]
-EXPRESSIONS = ("timbre", "pressure", "pan", "gain", "transpose")
-FEATURES = (
-    "chance",
-    "velocitySpread",
-    "releaseVelocity",
-    "repeat",
-    "recurrence",
-    "occurrence",
-    "muted",
-    *EXPRESSIONS,
-)
 
 
 def nullable(description: str) -> Any:
@@ -445,12 +434,6 @@ class ClipInsertArgs(StatusArgs):
                 "notes",
                 [f"notes[{i}] {REPEAT_OFF}" for i, note in enumerate(self.notes) if repeat_without_count(note)],
             )
-            if not launcher and any(note.model_fields_set & set(FEATURES) for note in self.notes):
-                raise ReasonError(
-                    "unsupported_scope",
-                    "notes on an arranger clip take beat, pitch, velocity, duration and channel only: operators and "
-                    "expressions are written into launcher clips in this version",
-                )
         return self
 
 
@@ -956,7 +939,7 @@ class ClipFadesSetArgs(StatusArgs):
         return self
 
 
-class ClipGainArgs(ClipTargetArgs):
+class ClipGainArgs(AnyClipTargetArgs):
     deltaDb: int = Field(
         ge=-MAX_GAIN_DB, le=MAX_GAIN_DB, description="Whole dB, nonzero; relative to the current gain."
     )
@@ -1364,7 +1347,9 @@ CLIPS_CONSOLIDATE_DESCRIPTION = (
     "Operator Functions) it prints note operators into fixed notes: a clip with a fixed Seed (a recorded one) has its "
     "Chance and Spread printed, Recurrence and Occurrence results are flattened, Repeats are kept; for note clips "
     "baked lists the operators the replaced notes carried and no note of the new clip does, with a warning when it is "
-    "not empty (notes.set the source notes back to keep them). A result that does not read back is unknown "
+    "not empty (notes.set the source notes back to keep them). baked is a lower bound: an operator some notes of the "
+    "new clip keep is not listed even when other notes lost it; compare notes.get of the new clip with the source "
+    "notes to see each note. A result that does not read back is unknown "
     "and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport."
 )
 CLIPS_PITCH_DESCRIPTION = (
@@ -1380,13 +1365,14 @@ CLIPS_PITCH_DESCRIPTION = (
     "inspect and ack, never retry. Note clips: clips.transpose."
 )
 CLIPS_GAIN_DESCRIPTION = (
-    "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
-    "Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. Verified by native readback of every audio "
-    "event's gain curve: each point moved by deltaDb, Bitwig's clip gain clamped at +18.06 dB (gainDb {before, "
-    "after}: every point of every event, 0 dB is unity). A gain that reads back otherwise is "
-    "unknown/readback_mismatch, one that does not change unknown/not_observed; both hold the slot. A gain the clamp or "
-    "silence leaves as it is is already_matched with nothing selected or sent; a clip without audio events is "
-    "not_applied/unsupported_scope. " + NATIVE_COMMAND
+    "Change one audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent), launcher or arranger. "
+    "Verified by native readback of every audio event's gain curve: each point moved by deltaDb, Bitwig's clip gain "
+    "clamped at +18.06 dB (gainDb {before, after}: every point of every event, 0 dB is unity). A gain that reads back "
+    "otherwise is unknown/readback_mismatch, one that does not change unknown/not_observed; both hold the slot "
+    "(arranger: arranger writes). A gain the clamp or silence leaves as it is is already_matched with nothing selected "
+    "or sent; a clip without audio events is not_applied/unsupported_scope. An arranger clip gets the gain change "
+    "Bitwig's Gain commands make on each event, by the whole deltaDb in one Undo step, with no selection or focus. A "
+    "launcher clip is composed of Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. " + NATIVE_COMMAND
 )
 CLIPS_SPLIT_DESCRIPTION = (
     "Split one arranger clip at each beat of at (arranger time, increasing, each strictly inside the clip): Bitwig's "
@@ -1655,9 +1641,9 @@ SPECS: dict[str, ToolSpec] = {
         ClipGainArgs,
         CLIPS_GAIN_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF, "deltaDb": 6},),
+        examples=({"target": CLIP_REF, "deltaDb": 6}, {"target": ARRANGER_CLIP_REF, "deltaDb": 12}),
         annotations=EDIT,
-        summary="Change a launcher audio clip's gain by whole dB (relative), read back natively (gainDb before/after). Selects the clip and focuses the Clip Launcher.",
+        summary="Change an audio clip's gain by whole dB (relative; launcher or arranger), read back natively (gainDb before/after). A launcher clip is selected and the Clip Launcher focused; an arranger clip is changed natively, one Undo step, no selection.",
     ),
     "clips.split": ToolSpec(
         ClipSplitArgs,
