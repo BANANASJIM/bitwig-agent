@@ -71,7 +71,7 @@ public final class ClipSlicer {
         final SlicingSettings asked, slicing;
         /** The native objects the note clip is placed with; only the native port reads them. */
         public final Object handle;
-        /** The slices the note clip plays, once they settled. */
+        /** The slices the note clip plays (those on a MIDI key), once they settled. */
         int slices;
 
         public Sampled(
@@ -290,8 +290,9 @@ public final class ClipSlicer {
                         step,
                         access::execute,
                         () -> {
-                            access.place(made, SamplerNotes.notes(made.event, slices));
-                            return slices.size();
+                            List<Note> notes = SamplerNotes.notes(made.event, slices);
+                            access.place(made, notes);
+                            return notes.size();
                         },
                         placed -> {
                             made.slices = placed;

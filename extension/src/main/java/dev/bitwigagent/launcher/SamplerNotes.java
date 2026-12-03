@@ -13,6 +13,11 @@ import java.util.List;
 public final class SamplerNotes {
     /** Bitwig's own slice note clips play every slice at full velocity. */
     static final int VELOCITY = 127;
+    /**
+     * The highest MIDI key: a slice the Sampler puts above it (from C1, the 93rd slice on) gets no note (6.1.10: a
+     * vocoder loop sliced at every onset made more slices than keys, and the note clip with them did not read back).
+     */
+    static final int MAX_KEY = 127;
 
     /**
      * The audio event: the clip beat at which it plays its sample start, that second, and its warp map's anchors (at
@@ -61,10 +66,11 @@ public final class SamplerNotes {
 
     private SamplerNotes() {}
 
-    /** The notes that play {@code slices}, in slice order. */
+    /** The notes that play {@code slices} on a MIDI key, in slice order. */
     public static List<Note> notes(Event event, List<Slice> slices) {
         List<Note> out = new ArrayList<>();
         for (Slice slice : slices) {
+            if (slice.key > MAX_KEY) continue;
             double start = event.beat(slice.start);
             out.add(Note.canonical(0, slice.key, start, event.beat(slice.end) - start, VELOCITY));
         }

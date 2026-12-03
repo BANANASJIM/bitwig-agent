@@ -29,4 +29,12 @@ final class SamplerNotesTest {
         assertEquals(3, event.beat(0), "before the first marker along the first stretch");
         assertEquals(2, event.beat(-.5));
     }
+
+    @Test
+    void aSliceAboveTheHighestKeyGetsNoNote() {
+        SamplerNotes.Event event = SamplerNotes.Event.linear(0, 4, 0, 2);
+        List<Note> notes = SamplerNotes.notes(
+                event, List.of(new SamplerNotes.Slice(0, 1, 127), new SamplerNotes.Slice(1, 2, 128)));
+        assertEquals(List.of(Note.canonical(0, 127, 0, 2, 127)), notes);
+    }
 }

@@ -273,6 +273,15 @@ final class ClipSlicerTest {
     }
 
     @Test
+    void slicesAboveTheHighestKeyGetNoNote() {
+        LauncherFake f = loop();
+        f.slices.onsets = 100;
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "onset"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(92, out.get("slices").getAsInt(), "keys 36..127");
+    }
+
+    @Test
     void bitwigsDefaultSlicingReadsNoSlicingSettings() {
         LauncherFake f = loop();
         JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
