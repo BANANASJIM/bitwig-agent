@@ -685,17 +685,21 @@ def test_summary_passes_a_clean_run(tmp_path):
     passed, text = evidence.summary(finished_run(tmp_path / "r"))
     assert passed
     assert text.startswith("run r: host 6.1.7 port 61174 extension sha256 e\n")
-    assert text.count("PASS") == 9
+    assert text.count("PASS") == 10
+    assert "PASS  run closed by its native-down\n" in text
 
 
 def test_summary_fails_each_broken_proof(tmp_path):
-    run = finished_run(tmp_path / "r", jarSha256="b", strayLinks=["x"], lockReleased=False, quit="alive", mounts=["/x"])
+    run = finished_run(
+        tmp_path / "r", jarSha256="b", strayLinks=["x"], lockReleased=False, quit="alive", mounts=["/x"], abandoned="x"
+    )
     (run / "real.diff").write_text("+/home/u/.java/f\t1\t2\n", encoding="utf-8")
     (run / "monitor.log").write_text("links: dump=1 poll=0;", encoding="utf-8")
     (run / "silent-route.json").write_text("not json", encoding="utf-8")
     passed, text = evidence.summary(run)
     assert not passed
-    assert text.count("FAIL") == 9
+    assert text.count("FAIL") == 10
+    assert "FAIL  run abandoned, not closed: x\n" in text
 
 
 # doctor
@@ -790,6 +794,7 @@ class Desktop:
         else:
             self.monitor_fds[pid] = [os.dup(fd) for fd in options["pass_fds"]]  # its own copy, as on fork
             (self.proc / str(pid)).mkdir()
+            (self.proc / str(pid) / "cmdline").write_bytes("\0".join(map(str, argv)).encode() + b"\0")
             (self.proc / str(pid) / "comm").write_text("python\n", encoding="utf-8")
             output.write_text(f"[r] {monitor.STARTED}\n" if self.monitor_starts else "", encoding="utf-8")
         return pid
@@ -1275,12 +1280,15 @@ def test_a_waiting_up_starts_once_the_other_run_releases_the_lock(tmp_path, desk
     cfg = prepared(tmp_path, desktop, monkeypatch)
     capsys.readouterr()
     holder = hold_in_another_process(tmp_path, 0.5)
-    lock.write_owner({"run": "elsewhere"})  # the other run's owner, removed by its own down
+    other = tmp_path / "runs/other"
+    other.mkdir(parents=True)
+    lock.write_owner({"run": str(other)})  # the other run's owner, removed by its own down
     run = harness.up(cfg, "6.1.7", "", math.inf)
     assert holder.wait(5) == 0
     out = capsys.readouterr().out
-    assert out.startswith('waiting for the harness lock; owner {"run": "elsewhere"}\n')
+    assert out.startswith(f'waiting for the harness lock; owner {{"run": "{other}"}}\n')
     assert (lock.owner() or {})["run"] == str(run)
+    assert evidence.read_run(other)["abandoned"] == harness.UNCLOSED  # its owner never closed it
 
 
 def test_a_queued_up_waits_for_the_previous_down_to_finish_not_for_bitwig_to_exit(tmp_path, desktop, monkeypatch):
@@ -1302,6 +1310,70 @@ def test_a_queued_up_waits_for_the_previous_down_to_finish_not_for_bitwig_to_exi
     with pytest.raises(SystemExit, match="the current run is not yours"):
         harness.down(cfg)  # the first run's owner cannot close the second run
     assert (lock.owner() or {})["run"] == str(second)
+
+
+def crashed(desktop, monkeypatch, cfg) -> tuple[Path, int]:
+    """A run whose sandbox crashed and whose monitor then ended itself, before its owner ran native-down."""
+    run = owned(desktop, monkeypatch, cfg)
+    monitor_pid = (lock.owner() or {})["monitor"]
+    desktop.end_bitwig()
+    desktop.kill(monitor_pid, signal.SIGTERM)
+    desktop.killed.clear()
+    return run, monitor_pid
+
+
+def test_a_new_run_marks_an_unclosed_run_abandoned_and_its_late_down_leaves_the_new_run_alone(
+    tmp_path, desktop, monkeypatch
+):
+    """Review regression: after the monitor ended itself, a late down of the old run closed it without the lock."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    old, _ = crashed(desktop, monkeypatch, cfg)
+    monkeypatch.delenv("BWA_NATIVE_RUN")
+    new = harness.up(cfg, "6.1.7", "")
+    assert evidence.read_run(old)["abandoned"] == harness.UNCLOSED
+    before = (new / "run.json").read_text(encoding="utf-8")
+    monkeypatch.setenv("BWA_NATIVE_RUN", old.name)
+    with pytest.raises(SystemExit, match="the current run is not yours"):
+        harness.down(cfg)
+    assert (lock.owner() or {})["run"] == str(new)
+    assert (new / "run.json").read_text(encoding="utf-8") == before
+    assert not (old / "real-after.tsv.gz").exists()
+
+
+def test_a_late_down_without_the_harness_lock_touches_no_shared_path(tmp_path, desktop, monkeypatch, capsys):
+    """Review regression: a new run took the lock but has not yet replaced the old owner.json."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    old, _ = crashed(desktop, monkeypatch, cfg)
+    holder = hold_in_another_process(tmp_path, 1)  # os.kill is the fake's here, so it ends on its own
+    with pytest.raises(SystemExit, match=f"ABANDONED: another run holds the harness lock; {old.name}"):
+        harness.down(cfg)
+    assert holder.wait(10) == 0
+    assert evidence.read_run(old)["abandoned"] == harness.LATE
+    assert not (old / "real-after.tsv.gz").exists()
+    assert not (old / "bitwig-log").exists()
+    assert (lock.owner() or {})["run"] == str(old)  # owner.json changes only under the lock
+    assert f"FAIL  run abandoned, not closed: {harness.LATE}" in capsys.readouterr().out
+
+
+def test_a_late_down_takes_the_free_lock_and_closes_normally(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    run, _ = crashed(desktop, monkeypatch, cfg)
+    harness.down(cfg)
+    assert lock.owner() is None
+    assert "abandoned" not in evidence.read_run(run)
+    assert (run / "real-after.tsv.gz").is_file()
+    assert not lock.held(lock.lock_path())
+
+
+def test_down_never_kills_a_process_that_reused_the_monitor_pid(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    run, monitor_pid = crashed(desktop, monkeypatch, cfg)
+    fake_process(desktop.proc, monitor_pid, comm="bash")
+    (desktop.proc / str(monitor_pid) / "cmdline").write_bytes(b"bash\0")
+    harness.down(cfg)
+    assert desktop.killed == []
+    assert bitwig.alive(monitor_pid)
+    assert lock.owner() is None
 
 
 def test_down_without_a_run_quits_only_bitwig_on_the_test_display(tmp_path, desktop, monkeypatch):

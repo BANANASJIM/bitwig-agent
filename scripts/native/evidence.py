@@ -93,6 +93,12 @@ def checks(run: Path) -> list[tuple[bool, str]]:
         (_silent(run / "silent-route.json"), "audio route --mode=silent read back silent"),
         (data.get("lockReleased") is True, "sandbox lock released after quit (every sandbox process gone)"),
         (data.get("quit") in {"clean", "term"}, f"quit: {data.get('quit')}"),
+        (
+            "abandoned" not in data,
+            f"run abandoned, not closed: {data['abandoned']}"
+            if "abandoned" in data
+            else "run closed by its native-down",
+        ),
     ]
 
 
