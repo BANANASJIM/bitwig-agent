@@ -51,6 +51,7 @@ RESULT_NAMES = {
     "midiLanes",
     "modulationRange",
     "automationClips",
+    "armedTracks",
 }
 
 

@@ -743,6 +743,16 @@ public final class MixModule implements HostModule {
         }
     }
 
+    /** The refs of the armed tracks in the track window, in window order. */
+    public JsonArray armed() {
+        JsonArray out = new JsonArray();
+        for (int slot = 0; slot < states.length; slot++) {
+            Track track = states[slot].track;
+            if (track.exists().get() && track.arm().get()) out.add(trackRefs.ref(slot));
+        }
+        return out;
+    }
+
     /** The effect (FX) track a send feeds: sends follow effect-track order. Null when that track is not in the observed window. */
     private JsonObject effectTrack(int sendIndex) {
         for (int slot = 0; slot < states.length; slot++) {
