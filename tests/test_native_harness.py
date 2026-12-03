@@ -571,6 +571,7 @@ def test_the_monitor_waits_for_the_sandbox_and_any_closing_down_before_it_ends(t
     assert closing is not None
     os.close(closing)
     assert ended.wait(5)
+    assert lock.held(lock.closing_path(tmp_path))  # kept while the monitor ends, so no down can start closing
 
 
 def test_a_monitor_ends_itself_once_its_run_has_ended(tmp_path, monkeypatch):
@@ -595,17 +596,19 @@ def test_closing_a_run_never_removes_the_owner_of_a_newer_run(tmp_path, monkeypa
 HOLDER = """
 import os, sys, time
 sys.path.insert(0, sys.argv[1])
+from pathlib import Path
 from native import lock
-fd = lock.acquire()
+fd = lock.take(Path(sys.argv[3])) if len(sys.argv) > 3 else lock.acquire()
 print("held" if fd is not None else "busy", flush=True)
 time.sleep(float(sys.argv[2]))
 """
 
 
-def hold_in_another_process(tmp_path: Path, seconds: float) -> subprocess.Popen[str]:
-    """A separate process (another agent's run) that takes the harness lock and keeps it for seconds."""
+def hold_in_another_process(tmp_path: Path, seconds: float, *path: Path) -> subprocess.Popen[str]:
+    """A separate process (another agent's run, or a monitor) that takes the harness lock, or the lock at path, and
+    keeps it for seconds."""
     holder = subprocess.Popen(
-        [sys.executable, "-c", HOLDER, str(Path(lock.__file__).parents[1]), str(seconds)],
+        [sys.executable, "-c", HOLDER, str(Path(lock.__file__).parents[1]), str(seconds), *map(str, path)],
         env={**os.environ, "XDG_RUNTIME_DIR": str(tmp_path)},
         stdout=subprocess.PIPE,
         text=True,
@@ -986,6 +989,7 @@ def test_down_refuses_while_another_down_closes_the_run(tmp_path, desktop, monke
     cfg = prepared(tmp_path, desktop, monkeypatch)
     run = owned(desktop, monkeypatch, cfg)
     closing = lock.take(lock.closing_path(run))
+    monkeypatch.setattr(harness, "CLOSING_SECONDS", 0.1)
     with pytest.raises(SystemExit, match=f"another native-down is closing {run.name}"):
         harness.down(cfg)
     assert closing is not None
@@ -1375,6 +1379,41 @@ def test_down_never_kills_a_process_that_reused_the_monitor_pid(tmp_path, deskto
     assert bitwig.alive(monitor_pid)
     assert lock.owner() is None
     assert (run / "real-after.tsv.gz").is_file()  # closed under the free harness lock instead
+
+
+def test_a_down_waits_out_a_monitor_that_is_ending_itself(tmp_path, desktop, monkeypatch):
+    """Review regression: a down that took the closing lock while the monitor was ending itself counted on that
+    monitor's harness lock, which the monitor then released."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    run, _ = crashed(desktop, monkeypatch, cfg)
+    harness_holder = hold_in_another_process(tmp_path, 0.5)  # the ending monitor's harness lock and closing lock
+    closing_holder = hold_in_another_process(tmp_path, 1, lock.closing_path(run))
+    harness.down(cfg)
+    assert closing_holder.wait(5) == 0
+    assert harness_holder.wait(5) == 0
+    assert "abandoned" not in evidence.read_run(run)
+    assert (run / "real-after.tsv.gz").is_file()
+    assert lock.owner() is None
+
+
+@pytest.mark.parametrize("stale", ["{not json", '{"run": "/gone/run"}'])
+def test_up_removes_an_unusable_owner_and_notes_it_in_the_new_run(tmp_path, desktop, monkeypatch, stale):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    lock.owner_path().write_text(stale, encoding="utf-8")
+    run = harness.up(cfg, "6.1.7", "")
+    assert (lock.owner() or {})["run"] == str(run)
+    assert re.match(
+        r"removed (an unreadable owner\.json|the owner\.json of /gone/run)", evidence.read_run(run)["staleOwner"]
+    )
+
+
+def test_down_refuses_while_a_starting_run_holds_the_lock_without_an_owner(tmp_path, desktop, monkeypatch):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    fake_process(desktop.proc, 6, DISPLAY=":9")
+    desktop.fds.append(lock.acquire())
+    monkeypatch.setattr(bitwig, "quit_bitwig", lambda process, log: pytest.fail("quit a starting run's Bitwig"))
+    with pytest.raises(SystemExit, match="has not written its owner yet"):
+        harness.down(cfg)
 
 
 def test_down_without_a_run_quits_only_bitwig_on_the_test_display(tmp_path, desktop, monkeypatch):

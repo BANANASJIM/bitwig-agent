@@ -99,11 +99,12 @@ def held(path: Path) -> bool:
 
 
 def wait_ended(run: Path) -> None:
-    """Block until the run's sandbox is gone and no native-down is closing the run."""
-    for path in (sandbox_path(run), closing_path(run)):
-        fd = _open(path)
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        os.close(fd)
+    """Block until the run's sandbox is gone and no native-down is closing the run, then keep the closing lock until
+    this process exits: a native-down that gets the closing lock knows the monitor is not ending itself."""
+    sandbox_fd = _open(sandbox_path(run))
+    fcntl.flock(sandbox_fd, fcntl.LOCK_EX)
+    os.close(sandbox_fd)
+    fcntl.flock(_open(closing_path(run)), fcntl.LOCK_EX)
 
 
 def owner() -> dict[str, Any] | None:

@@ -30,6 +30,7 @@ LOCK_SECONDS = 30
 MONITOR_SECONDS = 10
 KILL_SECONDS = 10
 SHOT_SECONDS = 10
+CLOSING_SECONDS = 10  # a monitor that ends itself holds the closing lock until it exits
 UNCLOSED = "not closed before the next run took the harness lock"
 LATE = "closed late without the harness lock"
 TOKEN = "BWA_NATIVE_RUN"  # the run id native-up prints; down, reset, cli and shot require it
@@ -252,13 +253,25 @@ def preflight(config: Config, host: Host, extension: str) -> str | None:
     return found
 
 
-def abandon_unclosed() -> None:
-    """Under the harness lock: an owner.json still naming a run means that run was never closed."""
-    stale = lock.owner()
-    if stale is not None:
-        evidence.update_run(Path(stale["run"]), abandoned=UNCLOSED)
-        lock.clear_owner(Path(stale["run"]))
-        print(f"marked {stale['run']} abandoned: {UNCLOSED}")
+def abandon_unclosed() -> str | None:
+    """Under the harness lock: an owner.json still naming a run means that run was never closed, so it is marked
+    abandoned. An owner.json that cannot be read, or whose run no longer exists, is removed; the returned note goes
+    into the new run's evidence."""
+    path = lock.owner_path()
+    if not path.is_file():
+        return None
+    try:
+        stale = Path(json.loads(path.read_text(encoding="utf-8"))["run"])
+    except (ValueError, KeyError, TypeError) as exc:
+        path.unlink()
+        return f"removed an unreadable owner.json ({type(exc).__name__}: {exc})"
+    if not stale.is_dir():
+        path.unlink()
+        return f"removed the owner.json of {stale}, which no longer exists"
+    evidence.update_run(stale, abandoned=UNCLOSED)
+    lock.clear_owner(stale)
+    print(f"marked {stale} abandoned: {UNCLOSED}")
+    return None
 
 
 def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
@@ -272,8 +285,10 @@ def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
     except SystemExit:
         os.close(fd)
         raise
-    abandon_unclosed()
+    stale_owner = abandon_unclosed()
     run, table = start_run(config, host, extension, found)
+    if stale_owner:
+        evidence.update_run(run, staleOwner=stale_owner)
     pipewire.ensure_sink()
     sandbox_fd = lock.hold(lock.sandbox_path(run))  # held before the monitor starts, which waits for its release
     monitor_pid = start_monitor(run, fd)
@@ -322,12 +337,15 @@ def owned_run() -> tuple[dict[str, Any], Path]:
 
 def down(config: Config) -> None:
     if lock.owner() is None:
+        if lock.held(lock.lock_path()):
+            raise SystemExit("refusing: a native-up holds the harness lock and has not written its owner yet; retry")
         for unmanaged in bitwig.processes():
             if unmanaged.display == config.display:
                 print(f"no harness run; quit unmanaged Bitwig {unmanaged.pid}: {bitwig.quit_bitwig(unmanaged, None)}")
         return
     owner, run = owned_run()
-    closing = lock.take(lock.closing_path(run))  # keeps the monitor, and so the harness lock, until the run is closed
+    # keeps the monitor, and so the harness lock, until the run is closed; waits out a monitor that is ending itself
+    closing = lock.take(lock.closing_path(run), CLOSING_SECONDS)
     if closing is None:
         raise SystemExit(f"refusing: another native-down is closing {run.name}")
     try:
@@ -355,7 +373,9 @@ def close(config: Config, owner: dict[str, Any], run: Path) -> None:
             "and the run stays owned. Inspect with native-status, end it, then run native-down again."
         )
     monitor_pid = owner["monitor"]
-    through_monitor = monitor_of(run, monitor_pid)  # the closing lock keeps it, and its harness lock, alive
+    # holding the closing lock, a live monitor is not ending itself (it would hold that lock), so it holds the
+    # harness lock until it is ended below
+    through_monitor = monitor_of(run, monitor_pid)
     fd = None if through_monitor else lock.acquire()  # the monitor ended itself: the lock is free or a new run's
     if fd is None and not through_monitor:
         evidence.update_run(run, quit=quit_kind, lockReleased=True, abandoned=LATE)
