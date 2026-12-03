@@ -19,7 +19,9 @@ import java.util.*;
  * writes: {@code device.base.parameter("CONTENTS/<id>")}, {@code parameter.read()}/{@code parameter.write(double)},
  * display {@code parameter.displayed.text()}. Edits use the model operations behind the public insertion points and
  * {@code deleteObject}: a {@code insertion.deviceChain} with a file payload ({@code GRZ.doInsertFile}) or a device
- * payload without the copy modifier ({@code GRZ.doInsertDevices} for a move), and the document's delete transaction
+ * payload without the copy modifier ({@code GRZ.doInsertDevices} for a move) or with it (for a copy, as
+ * {@code InsertionPoint.copyDevices}), the replacing point {@code Device.replaceDeviceInsertionPoint} builds, and the
+ * document's delete transaction
  * ({@code BitwigStudioHost.doDeleteObjects}). Each is one Undo step.
  *
  * <p>Layer mixers, Selectors and new chains ({@link Layers}) use keys added after the 6.1.4 and 6.1.7 entries
@@ -43,17 +45,18 @@ public final class NativeChainAccess implements NativeChains.Access {
 
     private final NativeHost.Access a;
     private final DeviceSources.Native roots;
-    private final Class<?> container, aliasedOwner, parameterType, displayed;
+    private final Class<?> container, parameterType, displayed;
     private final Method chainsOf, listed, chainList, chainDevices, chainId, chainName, chainIndex, value;
     private final Method deviceName, deviceType, enumId, enabled;
     private final Method read, write, writable, display;
     private final NativeDirectParameters direct;
-    private final Method document, begin, delete, end, ancestor, deviceSelection, selection, select;
+    private final Method document, begin, delete, end;
     private final Method insertAt, payloadOf, devicesPayload, applicationResource, application;
     private final Method vst2, vst3, clap, vst2Plugins, vst3Plugins, clapPlugins, pluginFile;
-    private final Constructor<?> point, filePayload, file;
+    private final Constructor<?> point, replacing, filePayload, file;
     private final Object copy, noModifiers, copyModifier;
     private final LazyBinding<Layers> layers = new LazyBinding<>("Native layer binding unavailable: ");
+    private final LazyBinding<Method> presetName = new LazyBinding<>("Native preset name binding unavailable: ");
 
     public NativeChainAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -92,14 +95,6 @@ public final class NativeChainAccess implements NativeChains.Access {
         begin = a.exactMethod("document.begin", void.class, false, String.class, boolean.class);
         delete = a.exactMethod("document.delete", void.class, false, Collection.class);
         end = a.exactMethod("document.end", void.class, false, boolean.class);
-        // Select: DeviceProxy.selectInEditor, on the track's device selection.
-        Class<?> model = a.type("model.selectable");
-        aliasedOwner = a.type("track.alias");
-        ancestor = a.exactMethod("device.base.ancestor", Object.class, false, Class.class);
-        Class<?> selections = a.type("track.selections"), deviceSelectionType = a.type("device.selection");
-        deviceSelection = a.exactMethod("track.alias.selections", selections, false);
-        selection = a.exactMethod("track.selections.device", deviceSelectionType, false);
-        select = a.exactMethod("device.selection.select", void.class, false, model);
         // Insert and move: GRZ.doInsert on an insertion.deviceChain, as the public insertion points do.
         Class<?> faU = a.type("insertion.list"), handle = a.type("insertion.anchor");
         Class<?> payload = a.type("insertion.payload"), modifiers = a.type("insertion.modifiers");
@@ -108,6 +103,9 @@ public final class NativeChainAccess implements NativeChains.Access {
         if (!faU.isAssignableFrom(listType) || !insertPoint.isAssignableFrom(insertion))
             throw new NoSuchMethodException("Inspected device chain insertion point ancestry differs.");
         point = a.exactConstructor("insertion.deviceChain", faU, int.class, handle);
+        // Device.replaceDeviceInsertionPoint: the same point at the device's index with replace set, the flag after it
+        // clear (DeviceProxy's replace insertion point).
+        replacing = a.exactConstructor("insertion.deviceChain", faU, int.class, boolean.class, boolean.class, handle);
         insertAt = a.exactMethod("insertion.point.insert", boolean.class, false, payload, modifiers, listener);
         noModifiers = a.exactConstant("insertion.modifiers.none", modifiers);
         copy = a.exactConstant("insertion.copyKind.copy", copyKind);
@@ -183,6 +181,14 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public String deviceName(Object device) {
         return (String) a.invoke(value, a.invoke(deviceName, device));
+    }
+
+    /** DeviceProxy's presetName, added after the entries shipped: resolved on first use. */
+    @Override
+    public String presetName(Object device) {
+        Method name =
+                presetName.get(() -> a.exactMethod("device.base.presetName", a.type("model.objectProperty"), false));
+        return (String) a.invoke(value, a.invoke(name, device));
     }
 
     @Override
@@ -285,22 +291,25 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public void move(Object device, Object chain, int index) {
         Object at = a.construct(point, a.invoke(chainList, chain), index, null);
-        Object moving = a.invoke(devicesPayload, null, new ArrayList<>(List.of(device)));
-        if (!Boolean.TRUE.equals(a.invoke(insertAt, at, moving, noModifiers, null)))
+        if (!Boolean.TRUE.equals(a.invoke(insertAt, at, payload(device), noModifiers, null)))
             throw Errors.notApplied(Reason.HOST_REFUSED, "The host refused the move.");
+    }
+
+    @Override
+    public Object payload(Object device) {
+        return a.invoke(devicesPayload, null, new ArrayList<>(List.of(device)));
+    }
+
+    @Override
+    public void replace(Object chain, int index, Object insertion) {
+        Object at = a.construct(replacing, a.invoke(chainList, chain), index, true, false, null);
+        if (!Boolean.TRUE.equals(a.invoke(insertAt, at, insertion, copyModifier, null)))
+            throw Errors.notApplied(Reason.HOST_REFUSED, "The host refused the replacement.");
     }
 
     @Override
     public void provenance(JsonObject out) {
         a.provenance(out);
-    }
-
-    @Override
-    public void select(Object device) {
-        Object owner = a.invoke(ancestor, device, aliasedOwner);
-        if (owner == null)
-            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "The device has no track whose selection can change.");
-        a.invoke(select, a.invoke(selection, a.invoke(deviceSelection, owner)), device);
     }
 
     @Override

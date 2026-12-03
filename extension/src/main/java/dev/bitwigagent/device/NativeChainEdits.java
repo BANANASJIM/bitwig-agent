@@ -4,6 +4,7 @@ import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
+import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Positions;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -11,14 +12,18 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Verification;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
 
 /**
- * chains.list and the edits of a chain's devices (insert, delete, move), done and verified through the native document
+ * chains.list and the edits of a chain's devices (insert, copy, replace, delete, move), done and verified through the native document
  * model: an edit is proven by the chain's device objects before and after it, so devices with the same name and type
  * are told apart and no window limits the chain.
  */
 final class NativeChainEdits {
+    private static final int MIDI_PITCHES = 128;
     private final NativeChains chains;
 
     NativeChainEdits(NativeChains chains) {
@@ -37,8 +42,12 @@ final class NativeChainEdits {
             JsonObject parentRef = null;
             String stripsUnavailable = null;
             Integer active = null;
+            Map<Object, Integer> pads = new IdentityHashMap<>();
             try {
-                if (!found.isEmpty()) active = walk.a.activeChain(found.get(0).owner);
+                if (!found.isEmpty()) {
+                    active = walk.a.activeChain(found.get(0).owner);
+                    pads = pads(walk.a, found.get(0).owner);
+                }
             } catch (RpcException error) {
                 if (!error.is(Reason.NATIVE_UNAVAILABLE)) throw error;
                 stripsUnavailable = error.getMessage();
@@ -50,6 +59,7 @@ final class NativeChainEdits {
                 row.add("ref", chain.ref);
                 row.addProperty("name", chain.ref.get("name").getAsString());
                 row.addProperty("channelIndex", walk.a.chainIndex(chain.chain));
+                if (pads.containsKey(chain.chain)) row.addProperty("pad", pads.get(chain.chain));
                 row.addProperty("readiness", "ready");
                 row.addProperty("deviceCount", chain.devices.size());
                 row.addProperty("devicesAvailable", true);
@@ -68,66 +78,180 @@ final class NativeChainEdits {
         });
     }
 
+    /** A Drum Machine's pad chains by the MIDI pitch of their pad; empty for any other device. */
+    private static Map<Object, Integer> pads(NativeChains.Access a, Object device) {
+        Map<Object, Integer> pads = new IdentityHashMap<>();
+        if (a.container(device) != NativeChains.Container.PADS) return pads;
+        for (int pitch = 0; pitch < MIDI_PITCHES; pitch++) {
+            Object chain = a.padChain(device, pitch);
+            if (chain != null) pads.put(chain, pitch);
+        }
+        return pads;
+    }
+
     /** The parent device's ref as read now, for a device without chains to list. */
     static JsonObject current(NativeChains.Walk walk, JsonObject device) {
         return NativeChains.nested(device) ? walk.device(device, false).ref : device;
     }
 
-    // ---------------------------------------------------------------- insert
+    // ---------------------------------------------------------------- insert, copy and replace
 
-    void insert(HostOperation op, JsonObject p) {
+    void insert(HostOperation op, JsonObject p, Runnable safety) {
         JsonObject parent = p.getAsJsonObject("to");
         JsonObject insert = p.getAsJsonObject("insert");
-        String kind = insert.get("kind").getAsString();
-        String value = insert.get(kind.equals("file") ? "path" : "id").getAsString();
-        chains.edit(op, parent, walk -> {
+        place(op, parent, null, safety, walk -> {
             NativeChains.Chain chain = walk.chain(parent, false);
-            List<Object> before = chain.devices;
-            int index = Positions.index(p.get("position"), before.size(), anchor -> anchorIn(walk, chain, anchor));
-            Object insertion = walk.a.insertion(kind, value);
-            if (insertion == null)
-                throw Errors.notApplied(
-                        Reason.INVALID_TARGET, "The host knows no device, plug-in or file for this " + kind + ".");
+            int index =
+                    Positions.index(p.get("position"), chain.devices.size(), anchor -> anchorIn(walk, chain, anchor));
+            Placement at = new Placement(chain, index, insertion(walk, insert), null);
+            at.extra.addProperty("requestedIdentifierVerified", false);
+            return at;
+        });
+    }
+
+    /**
+     * devices.duplicate of a device inside a chain, or of any device into a chain: a copy of the device (root or
+     * nested, under any root device) inserted into the destination chain, by default right after the source.
+     */
+    void copy(HostOperation op, JsonObject p, Runnable safety) {
+        JsonObject source = p.getAsJsonObject("target");
+        JsonObject to = p.has("to") ? p.getAsJsonObject("to") : null;
+        if (to != null && !"chain".equals(Refs.kind(to)))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "A device inside a chain cannot be copied onto a track's own chain yet; copy it into a chain.");
+        JsonObject parent = to != null ? to : source.getAsJsonObject("chain");
+        place(op, parent, source, safety, walk -> {
+            NativeChains.Chain chain = walk.chain(parent, false);
+            NativeChains.Finder finder = walk.finder(source);
+            Object device = finder.owner(source);
+            int index = to == null && !p.has("position")
+                    ? finder.device(source, true).index + 1
+                    : Positions.index(p.get("position"), chain.devices.size(), anchor -> anchorIn(walk, chain, anchor));
+            Placement at = new Placement(chain, index, walk.a.payload(device), null);
+            at.extra.add(
+                    "source",
+                    DeviceChainEdit.summary(
+                            source.get("index").getAsInt(), walk.a.deviceName(device), walk.a.deviceType(device)));
+            return at;
+        });
+    }
+
+    /**
+     * devices.replace of a device inside a chain: Bitwig's replace at the device's index. A preset of the device itself
+     * loads into the same device object (observed on 6.1.7), which then shows the preset's name.
+     */
+    void replace(HostOperation op, JsonObject p, Runnable safety) {
+        JsonObject target = p.getAsJsonObject("target");
+        JsonObject insert = p.getAsJsonObject("insert");
+        String path = insert.has("path") ? insert.get("path").getAsString() : null;
+        place(op, target, null, safety, walk -> {
+            NativeChains.Device device = walk.device(target, true);
+            Placement at = new Placement(device.chain, device.index, insertion(walk, insert), device.device);
+            if (path != null && Params.namesItsDevice(path)) {
+                at.preset = Params.stem(path);
+                at.presetBefore = walk.a.presetName(device.device);
+            }
+            at.extra.add(
+                    "replaced", DeviceChainEdit.summary(device.index, device.name, walk.a.deviceType(device.device)));
+            at.extra.addProperty("requestedIdentifierVerified", false);
+            return at;
+        });
+    }
+
+    /** What the host inserts for an insert object; a device, plug-in or file it does not know is refused. */
+    private static Object insertion(NativeChains.Walk walk, JsonObject insert) {
+        String kind = insert.get("kind").getAsString();
+        Object insertion = walk.a.insertion(
+                kind, insert.get(kind.equals("file") ? "path" : "id").getAsString());
+        if (insertion == null)
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET, "The host knows no device, plug-in or file for this " + kind + ".");
+        return insertion;
+    }
+
+    /** One device put into a chain at index; replacing the device there when {@code replaced} is not null. */
+    private static final class Placement {
+        final NativeChains.Chain chain;
+        final int index;
+        final Object insertion, replaced;
+        final JsonObject extra = new JsonObject();
+        /** A replacement's expected preset name (the file's name without extension) and the one before it, or null. */
+        String preset, presetBefore;
+
+        Placement(NativeChains.Chain chain, int index, Object insertion, Object replaced) {
+            this.chain = chain;
+            this.index = index;
+            this.insertion = insertion;
+            this.replaced = replaced;
+        }
+    }
+
+    /**
+     * Dispatches a placement and proves it by the chain's device objects: one object that was not there before stands
+     * at the index and every other device kept its order (without the replaced one).
+     */
+    private void place(
+            HostOperation op,
+            JsonObject parent,
+            JsonObject also,
+            Runnable safety,
+            Function<NativeChains.Walk, Placement> plan) {
+        chains.edit(op, parent, also, walk -> {
+            Placement at = plan.apply(walk);
+            List<Object> before = at.chain.devices;
+            List<Object> kept = at.replaced == null ? before : without(before, at.replaced);
             JsonArray listed = summaries(walk, before);
-            walk.dispatch();
-            walk.a.insert(chain.chain, index, insertion);
+            JsonObject chainRef = at.chain.ref;
+            walk.dispatch(safety);
+            if (at.replaced == null) walk.a.insert(at.chain.chain, at.index, at.insertion);
+            else walk.a.replace(at.chain.chain, at.index, at.insertion);
             return new NativeChains.Verify() {
                 @Override
                 public JsonObject done(NativeChains.Walk now) {
-                    NativeChains.Chain found = now.chain(parent, false);
+                    NativeChains.Chain found = now.chain(chainRef, false);
                     List<Object> after = now.now(found);
+                    if (sameOrder(after, before) && reloaded(now.a, at))
+                        return placed(now, found, at, listed, after, true, true);
                     if (sameOrder(after, before)) return null;
-                    boolean inserted = after.size() == before.size() + 1
-                            && without(before, after.get(index)).size() == before.size()
-                            && sameOrder(without(after, after.get(index)), before);
-                    return insertResult(now, found, listed, after, index, inserted, true);
+                    Object placed = at.index < after.size() ? after.get(at.index) : null;
+                    boolean ok = after.size() == kept.size() + 1
+                            && without(before, placed).size() == before.size()
+                            && sameOrder(without(after, placed), kept);
+                    return placed(now, found, at, listed, after, ok, true);
                 }
 
                 @Override
                 public JsonObject timeout(NativeChains.Walk now) {
-                    NativeChains.Chain found = now.chain(parent, false);
+                    NativeChains.Chain found = now.chain(chainRef, false);
                     List<Object> after = now.now(found);
-                    return insertResult(now, found, listed, after, index, false, !sameOrder(after, before));
+                    return placed(now, found, at, listed, after, false, !sameOrder(after, before));
                 }
             };
         });
     }
 
-    private static JsonObject insertResult(
+    /** The replaced device itself shows the requested preset now, which it did not show before. */
+    private static boolean reloaded(NativeChains.Access a, Placement at) {
+        return at.preset != null && !at.preset.equals(at.presetBefore) && at.preset.equals(a.presetName(at.replaced));
+    }
+
+    private static JsonObject placed(
             NativeChains.Walk walk,
             NativeChains.Chain chain,
+            Placement at,
             JsonArray before,
             List<Object> after,
-            int index,
             boolean ok,
             boolean changed) {
         JsonObject result = conclusion(walk, ok ? Outcome.APPLIED : null, changed, before, after);
-        result.addProperty("requestedIdentifierVerified", false);
+        for (String key : at.extra.keySet()) result.add(key, at.extra.get(key));
         result.add("parent", chain.ref);
         if (ok) {
-            NativeChains.Device inserted = walk.at(new NativeChains.Chain(chain.chain, chain.ref, after), index);
+            NativeChains.Device inserted = walk.at(new NativeChains.Chain(chain.chain, chain.ref, after), at.index);
             result.add("ref", inserted.ref);
-            result.add("inserted", DeviceChainEdit.summary(index, inserted.name, walk.a.deviceType(inserted.device)));
+            result.add(
+                    "inserted", DeviceChainEdit.summary(at.index, inserted.name, walk.a.deviceType(inserted.device)));
         } else result.add("inserted", JsonNull.INSTANCE);
         return result;
     }

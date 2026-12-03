@@ -11,6 +11,7 @@ from bitwig_agent.protocol.bundle import export_bundle
 from bitwig_agent.protocol.clips import (
     CLIP_OPS,
     MAX_EVENT_TEMPO,
+    MAX_FADE_LEVEL,
     MAX_GAIN_DB,
     MAX_TRANSFORM_TARGETS,
     MIN_EVENT_TEMPO,
@@ -363,7 +364,7 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     bundled = export_bundle()["clipOps"]
     assert bundled["reverse"] == {
         "action": "reverse",
-        "verifiedBy": {"notes": "notes", "audio": "none"},
+        "verifiedBy": {"notes": "notes", "audio": "reversed"},
         "arranger": True,
         "arrangerNative": False,
     }
@@ -372,7 +373,7 @@ def test_transform_ops_are_the_bundled_native_ops_plus_double_content():
     assert set(bundled) == set(CLIP_OPS)
     for clip_op in CLIP_OPS.values():
         assert set(clip_op.verified_by) <= {"notes", "audio"}
-        assert set(clip_op.verified_by.values()) <= {"notes", "clips", "none"}
+        assert set(clip_op.verified_by.values()) <= {"notes", "reversed", "normalized", "unique", "none"}
 
 
 def test_clip_commands():
@@ -380,6 +381,7 @@ def test_clip_commands():
         ("clips.duplicate", {"target": CLIP_REF}),
         ("clips.duplicate", {"target": CLIP_REF, "alias": True}),
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler"}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
@@ -397,6 +399,7 @@ def test_clip_commands():
     for method, bad in (
         ("clips.duplicate", {"target": ARRANGER_CLIP_REF}),
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler", "maxSlices": 4}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler", "by": "1/4"}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/4", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
@@ -426,10 +429,6 @@ def test_set_project_tempo_takes_one_clip_launcher_or_arranger():
         )
     with pytest.raises(ValidationError):
         validate_call("clips.transform", {"targets": [CLIP_REF, CLIP_REF], "op": "setProjectTempo"})
-
-
-def test_a_sliced_sampler_takes_a_launcher_clip_only():
-    assert reason("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "slicedSampler"}) == "unsupported_scope"
 
 
 def test_quantize_audio_settings_take_an_arranger_clip():
@@ -707,3 +706,26 @@ def test_clips_record_takes_a_slot_ref_and_needs_the_engine():
     assert spec.requires == ("engine",)
     assert spec.inspect == "launcher.list"
     assert spec.annotations is EDIT
+
+
+def test_clip_fades():
+    for params in (
+        {"target": ARRANGER_CLIP_REF, "in": {"length": 0.25}},
+        {"target": ARRANGER_CLIP_REF, "out": {"length": 0, "shape": "sCurve"}},
+        {"target": ARRANGER_CLIP_REF, "in": {"shape": "slope"}, "out": {"level": MAX_FADE_LEVEL}},
+        {"target": ARRANGER_CLIP_REF, "in": {"level": 0}},
+    ):
+        assert validate_call("clips.fades.set", params)[0] == params
+    assert TOOLS["clips.fades.set"].annotations == EDIT
+    for bad in (
+        {"target": ARRANGER_CLIP_REF},
+        {"target": ARRANGER_CLIP_REF, "in": {}},
+        {"target": ARRANGER_CLIP_REF, "in": {}, "out": {}},
+        {"target": ARRANGER_CLIP_REF, "in": {"length": -1}},
+        {"target": ARRANGER_CLIP_REF, "out": {"level": MAX_FADE_LEVEL + 1}},
+        {"target": ARRANGER_CLIP_REF, "out": {"shape": "exponential"}},
+        {"target": ARRANGER_CLIP_REF, "out": {"curve": 1}},
+        {"target": CLIP_REF, "in": {"length": 1}},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("clips.fades.set", bad)

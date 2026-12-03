@@ -40,8 +40,8 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
     private final Map<DeviceSources.Source, Remote> remoteSources = new IdentityHashMap<>();
     /** How a write that finds its cache not fresh learns what the control holds; null when there is no native model. */
     public NativeValues nativeValues;
-    /** Where a Track Controls target goes: its pages are read natively, with the page edits. */
-    public HostModule trackControls;
+    /** Where a Track Controls target or a device inside a chain goes: its pages are read natively, with the page edits. */
+    public HostModule nativePages;
 
     /** Reads a control's value from the native model on the document thread. */
     interface NativeValues {
@@ -169,8 +169,9 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
 
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
-        if (DeviceSources.controls(p.getAsJsonObject("target"))) {
-            trackControls.dispatch(op, method, p);
+        JsonObject target = p.getAsJsonObject("target");
+        if (DeviceSources.controls(target) || NativeChains.nested(target)) {
+            nativePages.dispatch(op, method, p);
             return;
         }
         DeviceSources.Source device = deviceSources.device(p.getAsJsonObject("target"), false);

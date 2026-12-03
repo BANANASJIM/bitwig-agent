@@ -682,11 +682,19 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
         return remotePageWriter.deletePage(source, page, check, dispatch);
     }
 
-    @Override
-    public JsonObject readRemotePages(DeviceSources.Owner source, Integer page, ReachedRefs reached, Runnable check) {
+    /** The parameter a Remote Controls slot maps, for modulators.map; refused while the page binding is unavailable. */
+    Object remoteSlot(DeviceSources.Owner source, JsonObject page, int slot, Runnable check) {
         require(gateError, "gate");
         require(remotePageError, "Remote Controls pages");
-        return remotePageWriter.read(source, page, reached, check);
+        return remotePageWriter.slotTarget(source, page, slot, check);
+    }
+
+    @Override
+    public JsonObject readRemotePages(
+            DeviceSources.Owner source, JsonObject device, Integer page, ReachedRefs reached, Runnable check) {
+        require(gateError, "gate");
+        require(remotePageError, "Remote Controls pages");
+        return remotePageWriter.read(source, device, page, reached, check);
     }
 
     @Override

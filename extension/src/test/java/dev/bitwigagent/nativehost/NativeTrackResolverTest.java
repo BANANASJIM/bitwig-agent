@@ -79,6 +79,9 @@ public final class NativeTrackResolverTest {
                 automation.transport() != null && automation.steps() != null && automation.clips() != null,
                 "transport lanes, option and time signature ranges and launcher automation clips bind on first use");
         assertNotNull(((NativeChainAccess) ports.chains().get(op)).layers(), "layer bindings bind on first use");
+        assertNotNull(
+                ((NativeClipCommandAccess) ports.clipCommands().get(op)).readback(),
+                "audio event and pattern readback binds on first use");
         assertNotNull(((NativeRoutingAccess) ports.routing().get(op)).hardware(), "hardware inputs bind on first use");
         assertEquals(
                 List.of(), ports.noteWrites().get(op).unread(), "note operators and expressions bind on first use");
@@ -88,8 +91,8 @@ public final class NativeTrackResolverTest {
                 ((NativeClipCommandAccess) ports.clipCommands().get(op)).timeline(),
                 "the arranger timeline focus links bind on first use");
         assertNotNull(
-                ((NativeClipCommandAccess) ports.clipCommands().get(op)).trackList(),
-                "the top-level track list binds on first use");
+                ((NativeClipSliceAccess) ports.clipSlices().get(op)).sampling(),
+                "the sliced Sampler track binds on first use");
         assertNotNull(((NativeAutomationAccess) ports.automation().get(op)).midi(), "MIDI lanes bind on first use");
         assertNotNull(
                 ((NativeArrangerEditAccess) ports.arrangerEdits().get(op)).slicing(),

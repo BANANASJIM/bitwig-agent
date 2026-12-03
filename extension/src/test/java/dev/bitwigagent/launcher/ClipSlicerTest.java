@@ -210,15 +210,75 @@ final class ClipSlicerTest {
     }
 
     @Test
-    void aSlicedSamplerTakesALauncherClipAndNoSettings() {
+    void aSlicedSamplerTakesNoSettings() {
         LauncherFake f = loop();
-        assertRpcError(
-                "unsupported_scope",
-                f.startAndDrain("clips.slice", params("target", arranger(f), "to", "slicedSampler")));
         assertRpcError(
                 "invalid_params",
                 f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "1/4")));
         assertRpcError("invalid_params", f.startAndDrain("clips.slice", slice(f, f.clip(2), "sensitivity", 0.5)));
         assertEquals(0, f.slices.dispatched);
+    }
+
+    @Test
+    void aLauncherClipBecomesASlicedSamplerTrackWithANoteClipPlayingItsSlices() {
+        LauncherFake f = loop();
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(8, out.get("slices").getAsInt(), "one note per slice, read back");
+        JsonObject track = out.getAsJsonObject("track");
+        assertEquals("track-1", track.get("id").getAsString());
+        assertEquals(
+                f.clip(2).getAsJsonObject("slot"), out.getAsJsonObject("clip").getAsJsonObject("slot"));
+        assertEquals(Refs.device(track, 0, "Sampler"), out.get("device"));
+        assertEquals(8, f.slices.planned.size());
+        assertEquals(Note.canonical(0, 37, .5, .5, 127), f.slices.planned.get(1), "slice 1 of grid8 on its key");
+        assertEquals(-1, f.selected, "nothing is selected");
+        assertTrue(f.actions.isEmpty(), "no command, no focus");
+        assertTrue(f.services.holds.list().isEmpty(), "the slot and factory holds are released");
+    }
+
+    @Test
+    void anArrangerClipBecomesASlicedSamplerTrackWithANoteClipAtItsStart() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        JsonObject out = f.call("clips.slice", params("target", arranger(f), "to", "slicedSampler"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        JsonObject track = out.getAsJsonObject("track");
+        assertEquals(Refs.arrangerClip(track, 8, ""), out.get("clip"));
+        assertEquals(Refs.device(track, 0, "Sampler"), out.get("device"));
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aSlicedSamplerTakesOneUnwarpedAudioEvent() {
+        LauncherFake f = loop();
+        f.slices.events = 2;
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
+        f.slices.events = 1;
+        f.slices.linear = false;
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
+        f.slices.linear = true;
+        f.slices.audio = false;
+        assertRpcError(
+                "unsupported_scope",
+                f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
+        assertEquals(0, f.slices.dispatched);
+        assertTrue(f.services.holds.list().isEmpty(), "a refusal leaves no hold");
+    }
+
+    @Test
+    void aSlicedSamplerWhoseNotesDoNotMatchItsSlicesIsUnknownAndHoldsTheSlot() {
+        LauncherFake f = loop();
+        f.slices.dropNote = true;
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertRpcError(
+                "unresolved", f.startAndDrain("clips.slice", params("target", f.clip(2), "to", "slicedSampler")));
     }
 }

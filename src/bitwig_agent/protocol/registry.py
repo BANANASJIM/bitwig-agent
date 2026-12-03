@@ -22,6 +22,7 @@ from bitwig_agent.protocol import (
     recovery,
     render,
     routing,
+    sampler,
     scenes,
     tracks,
     transport,
@@ -41,6 +42,7 @@ _DOMAINS = (
     devices,
     parameters,
     presets,
+    sampler,
     grid,
     grid_workflow,
     modulators,
@@ -76,6 +78,9 @@ INSPECT: dict[str, str] = {
     "export.audio": "jobs.get",
     "export.midi": "status",
     "presets.save": "status",
+    "devices.sampler.slices.insert": "devices.sampler.get",
+    "devices.sampler.slices.move": "devices.sampler.get",
+    "devices.sampler.slices.delete": "devices.sampler.get",
     "markers.insert": "markers.list",
     "markers.set": "markers.list",
     "markers.delete": "markers.list",
@@ -121,6 +126,7 @@ INSPECT: dict[str, str] = {
     "clips.duplicate": "launcher.list",
     "clips.slice": "tracks.list",
     "clips.stretch": "clips.get",
+    "clips.fades.set": "clips.get",
     "clips.gain": "clips.get",
     "clips.split": "arranger.list",
     "arranger.time": "arranger.list",
@@ -134,6 +140,7 @@ INSPECT: dict[str, str] = {
     "automation.points.set": "automation.points.get",
     "automation.clips.insert": "automation.points.get",
     "actions.invoke": "context.get",
+    "dialog.answer": "status",
 }
 """By host write, the read method an `unknown` result points at: the place to look before another write."""
 

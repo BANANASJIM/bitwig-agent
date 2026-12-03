@@ -10,6 +10,7 @@ import wave
 from pathlib import Path
 from typing import Any, ClassVar
 
+import mido
 import pytest
 
 from bitwig_agent.errors import BridgeError, bridge_error, unknown_result
@@ -637,6 +638,34 @@ class RecipeGrid:
 
 
 RATE = 48000
+
+
+def write_midi(path, tracks, tempos=(), meter=None, ticks=480):
+    """A type-1 Standard MIDI File: a conductor track with tempos [(tick, bpm)] and meter, then one track per entry of
+    tracks, {"name", "events": [(tick, type, channel, note, velocity)]} with events in tick order."""
+    conductor = mido.MidiTrack()
+    timed = [(tick, mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(bpm))) for tick, bpm in tempos]
+    if meter:
+        timed.append((0, mido.MetaMessage("time_signature", numerator=meter[0], denominator=meter[1])))
+    out = mido.MidiFile(type=1, ticks_per_beat=ticks, tracks=[conductor])
+    for spec in tracks:
+        track = mido.MidiTrack()
+        if spec.get("name"):
+            track.append(mido.MetaMessage("track_name", name=spec["name"]))
+        out.tracks.append(track)
+        delta_from(
+            track, [(t, mido.Message(kind, channel=ch, note=n, velocity=v)) for t, kind, ch, n, v in spec["events"]]
+        )
+    delta_from(conductor, sorted(timed, key=lambda event: event[0]))
+    out.save(str(path))
+    return str(path)
+
+
+def delta_from(track, timed):
+    last = 0
+    for tick, message in timed:
+        track.append(message.copy(time=tick - last))
+        last = tick
 
 
 def write_wav(path, samples, rate=RATE, header_zero=False):

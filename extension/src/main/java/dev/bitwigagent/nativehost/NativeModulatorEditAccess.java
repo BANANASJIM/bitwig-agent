@@ -33,6 +33,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final NativeGridParameterWriter rawWriter;
     private final NativeDirectParameters direct;
     private final NativeTrackParameters reach;
+    private final NativeGridAdapter gridAccess;
     private final Class<?> modulatorType,
             moduleType,
             deviceType,
@@ -85,6 +86,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         this.bindings = bindings;
         direct = new NativeDirectParameters(bindings);
         reach = new NativeTrackParameters(bindings);
+        this.gridAccess = gridAccess;
         targets = new DeviceSources.Native(new NativeDeviceTargetAccess(bindings));
         grid = new GridSnapshotReader(gridAccess);
         parameterContexts = new GridParameterContext(new NativeGridParameterContext(bindings, null, null, null, null));
@@ -393,6 +395,11 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public TrackParameters reach() {
         return reach;
+    }
+
+    @Override
+    public Object remoteSlot(DeviceSources.Owner owner, JsonObject page, int slot, Runnable check) {
+        return gridAccess.remoteSlot(owner, page, slot, check);
     }
 
     @Override

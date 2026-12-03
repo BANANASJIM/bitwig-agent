@@ -508,34 +508,40 @@ public final class MixModuleTest {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();
         f.tracks[0].child("selected").emit(true);
-        JsonObject selected = f.call(module, "tracks.select", HostFixture.targeting(HostFixture.B));
-        assertEquals("sent", selected.get("outcome").getAsString());
+        JsonObject selected = f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.B));
+        assertEquals("applied", selected.get("outcome").getAsString());
+        assertEquals("native_readback", selected.get("verification").getAsString());
         assertEquals(HostFixture.track(HostFixture.B), selected.getAsJsonObject("ref"));
         assertTrue(f.tracks[1].actions == 1 && f.tracks[0].actions == 0, "select operates on the requested proxy");
-        JsonObject again = f.call(module, "tracks.select", HostFixture.targeting(HostFixture.B));
-        assertTrue(
-                f.tracks[1].actions == 2 && again.get("outcome").getAsString().equals("sent"),
-                "an already-selected snapshot does not suppress an explicit editor-navigation command");
+        JsonObject again = f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.B));
+        assertEquals("already_matched", again.get("outcome").getAsString());
+        assertEquals("native_readback", again.get("verification").getAsString());
+        assertEquals(1, f.tracks[1].actions, "a track the selection already holds alone is not selected again");
     }
 
     @Test
-    void selectionWithoutReplayedCallbackIsDispatchOnly() {
+    void aHostWithoutTheNativeSelectionSelectsThroughTheApiAndSaysSent() {
+        HostFixture f = new HostFixture();
+        f.services.trackSelection = null;
+        MixModule module = f.services.mix();
+        JsonObject result = f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.B));
+        assertEquals("sent", result.get("outcome").getAsString());
+        assertFalse(result.has("verification"));
+        assertEquals(HostFixture.track(HostFixture.B), result.getAsJsonObject("ref"));
+        assertEquals(1, f.tracks[1].actions);
+    }
+
+    @Test
+    void selectionThatDoesNotReadBackIsUnknown() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();
-        f.tracks[0].child("selected").emit(true);
-        f.tracks[0].child("exists").emit(false);
-        f.tracks[0].child("exists").emit(true);
-        module.flush();
-        f.tracks[0].child("selected").notifyWrites = false;
-        HostOperation op = f.submit(module, "tracks.select", HostFixture.targeting(HostFixture.A));
-        f.next();
-        assertTrue(op.result.isDone(), "selection navigation must not wait for an optional legacy callback");
-        JsonObject result = op.result.join();
-        assertEquals("sent", result.get("outcome").getAsString());
-        assertFalse(result.has("fields"), "UI navigation does not pretend to be a verified mix setter");
-        assertTrue(
-                f.tracks[0].actions == 1 && f.tasks.isEmpty(),
-                "selection dispatches once without deferred retries or callback polling");
+        f.editorSelection.takes = false;
+        JsonObject result = f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.A));
+        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals("not_observed", result.get("reason").getAsString());
+        assertEquals(HostFixture.track(HostFixture.A), result.getAsJsonObject("ref"));
+        assertFalse(result.has("verification"));
+        assertEquals(1, f.tracks[0].actions, "selection dispatches once, never retried");
     }
 
     @Test
@@ -551,10 +557,10 @@ public final class MixModuleTest {
         assertTrue(f.tasks.isEmpty(), "rejected select is not queued");
         holder.result.complete(new JsonObject());
         assertTrue(
-                f.call(module, "tracks.select", HostFixture.targeting(HostFixture.B))
+                f.settle(module, "tracks.select", HostFixture.targeting(HostFixture.B))
                                 .get("outcome")
                                 .getAsString()
-                                .equals("sent")
+                                .equals("applied")
                         && f.tracks[1].actions == 1,
                 "released lease allows select");
     }
@@ -581,7 +587,7 @@ public final class MixModuleTest {
         f.tracks[0].child("selected").afterWrite =
                 () -> f.tracks[0].child("channelId").emit(HostFixture.C);
         HostOperation shifted = f.submit(module, "tracks.select", p);
-        f.next();
+        while (!shifted.result.isDone()) f.next();
         assertTrue(
                 assertUnknown("target_changed", shifted) != null && f.tracks[0].actions == 1,
                 "identity loss after dispatch remains unknown, not an accepted dispatch-only receipt");
@@ -744,11 +750,11 @@ public final class MixModuleTest {
                     "already_matched",
                     op.result.join().get("outcome").getAsString(),
                     "the equal write raises no callback; the readable getter verifies it without a replay");
-            JsonObject selected = f.call(module, "tracks.select", params(target));
+            JsonObject selected = f.settle(module, "tracks.select", params(target));
             assertTrue(
                     f.tracks[0].actions == 1
-                            && selected.get("outcome").getAsString().equals("sent"),
-                    "rebound selection dispatches explicitly without pretending to verify UI completion");
+                            && selected.get("outcome").getAsString().equals("applied"),
+                    "a rebound track is selected and read back from the native selection, not a replayed callback");
         }
     }
 

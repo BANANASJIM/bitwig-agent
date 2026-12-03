@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["mcp>=2.3.0,<3", "pydantic>=2.12,<3", "wcwidth>=0.3,<1"]
+dependencies = ["mcp>=2.3.0,<3", "mido>=1.3,<2", "pydantic>=2.12,<3", "wcwidth>=0.3,<1"]
 keywords = ["bitwig", "mcp", "midi", "audio"]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -82,7 +82,7 @@ strict = true
 files = ["src/bitwig_agent"]
 
 [[tool.mypy.overrides]]
-module = ["scipy.*", "soundfile"]  # no type information published
+module = ["mido", "mido.*", "scipy.*", "soundfile"]  # no type information published
 ignore_missing_imports = true
 
 [tool.pixi.workspace]
@@ -154,7 +154,7 @@ validate-skills = "agentskills validate skills/bitwig-agent"
 check = "python scripts/check.py"
 build = { depends-on = ["dist", "extension"] }
 install = { cmd = "bitwig-agent-install --extension build/BitwigAgent.bwextension", depends-on = ["extension"] }
-# Native test harness (scripts/native, configured by native-hosts.local.toml); extra arguments follow the task.
+# Native test harness (scripts/native; config lookup in scripts/native/config.py); options follow `--`, e.g. native-up 6.1.7 ext -- --wait.
 native-doctor = { cmd = "python -m native doctor", env = { PYTHONPATH = "scripts" } }
 native-init = { cmd = "python -m native init {{ host }}", args = ["host"], env = { PYTHONPATH = "scripts" } }
 native-up = { cmd = "python -m native up {{ host }} '{{ ext }}'", args = ["host", { arg = "ext", default = "" }], env = { PYTHONPATH = "scripts" } }

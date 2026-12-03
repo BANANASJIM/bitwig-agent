@@ -4,18 +4,43 @@ import com.bitwig.extension.callback.*;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.arranger.MarkerModule;
+import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
+import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.SchemaValidator;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.mix.MixModule;
 import java.util.*;
 import java.util.function.Consumer;
 
 /** A simulated host with a transport, a track bank and queued host tasks; no Bitwig process. */
 public final class HostFixture {
+    /** The editor's native track selection: selecting a track in the editor replaces it (the API's selectInEditor). */
+    public static final class EditorSelection implements MixModule.Selection {
+        FakeHost track;
+        /** Whether a selectInEditor reaches the selection. */
+        public boolean takes = true;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public boolean only(Object trackProxy, String trackId, Runnable check) {
+            check.run();
+            if (!trackId.equals(((Track) trackProxy).channelId().get()))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "Track " + trackId + " no longer resolves.");
+            return track != null && trackId.equals(track.child("channelId").data);
+        }
+    }
+
+    public final EditorSelection editorSelection = new EditorSelection();
+
     public static final MethodSpecs SPECS = MethodSpecs.load();
     /** The ref schema the bundle exports, compiled by the extension's own validator. */
     public static final SchemaValidator REF_SCHEMA = refSchema();
@@ -96,6 +121,7 @@ public final class HostFixture {
             track.on("selectInEditor", args -> {
                 mutation();
                 track.actions++;
+                if (editorSelection.takes) editorSelection.track = track;
                 FakeHost selected = track.child("selected");
                 selected.data = true;
                 if (selected.notifyWrites) selected.emit(true);
@@ -244,6 +270,7 @@ public final class HostFixture {
             return null;
         });
         services = createServices ? new TestServices(host.proxy(ControllerHost.class), tasks::now) : null;
+        if (services != null) services.trackSelection = editorSelection;
     }
 
     /** The host's own enum option list, as EnumValue.enumDefinition() reports it. */
@@ -405,6 +432,13 @@ public final class HostFixture {
     public JsonObject call(HostModule module, String method, JsonObject params) {
         HostOperation op = submit(module, method, params);
         next();
+        return op.result.join();
+    }
+
+    /** Submits and runs host tasks until the request settles. */
+    public JsonObject settle(HostModule module, String method, JsonObject params) {
+        HostOperation op = submit(module, method, params);
+        while (!op.result.isDone()) next();
         return op.result.join();
     }
 
