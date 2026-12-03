@@ -343,6 +343,52 @@ public final class ParameterModuleTest {
         assertEquals("applied", result.get("outcome").getAsString());
     }
 
+    /** Another device in the slot: what the host reports while the slot is empty is the new device's. */
+    @Test
+    void aDeviceSwappedThroughAnEmptySlotIsListedWithWhatTheHostReported() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.eqNode.child("exists").emit(false);
+        f.eqParameters.idCallback.valueChanged(new String[] {"drive"});
+        f.eqParameters.nameCallback.directParameterNameChanged("drive", "Drive");
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("drive", .8);
+        f.eqNode.child("exists").emit(true);
+        f.eqNode.child("name").emit("Saturator");
+        JsonObject saturator = Refs.device(track, 0, "Saturator");
+        JsonArray rows = f.run("parameters.list", list(saturator)).getAsJsonArray("parameters");
+        assertEquals(1, rows.size());
+        assertEquals(
+                Refs.parameter(saturator, "drive", "Drive"),
+                rows.get(0).getAsJsonObject().get("ref"));
+        assertEquals(
+                .8,
+                rows.get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("value")
+                        .get("value")
+                        .getAsDouble());
+    }
+
+    /** The same parameters with another value: an expect of the old value is stale and nothing is written. */
+    @Test
+    void aValueReportedWhileTheSlotIsEmptyIsTheOneExpectComparesWith() {
+        Fixture f = new Fixture();
+        f.run("parameters.list", list(eq));
+        f.eqNode.child("exists").emit(false);
+        f.eqParameters.values.put("gain", .9);
+        f.eqParameters.valueCallback.directParameterNormalizedValueChanged("gain", .9);
+        f.eqNode.child("exists").emit(true);
+        JsonObject gain = f.run("parameters.list", list(eq))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(.9, gain.getAsJsonObject("value").get("value").getAsDouble());
+        JsonObject p = params(Refs.parameter(eq, "gain", "Gain"), "0.25");
+        p.add("expect", JsonParser.parseString("{\"value\":0.5}"));
+        f.refused("target_changed", "parameters.set", p);
+        assertEquals(0, f.eqParameters.writes, "a stale expectation writes nothing");
+    }
+
     @Test
     void aWriteThatTheHostDoesNotShowIsUnknownWithItsReason() {
         Fixture f = new Fixture();

@@ -444,6 +444,13 @@ public final class ClipModuleTest {
         f.drain(op);
         assertEquals("applied", op.result.join().get("outcome").getAsString());
         assertEquals(1, f.imports);
+        LauncherFake g = new LauncherFake();
+        HostOperation late = g.start(new HostOperation(g.tasks.after(1000)), "clips.import", importParams(g, 0, file));
+        g.tasks.schedule(() -> g.observeContent(0, true), 3000);
+        g.drain(late);
+        assertUnknown("not_observed", late);
+        assertEquals(1, g.services.holds.list().size(), "a slower import than the deadline keeps the slot held");
+        assertEquals(1, g.imports);
     }
 
     @Test

@@ -858,7 +858,7 @@ public final class HostBridgeTest {
     }
 
     @Test
-    void newIdsDoNotInheritValuesAndCallbacksWithoutADeviceAreNotTaken() {
+    void newIdsDoNotInheritValuesAndCallbacksWithoutADeviceAreTaken() {
         Fake host = new Fake();
         HostBridge bridge = host.bridge();
         host.emitIds(0, new String[] {"gain", "tone"});
@@ -872,16 +872,14 @@ public final class HostBridgeTest {
                         .isJsonNull(),
                 "new IDs cannot inherit another parameter's value");
         reject(host, bridge, "not_ready", "parameters.set", set(changed, .75, 1));
-        double before = parameterValue(changed);
+        // A device leaves the slot and another arrives: the host reports what differs, also while none is there.
         host.deviceNodes[0].child("exists").emit(false);
         host.emitIds(0);
         host.emitValue(0, .9);
         host.deviceNodes[0].child("exists").emit(true);
         JsonObject replaced = call(host, bridge, "parameters.list", list(root(0)));
-        assertEquals(2, replaced.getAsJsonArray("parameters").size(), "ids reported without a device are not taken");
-        assertEquals(before, parameterValue(replaced), "nonexistent-source callbacks cannot change the cache");
-        // The host reports only what differs from what it reported last.
-        host.emitIds(0);
+        assertEquals(1, replaced.getAsJsonArray("parameters").size(), "ids reported without a device are taken");
+        assertEquals(.9, parameterValue(replaced), "a value reported without a device is taken");
         host.emitValue(0, .35);
         JsonObject current = call(host, bridge, "parameters.list", list(root(0)));
         assertEquals(.35, parameterValue(current));
