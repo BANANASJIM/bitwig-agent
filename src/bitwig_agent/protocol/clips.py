@@ -919,6 +919,18 @@ class NotesSetArgs(AnyClipTargetArgs):
         return self
 
 
+class ClipConsolidateArgs(StatusArgs):
+    targets: Annotated[list[ArrangerClipRef], Field(min_length=2, max_length=MAX_TRANSFORM_TARGETS)] = Field(
+        description="Arranger clips (lane refs) of one track."
+    )
+
+    @model_validator(mode="after")
+    def validate_targets(self) -> Self:
+        if len({t.track.id for t in self.targets}) > 1:
+            raise ReasonError("unsupported_scope", "consolidate clips of one track per call")
+        return self
+
+
 class ClipSplitArgs(StatusArgs):
     target: ArrangerClipRef
     at: list[Beats] = Field(
@@ -1229,6 +1241,17 @@ CLIPS_FADES_SET_DESCRIPTION = (
     "Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown "
     "and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport."
 )
+CLIPS_CONSOLIDATE_DESCRIPTION = (
+    "Consolidate arranger clips of one track into one clip, Bitwig's Consolidate (User Guide, Clip Functions: "
+    "'merges all selected clips (on a track by track basis) into single, contiguous clips'; Ctrl+J), without a "
+    "selection or focus: the new clip spans the first target's start to the last target's end and holds their notes "
+    "or audio as they play; gaps stay silent, and any other clip inside that span is consolidated into it too "
+    "(listed in replaced). One Undo step. Verified by reading the lane back: exactly one new clip over that span and "
+    "every target gone; clip is the new clip {ref, start, length}, replaced the clips it took the place of. Bitwig "
+    "selects the new clip; the user's arranger clip selection and the play position are put back afterwards "
+    "(selectionSideEffect, positionSideEffect). Note and audio clips. A result that does not read back is unknown "
+    "and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport."
+)
 CLIPS_PITCH_DESCRIPTION = (
     "Shift the pitch of one audio clip, launcher or arranger, by semitones plus cents (relative, not idempotent): "
     "every point of every audio event's Pitch expression moves by the shift, as Bitwig's Transpose functions move "
@@ -1494,6 +1517,15 @@ SPECS: dict[str, ToolSpec] = {
         annotations=EDIT,
         requires=STOPPED,
         summary="Set an arranger audio clip's fade in/out length (beats), curve (slope, sCurve) and level (midpoint gain); one Undo step, no selection, read back natively (fades before and after). Needs a stopped transport.",
+    ),
+    "clips.consolidate": ToolSpec(
+        ClipConsolidateArgs,
+        CLIPS_CONSOLIDATE_DESCRIPTION,
+        False,
+        examples=({"targets": [ARRANGER_CLIP_REF, {**ARRANGER_CLIP_REF, "start": 72}]},),
+        annotations=EDIT,
+        requires=STOPPED,
+        summary="Consolidate arranger clips of one track into one clip spanning them (Bitwig's Consolidate, Ctrl+J): one Undo step, no selection, read back from the lane (clip, replaced). Needs a stopped transport.",
     ),
     "clips.pitch": ToolSpec(
         ClipPitchArgs,

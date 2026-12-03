@@ -79,6 +79,7 @@ TAXONOMY = (
     Capability("arranger-clips.resize", "Resize a timeline clip", weight=2),
     Capability("arranger-clips.delete-rename", "Delete or rename a timeline clip"),
     Capability("arranger-clips.split", "Split a timeline clip"),
+    Capability("arranger-clips.consolidate", "Consolidate timeline clips into one", tier="medium"),
     Capability("arranger-clips.loop", "Set a timeline clip's loop on/off, start and length"),
     Capability("arranger-clips.edit-notes", "Edit the notes of an existing timeline clip", weight=2),
     Capability("arranger-clips.quantize", "Quantize a timeline clip"),
@@ -347,6 +348,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.gain": ("launcher.clip-commands",),
     "clips.pitch": ("audio.reverse-pitch",),
     "clips.split": ("arranger-clips.split",),
+    "clips.consolidate": ("arranger-clips.consolidate",),
     "notes.get": ("notes.read", "notes.expression", "operators.readback", "arranger-clips.edit-notes"),
     "notes.set": (
         "notes.draw",

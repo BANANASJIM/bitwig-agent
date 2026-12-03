@@ -90,6 +90,7 @@ Tasks marked † are less common and not counted above.
 | Resize a timeline clip | ◑ Partial, verified on 6.1.10 Linux: Only the end edge moves. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Consolidate timeline clips into one † | ◔ Available, not yet verified | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
 | Set a timeline clip's loop on/off, start and length | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ Partial, verified on 6.1.10 Linux: Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |

@@ -442,6 +442,43 @@ final class ArrangerEditsTest {
         heldThenRefused();
     }
 
+    // ---- consolidate ----
+
+    @Test
+    void consolidateMakesOneClipOverTheTargetsAndPutsTheSelectionBack() {
+        ArrangerTimeline.Clip chorus = timeline.add(14, 4, "Chorus");
+        chorus.notes.add(Note.canonical(0, 50, 1, 1, 100));
+        ArrangerTimeline.Clip intro = timeline.add(0, 4, "Intro");
+        timeline.select(List.of(intro));
+        selectingMovesThePosition();
+        JsonObject out = f.call("clips.consolidate", params("targets", array(verse(), ref(14, "Chorus"))));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertEquals("native_readback", out.get("verification").getAsString());
+        assertEquals(ref(8, ""), out.get("ref"));
+        assertEquals(10, out.getAsJsonObject("clip").get("length").getAsDouble());
+        assertEquals(2, out.getAsJsonArray("replaced").size());
+        assertEquals(
+                ref(14, "Chorus"),
+                out.getAsJsonArray("replaced").get(1).getAsJsonObject().get("ref"));
+        assertEquals(List.of(intro), timeline.selection(), "the user's selection is put back");
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(3, timeline.find(ref(8, "")).notes.size());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void consolidateRefusesClipsOfTwoTracksAndHoldsWhenTheLaneDoesNotReadBack() {
+        timeline.add(14, 4, "Chorus");
+        JsonObject other = Refs.arrangerClip(dev.bitwigagent.HostFixture.track(dev.bitwigagent.HostFixture.B), 0, "X");
+        assertRpcError(
+                "unsupported_scope", f.startAndDrain("clips.consolidate", params("targets", array(verse(), other))));
+        assertEquals(0, timeline.consolidates);
+        timeline.applyConsolidate = false;
+        JsonObject out = f.call("clips.consolidate", params("targets", array(verse(), ref(14, "Chorus"))));
+        assertEquals("unknown", out.get("outcome").getAsString(), out.toString());
+        heldThenRefused();
+    }
+
     // ---- split ----
 
     @Test
