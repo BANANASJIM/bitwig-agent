@@ -66,7 +66,7 @@ Tasks marked † are less common and not counted above.
 | Insert silence, remove or duplicate time across tracks † | ◑ Partial, not yet verified: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
-| Select a track † | ◔ Available, not yet verified (also verified on 6.1.7 Linux) | [`tracks.select`](../PROTOCOL.md#domain-controls) |
+| Select a track † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.select`](../PROTOCOL.md#domain-controls) |
 | Read track level meters † | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`meters.get`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
 
 ## Browser
