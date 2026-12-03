@@ -424,6 +424,7 @@ public final class LauncherFake {
             return FakeHost.of(Action.class, "action")
                     .on("invoke", b -> {
                         actions.add(id);
+                        commands.effect(id);
                         onAction.accept(id);
                         return null;
                     })
@@ -705,6 +706,10 @@ public final class LauncherFake {
         }
     }
 
+    /** The dB each of Bitwig's gain commands adds. */
+    private static final Map<String, Integer> GAIN =
+            Map.of("increase_gain_6db", 6, "increase_gain_1db", 1, "reduce_gain_6db", -6, "reduce_gain_1db", -1);
+
     /**
      * The clip command bindings: each clip's kind ({@link #kinds} by scene, else {@link #kind}) and the window's
      * keyboard focus, which reaches the Clip Launcher when {@link #focusable} and goes back when {@link #refocusable}.
@@ -718,6 +723,12 @@ public final class LauncherFake {
         public long kindMs, refocusMs;
 
         public Object focus = "device panel";
+        /** Whether the commands change nothing (an effect that is never observed). */
+        public boolean inert;
+        /** Whether the readback bindings are missing on this host (snapshot and copied refuse). */
+        public boolean unreadable;
+        /** The gain curve value Normalize gives the clip: the one observed for a drum loop on 6.1.7. */
+        public double normalized = 1.0062208075946188;
 
         @Override
         public void execute(Runnable work) {
@@ -741,6 +752,65 @@ public final class LauncherFake {
         public List<String> tracks(Object slot, String trackId, String expectedName, Runnable check) {
             nativeNotes.target(slot, trackId, expectedName, check);
             return trackIds();
+        }
+
+        @Override
+        public ClipCommands.Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check) {
+            unbound();
+            int scene = nativeNotes.target(slot, trackId, expectedName, check);
+            SlotData data = slots[scene];
+            boolean audio = kinds.getOrDefault(scene, kind) == ClipCommands.Kind.AUDIO;
+            return new ClipCommands.Snapshot(
+                    audio ? copies(data.ranges) : List.of(),
+                    audio ? copies(data.gains) : List.of(),
+                    users(data.pattern));
+        }
+
+        @Override
+        public ClipCommands.Copied copied(
+                Object slot, Object copy, String trackId, String expectedName, Runnable check) {
+            unbound();
+            Object source = slots[nativeNotes.target(slot, trackId, expectedName, check)].pattern;
+            Object made = slots[nativeNotes.target(copy, trackId, expectedName, check)].pattern;
+            return new ClipCommands.Copied(made == source, users(made));
+        }
+
+        private void unbound() {
+            if (unreadable) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: no readback bindings");
+        }
+
+        /** How many clips use {@code pattern}. */
+        private int users(Object pattern) {
+            int out = 0;
+            for (SlotData data : slots) if (data.content && data.pattern == pattern) out++;
+            return out;
+        }
+
+        private List<double[]> copies(List<double[]> rows) {
+            List<double[]> out = new ArrayList<>();
+            for (double[] row : rows) out.add(row.clone());
+            return out;
+        }
+
+        /**
+         * What Bitwig's audio commands do to the selected clip, as read natively (6.1.7): Reverse swaps each event's
+         * sample range; a gain step multiplies each gain value by 10^(dB/60), clamped at 2, after giving an empty curve
+         * one point at 1; Normalize sets the gain the audio's peak calls for ({@link #normalized}); Make Unique gives the
+         * clip a pattern of its own. {@link #inert} drops every effect.
+         */
+        void effect(String id) {
+            if (inert || selected < 0) return;
+            SlotData data = slots[selected];
+            if (id.equals("reverse")) data.ranges.replaceAll(range -> new double[] {range[1], range[0]});
+            else if (GAIN.containsKey(id))
+                data.gains.replaceAll(curve -> {
+                    double[] values = curve.length == 0 ? new double[] {1} : curve.clone();
+                    for (int i = 0; i < values.length; i++)
+                        values[i] = Math.min(2, values[i] * Math.pow(10, GAIN.get(id) / 60.0));
+                    return values;
+                });
+            else if (id.equals("normalize")) data.gains.replaceAll(curve -> new double[] {normalized});
+            else if (id.equals("make_unique")) data.pattern = new Object();
         }
 
         @Override
@@ -1635,6 +1705,11 @@ public final class LauncherFake {
         public String name = "";
         double length = 4, playStop = 4;
         final JsonObject nextAction = new JsonObject();
+        /** An audio clip's events: each one's sample range {start, end} and its gain curve values (empty: 0 dB). */
+        public final List<double[]> ranges = new ArrayList<>(List.of(new double[] {0, 2})),
+                gains = new ArrayList<>(List.of(new double[0]));
+        /** The pattern the clip uses; clips that share one are aliases. */
+        public Object pattern = new Object();
 
         SlotData copy() {
             SlotData out = new SlotData();

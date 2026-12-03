@@ -634,7 +634,11 @@ public final class ClipModule implements HostModule {
 
     private void importFile(HostOperation op, JsonObject p) {
         Path path = Params.readableFile(Params.absoluteFilePath(p, "path"), "Import");
-        MidiImportPreflight.validate(path);
+        String file = path.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (file.endsWith(".mid") || file.endsWith(".midi"))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "Bitwig's own MIDI file import adds a track per MIDI track and asks about tempo in a modal dialog; the client's clips.import reads MIDI files and writes their notes instead.");
         state.targets.enterSlot(op, p.getAsJsonObject("to"), false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);

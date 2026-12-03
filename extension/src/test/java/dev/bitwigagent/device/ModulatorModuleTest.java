@@ -436,7 +436,7 @@ public final class ModulatorModuleTest {
     }
 
     @Test
-    void aMappingToADeviceParameterNamesTheDeviceItself() {
+    void aMappingReachesAParameterOfItsOwnDeviceAnotherDeviceOrADeviceInsideAChain() {
         Fixture f = new Fixture();
         JsonObject p = new JsonObject();
         p.add("source", f.random);
@@ -446,10 +446,43 @@ public final class ModulatorModuleTest {
         assertEquals(
                 Refs.parameter(f.ref, "CONTENTS/CUTOFF", "Cutoff"),
                 map.result.join().get("ref"));
+        f.addChain();
+        for (JsonObject owner : List.of(
+                Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"),
+                Refs.device(f.chain, 0, "Delay"))) {
+            JsonObject elsewhere = Refs.parameter(owner, "X", null);
+            p.add("target", elsewhere);
+            JsonObject reached =
+                    f.finish(f.start(f.edits, "modulators.map", p)).result.join();
+            assertEquals(elsewhere, reached.get("ref"), "found below its own root device: " + reached);
+            assertEquals(0.5, reached.getAsJsonObject("mapping").get("amount").getAsDouble());
+        }
+        p.add("target", Refs.parameter(Refs.track(HostFixture.A, "Track 0"), "volume", null));
+        assertRpcError("invalid_params", f.finish(f.start(f.edits, "modulators.map", p)));
+    }
+
+    @Test
+    void aRemoteControlTargetMapsTheParameterItsSlotDrives() {
+        Fixture f = new Fixture();
+        JsonObject page = Refs.remotePage(f.ref, 0, "Perform");
+        JsonObject p = new JsonObject();
+        p.add("source", f.random);
+        p.add("target", Refs.parameter(page, "0", "Cutoff"));
+        p.addProperty("amount", 0.5);
+        JsonObject mapped =
+                f.finish(f.start(f.edits, "modulators.map", p)).result.join();
+        assertEquals(Refs.parameter(page, "0", "Cutoff"), mapped.get("ref"), mapped.toString());
+        assertEquals(0.5, mapped.getAsJsonObject("mapping").get("amount").getAsDouble());
+        p.add("target", Refs.parameter(page, "1", "Drive"));
+        assertRpcError("target_not_found", f.finish(f.start(f.edits, "modulators.map", p)));
         f.addRack();
         p.add(
                 "target",
-                Refs.parameter(Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"), "X", null));
+                Refs.parameter(
+                        Refs.remotePage(
+                                Refs.device(Refs.track(HostFixture.A, "Track 0"), 1, "Instrument Layer"), 0, "Main"),
+                        "0",
+                        "Gain"));
         assertRpcError("invalid_params", f.finish(f.start(f.edits, "modulators.map", p)));
     }
 

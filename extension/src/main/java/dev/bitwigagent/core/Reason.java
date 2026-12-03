@@ -35,6 +35,7 @@ public enum Reason {
     UNSAVED_CHANGES,
     NOT_ISOLATED,
     NO_INPUT,
+    DIALOG_OPEN,
     NOT_READY,
     NATIVE_UNAVAILABLE,
     OUTSIDE_WINDOW,

@@ -254,13 +254,14 @@ def test_a_mapping_target_on_another_device_is_refused_before_the_insert():
     assert host.calls == []
 
 
-def test_a_mapping_may_target_a_parameter_of_the_device_itself():
-    host = Host()
-    args = {"to": GRID_DEVICE, "typeName": "LFO", "map": [{"target": DEVICE_PARAMETER_REF, "amount": 0.3}]}
-    assert call(host, "modulators.insert", args)["outcome"] == "applied"
-    assert host.calls[-1] == ("modulators.map", {"source": LFO, "target": DEVICE_PARAMETER_REF, "amount": 0.3})
-    elsewhere = {**DEVICE_PARAMETER_REF, "owner": DEVICE_REF | {"index": 3}}
-    args["map"] = [{"target": elsewhere, "amount": 0.3}]
+def test_a_mapping_may_target_a_parameter_of_the_device_itself_or_another_device():
+    for target in (DEVICE_PARAMETER_REF, {**DEVICE_PARAMETER_REF, "owner": DEVICE_REF | {"index": 3}}):
+        host = Host()
+        args = {"to": GRID_DEVICE, "typeName": "LFO", "map": [{"target": target, "amount": 0.3}]}
+        assert call(host, "modulators.insert", args)["outcome"] == "applied"
+        assert host.calls[-1] == ("modulators.map", {"source": LFO, "target": target, "amount": 0.3})
+    volume = {"kind": "parameter", "owner": DEVICE_REF["track"], "id": "volume"}
+    args["map"] = [{"target": volume, "amount": 0.3}]
     assert "map[0].target" in refusal(Host(), "modulators.insert", args)["message"]
 
 

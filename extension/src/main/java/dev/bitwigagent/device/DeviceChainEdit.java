@@ -80,22 +80,24 @@ final class DeviceChainEdit {
     }
 
     /**
-     * What was dispatched: an insertion at `index` (a copy of `copyOf` when that is not -1), the deletion of `index`,
-     * a move of `index` to `to`, or a replacement of the device at `index`.
+     * What was dispatched: an insertion at `index` (a copy showing `copyName` and `copyType` when they are not null),
+     * the deletion of `index`, a move of `index` to `to`, or a replacement of the device at `index`.
      */
     static final class Plan {
-        final int kind, index, to, copyOf;
+        final int kind, index, to;
+        final String copyName, copyType;
         final Before before;
         /** A replacement's expected device name (a file's name without extension), or null when not predictable. */
         String expectedName;
 
         final String[] expectedNames, expectedTypes;
 
-        private Plan(int kind, int index, int to, int copyOf, Before before) {
+        private Plan(int kind, int index, int to, String copyName, String copyType, Before before) {
             this.kind = kind;
             this.index = index;
             this.to = to;
-            this.copyOf = copyOf;
+            this.copyName = copyName;
+            this.copyType = copyType;
             this.before = before;
             if (kind != MOVE) {
                 expectedNames = null;
@@ -108,24 +110,24 @@ final class DeviceChainEdit {
         }
 
         static Plan insert(int index, Before before) {
-            return new Plan(INSERT, index, index, -1, before);
+            return new Plan(INSERT, index, index, null, null, before);
         }
 
-        /** A copy of the device at `index` inserted right after it, carrying its name and type. */
-        static Plan duplicate(int index, Before before) {
-            return new Plan(INSERT, index + 1, index + 1, index, before);
+        /** A copy of a device inserted at `index`, carrying its name and type. */
+        static Plan copy(int index, Before before, String name, String type) {
+            return new Plan(INSERT, index, index, name, type, before);
         }
 
         static Plan delete(int index, Before before) {
-            return new Plan(DELETE, index, index, -1, before);
+            return new Plan(DELETE, index, index, null, null, before);
         }
 
         static Plan move(int from, int to, Before before) {
-            return new Plan(MOVE, from, to, -1, before);
+            return new Plan(MOVE, from, to, null, null, before);
         }
 
         static Plan replace(int index, Before before, String expectedName) {
-            Plan plan = new Plan(REPLACE, index, index, -1, before);
+            Plan plan = new Plan(REPLACE, index, index, null, null, before);
             plan.expectedName = expectedName;
             return plan;
         }
@@ -189,7 +191,10 @@ final class DeviceChainEdit {
         int k = p.index;
         if (n < w && !(v.exists(n) && v.ready(n) && v.nameSequence(n) > b.nameSequences[n])) return Observation.PENDING;
         if (k < w && !(v.exists(k) && v.ready(k))) return Observation.PENDING;
-        if (p.copyOf >= 0 && k < w && !same(v, k, b, p.copyOf)) return Observation.PENDING;
+        if (p.copyName != null
+                && k < w
+                && !(Objects.equals(v.name(k), p.copyName) && Objects.equals(v.type(k), p.copyType)))
+            return Observation.PENDING;
         for (int i = k + 1; i < Math.min(n + 1, w); i++)
             if (!v.exists(i) || !v.ready(i) || !same(v, i, b, i - 1)) return Observation.PENDING;
         for (int i = n + 1; i < w; i++) if (v.exists(i)) return Observation.PENDING;

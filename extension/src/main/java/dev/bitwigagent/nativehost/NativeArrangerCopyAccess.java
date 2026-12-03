@@ -27,16 +27,15 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
 
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
-    private final Method copy, makeUnique, pattern, users, count;
+    private final NativePatterns patterns;
+    private final Method copy, makeUnique;
 
     public NativeArrangerCopyAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         lanes = new NativeArrangerAccess(a);
         copy = a.exactMethod("event.timed.copy", a.type("event"), false);
         makeUnique = a.exactMethod("clip.event.makeUnique", void.class, false);
-        pattern = a.exactMethod("clip.event.pattern", a.type("clip.pattern"), false);
-        users = a.exactMethod("clip.pattern.users", a.type("clip.patternUsers"), false);
-        count = a.exactMethod("clip.patternUsers.count", int.class, false);
+        patterns = new NativePatterns(a);
     }
 
     @Override
@@ -63,7 +62,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         NativeArrangerAccess.Lane to = lanes.lane(toProxy, toId, check);
         double length = lanes.length(source.clip);
         String name = lanes.name(source.clip);
-        Object shared = a.invoke(pattern, source.clip);
+        Object shared = patterns.of(source.clip);
         List<Object> before = to.clips();
         lanes.requireFree(to, before, null, start, start + length);
         source.guard();
@@ -84,16 +83,16 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         if (Math.abs(lanes.start(clip) - start) > EPS) throw NativeArrangerAccess.mismatch("start");
         if (Math.abs(lanes.length(clip) - length) > EPS) throw NativeArrangerAccess.mismatch("length");
         if (!name.equals(lanes.name(clip))) throw NativeArrangerAccess.mismatch("name");
-        Object now = a.invoke(pattern, clip);
+        Object now = patterns.of(clip);
         if (mode == ArrangerCopies.Mode.MOVE && source.lane.clips().contains(source.clip))
             throw NativeArrangerAccess.mismatch("the clip is still on its own track");
-        if (mode == ArrangerCopies.Mode.COPY && (now == shared || a.invoke(pattern, source.clip) != shared))
+        if (mode == ArrangerCopies.Mode.COPY && (now == shared || patterns.of(source.clip) != shared))
             throw NativeArrangerAccess.mismatch("the copy did not get a pattern of its own");
         if (mode == ArrangerCopies.Mode.ALIAS && now != shared)
             throw NativeArrangerAccess.mismatch("the clip does not use the source clip's pattern");
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(clip, after.indexOf(clip)));
-        out.addProperty("patternClips", clips(now));
+        out.addProperty("patternClips", patterns.clips(now));
         a.provenance(out);
         return out;
     }
@@ -101,19 +100,19 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     @Override
     public JsonObject makeUnique(Object trackProxy, JsonObject ref, Runnable check, Runnable beforeWrite) {
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
-        Object before = a.invoke(pattern, clip.clip);
+        Object before = patterns.of(clip.clip);
         JsonObject out = new JsonObject();
-        if (clips(before) > 1) {
+        if (patterns.clips(before) > 1) {
             beforeWrite.run();
             clip.lane.transaction(UNIQUE_LABEL, () -> a.invoke(makeUnique, clip.clip));
             clip.guard();
         }
-        Object now = a.invoke(pattern, clip.clip);
-        if (clips(before) > 1 && (now == before || clips(now) != 1))
+        Object now = patterns.of(clip.clip);
+        if (patterns.clips(before) > 1 && (now == before || patterns.clips(now) != 1))
             throw NativeArrangerAccess.mismatch("the clip still shares its pattern");
         out.addProperty("changed", now != before);
         out.add("clip", clip.row());
-        out.addProperty("patternClips", clips(now));
+        out.addProperty("patternClips", patterns.clips(now));
         a.provenance(out);
         return out;
     }
@@ -136,10 +135,5 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         out.add("clips", rows);
         a.provenance(out);
         return out;
-    }
-
-    /** How many clips use {@code pattern}. */
-    private int clips(Object pattern) {
-        return (Integer) a.invoke(count, a.invoke(users, pattern));
     }
 }

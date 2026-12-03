@@ -44,6 +44,11 @@ public final class ReachedRefsTest {
     /** Resolves like the native lookup: the track behind the proxy must still carry the id asked for. */
     final TrackParameters reach = new TrackParameters() {
         @Override
+        public Object owner(JsonObject deviceRef, DeviceSources.Source root, Runnable check) {
+            throw new AssertionError("no device inside a chain is bound here");
+        }
+
+        @Override
         public Object[] device(JsonObject ref, DeviceSources.Source root, Runnable check) {
             throw new AssertionError();
         }

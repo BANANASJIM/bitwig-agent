@@ -9,9 +9,9 @@ import java.util.function.DoubleFunction;
  * A simulated native document of chains: root devices by track and device slot, their chains and devices as plain
  * objects, edits that change those lists in place. The document thread is the caller's thread.
  */
-public final class FakeChains implements NativeChains.Access {
+public final class FakeChains implements NativeChains.Access, DeviceModule.Selection {
     static final class Node {
-        String name, type;
+        String name, type, preset = "";
         List<Chain> chains;
         final Map<String, Param> params = new LinkedHashMap<>();
         final Param enabled = new Param("On/Off", 1);
@@ -100,6 +100,11 @@ public final class FakeChains implements NativeChains.Access {
     }
 
     final Map<String, Node> roots = new HashMap<>();
+    /**
+     * Preset files by name and the device each is a preset of: replacing that device with it loads it into the same
+     * device object, which then shows the preset's name (observed on 6.1.7).
+     */
+    final Map<String, String> presets = new HashMap<>();
     /** Polls before an insertion appears; zero shows it right after the call. */
     int insertDelay;
 
@@ -122,6 +127,10 @@ public final class FakeChains implements NativeChains.Access {
     int newChains;
 
     Node selected;
+    /** Whether a selection request reaches the track's device selection. */
+    boolean selectionTakes = true;
+
+    int selections;
     int executions;
     private final List<Runnable> pending = new ArrayList<>();
     private int pendingPolls;
@@ -243,10 +252,43 @@ public final class FakeChains implements NativeChains.Access {
                 : device("Inserted");
     }
 
+    /** A device named for insertion: inserting it adds a copy, as Copy and Paste does. */
+    static final class Copied {
+        final Node source;
+
+        Copied(Node source) {
+            this.source = source;
+        }
+    }
+
+    @Override
+    public Object payload(Object device) {
+        return new Copied((Node) device);
+    }
+
+    /** A new device with the source's name, type and, copied the same way, its chains. */
+    private static Node copy(Node source) {
+        Node copy = new Node(source.name, source.type);
+        copy.container = source.container;
+        if (source.chains != null) {
+            copy.chains = new ArrayList<>();
+            for (Chain chain : source.chains) {
+                Chain inner = new Chain(UUID.randomUUID(), chain.name, chain.index);
+                for (Node device : chain.devices) inner.devices.add(copy(device));
+                copy.chains.add(inner);
+            }
+        }
+        return copy;
+    }
+
+    private static Node inserted(Object insertion) {
+        return insertion instanceof Copied ? copy(((Copied) insertion).source) : (Node) insertion;
+    }
+
     @Override
     public void insert(Object chain, int index, Object insertion) {
         Runnable add = () -> {
-            ((Chain) chain).devices.add(index, (Node) insertion);
+            ((Chain) chain).devices.add(index, inserted(insertion));
             onEdit.run();
         };
         if (insertDelay == 0) add.run();
@@ -254,6 +296,20 @@ public final class FakeChains implements NativeChains.Access {
             pending.add(add);
             pendingPolls = insertDelay;
         }
+    }
+
+    @Override
+    public void replace(Object chain, int index, Object insertion) {
+        if (ignoreEdits) return;
+        Node replaced = ((Chain) chain).devices.get(index), node = inserted(insertion);
+        if (replaced.name.equals(presets.get(node.name))) replaced.preset = node.name;
+        else ((Chain) chain).devices.set(index, node);
+        onEdit.run();
+    }
+
+    @Override
+    public String presetName(Object device) {
+        return ((Node) device).preset;
     }
 
     @Override
@@ -290,7 +346,13 @@ public final class FakeChains implements NativeChains.Access {
 
     @Override
     public void select(Object device) {
-        selected = (Node) device;
+        selections++;
+        if (selectionTakes) selected = (Node) device;
+    }
+
+    @Override
+    public boolean selected(Object device) {
+        return selected == device;
     }
 
     private void layers() {
