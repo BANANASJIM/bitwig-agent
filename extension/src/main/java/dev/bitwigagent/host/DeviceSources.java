@@ -249,15 +249,16 @@ public final class DeviceSources {
                     && position == device.position().get();
         }
 
-        public boolean acceptDirectObservation() {
+        /** A direct-parameter callback arrived: keeps the root getter context it came in while a device is there. */
+        public void directObserved() {
             reconcileRootDirectContext();
-            if (!track.proxy.exists().get() || !device.exists().get()) return false;
-            if (directTrackId == null) {
+            if (directTrackId == null
+                    && track.proxy.exists().get()
+                    && device.exists().get()) {
                 directTrackId = track.proxy.channelId().get();
                 directName = device.name().get();
                 directPosition = device.position().get();
             }
-            return true;
         }
 
         private boolean rootDirectMoved() {

@@ -5,6 +5,8 @@ import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerCopies;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -74,6 +76,17 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         Object shared = patterns.of(source.clip);
         List<Object> before = to.clips();
         lanes.requireFree(to, before, null, start, start + length);
+        NativeAutomationFollow carry = lanes.follow();
+        double from = lanes.start(source.clip), shift = start - from;
+        NativeAutomationFollow.Found related = carry.related(source.lane.track, from, from + length);
+        boolean ownTrack = to.track == source.lane.track && mode != ArrangerCopies.Mode.MOVE;
+        if (mode == ArrangerCopies.Mode.MOVE && !related.inside.isEmpty())
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "This clip has automation clips that follow it, and they cannot move to another track's lanes;"
+                            + " nothing was written. Move it on its own track, or move the clip after its automation"
+                            + " is cleared.");
+        if (ownTrack) carry.requireFree(related.inside, shift);
         source.guard();
         to.guard(check);
         beforeWrite.run();
@@ -83,6 +96,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
             lanes.place(to, made[0], start);
             if (mode == ArrangerCopies.Mode.MOVE) lanes.remove(source.lane, source.clip);
             else if (mode == ArrangerCopies.Mode.COPY) a.invoke(makeUnique, made[0]);
+            if (ownTrack) carry.copy(related.inside, shift, mode == ArrangerCopies.Mode.ALIAS);
         });
         to.guard(check);
         source.lane.guard(check);
@@ -102,6 +116,9 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(clip, after.indexOf(clip)));
         out.addProperty("patternClips", patterns.clips(now));
+        out.add(
+                "automationClips",
+                ownTrack ? carry.readBack(related, shift, false, true) : NativeAutomationFollow.notCopied(related));
         a.provenance(out);
         return out;
     }

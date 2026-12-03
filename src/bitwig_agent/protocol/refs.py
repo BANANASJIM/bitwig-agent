@@ -253,6 +253,13 @@ class MixerParameterRef(TrackParameterRef):
     id: Literal["volume", "pan"]
 
 
+class SendParameterRef(Ref):
+    TAG = "parameter:send"
+    kind: Literal["parameter"]
+    owner: SendRef
+    id: Literal["level"] = Field(description="level: the send's level, as tracks.get reads it.")
+
+
 class TransportParameterRef(Ref):
     TAG = "parameter:transport"
     kind: Literal["parameter"]
@@ -285,6 +292,7 @@ PARAMETER_VARIANTS: dict[str, type[Ref]] = {
     "gridModule": GridParameterRef,
     "track": TrackParameterRef,
     "transport": TransportParameterRef,
+    "send": SendParameterRef,
 }
 
 
@@ -318,6 +326,7 @@ _MODULATOR_PARAMETER = Annotated[ModulatorParameterRef, Tag(ModulatorParameterRe
 _GRID_PARAMETER = Annotated[GridParameterRef, Tag(GridParameterRef.TAG)]
 _TRACK_PARAMETER = Annotated[TrackParameterRef, Tag(TrackParameterRef.TAG)]
 _TRANSPORT_PARAMETER = Annotated[TransportParameterRef, Tag(TransportParameterRef.TAG)]
+_SEND_PARAMETER = Annotated[SendParameterRef, Tag(SendParameterRef.TAG)]
 _MIXER_PARAMETER = Annotated[MixerParameterRef, Tag(MixerParameterRef.TAG)]
 
 DeviceRef = Annotated[_TRACK_DEVICE | _CHAIN_DEVICE, Discriminator(tag)]
@@ -330,7 +339,8 @@ ParameterRef = Annotated[
     | _MODULATOR_PARAMETER
     | _GRID_PARAMETER
     | _TRACK_PARAMETER
-    | _TRANSPORT_PARAMETER,
+    | _TRANSPORT_PARAMETER
+    | _SEND_PARAMETER,
     Discriminator(tag),
 ]
 AnyRef = Annotated[
@@ -349,6 +359,7 @@ AnyRef = Annotated[
     | _GRID_PARAMETER
     | _TRACK_PARAMETER
     | _TRANSPORT_PARAMETER
+    | _SEND_PARAMETER
     | Annotated[RemotePageRef, Tag(RemotePageRef.TAG)]
     | Annotated[SendRef, Tag(SendRef.TAG)]
     | Annotated[SidechainRef, Tag(SidechainRef.TAG)]
@@ -363,10 +374,16 @@ AnyRef = Annotated[
 SetParameterRef = Annotated[
     _DEVICE_PARAMETER | _REMOTE_PARAMETER | _MODULATOR_PARAMETER,
     Discriminator(tag),
-    _scope("parameters.set", gridModule="grid.apply", track="tracks.set", transport="transport.set"),
+    _scope(
+        "parameters.set",
+        gridModule="grid.apply",
+        track="tracks.set",
+        transport="transport.set",
+        send="tracks.sends.set",
+    ),
 ]
 AutomationParameterRef = Annotated[
-    _TRACK_PARAMETER | _GRID_PARAMETER | _DEVICE_PARAMETER | _TRANSPORT_PARAMETER,
+    _TRACK_PARAMETER | _GRID_PARAMETER | _DEVICE_PARAMETER | _TRANSPORT_PARAMETER | _SEND_PARAMETER,
     Discriminator(tag),
     _scope("automation.points", remotePage="parameters.list"),
 ]
@@ -407,6 +424,7 @@ READS: dict[str, str] = {
     "parameter:gridModule": "grid.export",
     "parameter:track": "tracks.get",
     "parameter:transport": "automation.points.get",
+    "parameter:send": "tracks.get",
     "remotePage": "devices.remote.get",
     "send": "tracks.get",
     "sidechain": "devices.sidechain.get",
