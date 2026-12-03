@@ -128,10 +128,7 @@ public final class ParameterModuleTest {
             mode = param(eqParameters, eqNative, "mode", "Mode", 0, v -> "LP 24");
             ratio = param(
                     compParameters, compNative, "ratio", "Ratio", .1, v -> String.format("%.2f dB", -60 + 66 * v));
-            ratio.reported = v -> {
-                compParameters.values.put("ratio", v);
-                compParameters.showIfObserved("ratio");
-            };
+            ratio.reported = v -> compParameters.values.put("ratio", v);
             device(eqNode, 0, "EQ+", "audio-effect");
             device(compNode, 1, "Comp", "audio-effect");
             device(rackNode, 2, "Instrument Layer", "instrument");

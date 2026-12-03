@@ -108,12 +108,16 @@ class NativeParameterPort implements DisplaySolver.Port {
                                     Reason.TARGET_CHANGED, "The parameter changed while its display was solved.");
                         walk.a.write(parameter, normalized);
                         read(walk);
+                        written();
                     },
                     error -> failure = error);
         } catch (RpcException error) {
             failure = error;
         }
     }
+
+    /** Runs on the document thread after each probe's write and read-back. */
+    void written() {}
 
     @Override
     public void guard() {

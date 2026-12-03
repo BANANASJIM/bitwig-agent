@@ -272,7 +272,9 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
     /**
      * A plug-in's parameter: its value is written and read back natively, since Bitwig's API never reports a plug-in
-     * parameter's new value; its display text is the one the API reports, since the native one follows only later.
+     * parameter's new value; its display text is the one the API reports when asked afresh after the write, since the
+     * native one follows only later and the API pushes no new text for a native write while the parameter is observed
+     * (6.1.10: it kept "0.00 dB" after a write that a fresh listing showed as "-24.03 dB").
      */
     private void pluginSet(
             HostOperation op, ParameterSource source, JsonObject ref, ValueInput input, JsonObject expect) {
@@ -299,16 +301,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                     public long displaySeq() {
                                         return shown.displaySequence;
                                     }
+
+                                    @Override
+                                    void written() {
+                                        scheduler.schedule(op, () -> reobserve(source, shown), 0);
+                                    }
                                 });
                 return;
             }
-            long mark = shown.displaySequence;
             chains.async(
                     op,
                     owner,
                     walk -> {
                         JsonObject result = write(walk, ref, input, expect, false);
-                        scheduler.schedule(op, () -> withDisplay(op, shown, reported, mark, result), 0);
+                        scheduler.schedule(op, () -> withDisplay(op, source, shown, reported, result), 0);
                     },
                     op::fail);
         });
@@ -329,17 +335,30 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 then::accept);
     }
 
-    /** Completes a plug-in write with the display text the host reports once the write changed it. */
-    private void withDisplay(HostOperation op, ParameterState shown, boolean reported, long mark, JsonObject result) {
-        boolean written = !result.get("outcome").getAsString().equals(Outcome.ALREADY_MATCHED.wire());
+    /** Completes a plug-in write with the display text the host reports when asked again after the write. */
+    private void withDisplay(
+            HostOperation op, ParameterSource source, ParameterState shown, boolean reported, JsonObject result) {
+        if (result.get("outcome").getAsString().equals(Outcome.ALREADY_MATCHED.wire())) {
+            if (reported) observed(result).addProperty("display", shown.display);
+            op.result.complete(result);
+            return;
+        }
+        long mark = shown.displaySequence;
+        reobserve(source, shown);
         scheduler.poll(
                 op,
                 Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
-                () -> !written || shown.displaySequence > mark,
-                changed -> {
-                    if (reported) observed(result).addProperty("display", shown.display);
+                () -> shown.displaySequence > mark,
+                fresh -> {
+                    if (fresh) observed(result).addProperty("display", shown.display);
                     op.result.complete(result);
                 });
+    }
+
+    /** Asks the host afresh for one parameter's display text, which it reports for the value it holds now. */
+    private static void reobserve(ParameterSource source, ParameterState parameter) {
+        source.displays.setObservedParameterIds(null);
+        source.displays.setObservedParameterIds(new String[] {parameter.id});
     }
 
     /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */

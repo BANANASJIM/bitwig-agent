@@ -96,7 +96,10 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
          * Bitwig 6.1.4 did with Arpeggiator Octave Range (4 steps: 0.25 read back as 0.333).
          */
         int steps;
-        /** What the controller API learns of each write: a plug-in's new display text, reported after the write. */
+        /**
+         * What the controller API learns of each write: the value a plug-in's display text is made from when the API
+         * is next asked for it; it pushes no new text while observed (6.1.10).
+         */
         DoubleConsumer reported = v -> {};
 
         DoubleFunction<String> display = v -> String.format(Locale.ROOT, "%.1f %%", v * 100);
