@@ -613,6 +613,12 @@ public final class TestServices {
 
     public TransportModule transportModule() {
         return new TransportModule(
-                transport, host.createGroove(), application, scheduler, transportSafety, projectState);
+                transport,
+                host.createGroove(),
+                application,
+                scheduler,
+                transportSafety,
+                projectState,
+                mix(null)::armed);
     }
 }
