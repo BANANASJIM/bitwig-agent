@@ -679,7 +679,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         if (target == null) return row;
         double range = a.range(target);
         row.addProperty("modulationRange", range);
-        row.addProperty("depth", a.amount(mapping) / range);
+        if (spans(range)) row.addProperty("depth", a.amount(mapping) / range);
         return row;
     }
 
@@ -887,6 +887,10 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             amount = Double.NaN;
         } else {
             double range = a.range(target.parameter);
+            if (r.depth != null && !spans(range))
+                throw Errors.notApplied(
+                        Reason.INVALID_PARAMS,
+                        "This target's modulation range is " + range + ", so a depth names no amount; give amount.");
             amount = r.amount != null ? r.amount : r.depth * range;
             if (!(Math.abs(amount) <= range))
                 throw Errors.notApplied(
@@ -904,7 +908,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         boolean changed = r.unmap
                 ? existing != null
                 : existing == null
-                        || a.amount(existing) != amount
+                        || !sameAmount(a.amount(existing), amount)
                         || !transfer.equals(a.transfer(existing))
                         || a.enabled(existing) != enabled;
         a.requireParameterWritable(s.device, target.container, target.owner, target.parameter, check);
@@ -938,7 +942,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 if (r.unmap
                         ? after != null
                         : after == null
-                                || a.amount(after) != amount
+                                || !sameAmount(a.amount(after), amount)
                                 || !transfer.equals(a.transfer(after))
                                 || a.enabled(after) != enabled)
                     throw Errors.of(
@@ -962,6 +966,19 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 fail.accept(error);
             }
         });
+    }
+
+    /** Whether a modulation range is a span a depth can be a fraction of. */
+    private static boolean spans(double range) {
+        return range > 0 && Double.isFinite(range);
+    }
+
+    /**
+     * Whether a mapping holds the amount asked for: a depth's amount is a product the host may store rounded, so equal
+     * to a millionth of its size.
+     */
+    static boolean sameAmount(double held, double asked) {
+        return Math.abs(held - asked) <= 1e-6 * Math.max(1, Math.abs(asked));
     }
 
     /** An expect names the amount the mapping has now, or none when there is no mapping; a different one writes nothing. */

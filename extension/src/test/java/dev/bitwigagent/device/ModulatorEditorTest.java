@@ -157,6 +157,9 @@ public final class ModulatorEditorTest {
         final DeviceSources.Native natives;
         int dispatched;
         boolean ignoreWrites, rejectInsert, wrongType, canModulate = true, insertAlso, deleteAlso;
+        /** A modulation range other than the target's span, for a target that reports none. */
+        Double reportedRange;
+
         int updates;
         /** The track id the last mixer lookup asked for. */
         String mixerTrack;
@@ -385,7 +388,7 @@ public final class ModulatorEditorTest {
 
         @Override
         public double range(Object target) {
-            return ((Param) target).max - ((Param) target).min;
+            return reportedRange != null ? reportedRange : ((Param) target).max - ((Param) target).min;
         }
 
         @Override
@@ -1013,6 +1016,31 @@ public final class ModulatorEditorTest {
         assertEquals(1, d[0]);
         assertNull(e.upsert(e.lfo, e.cutoff, "\"amount\":" + (-0.5 * range), d).error);
         assertEquals(1, d[0], "the same mapping by amount is already matched");
+        Outcome odd = e.upsert(e.lfo, e.cutoff, "\"depth\":0.37", d);
+        assertNull(odd.error);
+        assertEquals(0.37, odd.value.getAsJsonObject("mapping").get("depth").getAsDouble(), 1e-12);
+        assertNull(e.upsert(e.lfo, e.cutoff, "\"depth\":0.37", d).error);
+        assertEquals(2, d[0], "a depth read back is already matched");
+    }
+
+    @Test
+    void anAmountHeldRoundedReadsAsTheAmountAskedAndOnlyThat() {
+        double asked = 0.37 * (142.1 - 3.92);
+        assertTrue(ModulatorEditor.sameAmount((float) asked, asked), "a float-rounded product");
+        assertFalse(ModulatorEditor.sameAmount(asked + 1e-3, asked));
+        assertTrue(ModulatorEditor.sameAmount(0, 0));
+    }
+
+    @Test
+    void aDepthNeedsATargetWhoseRangeIsASpan() {
+        Env e = new Env();
+        int[] d = {0};
+        assertNull(e.upsert(e.lfo, e.cutoff, "\"amount\":12", d).error);
+        e.f.reportedRange = 0.0;
+        assertEquals("invalid_params", code(e.upsert(e.lfo, e.cutoff, "\"depth\":0.5", d)));
+        e.f.reportedRange = Double.NaN;
+        assertEquals("invalid_params", code(e.upsert(e.lfo, e.cutoff, "\"depth\":0.5", d)));
+        assertEquals(1, d[0], "nothing written");
     }
 
     @Test

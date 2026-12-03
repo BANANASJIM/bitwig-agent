@@ -308,7 +308,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                                     @Override
                                     void written() {
                                         scheduler.schedule(
-                                                op, () -> awaitPluginDisplay(op, source, shown, () -> followed++), 0);
+                                                op,
+                                                () -> awaitPluginDisplay(op, source, shown, changed -> {
+                                                    if (changed) followed++;
+                                                }),
+                                                0);
                                     }
                                 });
                 return;
@@ -347,8 +351,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             op.result.complete(result);
             return;
         }
-        awaitPluginDisplay(op, source, shown, () -> {
-            if (reported) observed(result).addProperty("display", shown.display);
+        awaitPluginDisplay(op, source, shown, changed -> {
+            JsonObject observed = observed(result);
+            if (reported) observed.addProperty("display", shown.display);
+            if (reported && !changed) observed.addProperty("displayStale", true);
             op.result.complete(result);
         });
     }
@@ -356,21 +362,30 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     /**
      * Waits for the display text that follows a native write to a plug-in. The API pushes none while the parameter is
      * observed, and a fresh observation right after the write may still report the text before it (6.1.10), so the
-     * parameter is observed afresh on each poll until its text changes; a write whose text does not change keeps it
-     * once the wait ends.
+     * parameter is observed afresh on each poll, and a text counts as the write's once two reports in a row show the
+     * same text other than the one before (a late report of an earlier value is followed by a different one).
+     * {@code then} learns whether that happened: false when the text did not change within the wait, which leaves it
+     * unknown whether the text is the write's or the one before.
      */
-    private void awaitPluginDisplay(HostOperation op, ParameterSource source, ParameterState shown, Runnable then) {
+    private void awaitPluginDisplay(
+            HostOperation op, ParameterSource source, ParameterState shown, Consumer<Boolean> then) {
         String before = shown.display;
+        long[] seen = {shown.displaySequence};
+        String[] last = {before};
         scheduler.poll(
                 op,
                 Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> {
-                    if (!Objects.equals(shown.display, before)) return true;
+                    if (shown.displaySequence > seen[0]) {
+                        seen[0] = shown.displaySequence;
+                        if (!shown.display.equals(before) && shown.display.equals(last[0])) return true;
+                        last[0] = shown.display;
+                    }
                     source.displays.setObservedParameterIds(null);
                     source.displays.setObservedParameterIds(new String[] {shown.id});
                     return false;
                 },
-                changed -> then.run());
+                then);
     }
 
     /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */

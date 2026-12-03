@@ -245,19 +245,21 @@ public final class DisplaySolver {
     private void settle(double x, long shown) {
         boolean counted = shown >= 0 && port.displaySeq() >= 0;
         int[] polls = {0};
-        Runnable evaluate = () -> {
-            if (targetHolds()) evaluate(x);
-            else fail("target_changed", Reason.TARGET_CHANGED);
-        };
         scheduler.poll(
                 op,
                 counted ? scheduler.now() + PROBE_TIMEOUT_NANOS : Long.MAX_VALUE,
                 () -> !targetHolds() || (counted ? port.displaySeq() > shown : polls[0]++ >= SETTLE_POLLS),
-                evaluate,
-                evaluate);
+                reported -> {
+                    if (targetHolds()) evaluate(x, reported || !counted);
+                    else fail("target_changed", Reason.TARGET_CHANGED);
+                });
     }
 
-    private void evaluate(double x) {
+    /**
+     * Reads the probe's display and narrows. A text that is not {@code fresh} (a counted port reported none for this
+     * probe) may still be the text of the value before, so it narrows the search but never ends it as matched.
+     */
+    private void evaluate(double x, boolean fresh) {
         JsonElement display = port.display();
         result.normalized = port.value().getAsDouble();
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
@@ -276,7 +278,7 @@ public final class DisplaySolver {
             else probe((lo + hi) / 2);
             return;
         }
-        if (Math.abs(number - target) <= tol) {
+        if (fresh && Math.abs(number - target) <= tol) {
             result.ok = true;
             done.accept(result);
             return;

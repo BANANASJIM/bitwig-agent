@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from bitwig_agent.configured_insert import Refused, param_steps
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import bridge_error, unknown_result
 from bitwig_agent.protocol import TOOLS, export_bundle, validate_call
@@ -242,6 +243,14 @@ def test_a_param_is_keyed_by_its_ref_id_as_well_as_its_name_and_a_map_may_give_a
         ("parameters.set", {"target": LFO_ROW["parameters"][0]["ref"], "value": {"display": "2.0 Hz"}}),
         ("modulators.map", {"source": LFO, "target": GRID_PARAMETER_REF, "depth": -0.25}),
     ]
+
+
+def test_a_key_that_is_one_rows_name_and_another_rows_id_is_ambiguous():
+    rows = [parameter(NEW_DEVICE, "GAIN", "Level"), parameter(NEW_DEVICE, "OUT", "GAIN")]
+    (step,) = param_steps({"GAIN": 0.5}, rows)
+    assert isinstance(step, Refused)
+    assert step.refusal["reason"] == "ambiguous_name"
+    assert step.refusal["candidates"] == [rows[0]["ref"], rows[1]["ref"]]
 
 
 @pytest.mark.parametrize("depth", [{}, {"amount": 0.3, "depth": 0.3}, {"depth": 1.5}])

@@ -388,6 +388,35 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void aPluginWriteWhoseTextDoesNotChangeSaysItsDisplayMayBeTheOneBefore() {
+        Fixture f = new Fixture();
+        f.plugin();
+        f.ratio.display = v -> String.format("%.0f dB", -60 + 66 * v);
+        f.compParameters.displays.put("ratio", f.ratio.display);
+        JsonObject same = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.102"));
+        assertEquals("applied", same.get("outcome").getAsString());
+        assertEquals("-53 dB", observed(same).get("display").getAsString());
+        assertTrue(observed(same).get("displayStale").getAsBoolean(), same.toString());
+        JsonObject moved = f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "0.5"));
+        assertEquals("-27 dB", observed(moved).get("display").getAsString());
+        assertFalse(observed(moved).has("displayStale"));
+    }
+
+    @Test
+    void aPluginDisplayWhoseAdjacentValuesShareTextIsSolvedOnlyOnTextThatFollowedAProbe() {
+        Fixture f = new Fixture();
+        f.plugin();
+        f.ratio.display = v -> String.format("%.0f dB", -60 + 66 * v);
+        f.compParameters.displays.put("ratio", f.ratio.display);
+        f.compParameters.delayMs = 120;
+        JsonObject result =
+                f.run("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals("-3 dB", solvedDisplay(result));
+        assertEquals("-3 dB", f.ratio.display.apply(f.ratio.value), "the text belongs to the value held");
+    }
+
+    @Test
     void refsThatNameNothingOrSomethingElseAreStaleAndNothingIsWritten() {
         Fixture f = new Fixture();
         assertEquals(
