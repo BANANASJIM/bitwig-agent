@@ -123,6 +123,11 @@ public final class NativeNoteWriteAccess implements NativeNotes.Access {
         return edit(located.clip, located.lane.project, located::guard, plan, beforeWrite);
     }
 
+    /** The notes of a native clip, or null when it is not a note clip (an audio clip). */
+    List<Note> notesOf(Object clip) {
+        return noteClip.isInstance(clip) && rowOwner.isInstance(clip) ? snapshot(clip).observed.notes : null;
+    }
+
     /** The arranger clip resolution, bound on first use. */
     NativeArrangerAccess arranger() {
         return arranger.get(() -> new NativeArrangerAccess(a));

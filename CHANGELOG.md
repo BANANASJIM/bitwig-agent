@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `clips.consolidate` reports `baked`, the note operators Bitwig's Consolidate printed into fixed notes (operators some replaced note carried and no note of the new clip does), with a warning when it is not empty. Consolidate is Bitwig's own: a clip with a fixed Seed, such as a recorded one, has its Chance and Spread printed, Recurrence and Occurrence results are flattened and Repeats are kept (User Guide, Operator Functions; native run 6.1.10). Help and PROTOCOL.md say so.
+
 ## [0.6.0] - 2026-12-03
 
 ### Breaking changes
