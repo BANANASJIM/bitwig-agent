@@ -43,13 +43,9 @@ public final class HostBridgeTest {
         assertEquals(1, unchanged.getAsJsonArray("parameters").size(), "A ID callback cannot change B's ID set");
         assertEquals(.6, parameterValue(unchanged), "A value callback cannot populate B's cache");
         assertEquals("Gain 1", parameterName(unchanged), "A name callback cannot populate B's cache");
-        JsonObject written = call(host, bridge, "parameters.set", set(unchanged, .8));
-        assertEquals("applied", written.get("outcome").getAsString(), "B write needs B's fresh callback");
-        assertTrue(host.deviceWrites[0] == 0 && host.deviceWrites[1] == 1, "write dispatched exactly to bank device B");
-        assertEquals(.11, host.parameterValues[0], "writing B cannot change A");
         RpcException vanished = reject(host, bridge, "target_not_found", "parameters.set", set(first, .75));
         assertEquals("parameters.list", vanished.next);
-        assertEquals(1, host.writes, "A's emptied parameter list refuses its old ref");
+        assertEquals(0, host.writes, "A's emptied parameter list refuses its old ref");
     }
 
     @Test
@@ -69,29 +65,7 @@ public final class HostBridgeTest {
         RpcException stale = reject(host, bridge, "target_changed", "parameters.set", set(previous, .8));
         assertEquals(renamed, stale.current);
         reject(host, bridge, "target_changed", "parameters.list", list(root(0)));
-        assertEquals(
-                "applied",
-                call(host, bridge, "parameters.set", set(current, .8))
-                        .get("outcome")
-                        .getAsString(),
-                "the re-read ref of the renamed device still verifies a write");
-        assertTrue(
-                host.deviceWrites[0] == 1 && host.deviceWrites[1] == 0,
-                "renamed source write stays on the exact device");
-    }
-
-    @Test
-    void listingAnotherDeviceDoesNotInvalidateAWrite() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject a = call(host, bridge, "parameters.list", list(root(0)));
-        JsonObject b = call(host, bridge, "parameters.list", list(root(1)));
-        assertEquals("applied", outcome(call(host, bridge, "parameters.set", set(a, .7))));
-        assertEquals("applied", outcome(call(host, bridge, "parameters.set", set(b, .2))));
-        assertTrue(
-                host.deviceWrites[0] == 1 && host.deviceWrites[1] == 1,
-                "each write reaches exactly the device its ref names");
-        assertEquals(2, host.writes, "no write reaches another root device");
+        assertEquals(0, host.writes, "a stale ref never dispatches");
     }
 
     @Test
@@ -701,80 +675,6 @@ public final class HostBridgeTest {
     }
 
     @Test
-    void matchingWriteRequiresFreshCallback() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(0)));
-        host.writeMode = "match";
-        JsonObject result = call(host, bridge, "parameters.set", set(listing, .75));
-        assertEquals(1, host.writes, "one dispatch");
-        assertEquals("applied", outcome(result), "fresh callback evidence");
-        assertEquals(parameterRef(listing), result.getAsJsonObject("ref"));
-        assertEquals(
-                .75,
-                result.getAsJsonObject("fields")
-                        .getAsJsonObject("value")
-                        .get("requested")
-                        .getAsDouble());
-        result = call(host, bridge, "parameters.set", set(listing, .75));
-        assertEquals(1, host.writes, "already satisfied absolute set need not dispatch");
-        assertEquals("already_matched", outcome(result), "no-op explicitly identified");
-    }
-
-    @Test
-    void staleValuesDoNotVerifyWrites() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(0)));
-        host.writeMode = "none";
-        CompletableFuture<JsonObject> result = bridge.handle("parameters.set", set(listing, .75), host.deadline());
-        host.next();
-        assertTrue(!result.isDone(), "cached value is not fresh readback");
-        while (!result.isDone()) host.next();
-        JsonObject response = result.join();
-        assertEquals("unknown", outcome(response), "unobserved write is unknown");
-        assertFalse(
-                response.getAsJsonObject("fields").getAsJsonObject("value").has("observed"),
-                "old pre-write value not reported as post-write evidence");
-        assertEquals("not_observed", response.get("reason").getAsString(), "honest unobserved state");
-    }
-
-    @Test
-    void mismatchedValuesAreReported() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(0)));
-        host.writeMode = "mismatch";
-        CompletableFuture<JsonObject> result = bridge.handle("parameters.set", set(listing, .75), host.deadline());
-        while (!result.isDone()) host.next();
-        JsonObject response = result.join();
-        assertEquals("unknown", outcome(response), "mismatch is not observed success");
-        assertEquals("readback_mismatch", response.get("reason").getAsString(), "mismatch explicit");
-        assertEquals(
-                .4,
-                response.getAsJsonObject("fields")
-                        .getAsJsonObject("value")
-                        .getAsJsonObject("observed")
-                        .get("value")
-                        .getAsDouble(),
-                "actual mismatch value retained");
-    }
-
-    @Test
-    void expectedValuesGuardTheWrite() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(0)));
-        JsonObject guarded = set(listing, .75);
-        guarded.add("expect", HostFixture.json("{\"value\":0.9}"));
-        RpcException mismatch = reject(host, bridge, "target_changed", "parameters.set", guarded);
-        assertEquals(.25, mismatch.observed.get("value").getAsDouble());
-        assertEquals(0, host.writes, "a differing expectation never dispatches");
-        guarded.add("expect", HostFixture.json("{\"value\":0.25}"));
-        assertEquals("applied", outcome(call(host, bridge, "parameters.set", guarded)));
-    }
-
-    @Test
     void deadlineAndLateCallbacksDoNotWrite() {
         Fake host = new Fake();
         HostBridge bridge = host.bridge();
@@ -799,14 +699,10 @@ public final class HostBridgeTest {
         Fake host = new Fake();
         host.initialIds[1] = false;
         HostBridge bridge = host.bridge();
-        JsonObject previous = call(host, bridge, "parameters.list", list(root(0)));
+        call(host, bridge, "parameters.list", list(root(0)));
         CompletableFuture<JsonObject> pending = bridge.handle("parameters.list", list(root(1)), host.deadline());
         host.next();
         assertTrue(!pending.isDone(), "B cannot reuse A's IDs when B has never reported its own list");
-        assertEquals(
-                "applied",
-                outcome(call(host, bridge, "parameters.set", set(previous, .75))),
-                "a write to A does not wait for B's pending list");
         host.emitIds(0);
         host.emitValue(0, .9);
         host.next();
@@ -816,45 +712,6 @@ public final class HostBridgeTest {
         host.next();
         JsonObject current = pending.join();
         assertEquals(.6, parameterValue(current), "B becomes ready only from B's continuously observed stream");
-        assertEquals(
-                "applied",
-                outcome(call(host, bridge, "parameters.set", set(previous, .5))),
-                "A's ref stays valid after B was bound: no list-before-set");
-        assertEquals(0, host.deviceWrites[1], "nothing was written to B");
-    }
-
-    @Test
-    void otherSourceCallbacksCannotVerifyWrites() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(1)));
-        host.writeMode = "none";
-        CompletableFuture<JsonObject> pending = bridge.handle("parameters.set", set(listing, .75), host.deadline());
-        host.next();
-        host.emitValue(0, .75);
-        host.next();
-        assertTrue(!pending.isDone(), "A's fresh matching value cannot verify a write to B");
-        host.emitValue(1, .75);
-        host.next();
-        assertEquals("applied", outcome(pending.join()), "only B's fresh callback verifies B's write");
-        assertTrue(host.deviceWrites[0] == 0 && host.deviceWrites[1] == 1, "no cursor or wrong-device write path");
-    }
-
-    @Test
-    void parameterSetChangesUnderAWriteHaveUnknownOutcome() {
-        Fake host = new Fake();
-        HostBridge bridge = host.bridge();
-        JsonObject listing = call(host, bridge, "parameters.list", list(root(0)));
-        host.writeMode = "none";
-        CompletableFuture<JsonObject> pending = bridge.handle("parameters.set", set(listing, .75), host.deadline());
-        host.next();
-        assertTrue(!pending.isDone() && host.writes == 1, "the write is dispatched before the change");
-        host.emitIds(0, new String[] {"gain", "tone"});
-        host.emitValue(0, .75);
-        host.next();
-        JsonObject result = pending.join();
-        assertEquals("unknown", outcome(result));
-        assertEquals("target_changed", result.get("reason").getAsString());
     }
 
     @Test
@@ -871,7 +728,6 @@ public final class HostBridgeTest {
                         .get("value")
                         .isJsonNull(),
                 "new IDs cannot inherit another parameter's value");
-        reject(host, bridge, "not_ready", "parameters.set", set(changed, .75, 1));
         host.deviceNodes[0].child("exists").emit(false);
         host.emitIds(0);
         host.emitValue(0, .9);
@@ -1113,12 +969,8 @@ public final class HostBridgeTest {
     }
 
     private static JsonObject parameterRef(JsonObject listing) {
-        return parameterRef(listing, 0);
-    }
-
-    private static JsonObject parameterRef(JsonObject listing, int row) {
         return listing.getAsJsonArray("parameters")
-                .get(row)
+                .get(0)
                 .getAsJsonObject()
                 .getAsJsonObject("ref")
                 .deepCopy();
@@ -1127,13 +979,6 @@ public final class HostBridgeTest {
     private static JsonObject set(JsonObject target, double value) {
         JsonObject p = new JsonObject();
         p.add("target", target.has("parameters") ? parameterRef(target) : target);
-        p.addProperty("value", value);
-        return p;
-    }
-
-    private static JsonObject set(JsonObject listing, double value, int row) {
-        JsonObject p = new JsonObject();
-        p.add("target", parameterRef(listing, row));
         p.addProperty("value", value);
         return p;
     }
@@ -1192,7 +1037,6 @@ public final class HostBridgeTest {
         final DirectParameterNameChangedCallback[] nameObservers = new DirectParameterNameChangedCallback[16];
         final boolean[] initialIds = new boolean[16];
         final double[] parameterValues = new double[16];
-        final int[] deviceWrites = new int[16];
         int writes, idEmissions;
         FakeHost modified, engine, projectName;
         int activateInvocations;
@@ -1201,7 +1045,6 @@ public final class HostBridgeTest {
         boolean saveClears = true;
         int actionReads, actionLookups, actionInvocations;
         boolean slowActionLookup, initializing;
-        String writeMode = "match";
 
         Fake() {
             Arrays.fill(initialIds, true);
@@ -1248,12 +1091,6 @@ public final class HostBridgeTest {
                         node.on("setDirectParameterValueNormalized", args -> {
                             if (!base.onHost) throw new AssertionError("parameter write outside host callback");
                             writes++;
-                            deviceWrites[index]++;
-                            if (writeMode.equals("match"))
-                                emitValue(
-                                        index,
-                                        ((Number) args[1]).doubleValue() / (((Number) args[2]).doubleValue() - 1));
-                            if (writeMode.equals("mismatch")) emitValue(index, .4);
                             return null;
                         });
                     }

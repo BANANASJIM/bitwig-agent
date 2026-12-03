@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 87 of 116 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 86 of 116 common tasks (74%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 87 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 86 |
+| ◔ Available, not yet verified | 2 |
 | ◑ Partial | 27 |
 | ○ Not supported | 1 |
 
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 1 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 16 | 2 | 9 | 0 | `●●●●●●●●●●●●◔◑◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -152,11 +152,11 @@ Tasks marked † are less common and not counted above.
 | Read a device's modulators | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Add and delete modulators, on Grid devices too | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
 | Set modulator parameters | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Map a modulator to a Grid control or another modulator | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a device parameter | ◑ Partial, verified on 6.1.10 Linux: The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Map a modulator to a Grid control or another modulator | ◔ Available, not yet verified | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Map a modulator to a device parameter | ◑ Partial, not yet verified: The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Read and set Remote Controls pages | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Create a Remote Controls page and assign its controls | ◑ Partial, verified on 6.1.10 Linux: A Grid device inside a chain takes only its own parameters, not its modules' parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
-| Add track and project modulators and map them † | ◑ Partial, verified on 6.1.10 Linux: Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Add track and project modulators and map them † | ◑ Partial, not yet verified: Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Track and project Remote Controls pages † | ◑ Partial, verified on 6.1.10 Linux: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.10 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |

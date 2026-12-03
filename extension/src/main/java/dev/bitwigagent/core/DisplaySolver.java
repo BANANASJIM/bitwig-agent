@@ -27,6 +27,14 @@ public final class DisplaySolver {
 
         void guard();
 
+        /**
+         * Whether {@link #valueSeq} moves only with this port's own read-back after each write, so whatever value it
+         * reads is the probe's: a stepped parameter (an enum such as "2 oct") snaps the written value to its step.
+         */
+        default boolean readsBack() {
+            return false;
+        }
+
         /** Counts display updates; a port that has it lets a probe wait for the text its own write produced. */
         default long displaySeq() {
             return -1;
@@ -221,7 +229,7 @@ public final class DisplaySolver {
         scheduler.poll(
                 op,
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
-                () -> !targetHolds() || port.valueSeq() > before && near(port.value(), x),
+                () -> !targetHolds() || port.valueSeq() > before && (port.readsBack() || near(port.value(), x)),
                 () -> {
                     if (targetHolds()) settle(x, shown);
                     else fail("target_changed", Reason.TARGET_CHANGED);
@@ -251,7 +259,7 @@ public final class DisplaySolver {
 
     private void evaluate(double x) {
         JsonElement display = port.display();
-        result.normalized = x;
+        result.normalized = port.value().getAsDouble();
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);

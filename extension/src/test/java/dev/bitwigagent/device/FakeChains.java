@@ -3,6 +3,7 @@ package dev.bitwigagent.device;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
+import java.util.function.DoubleConsumer;
 import java.util.function.DoubleFunction;
 
 /**
@@ -90,6 +91,13 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
         int writes;
         /** What a write leaves behind when it is not the written value (a host that clamps or ignores it). */
         Double sticks;
+        /**
+         * Positions of a stepped parameter (an enum), 0 for a continuous one: a write snaps to the nearest step, as
+         * Bitwig 6.1.4 did with Arpeggiator Octave Range (4 steps: 0.25 read back as 0.333).
+         */
+        int steps;
+        /** What the controller API learns of each write: a plug-in's new display text, reported after the write. */
+        DoubleConsumer reported = v -> {};
 
         DoubleFunction<String> display = v -> String.format(Locale.ROOT, "%.1f %%", v * 100);
 
@@ -236,7 +244,12 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
     public void write(Object parameter, double normalized) {
         Param param = (Param) parameter;
         param.writes++;
-        param.value = param.sticks != null ? param.sticks : normalized;
+        param.value = param.sticks != null
+                ? param.sticks
+                : param.steps > 0
+                        ? Math.round(normalized * (param.steps - 1)) / (double) (param.steps - 1)
+                        : normalized;
+        param.reported.accept(param.value);
     }
 
     @Override

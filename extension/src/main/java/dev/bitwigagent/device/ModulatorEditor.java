@@ -232,6 +232,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         final TargetRef target;
         /** The mapping amount an expect asks to find now. */
         final Double expectedAmount, amount;
+        /** The amount as a share of the target's modulation range, -1..1, when the request gives that instead. */
+        final Double share;
 
         final boolean expected, unmap;
         final String transfer;
@@ -247,6 +249,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                     expected,
                     expectedAmount,
                     amount,
+                    share,
                     transfer,
                     enabled,
                     unmap);
@@ -260,6 +263,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 boolean expected,
                 Double expectedAmount,
                 Double amount,
+                Double share,
                 String transfer,
                 Boolean enabled,
                 boolean unmap) {
@@ -270,6 +274,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             this.expected = expected;
             this.expectedAmount = expectedAmount;
             this.amount = amount;
+            this.share = share;
             this.transfer = transfer;
             this.enabled = enabled;
             this.unmap = unmap;
@@ -286,7 +291,17 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                     expected ? p.getAsJsonObject("expect").get("amount").getAsDouble() : null;
             if (unmap)
                 return new MapRequest(
-                        modulatorId, modulatorName, output, target, expected, expectedAmount, null, null, null, true);
+                        modulatorId,
+                        modulatorName,
+                        output,
+                        target,
+                        expected,
+                        expectedAmount,
+                        null,
+                        null,
+                        null,
+                        null,
+                        true);
             String transfer = p.has("transfer") ? p.get("transfer").getAsString() : null;
             Boolean enabled = p.has("enabled") ? p.get("enabled").getAsBoolean() : null;
             return new MapRequest(
@@ -296,7 +311,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                     target,
                     expected,
                     expectedAmount,
-                    p.get("amount").getAsDouble(),
+                    p.has("amount") ? p.get("amount").getAsDouble() : null,
+                    p.has("share") ? p.get("share").getAsDouble() : null,
                     transfer,
                     enabled,
                     false);
@@ -660,7 +676,10 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         // Every target kind had a modulation range in native runs 2026-12-01-223117-6.1.7 and 2026-12-01-223606-6.1.4:
         // track volume and
         // pan, device parameters on this or another track, modulator and Grid module controls, enums and booleans.
-        if (target != null) row.addProperty("modulationRange", a.range(target));
+        if (target == null) return row;
+        double range = a.range(target);
+        row.addProperty("modulationRange", range);
+        row.addProperty("share", a.amount(mapping) / range);
         return row;
     }
 
@@ -861,12 +880,15 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         expect(r, existing);
         String transfer;
         boolean enabled;
+        double amount;
         if (r.unmap) {
             transfer = null;
             enabled = false;
+            amount = Double.NaN;
         } else {
             double range = a.range(target.parameter);
-            if (!(Math.abs(r.amount) <= range))
+            amount = r.amount != null ? r.amount : r.share * range;
+            if (!(Math.abs(amount) <= range))
                 throw Errors.notApplied(
                         Reason.INVALID_PARAMS,
                         "amount exceeds this target's modulation range ±" + range + "; no clamping is performed.");
@@ -882,7 +904,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         boolean changed = r.unmap
                 ? existing != null
                 : existing == null
-                        || a.amount(existing) != r.amount
+                        || a.amount(existing) != amount
                         || !transfer.equals(a.transfer(existing))
                         || a.enabled(existing) != enabled;
         a.requireParameterWritable(s.device, target.container, target.owner, target.parameter, check);
@@ -891,8 +913,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 : r.unmap
                         ? a.prepareUnmap(source, target.parameter)
                         : existing != null && (!transfer.equals(a.transfer(existing)) || a.enabled(existing) != enabled)
-                                ? a.prepareUpdate(source, target.parameter, existing, r.amount, enabled, transfer)
-                                : a.prepareMap(source, target.parameter, r.amount, enabled, transfer);
+                                ? a.prepareUpdate(source, target.parameter, existing, amount, enabled, transfer)
+                                : a.prepareMap(source, target.parameter, amount, enabled, transfer);
         s.guard();
         if (s.modulator(r.modulatorId) != modulator
                 || source(modulator, r.outputId) != source
@@ -916,7 +938,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 if (r.unmap
                         ? after != null
                         : after == null
-                                || a.amount(after) != r.amount
+                                || a.amount(after) != amount
                                 || !transfer.equals(a.transfer(after))
                                 || a.enabled(after) != enabled)
                     throw Errors.of(

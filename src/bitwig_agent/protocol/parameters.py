@@ -23,7 +23,7 @@ def check_host_value(value: ParameterValue) -> None:
 
 
 InitialParams = Annotated[dict[Nonempty, ParameterValue], Field(min_length=1, max_length=MAX_INITIAL_PARAMS)]
-"""Values to set right after creating their owner, keyed by parameter name: the owner has no refs to copy yet."""
+"""Values to set right after creating their owner, keyed by parameter name or ref id: the owner has no refs to copy yet."""
 
 
 class ParametersListArgs(StatusArgs):
@@ -73,7 +73,7 @@ MODULATOR_PARAMETER_REF = {
 }
 
 PARAMETERS_LIST_DESCRIPTION = "List the direct parameters of one device (a root device or a device inside a chain) without changing selection: each row has the parameter ref, its name and value {value, display?} (value is normalized 0..1, display is the host's own text when it is observed). target is a device ref from devices.list. A plug-in's values are read natively, so listing a plug-in needs a name table for the host (Linux Bitwig versions in status supportedBitwig; elsewhere native_unavailable)."
-PARAMETERS_SET_DESCRIPTION = 'Set one parameter: target is a parameter ref from parameters.list, devices.remote.get or modulators.list/get; value is the bare value the read returned, or for a normalized parameter {display: "800 Hz"} (a numeric display the host shows, or a ratio "1:6"/"6:1", both meaning 6; found by bisection on its own text and only while the transport is stopped; a text display or an enum is unsupported_unit, write its value), or for a modulator control {display} (float) or {label} (enum). expect {value} compares the current value first (stale if it differs). A Remote Control is written on its own page without touching the GUI page. A plug-in parameter takes a normalized value only; it is written and read back natively, which needs a name table for the host (Linux Bitwig versions in status supportedBitwig; elsewhere native_unavailable). Grid parameters take grid.apply and track volume/pan tracks.set. Result outcome applied or already_matched with the parameter ref; never retry an unknown outcome.'
+PARAMETERS_SET_DESCRIPTION = 'Set one parameter: target is a parameter ref from parameters.list, devices.remote.get or modulators.list/get; value is the bare value the read returned, or for a device parameter {display: "800 Hz"} (a number in the unit the parameter shows, a plain number where it shows one such as "-4.00", a numbered step such as "2 oct", or a ratio "1:6"/"6:1", both meaning 6; found by bisection on its own text and only while the transport is stopped; a text display such as "LP 24" is unsupported_unit, write its value), or for a modulator control {display} (float) or {label} (enum). expect {value} compares the current value first (stale if it differs). A device parameter, a plug-in\'s too, is written and read back natively, which needs a name table for the host (Linux Bitwig versions in status supportedBitwig; elsewhere native_unavailable); the result\'s observed {value, display} is what the parameter holds and shows after the write. A Remote Control is written on its own page without touching the GUI page. Grid parameters take grid.apply and track volume/pan tracks.set. Result outcome applied or already_matched with the parameter ref; never retry an unknown outcome.'
 
 
 SPECS: dict[str, ToolSpec] = {
@@ -93,6 +93,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": PARAMETER_REF, "value": {"display": "800 Hz"}},
             {"target": MODULATOR_PARAMETER_REF, "value": {"label": "Bipolar"}, "expect": {"value": 0}},
         ),
-        summary='Set one parameter by ref from parameters.list, devices.remote.get or modulators.list: value is the bare value read (normalized 0..1), {display: "800 Hz"} for a numeric display, or {label} for a modulator enum; expect {value} guards the current value. Display writes need a stopped transport.',
+        summary='Set one parameter by ref (parameters.list, devices.remote.get, modulators.list): the bare value read (normalized 0..1), {display: "800 Hz"} ("-4.00", "2 oct" too) or {label} for a modulator enum; expect {value} guards it. The result shows value and display after the write. Display writes need stopped transport.',
     ),
 }

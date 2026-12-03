@@ -135,7 +135,7 @@ class DeviceInsertArgs(StatusArgs):
     insert: Insert = Field(description="The insert object of a presets.search or devices.catalog row, unchanged.")
 
 
-PARAMS = 'Initial values by parameter name (as parameters.list names them): the bare normalized 0..1 value or {display: "800 Hz"}, set with parameters.set right after the insert.'
+PARAMS = 'Initial values by parameter name or ref id (as parameters.list names them, or the id of its ref): the bare normalized 0..1 value or {display: "800 Hz"}, set with parameters.set right after the insert.'
 
 
 class DeviceInsertParamsArgs(DeviceInsertArgs):

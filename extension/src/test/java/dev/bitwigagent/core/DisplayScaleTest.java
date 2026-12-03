@@ -91,6 +91,11 @@ public final class DisplayScaleTest {
         eq(DisplayScale.quantity("-inf dB").value, DisplayScale.MINUS_INF, "minus infinity");
         assertEquals("%", DisplayScale.quantity("25 %").unit);
         assertEquals("%", DisplayScale.quantity("25%").unit);
+        eq(DisplayScale.quantity("-4.00").value, -4, "a plain number");
+        assertEquals("", DisplayScale.quantity("-4.00").unit);
+        near(DisplayScale.quantity("-4.00").resolution, 0.005, "resolution of a plain number");
+        assertFalse(DisplayScale.otherUnit("50", "50.0 %"), "a plain number has no unit to differ");
+        assertTrue(DisplayScale.otherUnit("800 Hz", "-6 dB"));
     }
 
     @Test
@@ -112,7 +117,7 @@ public final class DisplayScaleTest {
 
     @Test
     void textThatIsNotANumberWithAUnitIsNoQuantity() {
-        for (String text : new String[] {"LP 24", "800", "Hz", "", "  ", "loud", "1 2 Hz", "800 Hz LP", "C#3"})
+        for (String text : new String[] {"LP 24", "Hz", "", "  ", "loud", "1 2 Hz", "800 Hz LP", "C#3"})
             assertNull(DisplayScale.quantity(text), text);
         assertNull(DisplayScale.quantity(null));
     }
