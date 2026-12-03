@@ -1,0 +1,135 @@
+package dev.bitwigagent.host;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.PortHandle;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.core.Scheduler;
+import java.util.List;
+import java.util.function.Consumer;
+
+/**
+ * The modal dialog Bitwig shows, read natively: a project write is refused while one is open, an unknown result names
+ * it, and status reports it. A host without the binding cannot tell, and then nothing is refused.
+ */
+public final class Dialogs {
+    public interface Access {
+        void execute(Runnable work);
+
+        /** The modal dialog holding the main window's keyboard focus, or null; on the native document thread. */
+        Dialog open();
+    }
+
+    /** One open dialog: the native object (its identity) and what it shows. */
+    public static final class Dialog {
+        public final Object identity;
+        public final String title, message;
+        /** The buttons it shows, by dialog.answer name. */
+        public final List<String> buttons;
+
+        public Dialog(Object identity, String title, String message, List<String> buttons) {
+            this.identity = identity;
+            this.title = title;
+            this.message = message;
+            this.buttons = buttons;
+        }
+
+        public JsonObject json() {
+            JsonObject out = new JsonObject();
+            out.addProperty("title", title);
+            out.addProperty("message", message);
+            JsonArray names = new JsonArray();
+            buttons.forEach(names::add);
+            out.add("buttons", names);
+            return out;
+        }
+
+        String describe() {
+            return "\"" + title + "\" (" + message + "; buttons " + String.join(", ", buttons) + ")";
+        }
+    }
+
+    /** What a read saw: observed false when this host cannot tell; dialog null when none is open. */
+    public static final class Seen {
+        public final boolean observed;
+        public final Dialog dialog;
+
+        public Seen(boolean observed, Dialog dialog) {
+            this.observed = observed;
+            this.dialog = dialog;
+        }
+    }
+
+    private static final Seen UNOBSERVED = new Seen(false, null);
+
+    private final Scheduler scheduler;
+    private final PortHandle<Access> access;
+
+    public Dialogs(Scheduler scheduler, PortHandle<Access> access) {
+        this.scheduler = scheduler;
+        this.access = access;
+    }
+
+    /** Reads the open dialog on the document thread; {@code then} runs on the controller thread. */
+    public void read(HostOperation op, Consumer<Seen> then) {
+        Access port = port(op);
+        if (port == null) then.accept(UNOBSERVED);
+        else scheduler.afterNative(op, port::execute, () -> seen(port), then);
+    }
+
+    /** Runs {@code then} unless a dialog is observed open: that refuses the write, which would wait behind it. */
+    public void admit(HostOperation op, Runnable then) {
+        read(op, seen -> {
+            if (seen.dialog != null) throw refusal(seen.dialog);
+            then.run();
+        });
+    }
+
+    /** Adds the dialog open now to an unknown result, then delivers it. */
+    public void annotate(HostOperation op, JsonObject unknown, Runnable deliver) {
+        Access port = port(op);
+        if (port == null) {
+            deliver.run();
+            return;
+        }
+        port.execute(() -> {
+            Seen seen = seen(port);
+            if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
+            deliver.run();
+        });
+    }
+
+    static RpcException refusal(Dialog dialog) {
+        return Errors.notApplied(
+                Reason.DIALOG_OPEN,
+                "Bitwig shows the modal dialog " + dialog.describe()
+                        + ", so this write would wait behind it; nothing was sent.",
+                "Answer it with dialog.answer {\"button\": <one of its buttons>, \"expect\": {\"title\": \""
+                        + dialog.title + "\"}}, or ask the user to, then retry.");
+    }
+
+    private Access port(HostOperation op) {
+        try {
+            return access.get(op);
+        } catch (RpcException error) {
+            if (unobservable(error)) return null;
+            throw error;
+        }
+    }
+
+    private static Seen seen(Access port) {
+        try {
+            return new Seen(true, port.open());
+        } catch (RpcException error) {
+            if (unobservable(error)) return UNOBSERVED;
+            throw error;
+        }
+    }
+
+    private static boolean unobservable(RpcException error) {
+        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
+    }
+}

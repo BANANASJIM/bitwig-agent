@@ -13,6 +13,7 @@ import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TrackWindow;
 import java.util.*;
@@ -27,6 +28,7 @@ public final class DiscoveryModule implements HostModule {
     private final Transport transport;
     private final TrackWindow window;
     private final ProjectState projectState;
+    private final Dialogs dialogs;
     private final MethodSpecs specs;
     private final Holds holds;
     private final List<HostModule> domains;
@@ -38,6 +40,7 @@ public final class DiscoveryModule implements HostModule {
             Transport transport,
             TrackWindow window,
             ProjectState projectState,
+            Dialogs dialogs,
             MethodSpecs specs,
             Holds holds,
             List<HostModule> domains) {
@@ -46,6 +49,7 @@ public final class DiscoveryModule implements HostModule {
         this.transport = transport;
         this.window = window;
         this.projectState = projectState;
+        this.dialogs = dialogs;
         this.specs = specs;
         this.holds = holds;
         this.domains = domains;
@@ -63,10 +67,10 @@ public final class DiscoveryModule implements HostModule {
 
     @Override
     public void dispatch(HostOperation operation, String method, JsonObject params) {
-        operation.result.complete(status(operation, params.has("detail")));
+        dialogs.read(operation, seen -> operation.result.complete(status(operation, params.has("detail"), seen)));
     }
 
-    private JsonObject status(HostOperation operation, boolean full) {
+    private JsonObject status(HostOperation operation, boolean full, Dialogs.Seen seen) {
         JsonObject result = new JsonObject();
         result.addProperty("hostVersion", host.getHostVersion());
         result.addProperty("projectName", application.projectName().get());
@@ -74,6 +78,7 @@ public final class DiscoveryModule implements HostModule {
         result.addProperty("playing", transport.isPlaying().get());
         for (Map.Entry<String, JsonElement> e :
                 Results.readiness(projectState.readiness()).entrySet()) result.add(e.getKey(), e.getValue());
+        dialog(result, seen);
         result.add("projectModified", Results.modified(projectState.modified()));
         result.addProperty("apiVersion", 25);
         result.add("extension", BUILD.toJson());
@@ -84,6 +89,15 @@ public final class DiscoveryModule implements HostModule {
         addDomainSections(operation, result, domains, full);
         if (full) implementation(result);
         return result;
+    }
+
+    /** dialogOpen true/false/null (null: this host cannot tell); an open dialog makes the project not ready. */
+    static void dialog(JsonObject result, Dialogs.Seen seen) {
+        result.add("dialogOpen", seen.observed ? new JsonPrimitive(seen.dialog != null) : JsonNull.INSTANCE);
+        if (seen.dialog == null) return;
+        result.add("dialog", seen.dialog.json());
+        result.addProperty("projectReady", false);
+        result.addProperty("projectReadyReason", "modal_dialog");
     }
 
     static void addDomainSections(HostOperation operation, JsonObject out, List<HostModule> domains, boolean full) {

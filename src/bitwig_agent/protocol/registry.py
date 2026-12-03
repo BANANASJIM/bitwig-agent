@@ -134,6 +134,7 @@ INSPECT: dict[str, str] = {
     "automation.points.set": "automation.points.get",
     "automation.clips.insert": "automation.points.get",
     "actions.invoke": "context.get",
+    "dialog.answer": "status",
 }
 """By host write, the read method an `unknown` result points at: the place to look before another write."""
 

@@ -20,6 +20,14 @@ public final class HostOperation {
 
     /** The read an unknown result points at when it names none: the request's method spec says which. */
     public volatile String inspect;
+    /** Sees this request's unknown result before it is delivered; set for writes. */
+    public volatile Witness witness;
+
+    /** Adds what it observes to an unknown result, then delivers it once. */
+    @FunctionalInterface
+    public interface Witness {
+        void annotate(HostOperation op, JsonObject unknown, Runnable deliver);
+    }
 
     public HostOperation(long deadline) {
         this(deadline, null);
@@ -45,7 +53,12 @@ public final class HostOperation {
         @Override
         public boolean complete(JsonObject value) {
             assert Results.leafRuleHolds(value) : "an applied result carries verification: " + value;
-            return super.complete(value);
+            Witness seeing = witness;
+            if (seeing == null || isDone() || !value.has("outcome") || Results.outcomeOf(value) != Outcome.UNKNOWN)
+                return super.complete(value);
+            witness = null;
+            seeing.annotate(HostOperation.this, value, () -> super.complete(value));
+            return true;
         }
 
         @Override

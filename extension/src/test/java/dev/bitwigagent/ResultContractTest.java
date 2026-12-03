@@ -122,7 +122,8 @@ final class ResultContractTest {
             "presets.save", PresetSaveModuleTest::example,
             "tracks.convert", TrackReshapeModuleTest::convertExample,
             "tracks.ungroup", TrackReshapeModuleTest::ungroupExample,
-            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example);
+            "arranger.time", dev.bitwigagent.arranger.ArrangerTimeTest::example,
+            "dialog.answer", dev.bitwigagent.actions.DialogModuleTest::example);
 
     /**
      * Host writes with no fixture example here yet, to fill: each is still held to the leaf rule wherever a module
