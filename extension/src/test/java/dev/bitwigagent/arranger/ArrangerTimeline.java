@@ -11,6 +11,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.launcher.Note;
+import dev.bitwigagent.launcher.NoteFeatures;
 import java.util.*;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -237,7 +238,9 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     /**
      * Bitwig's Consolidate as the 6.1.10 native run observed it: one clip without a name from the first clip's start to
      * the last clip's end replaces every clip in that span, holding their notes at their places in it; Bitwig selects
-     * the new clip. Lands when {@link #applyConsolidate}.
+     * the new clip. Lands when {@link #applyConsolidate}. Its notes are as a clip with a random Seed consolidates
+     * (observed): Chance, Spread and Repeats stay, Recurrence and Occurrence are flattened (a note whose recurrence
+     * skips the first pass is gone); the adapter reports the operators lost as baked.
      */
     @Override
     public JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite) {
@@ -251,12 +254,25 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         JsonArray replaced = new JsonArray();
         if (!applyConsolidate) throw Errors.unknown(Reason.READBACK_MISMATCH, "fixture: no clip over the span");
         Clip made = new Clip(from, to - from, "");
+        List<Note> taken = new ArrayList<>();
         for (Clip clip : new ArrayList<>(clips))
             if (clip.start >= from && clip.start + clip.length <= to) {
                 replaced.add(row(clip));
-                for (Note n : clip.notes)
+                taken.addAll(clip.notes);
+                for (Note n : clip.notes) {
+                    NoteFeatures f = n.features;
+                    if (f.recurrence != null && !f.recurrence.plays(0)) continue;
+                    NoteFeatures.Builder flat = f.toBuilder();
+                    flat.recurrence = null;
+                    flat.occurrence = null;
                     made.notes.add(Note.canonical(
-                            n.channel, n.pitch, n.beatValue() + clip.start - from, n.durationValue(), n.velocity));
+                                    n.channel,
+                                    n.pitch,
+                                    n.beatValue() + clip.start - from,
+                                    n.durationValue(),
+                                    n.velocity)
+                            .with(flat.build()));
+                }
                 clips.remove(clip);
             }
         clips.add(made);
@@ -264,6 +280,9 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         JsonObject out = new JsonObject();
         out.add("clip", row(made));
         out.add("replaced", replaced);
+        JsonArray baked = new JsonArray();
+        NoteFeatures.baked(taken, made.notes).forEach(baked::add);
+        out.add("baked", baked);
         return out;
     }
 

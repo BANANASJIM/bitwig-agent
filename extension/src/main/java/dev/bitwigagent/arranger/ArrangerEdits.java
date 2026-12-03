@@ -77,7 +77,8 @@ public final class ArrangerEdits {
         /**
          * Bitwig's Consolidate on the arranger clips {@code refs} name, all on the main lane of the track behind
          * {@code trackProxy}, in one undo step, and reads the lane back: {clip: the one new clip's row, replaced: the
-         * rows of the clips it took the place of}.
+         * rows of the clips it took the place of, baked (a note clip only): the operator keys some replaced note
+         * carried and no note of the new clip does}.
          */
         JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite);
 
@@ -133,6 +134,12 @@ public final class ArrangerEdits {
     public static final List<String> TIMING = List.of("loopEnabled", "loop");
 
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
+    /** Bitwig's Consolidate prints operators into fixed notes (User Guide, Operator Functions); the result says which. */
+    static final String BAKED =
+            "Bitwig's Consolidate printed these note operators into fixed notes (a clip with a fixed Seed prints Chance and"
+                    + " Spread; Recurrence and Occurrence results are flattened); notes.set the source notes back to keep"
+                    + " them: ";
+
     private static final long RESTORE_NANOS = ArrangerRestore.NANOS;
     private static final double EPS = ArrangerNotes.EPS;
     private static final Map<String, ValueMatch> EXPECT =
@@ -797,6 +804,11 @@ public final class ArrangerEdits {
                             for (JsonElement r : joined.getAsJsonArray("replaced"))
                                 replaced.add(placed(s, r.getAsJsonObject()));
                             out.add("replaced", replaced);
+                            JsonArray baked = joined.getAsJsonArray("baked");
+                            if (baked != null) {
+                                out.add("baked", baked);
+                                if (baked.size() > 0) Results.addWarning(out, BAKED + baked + ".");
+                            }
                             out.addProperty("nativeUndo", true);
                             step.result.complete(out);
                         }),
