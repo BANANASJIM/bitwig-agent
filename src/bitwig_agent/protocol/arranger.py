@@ -4,10 +4,10 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, model_validator
 
-from bitwig_agent.protocol.annotations import EDIT
+from bitwig_agent.protocol.annotations import EDIT, STEER
 from bitwig_agent.protocol.base import STOPPED, StatusArgs, StrictModel, ToolSpec, omitted
-from bitwig_agent.protocol.launcher import TRACK_REF
-from bitwig_agent.protocol.refs import Beats, TrackRef
+from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, TRACK_REF
+from bitwig_agent.protocol.refs import ArrangerClipRef, Beats, TrackRef
 
 MAX_TIME_TRACKS = 16
 """How many tracks one arranger.time call takes."""
@@ -74,7 +74,72 @@ ARRANGER_TIME_DESCRIPTION = (
 )
 
 
+MAX_SELECTED_CLIPS = 64
+"""How many clips one arranger.selection.set selects."""
+
+
+class SelectionRange(TimeRange):
+    tracks: Annotated[list[TrackRef], Field(min_length=1, max_length=MAX_TIME_TRACKS)] = Field(
+        description="Audio/instrument/hybrid tracks whose main clip lanes the time selection covers."
+    )
+
+
+class ArrangerSelectionSetArgs(StatusArgs):
+    clips: Annotated[list[ArrangerClipRef], Field(max_length=MAX_SELECTED_CLIPS)] = omitted(
+        description="Arranger clips (lane refs) to select, replacing the clip selection; [] clears it. The time "
+        "selection is emptied first."
+    )
+    time: SelectionRange = omitted(description="A time selection over these tracks' lanes, [start, end).")
+
+    @model_validator(mode="after")
+    def validate_one(self) -> Self:
+        if (self.clips is None) == (self.time is None):
+            raise ValueError("give clips or time")
+        return self
+
+
+MODEL_SELECTION = (
+    "This is the arranger editor's model selection over the main clip lanes of the window's "
+    "audio/instrument/hybrid tracks. Bitwig's selection-based commands (menu functions, shortcuts, actions.invoke) run "
+    "on the selection of the panel that has keyboard focus and do not use it, and the Inspector need not show it "
+    "(6.1.10 native probe). Selection is not part of the project or its Undo history. The launcher is not covered: "
+    "its public API selects one slot at a time and its selection is not read."
+)
+ARRANGER_SELECTION_GET_DESCRIPTION = (
+    "Read the arranger clip selection and time selection, including what the user selected with the mouse: clips "
+    "(each as arranger.list reads it, with its ref) and time ({tracks, start, end}, or null when no lane has one; "
+    "lanesElsewhere counts time-selected lanes that are not main clip lanes, such as automation or take lanes); "
+    "selectedElsewhere counts selected clips outside the main lanes. Read natively. " + MODEL_SELECTION
+)
+ARRANGER_SELECTION_SET_DESCRIPTION = (
+    "Set the arranger clip selection (clips, replacing it; the time selection is emptied first, because Bitwig does "
+    "not take a clip selection under a time selection) or the time selection (time {tracks, start, end}; Bitwig then "
+    "empties the clip selection), then read both back as arranger.selection.get does: applied when the set selection "
+    "reads back, else unknown/readback_mismatch with nothing held; inspect with arranger.selection.get. Do not combine "
+    "it with a selection-based Bitwig command or actions.invoke: they act on the focused panel's selection, not this "
+    "one. To edit clips use the selection-free methods (clips.transform, clips.pitch, clips.consolidate, clips.split, "
+    "...), which take refs. " + MODEL_SELECTION
+)
+
 SPECS: dict[str, ToolSpec] = {
+    "arranger.selection.get": ToolSpec(
+        StatusArgs,
+        ARRANGER_SELECTION_GET_DESCRIPTION,
+        True,
+        examples=({},),
+        summary="Read the arranger clip and time selection, also a mouse selection: clips as arranger.list rows, time {tracks, start, end} or null. The model selection; Bitwig commands follow the focused panel instead.",
+    ),
+    "arranger.selection.set": ToolSpec(
+        ArrangerSelectionSetArgs,
+        ARRANGER_SELECTION_SET_DESCRIPTION,
+        False,
+        examples=(
+            {"clips": [ARRANGER_CLIP_REF]},
+            {"time": {"tracks": [TRACK_REF], "start": 16, "end": 32}},
+        ),
+        annotations=STEER,
+        summary="Set the arranger model clip selection or time selection, read back natively. Bitwig commands and actions.invoke do not use it; edit with the selection-free clip methods.",
+    ),
     "arranger.list": ToolSpec(
         ArrangerListArgs,
         ARRANGER_LIST_DESCRIPTION,

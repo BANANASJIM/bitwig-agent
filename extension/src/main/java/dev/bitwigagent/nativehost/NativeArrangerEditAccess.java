@@ -45,18 +45,19 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         lanes = new NativeArrangerAccess(a);
-        selections = a.exactMethod("project.state.selections", a.type("selection.document"), false);
-        arranger = a.exactMethod("selection.document.arranger", a.type("selection.arranger"), false);
-        objects = a.exactMethod("selection.panel.objects", a.type("selection.arrangerObjects"), false);
-        time = a.exactMethod("selection.panel.time", a.type("selection.time"), false);
-        items = a.exactMethod("selection.base.items", List.class, false);
-        set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
+        NativeArrangerSelections bound = new NativeArrangerSelections(a);
+        selections = bound.selections;
+        arranger = bound.arranger;
+        objects = bound.objects;
+        time = bound.time;
+        items = bound.items;
+        set = bound.set;
+        setRange = bound.setRange;
+        from = bound.from;
+        to = bound.to;
         clipCursor = a.exactMethod("selection.base.clipCursor", a.type("clip.event"), false);
         setClipCursor = a.exactMethod("selection.base.setClipCursor", void.class, false, a.type("clip.event"));
-        setRange = a.exactMethod("selection.timeBase.setRange", void.class, false, double.class, double.class);
         split = a.exactMethod("selection.timeBase.split", void.class, false);
-        from = a.exactMethod("selection.timeBase.from", double.class, false);
-        to = a.exactMethod("selection.timeBase.to", double.class, false);
         start = a.exactMethod("event.timed.start", double.class, false);
         length = a.exactMethod("event.enduring.length", double.class, false);
     }
@@ -504,10 +505,10 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         lane.guard(check);
         List<Object> after = lane.clips();
         List<Object> made = new ArrayList<>(after), gone = new ArrayList<>(before);
-        made.removeIf(clip -> contains(before, clip));
-        gone.removeIf(clip -> contains(after, clip));
+        made.removeIf(clip -> NativeArrangerAccess.contains(before, clip));
+        gone.removeIf(clip -> NativeArrangerAccess.contains(after, clip));
         if (made.size() != 1
-                || !targets.stream().allMatch(clip -> contains(gone, clip))
+                || !targets.stream().allMatch(clip -> NativeArrangerAccess.contains(gone, clip))
                 || Math.abs((Double) a.invoke(start, made.get(0)) - from) > ArrangerNotes.EPS
                 || Math.abs((Double) a.invoke(start, made.get(0)) + (Double) a.invoke(length, made.get(0)) - to)
                         > ArrangerNotes.EPS)
@@ -519,11 +520,6 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         out.add("replaced", replaced);
         a.provenance(out);
         return out;
-    }
-
-    private static boolean contains(List<?> list, Object item) {
-        for (Object o : list) if (o == item) return true;
-        return false;
     }
 
     /** Whether the two lists hold the same objects, by identity. */

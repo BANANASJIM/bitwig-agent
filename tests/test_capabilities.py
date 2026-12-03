@@ -65,5 +65,9 @@ def test_tags_must_name_exposed_methods_and_known_capabilities():
         check_capabilities(TOOLS, {**CAPABILITIES, "tracks.select": ("arrange.tracks.fold",)}, PARTIAL)
     with pytest.raises(ValueError, match="not in TAXONOMY"):
         check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "arrange.tracks.fold": Partial("scope", "x")})
+    elsewhere = {
+        **CAPABILITIES,
+        **dict.fromkeys(("arranger.selection.get", "arranger.selection.set"), ("arrange.markers",)),
+    }
     with pytest.raises(ValueError, match="no method does"):
-        check_capabilities(TOOLS, CAPABILITIES, {**PARTIAL, "arrange.time-selection": Partial("fields", "x")})
+        check_capabilities(TOOLS, elsewhere, {**PARTIAL, "arrange.time-selection": Partial("fields", "x")})

@@ -6,6 +6,7 @@ import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationLane;
@@ -459,6 +460,11 @@ public final class TestServices {
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
                 new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
                 new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
+    }
+
+    /** arranger.selection.get and .set over {@code access}. */
+    public ArrangerSelection arrangerSelection(ArrangerSelection.Access access) {
+        return new ArrangerSelection(scheduler, arranger(null), port(access, natives.arrangerSelection()));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */

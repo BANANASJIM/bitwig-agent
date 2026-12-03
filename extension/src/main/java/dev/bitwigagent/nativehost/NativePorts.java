@@ -4,6 +4,7 @@ import com.bitwig.extension.controller.api.ControllerHost;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.core.Errors;
@@ -96,6 +97,8 @@ public final class NativePorts {
             port("Exact clip command bindings unavailable: ", NativeClipCommandAccess::new);
     private final PortHandle<ArrangerEdits.Access> arrangerEdits =
             port("Exact arranger selection bindings unavailable: ", NativeArrangerEditAccess::new);
+    private final PortHandle<ArrangerSelection.Access> arrangerSelection =
+            port("Exact arranger selection bindings unavailable: ", NativeArrangerSelectionAccess::new);
     private final PortHandle<ArrangerCopies.Access> arrangerCopies =
             port("Exact arranger clip copy bindings unavailable: ", NativeArrangerCopyAccess::new);
     private final PortHandle<LauncherCopies.Access> launcherCopies =
@@ -247,6 +250,10 @@ public final class NativePorts {
         return clipFades;
     }
 
+    public PortHandle<ArrangerSelection.Access> arrangerSelection() {
+        return arrangerSelection;
+    }
+
     public PortHandle<ClipPitch.Access> clipPitch() {
         return clipPitch;
     }
@@ -276,6 +283,7 @@ public final class NativePorts {
                 automation,
                 clipCommands,
                 arrangerEdits,
+                arrangerSelection,
                 arrangerCopies,
                 launcherCopies,
                 arrangerTime,
