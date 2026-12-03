@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 87 of 116 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 87 of 117 common tasks (74%).**
 
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 87 |
 | ◔ Available, not yet verified | 1 |
-| ◑ Partial | 27 |
+| ◑ Partial | 28 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
@@ -31,7 +31,7 @@ Tasks marked † are less common and not counted above.
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 1 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
-| [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
@@ -175,7 +175,7 @@ Tasks marked † are less common and not counted above.
 | Overdub automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.10 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.10 Linux: CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automation inside note and audio clips, which moves and copies with the clip † | ◑ Partial, verified on 6.1.10 Linux: Bitwig 6 keeps a clip's automation in an automation clip paired with it: under a launcher clip, at a timeline clip's place. Copies between launcher and arranger and inside the launcher carry it, and deleting a launcher clip deletes it; moving, copying or deleting a clip on the arranger does not carry it yet. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automation inside note and audio clips, which moves and copies with the clip | ◑ Partial, verified on 6.1.10 Linux: Bitwig 6 keeps a clip's automation in an automation clip paired with it: under a launcher clip, at a timeline clip's place. Copies between launcher and arranger and inside the launcher carry it, and deleting a launcher clip deletes it; moving, copying or deleting a clip on the arranger does not carry it yet. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 

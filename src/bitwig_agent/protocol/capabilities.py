@@ -35,7 +35,7 @@ class Capability:
     tier: Literal["high", "medium", "low"] = "high"
     """How often producers use it; only high-tier capabilities count in the headline."""
     weight: int = 1
-    """Its weight in the weighted task list: how many common tasks it merges (145 in all)."""
+    """Its weight in the weighted task list: how many common tasks it merges (146 in all)."""
 
 
 @dataclass(frozen=True)
@@ -149,7 +149,6 @@ TAXONOMY = (
     Capability(
         "automation.in-clips",
         "Automation inside note and audio clips, which moves and copies with the clip",
-        tier="medium",
     ),
     Capability("audio.event-tempo", "Detect an audio event's tempo, set it as the project tempo"),
     Capability("audio.slice-in-place", "Slice audio in place"),
