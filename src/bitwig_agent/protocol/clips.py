@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import PurePath
-from typing import Annotated, Any, Literal, NamedTuple, Self
+from typing import Annotated, Any, Literal, NamedTuple, Self, get_args
 
 from pydantic import Discriminator, Field, Tag, field_validator, model_validator
 
@@ -510,6 +510,7 @@ NextActionName = Literal[
     "play_random_in_other_block",
 ]
 """Bitwig's Next Action functions (Inspector: Next Action), by the host's own wire names."""
+NEXT_ACTION_NAMES: tuple[str, ...] = get_args(NextActionName)
 
 
 class ClipExpect(Expect):

@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 88 of 117 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 82 of 117 common tasks (70%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 88 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 82 |
+| ◔ Available, not yet verified | 7 |
 | ◑ Partial | 27 |
 | ○ Not supported | 1 |
 
@@ -24,14 +24,14 @@ Tasks marked † are less common and not counted above.
 
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
-| [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 0 | 1 | `●●●●●●●●●●●●●●●●●●○○` |
+| [Concepts and the window](#concepts-and-the-window) | 3 | 1 | 2 | 0 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 10 | 1 | 0 | 1 | `●●●●●●●●●●●●●●●●●◔○○` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
+| [Arranger clips](#arranger-clips) | 15 | 8 | 1 | 6 | 0 | `●●●●●●●●●●●◔◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 1 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
-| [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 6 | 2 | 2 | 2 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
@@ -43,8 +43,8 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Set tempo, time signature, position, metronome, pre-roll and record buttons | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Set the global groove: shuffle and accent | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Set tempo, time signature, position, metronome, pre-roll and record buttons | ◔ Available, not yet verified | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Set the global groove: shuffle and accent | ◔ Available, not yet verified | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Undo and redo | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`actions.invoke`](../PROTOCOL.md#host-actions) |
 | Run any Bitwig command † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`actions.list`](../PROTOCOL.md#host-actions), [`actions.invoke`](../PROTOCOL.md#host-actions) |
 
@@ -61,7 +61,7 @@ Tasks marked † are less common and not counted above.
 | Track mute, solo, arm, volume and pan | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Route a track's input or output to another track | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Make a time selection or clip selection | ○ Not supported | — |
-| Arranger loop and punch in/out | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Arranger loop and punch in/out | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
 | Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.10 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -96,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Quantize a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Quantize audio to beat markers | ◑ Partial, verified on 6.1.10 Linux: Arranger audio clips only; the other Quantize Audio settings stay at their defaults. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Record into the arranger | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Record into the arranger | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Make alias clips, make a clip unique | ◑ Partial, verified on 6.1.10 Linux: Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
@@ -173,8 +173,8 @@ Tasks marked † are less common and not counted above.
 | Read arranger automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Draw and replace arranger automation, linear and hold | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.10 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Arm automation writing in write, latch or touch mode | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Overdub automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Arm automation writing in write, latch or touch mode | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Overdub automation | ◔ Available, not yet verified | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.10 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.10 Linux: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 

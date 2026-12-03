@@ -48,6 +48,8 @@ def test_the_groove_takes_enabled_and_normalized_values():
         {"groove": {}},
         {"groove": {"enabled": 1}},
         {"groove": {"shuffleAmount": 1.5}},
+        {"groove": {"shuffleRate": 0.4}},
+        {"groove": {"accentRate": 0.25}},
         {"groove": {"shuffleAmount": {"display": "75 %"}}},
         {"groove": {"swing": 0.5}},
     ):

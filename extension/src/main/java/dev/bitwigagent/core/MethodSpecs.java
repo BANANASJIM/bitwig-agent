@@ -182,9 +182,15 @@ public final class MethodSpecs {
     private final Map<String, RefRoles> refRoles;
     private final Map<String, String> refReads;
     private final List<String> parameterOwners;
+    private final List<String> nextActions;
 
     private MethodSpecs(
-            Map<String, Spec> hostMethods, Limits limits, Vocabulary vocabulary, JsonObject refs, JsonObject clipOps) {
+            Map<String, Spec> hostMethods,
+            Limits limits,
+            Vocabulary vocabulary,
+            JsonObject refs,
+            JsonObject clipOps,
+            JsonArray nextActions) {
         this.hostMethods = Collections.unmodifiableMap(hostMethods);
         Map<String, ClipOp> ops = new TreeMap<>();
         for (Map.Entry<String, JsonElement> entry : clipOps.entrySet())
@@ -204,6 +210,7 @@ public final class MethodSpecs {
         this.refRoles = Collections.unmodifiableMap(roles);
         this.refReads = Collections.unmodifiableMap(reads);
         this.parameterOwners = Vocabulary.strings(refs.getAsJsonArray("parameterOwners"));
+        this.nextActions = Vocabulary.strings(nextActions);
     }
 
     public static MethodSpecs load() {
@@ -228,7 +235,12 @@ public final class MethodSpecs {
             }
             if (specs.isEmpty()) throw new IllegalStateException("no host methods");
             return new MethodSpecs(
-                    specs, limits, vocabulary, root.getAsJsonObject("refs"), root.getAsJsonObject("clipOps"));
+                    specs,
+                    limits,
+                    vocabulary,
+                    root.getAsJsonObject("refs"),
+                    root.getAsJsonObject("clipOps"),
+                    root.getAsJsonArray("nextActions"));
         } catch (RuntimeException e) {
             throw new IllegalStateException("Protocol bundle " + RESOURCE + " is malformed: " + e.getMessage(), e);
         }
@@ -332,6 +344,11 @@ public final class MethodSpecs {
 
     public List<String> parameterOwners() {
         return parameterOwners;
+    }
+
+    /** Bitwig's Next Action functions by their host wire names, as clips.set nextAction takes them. */
+    public List<String> nextActions() {
+        return nextActions;
     }
 
     /** By op name, the clips.transform ops Bitwig runs as its own commands. */
