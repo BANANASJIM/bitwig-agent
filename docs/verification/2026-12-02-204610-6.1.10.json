@@ -1,0 +1,80 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "7b57d362",
+    "build": "7b57d362+d0dbea5f5a25"
+  },
+  "checks": [
+    {
+      "capability": "devices.duplicate",
+      "methods": {
+        "devices.duplicate": "sha256:a2e76b5b5c2decfee3ff5ac8096c45b0b1d657efce7f756076a8004c69abe086"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.preset-load",
+      "methods": {
+        "devices.insert": "sha256:75fd68e45472c31b7203928239492f11cca8270268ebaeca416d3dc6c7892579",
+        "devices.replace": "sha256:fe2ad0d730697e21e2181af42f16852b33c1e372a4ea8d9dcfe7e4c8bfce1a9a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.remote-define",
+      "methods": {
+        "devices.remote.define": "sha256:f8c53d24e248c7cdd9820d6e37c8bbd9d2fb16b09643e2cdc1633b3a645b0a28",
+        "devices.remote.delete": "sha256:b1b0e295e7389ed114b862845dbd254e991e012ef49aaa380010ec1fc0f0b2d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-native",
+      "methods": {
+        "modulators.map": "sha256:a043e729aaa776cb77d7dfb5dcd447f235de855b2be70917abc0e79e542a2731",
+        "modulators.unmap": "sha256:d1e0b0a7516d8ee269026c034f32e502cd92245b0ead117790b8e9c4f63e76cb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulator-map-internal",
+      "methods": {
+        "modulators.map": "sha256:a043e729aaa776cb77d7dfb5dcd447f235de855b2be70917abc0e79e542a2731",
+        "modulators.unmap": "sha256:d1e0b0a7516d8ee269026c034f32e502cd92245b0ead117790b8e9c4f63e76cb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.track-modulators",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.insert": "sha256:0f59a75c83b2de4ce8353cf64874580da27385db3d2ac54c7f615ba2b26fb2fc",
+        "modulators.map": "sha256:a043e729aaa776cb77d7dfb5dcd447f235de855b2be70917abc0e79e542a2731",
+        "modulators.unmap": "sha256:d1e0b0a7516d8ee269026c034f32e502cd92245b0ead117790b8e9c4f63e76cb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.drum-machine",
+      "methods": {
+        "chains.list": "sha256:03a698b460f5b3c8e4897cfea3b87e3fd39e7ac5feda79a3bae12d0baf14e380",
+        "chains.insert": "sha256:25a41b1167310ccb1009195ea26e364e3fe83294145b5f98a079e4a4e042b3f1"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:670837bbe1548c7c"
+}

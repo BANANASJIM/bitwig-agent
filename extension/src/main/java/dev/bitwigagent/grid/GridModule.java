@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.TransportSafety;
@@ -289,7 +290,7 @@ public final class GridModule implements HostModule {
                         || voicingSet
                         || remotePages
                         || remoteGet
-                ? target(p)
+                ? target(p, remotePages || remoteGet)
                 : null;
         if (remoteDefine && target.owner() instanceof DeviceSources.Controls) remotePage.place(sources);
         final DeviceSources.Source source = target != null && target.owner() instanceof DeviceSources.Source
@@ -354,7 +355,8 @@ public final class GridModule implements HostModule {
                                             op.markDispatched();
                                         })
                                         : remoteGet
-                                                ? adapter.readRemotePages(target.owner(), page, reached, check)
+                                                ? adapter.readRemotePages(
+                                                        target.owner(), deviceOf(p), page, reached, check)
                                                 : remoteDefine
                                                         ? adapter.defineRemotePage(
                                                                 target.owner(), remotePage, check, () -> {
@@ -473,13 +475,18 @@ public final class GridModule implements HostModule {
                 0);
     }
 
-    /** The root device a ref names (target_not_found or target_changed otherwise); a Grid device inside a chain is not read. */
-    private DeviceSources.ReadTicket target(JsonObject p) {
+    /**
+     * The root device a ref names (target_not_found or target_changed otherwise), or a track's Track Controls. A device
+     * inside a chain is read below its root device for Remote Controls pages ({@code nested}); a Grid device inside a
+     * chain is not read.
+     */
+    private DeviceSources.ReadTicket target(JsonObject p, boolean nested) {
         JsonObject ref = deviceOf(p);
         if (DeviceSources.controls(ref)) return sources.read(sources.owner(ref));
-        if (ref.has("chain"))
+        if (!NativeChains.nested(ref)) return sources.rootRead(sources.device(ref, true));
+        if (!nested)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Grid devices inside a chain are not addressed.");
-        return sources.rootRead(sources.device(ref, true));
+        return sources.rootRead(sources.device(NativeChains.rootDevice(ref), false));
     }
 
     /** The device ref a request addresses: its target, or the device of the Remote Controls page it deletes. */

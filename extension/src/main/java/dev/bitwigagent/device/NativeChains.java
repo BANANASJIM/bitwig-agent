@@ -49,6 +49,9 @@ public final class NativeChains {
 
         String deviceName(Object device);
 
+        /** The name of the preset loaded in the device, as the device's preset name shows it. */
+        String presetName(Object device);
+
         /** The type as the controller API names it: instrument, audio-effect, note-effect or note-detector. */
         String deviceType(Object device);
 
@@ -74,6 +77,12 @@ public final class NativeChains {
 
         /** Moves {@code device} to before the device now at {@code index} of its own chain (the end when index is the count). */
         void move(Object device, Object chain, int index);
+
+        /** {@code device} as something to insert: {@link #insert} then inserts a copy of it, as Copy and Paste does. */
+        Object payload(Object device);
+
+        /** Replaces the device at {@code index} of {@code chain} with the insertion, as Bitwig's replace does. */
+        void replace(Object chain, int index, Object insertion);
 
         /** The result's nativeVersion and nativeJarSha256. */
         void provenance(JsonObject out);
@@ -291,15 +300,26 @@ public final class NativeChains {
     final class Walk extends Finder {
         final HostOperation op;
         final Runnable check;
+        private final Root context, other;
 
-        private Walk(HostOperation op, Access a, Root context) {
-            this(op, a, context, op.dispatched() ? () -> scheduler.check(op) : context.check);
+        private Walk(HostOperation op, Access a, Root context, Root other) {
+            this(op, a, context, other, op.dispatched() ? () -> scheduler.check(op) : context.check);
         }
 
-        private Walk(HostOperation op, Access a, Root context, Runnable check) {
+        private Walk(HostOperation op, Access a, Root context, Root other, Runnable check) {
             super(a, enter(a, context.source, check), context.ref);
             this.op = op;
             this.check = check;
+            this.context = context;
+            this.other = other;
+        }
+
+        /** The finder below the root of {@code ref}: this walk's own, or the request's second root device. */
+        Finder finder(JsonObject ref) {
+            if (Refs.matches(rootDevice(ref), context.ref, false)) return this;
+            if (other == null || !Refs.matches(rootDevice(ref), other.ref, false))
+                throw Errors.invalid("The device is not under this request's root devices.");
+            return new Finder(a, a.root(other.source, other.check), other.ref);
         }
 
         /** The chain's devices as read now, in order. */
@@ -359,7 +379,7 @@ public final class NativeChains {
         Root root = root(op, ref);
         a.execute(() -> {
             try {
-                JsonObject result = work.apply(new Walk(op, a, root));
+                JsonObject result = work.apply(new Walk(op, a, root, null));
                 complete(op, root, result);
             } catch (RuntimeException | Error error) {
                 op.fail(translated(error));
@@ -373,12 +393,21 @@ public final class NativeChains {
      * window ends.
      */
     void edit(HostOperation op, JsonObject ref, Function<Walk, Verify> dispatch) {
+        edit(op, ref, null, dispatch);
+    }
+
+    /**
+     * {@link #edit(HostOperation, JsonObject, Function)} whose dispatch also reads below the root device of {@code also}
+     * (null: none), through {@link Walk#finder}.
+     */
+    void edit(HostOperation op, JsonObject ref, JsonObject also, Function<Walk, Verify> dispatch) {
         Access a = access.get(op);
         Root root = root(op, ref);
+        Root other = also == null || Refs.matches(rootDevice(also), root.ref, false) ? null : root(op, also);
         long until = scheduler.observeUntil(op);
         a.execute(() -> {
             try {
-                Walk walk = new Walk(op, a, root);
+                Walk walk = new Walk(op, a, root, other);
                 Verify verify = dispatch.apply(walk);
                 JsonObject done = verify.done(walk);
                 if (done != null) complete(op, root, done);
@@ -395,7 +424,7 @@ public final class NativeChains {
         Root root = root(op, ref);
         a.execute(() -> {
             try {
-                work.accept(new Walk(op, a, root));
+                work.accept(new Walk(op, a, root, null));
             } catch (RuntimeException error) {
                 failed.accept(translated(error));
             } catch (Error error) {
@@ -416,7 +445,7 @@ public final class NativeChains {
         boolean last = scheduler.now() >= until;
         a.execute(() -> {
             try {
-                Walk walk = new Walk(op, a, root);
+                Walk walk = new Walk(op, a, root, null);
                 JsonObject done = verify.done(walk);
                 if (done == null && last) done = verify.timeout(walk);
                 if (done != null) complete(op, root, done);

@@ -29,8 +29,8 @@ import java.util.function.BooleanSupplier;
 /**
  * chains.list and the verified edits of a device chain (devices.insert, devices.delete, devices.move,
  * devices.duplicate, devices.replace). A track's root chain is edited through the public API and proven by the observed
- * bank delta; a chain inside a device is listed, edited and proven natively by {@link NativeChainEdits} (duplicate and
- * replace are root-chain only).
+ * bank delta; a chain inside a device is listed, edited and proven natively by {@link NativeChainEdits}, and so is a
+ * copy into a chain or of a device inside one.
  */
 public final class DeviceChainModule implements HostModule {
     static final Set<String> METHODS = Set.of(
@@ -130,34 +130,49 @@ public final class DeviceChainModule implements HostModule {
         if (mutation != null && !mutation.result.isDone())
             throw Errors.notApplied(Reason.BUSY, "Another device chain edit is awaiting observations.");
         mutation = op;
+        JsonObject target = p.getAsJsonObject("target");
         boolean inChain = method.equals("devices.insert")
                 ? "chain".equals(Refs.kind(p.getAsJsonObject("to")))
-                : NativeChains.nested(p.getAsJsonObject("target"));
-        if (method.equals("devices.duplicate") || method.equals("devices.replace")) {
-            if (inChain)
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "Only a device of a track's own chain can be duplicated or replaced; devices inside a chain are not supported yet.");
-            if (method.equals("devices.duplicate")) duplicate(op, p.getAsJsonObject("target"));
-            else replace(op, p);
-            return;
+                : NativeChains.nested(target)
+                        || (method.equals("devices.duplicate")
+                                && p.has("to")
+                                && "chain".equals(Refs.kind(p.getAsJsonObject("to"))));
+        Runnable safety = () -> transportSafety.recheck(op);
+        if (inChain) {
+            safety.run();
+            switch (method) {
+                case "devices.insert":
+                    nested.insert(op, p, safety);
+                    return;
+                case "devices.duplicate":
+                    nested.copy(op, p, safety);
+                    return;
+                case "devices.replace":
+                    nested.replace(op, p, safety);
+                    return;
+                case "devices.delete":
+                    nested.delete(op, target, safety);
+                    return;
+                default:
+                    nested.move(op, p, safety);
+                    return;
+            }
         }
         switch (method) {
             case "devices.insert":
-                if (inChain) nested.insert(op, p);
-                else insert(op, p);
+                insert(op, p);
+                return;
+            case "devices.duplicate":
+                copy(op, p);
+                return;
+            case "devices.replace":
+                replace(op, p);
                 return;
             case "devices.delete":
-                if (inChain) {
-                    transportSafety.recheck(op);
-                    nested.delete(op, p.getAsJsonObject("target"), () -> transportSafety.recheck(op));
-                } else delete(op, p.getAsJsonObject("target"));
+                delete(op, target);
                 return;
             default:
-                if (inChain) {
-                    transportSafety.recheck(op);
-                    nested.move(op, p, () -> transportSafety.recheck(op));
-                } else move(op, p);
+                move(op, p);
         }
     }
 
@@ -354,29 +369,36 @@ public final class DeviceChainModule implements HostModule {
 
     // ---------------------------------------------------------------- duplicate and replace
 
-    /** The chain of a device to duplicate or replace, captured whole with `room` free slots for the result. */
-    private State whole(Parent parent, DeviceSources.Source device, int room, String verb) {
+    /** The chain a copy or replacement edits, captured whole with `room` free slots for the result. */
+    private State whole(Parent parent, int room, String verb) {
         State state = parent.capture("The chain changed before dispatch.");
         if (state.before.count + room > parent.window())
             throw Errors.notApplied(
                     Reason.OUTSIDE_WINDOW,
                     "A " + verb + " needs the whole chain and its result inside the " + parent.window()
                             + "-device window.");
-        if (device.position >= state.before.count)
-            throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "The device is beyond the observed device count.");
         return state;
     }
 
-    private void duplicate(HostOperation op, JsonObject target) {
-        DeviceSources.Source device = sources.device(target, true);
-        Parent parent = parentOf(device);
-        int index = device.position;
-        State state = whole(parent, device, 1, "duplicate");
+    /**
+     * devices.duplicate of a root device onto a track's chain, its own or another one: InsertionPoint.copyDevices at the
+     * point, by default right after the device.
+     */
+    private void copy(HostOperation op, JsonObject p) {
+        DeviceSources.Source device = sources.device(p.getAsJsonObject("target"), true);
+        boolean inPlace = !p.has("to") && !p.has("position");
+        Parent parent = p.has("to") ? parentOf(p.getAsJsonObject("to")) : parentOf(device);
+        JsonElement position = p.get("position");
+        int index = inPlace ? device.position + 1 : sources.insertionIndex(parent.ref(), position);
+        State state = whole(parent, 1, "copy");
+        InsertionPoint point = inPlace ? device.device.afterDeviceInsertionPoint() : insertionPoint(parent, position);
+        String name = device.device.name().get(),
+                type = device.device.deviceType().get();
         scheduler.check(op);
-        Edit edit = new Edit(parent, DeviceChainEdit.Plan.duplicate(index, state.before), state, index + 1);
-        edit.extra.add("source", DeviceChainEdit.summary(index, state.before.names[index], state.before.types[index]));
+        Edit edit = new Edit(parent, DeviceChainEdit.Plan.copy(index, state.before, name, type), state, index);
+        edit.extra.add("source", DeviceChainEdit.summary(device.position, name, type));
         op.markDispatched();
-        device.device.afterDeviceInsertionPoint().copyDevices(device.device);
+        point.copyDevices(device.device);
         observeEdit(op, edit);
     }
 
@@ -384,7 +406,7 @@ public final class DeviceChainModule implements HostModule {
         DeviceSources.Source device = sources.device(p.getAsJsonObject("target"), true);
         Parent parent = parentOf(device);
         int index = device.position;
-        State state = whole(parent, device, 0, "replace");
+        State state = whole(parent, 0, "replace");
         scheduler.check(op);
         JsonObject insert = p.getAsJsonObject("insert");
         String kind = insert.get("kind").getAsString();

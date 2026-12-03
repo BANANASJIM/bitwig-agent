@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "date": "2026-12-02",
+  "host": {
+    "version": "6.1.7",
+    "jarSha256": "a3e52ddc94cfe69e08f75a96b2ee43b04a932d804948fa09c013ea7a04a43c44",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "7b57d362",
+    "build": "7b57d362+d0dbea5f5a25"
+  },
+  "checks": [
+    {
+      "capability": "devices.modulator-map-internal",
+      "methods": {
+        "modulators.map": "sha256:a043e729aaa776cb77d7dfb5dcd447f235de855b2be70917abc0e79e542a2731",
+        "modulators.unmap": "sha256:d1e0b0a7516d8ee269026c034f32e502cd92245b0ead117790b8e9c4f63e76cb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:a669b26521d40d63"
+}

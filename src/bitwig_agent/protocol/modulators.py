@@ -23,18 +23,19 @@ OUTPUT_ID = "Source output id from modulators.list; may be omitted when the modu
 AMOUNT = "Modulation depth in the target's own value units, not normalized (measured audibly on Polysynth Pitch on Bitwig 6.1.4 and 6.1.7: semitones, so 12 is an octave); for any other target read its modulationRange and choose a share of it; negative inverts. Up to the target's modulationRange (its whole span in those units, read back on each mapping); beyond it rejects, nothing is clamped."
 TRANSFER = "linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear."
 ENABLED = "Omitted keeps an existing mapping's state; a new mapping is enabled."
-TARGET = "A parameter ref on the same device: one of the device itself (parameters.list), of a Grid module (grid.export) or of a modulator (modulators.list). From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project)."
+TARGET = "A parameter ref: of the device itself (parameters.list), of its Grid modules (grid.export) or modulators (modulators.list), one of its Remote Controls (devices.remote.get: the parameter the control drives, also one of a device inside it, such as Polymer's filter cutoff), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach. From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project)."
 CONTROLS = "A track's Track Controls ref is the controls of tracks.get; the master track's are the project's."
 
 
 def same_owner(source: OwnerDeviceRef, target: MappingParameterRef) -> bool:
     """Whether a mapping target may be mapped from a modulator on source: anything for Track Controls, whose reach
-    Bitwig itself decides, else only a control on that same device."""
-    if isinstance(source, TrackControlsRef):
+    Bitwig itself decides; from a device, a parameter of any device (Bitwig decides there too) or a Grid module,
+    modulator or Remote Controls control of that same device."""
+    if isinstance(source, TrackControlsRef) or isinstance(target, DeviceParameterRef):
         return True
     if isinstance(target, TrackParameterRef):
         return False
-    return (target.owner if isinstance(target, DeviceParameterRef) else target.owner.device) == source
+    return target.owner.device == source
 
 
 class ModulatorsListArgs(StatusArgs):
@@ -89,7 +90,7 @@ class ModulatorsInsertConfigureArgs(ModulatorsInsertArgs):
     def validate_map_device(self) -> Self:
         for i, mapping in enumerate(self.map or ()):
             if not same_owner(self.to, mapping.target):
-                raise ValueError(f"map[{i}].target must be a parameter on the device `to`")
+                raise ValueError(f"map[{i}].target: a Grid module, modulator or Remote Controls target must be on `to`")
         return self
 
 
@@ -112,7 +113,7 @@ class ModulatorsUnmapArgs(StatusArgs):
     @model_validator(mode="after")
     def validate_same_device(self) -> Self:
         if not same_owner(self.source.device, self.target):
-            raise ValueError("source and target must be on the same device")
+            raise ValueError("a Grid module, modulator or Remote Controls target must be on the source's device")
         return self
 
 
@@ -180,7 +181,7 @@ MODULATORS_INSERT_CONFIGURE_DESCRIPTION = MODULATORS_INSERT_DESCRIPTION.replace(
     " params {name: value} sets its controls and map [{target, amount, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",
 )
 MODULATORS_DELETE_DESCRIPTION = "Delete one device modulator (and its mappings) with Bitwig's native undoable delete: target is a modulator ref. Membership is verified afterwards. Stopped transport required; never retry an unknown outcome."
-MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control on the same device, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator (from parameters.list, grid.export refs or modulators.list), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone; for other targets read modulationRange from the mapping readback, amount/modulationRange being the share of the control's span), at most the target's modulationRange (not clamped). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
+MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator of it (from parameters.list, grid.export refs or modulators.list), one of its Remote Controls (devices.remote.get; the parameter the control drives is mapped, which may belong to a device inside it, such as Polymer's filter), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach (else unsupported_scope), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone; for other targets read modulationRange from the mapping readback, amount/modulationRange being the share of the control's span), at most the target's modulationRange (not clamped). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
 MODULATORS_UNMAP_DESCRIPTION = "Remove one modulation mapping (Bitwig's undoable Clear modulation): source is a modulator ref, target the mapped parameter ref. expect {amount} compares the current mapping first. Verified by readback. Stopped transport required."
 
 
@@ -245,7 +246,7 @@ SPECS: dict[str, ToolSpec] = {
                 "expect": {"amount": 0.5},
             },
         ),
-        summary="Set a mapping from a modulator output to a control on the same device (upsert): source modulator ref, target a device, gridModule or modulator parameter ref, amount in the target's own units up to its modulationRange; an omitted transfer or enabled keeps an existing mapping's value. expect {amount} guards the current amount. Needs a stopped transport.",
+        summary="Set a mapping from a modulator output to a control (upsert): source modulator ref, target a parameter ref of its device, a Grid module or modulator of it, or of another device (also inside a chain), amount in the target's own units up to its modulationRange; an omitted transfer or enabled keeps an existing mapping's value. expect {amount} guards the current amount. Needs a stopped transport.",
         requires=STOPPED,
     ),
     "modulators.unmap": ToolSpec(

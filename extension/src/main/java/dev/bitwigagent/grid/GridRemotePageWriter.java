@@ -10,6 +10,7 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.device.DirectParameters;
+import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.ReachedRefs;
 import dev.bitwigagent.device.TrackParameters;
 import dev.bitwigagent.host.DeviceSources;
@@ -117,7 +118,29 @@ public final class GridRemotePageWriter {
         abstract boolean controls();
     }
 
-    private Owner bind(DeviceSources.Owner owner, Runnable check) {
+    /** The device {@code deviceRef} names: the owner itself, or a device inside a chain below the root device owner. */
+    private Owner bind(DeviceSources.Owner owner, JsonObject deviceRef, Runnable check) {
+        if (owner instanceof DeviceSources.Source && NativeChains.nested(deviceRef)) {
+            DeviceSources.Source root = (DeviceSources.Source) owner;
+            Object device = reach.parameters().owner(deviceRef, root, check);
+            return new Owner(device, deviceRef) {
+                @Override
+                void guard() {
+                    if (reach.parameters().owner(deviceRef, root, check) != device)
+                        throw Errors.notApplied(Reason.TARGET_CHANGED, "The device changed during the operation.");
+                }
+
+                @Override
+                Slot slot(int index, SlotSpec spec, Runnable check) {
+                    return own(index, spec, device, ref, null, check);
+                }
+
+                @Override
+                boolean controls() {
+                    return false;
+                }
+            };
+        }
         if (owner instanceof DeviceSources.Source) {
             DeviceSources.Source source = (DeviceSources.Source) owner;
             GridSnapshotReader.NativeTarget target = values.bindDevice(source, check);
@@ -129,17 +152,7 @@ public final class GridRemotePageWriter {
 
                 @Override
                 Slot slot(int index, SlotSpec spec, Runnable check) {
-                    if (!Refs.matches(spec.device, ref, false))
-                        throw Errors.notApplied(
-                                Reason.UNSUPPORTED_SCOPE, "slot " + index + " names a parameter of another device.");
-                    Slot slot = spec.moduleId == null
-                            ? direct(index, spec, device, ref)
-                            : module(index, spec, source, check);
-                    if (!nativeAccess.mappable(slot.parameter, device))
-                        throw Errors.notApplied(
-                                Reason.UNSUPPORTED_SCOPE,
-                                slot.describe() + " is not a remote-mappable parameter of this device.");
-                    return slot;
+                    return own(index, spec, device, ref, source, check);
                 }
 
                 @Override
@@ -175,8 +188,27 @@ public final class GridRemotePageWriter {
         };
     }
 
+    /**
+     * A slot on a device's own page: one of its own parameters or, on a root Grid device ({@code grid} not null), one of
+     * its modules' scalar parameters, which the device's pages can map.
+     */
+    private Slot own(
+            int index, SlotSpec spec, Object device, JsonObject ref, DeviceSources.Source grid, Runnable check) {
+        if (!Refs.matches(spec.device, ref, false))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE, "slot " + index + " names a parameter of another device.");
+        if (spec.moduleId != null && grid == null)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE, "slot " + index + " names a Grid module inside a chain, not addressed.");
+        Slot slot = spec.moduleId == null ? direct(index, spec, device, ref) : module(index, spec, grid, check);
+        if (!nativeAccess.mappable(slot.parameter, device))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE, slot.describe() + " is not a remote-mappable parameter of this device.");
+        return slot;
+    }
+
     public JsonObject define(DeviceSources.Owner source, Request request, Runnable check, Runnable dispatch) {
-        Owner target = bind(source, check);
+        Owner target = bind(source, request.device, check);
         Object device = target.device;
         Host host = host(target);
         Slot[] wanted = resolve(target, request, check);
@@ -298,7 +330,7 @@ public final class GridRemotePageWriter {
 
     public JsonObject deletePage(DeviceSources.Owner source, JsonObject ref, Runnable check, Runnable dispatch) {
         String pageName = ref.get("name").getAsString();
-        Owner target = bind(source, check);
+        Owner target = bind(source, ref.getAsJsonObject("device"), check);
         Host host = host(target);
         Object page = deletable(host, ref);
         int shown = host.shown().indexOf(page);
@@ -340,22 +372,24 @@ public final class GridRemotePageWriter {
     }
 
     /**
-     * A Track Controls device's pages as devices.remote.get reads them: its own pages (not its modulators'), and the
-     * slots of one of them (default the first) with the name each shows and its parameter's value.
+     * The pages of a Track Controls device or a device inside a chain as devices.remote.get reads them natively: the
+     * device's pages (Track Controls: its own, not its modulators'), and the slots of one of them (default the first)
+     * with the name each shows and its parameter's value.
      */
-    public JsonObject read(DeviceSources.Owner source, Integer index, ReachedRefs reached, Runnable check) {
-        Owner target = bind(source, check);
+    public JsonObject read(
+            DeviceSources.Owner source, JsonObject deviceRef, Integer index, ReachedRefs reached, Runnable check) {
+        Owner target = bind(source, deviceRef, check);
         Host host = host(target);
         List<Object> pages = host.shown();
         int selected = index == null ? 0 : index;
         if (selected >= pages.size() && (index != null || !pages.isEmpty()))
             throw Errors.targetNotFound(
                     Refs.remotePage(target.ref, selected, ""),
-                    "Track Controls has " + pages.size() + " Remote Controls page(s), so page " + selected
-                            + " does not exist.");
+                    (target.controls() ? "Track Controls has " : "The device has ") + pages.size()
+                            + " Remote Controls page(s), so page " + selected + " does not exist.");
         JsonObject result = new JsonObject();
         result.add("ref", target.ref);
-        result.addProperty("scope", "track_controls_pages");
+        result.addProperty("scope", target.controls() ? "track_controls_pages" : "nested_device_pages");
         result.addProperty("followsUiPageSelection", false);
         JsonArray refs = new JsonArray();
         for (int i = 0; i < pages.size(); i++)
@@ -380,7 +414,7 @@ public final class GridRemotePageWriter {
             item.addProperty("name", name);
             item.addProperty(
                     "value", parameter == null ? null : reach.parameters().value(parameter));
-            if (parameter != null) item.add("parameter", mapped(parameter, reached, check));
+            if (parameter != null) item.add("parameter", mapped(target, parameter, reached, check));
             if (name != null && !name.isEmpty())
                 item.add("ref", Refs.parameter(refs.get(selected).getAsJsonObject(), Integer.toString(i), name));
             controls.add(item);
@@ -392,9 +426,38 @@ public final class GridRemotePageWriter {
         return result;
     }
 
-    /** A slot's parameter as a ref, when it is a window track's volume or pan or a window root device's parameter. */
-    private JsonObject mapped(Object parameter, ReachedRefs reached, Runnable check) {
-        JsonObject ref = reached.ref(parameter, reach.parameters(), nativeAccess.direct(), reach.natives(), check);
+    /**
+     * The parameter slot {@code slot} of a remotePage ref's page maps: the page found by its index among the device's
+     * pages, compared by the name it shows, for a modulation mapping onto what a Remote Control drives.
+     */
+    public Object slotTarget(DeviceSources.Owner source, JsonObject page, int slot, Runnable check) {
+        Owner target = bind(source, page.getAsJsonObject("device"), check);
+        Host host = host(target);
+        List<Object> pages = host.shown();
+        int index = page.get("index").getAsInt();
+        if (index >= pages.size())
+            throw Errors.targetNotFound(page, "The device has " + pages.size() + " Remote Controls page(s).");
+        Object found = pages.get(index);
+        String name = displayName(host, found, kind(host, found));
+        if (!page.get("name").getAsString().equals(name))
+            throw Errors.targetChanged(
+                    "Another page is at this index than the one read.", Refs.remotePage(target.ref, index, name));
+        Object mapped = nativeAccess.slot(found, slot);
+        Object parameter = mapped == null ? null : nativeAccess.slotTarget(mapped);
+        if (parameter == null)
+            throw Errors.targetNotFound(page, "Remote Controls slot " + slot + " of this page maps no parameter.");
+        target.guard();
+        return parameter;
+    }
+
+    /**
+     * A slot's parameter as a ref, when it is the device's own parameter, a window track's volume or pan or a window
+     * root device's parameter.
+     */
+    private JsonObject mapped(Owner target, Object parameter, ReachedRefs reached, Runnable check) {
+        JsonObject ref = DirectParameters.find(nativeAccess.direct(), target.device, target.ref, parameter);
+        if (ref == null)
+            ref = reached.ref(parameter, reach.parameters(), nativeAccess.direct(), reach.natives(), check);
         if (ref != null) return ref;
         JsonObject external = new JsonObject();
         external.addProperty("location", "external");
@@ -679,10 +742,12 @@ public final class GridRemotePageWriter {
 
     /** devices.remote.define: the page name and its slots (1..SLOTS, slot k = entry k, null = empty). */
     public static final class Request {
+        final JsonObject device;
         final String pageName;
         final List<SlotSpec> slots;
 
-        private Request(String pageName, List<SlotSpec> slots) {
+        private Request(JsonObject device, String pageName, List<SlotSpec> slots) {
+            this.device = device;
             this.pageName = pageName;
             this.slots = slots;
         }
@@ -706,7 +771,7 @@ public final class GridRemotePageWriter {
                     throw Errors.notApplied(Reason.INVALID_PARAMS, "slots must not repeat a parameter.");
                 slots.add(slot);
             }
-            return new Request(p.get("name").getAsString(), slots);
+            return new Request(p.getAsJsonObject("target"), p.get("name").getAsString(), slots);
         }
 
         /**
