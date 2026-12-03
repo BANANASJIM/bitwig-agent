@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.4",
+    "jarSha256": "77a50264156a9f79c925fa85e0456720ce157bfa10e2503d6049e2f733af4ba6",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "b23dc8b8",
+    "build": "b23dc8b8+fb7cbc29b190"
+  },
+  "checks": [
+    {
+      "capability": "devices.preset-save",
+      "methods": {
+        "presets.save": "sha256:b2283dba2d2531381a9018847453c873fb7dc0d9f36b41775a7462ae79de882a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.time-menu",
+      "methods": {
+        "arranger.time": "sha256:f82a79c095c40b476aac650f853c666e2c75254256c18fac10e48ce679f25c27"
+      },
+      "result": "fail",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:09b08dbcc7b6c853"
+}

@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 87 of 116 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 88 of 116 common tasks (76%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 87 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 88 |
+| ◔ Available, not yet verified | 0 |
 | ◑ Partial | 27 |
 | ○ Not supported | 1 |
 
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 17 | 1 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 18 | 0 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -63,7 +63,7 @@ Tasks marked † are less common and not counted above.
 | Arranger loop and punch in/out | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
 | Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.10 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.10 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Select a track † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.select`](../PROTOCOL.md#domain-controls) |
@@ -136,7 +136,7 @@ Tasks marked † are less common and not counted above.
 | List a device chain, read device state, select a device | ◑ Partial, verified on 6.1.10 Linux: Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Duplicate or copy a device | ◑ Partial, verified on 6.1.10 Linux: A device inside a chain is copied into a chain, not yet onto a track's own chain. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set device parameters, including mix knobs | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set device parameters, including mix knobs | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Save a device as a preset † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`presets.save`](../PROTOCOL.md#domain-controls) |
 | Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◑ Partial, verified on 6.1.10 Linux: Insert and parameters; a Sampler's sample, multisample zones (key and velocity ranges, sample region) and slices are read, but zones cannot be edited, and a sample loads only into a new Sampler. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
