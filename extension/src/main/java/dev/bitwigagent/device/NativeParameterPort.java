@@ -8,14 +8,15 @@ import dev.bitwigagent.core.DisplaySolver;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import java.util.function.Function;
 
 /**
- * A native parameter under a chain as the display solver sees it: each probe is one document-thread task that finds
- * the parameter again from {@code root}, writes it and reads it back.
+ * A native device parameter as the display solver sees it: each probe is one document-thread task that finds the
+ * parameter again from {@code root}, writes it and reads it back.
  */
-final class NativeParameterPort implements DisplaySolver.Port {
+class NativeParameterPort implements DisplaySolver.Port {
     private final NativeChains chains;
     private final Scheduler scheduler;
     private final HostOperation op;
@@ -70,6 +71,11 @@ final class NativeParameterPort implements DisplaySolver.Port {
     }
 
     @Override
+    public boolean readsBack() {
+        return true;
+    }
+
+    @Override
     public long valueSeq() {
         return valueSeq;
     }
@@ -89,20 +95,29 @@ final class NativeParameterPort implements DisplaySolver.Port {
         return displaySeq;
     }
 
+    /** A root device that is no longer the one asked for fails the write like a changed parameter does. */
     @Override
     public void write(double normalized) {
-        chains.async(
-                op,
-                root,
-                walk -> {
-                    if (bind.apply(walk) != parameter)
-                        throw Errors.unknown(
-                                Reason.TARGET_CHANGED, "The parameter changed while its display was solved.");
-                    walk.a.write(parameter, normalized);
-                    read(walk);
-                },
-                error -> failure = error);
+        try {
+            chains.async(
+                    op,
+                    root,
+                    walk -> {
+                        if (bind.apply(walk) != parameter)
+                            throw Errors.unknown(
+                                    Reason.TARGET_CHANGED, "The parameter changed while its display was solved.");
+                        walk.a.write(parameter, normalized);
+                        read(walk);
+                        written();
+                    },
+                    error -> failure = error);
+        } catch (RpcException error) {
+            failure = error;
+        }
     }
+
+    /** Runs on the document thread after each probe's write and read-back. */
+    void written() {}
 
     @Override
     public void guard() {

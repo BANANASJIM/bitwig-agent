@@ -5,9 +5,12 @@ import static dev.bitwigagent.arranger.ArrangerNotes.EPS;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerCopies;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Exact bindings for copies of arranger clips and the pattern each clip uses. Bitwig copies a timeline event by
@@ -19,16 +22,24 @@ import java.util.List;
  * one transaction: the moved clip keeps its content (its notes read back equal after the move) but not the source's
  * pattern object (PR 182 native E2E, 6.1.4 and 6.1.7), so a move is read back by the new clip and the source being gone. No selection is read or changed.
  * A scene goes onto the arranger through Bitwig's copy of launcher clips to the arranger, given all its slots.
+ *
+ * <p>Reverse: Bitwig's Reverse on an arranger clip selection runs, in a "Reverse" transaction, the clip event's own
+ * reverse ({@code clip.event.reverse}) on each selected clip with a pattern not already reversed, passing the
+ * selection's editor; it mirrors the clip's pattern, notes or audio events (each audio event's sample start and end
+ * swap). Here it runs on the clip a ref names, given the project's arranger editor, with no selection read or changed
+ * (6.1.10 static analysis). Bound on first use.
  */
 public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     static final String COPY_LABEL = "Copy Arranger Clip",
             MOVE_LABEL = "Move Arranger Clip",
-            UNIQUE_LABEL = "Make Unique";
+            UNIQUE_LABEL = "Make Unique",
+            REVERSE_LABEL = "Reverse";
 
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
     private final NativePatterns patterns;
     private final Method copy, makeUnique;
+    private final LazyBinding<Reversing> reversing = new LazyBinding<>("Exact arranger reverse bindings unavailable: ");
 
     public NativeArrangerCopyAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -65,6 +76,17 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         Object shared = patterns.of(source.clip);
         List<Object> before = to.clips();
         lanes.requireFree(to, before, null, start, start + length);
+        NativeAutomationFollow carry = lanes.follow();
+        double from = lanes.start(source.clip), shift = start - from;
+        NativeAutomationFollow.Found related = carry.related(source.lane.track, from, from + length);
+        boolean ownTrack = to.track == source.lane.track && mode != ArrangerCopies.Mode.MOVE;
+        if (mode == ArrangerCopies.Mode.MOVE && !related.inside.isEmpty())
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "This clip has automation clips that follow it, and they cannot move to another track's lanes;"
+                            + " nothing was written. Move it on its own track, or move the clip after its automation"
+                            + " is cleared.");
+        if (ownTrack) carry.requireFree(related.inside, shift);
         source.guard();
         to.guard(check);
         beforeWrite.run();
@@ -74,6 +96,7 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
             lanes.place(to, made[0], start);
             if (mode == ArrangerCopies.Mode.MOVE) lanes.remove(source.lane, source.clip);
             else if (mode == ArrangerCopies.Mode.COPY) a.invoke(makeUnique, made[0]);
+            if (ownTrack) carry.copy(related.inside, shift, mode == ArrangerCopies.Mode.ALIAS);
         });
         to.guard(check);
         source.lane.guard(check);
@@ -93,6 +116,9 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         JsonObject out = new JsonObject();
         out.add("clip", lanes.describe(clip, after.indexOf(clip)));
         out.addProperty("patternClips", patterns.clips(now));
+        out.add(
+                "automationClips",
+                ownTrack ? carry.readBack(related, shift, false, true) : NativeAutomationFollow.notCopied(related));
         a.provenance(out);
         return out;
     }
@@ -115,6 +141,42 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         out.addProperty("patternClips", patterns.clips(now));
         a.provenance(out);
         return out;
+    }
+
+    /** The clip reverse, and an audio clip's events with their sample start and end. */
+    private final class Reversing {
+        final NativeAudioClip audio = new NativeAudioClip(a);
+        final Class<?> audioClip = a.type("clip.audio");
+        final Method reverse, start, end;
+
+        Reversing() throws ReflectiveOperationException {
+            audio.model();
+            reverse = a.exactMethod("clip.event.reverse", void.class, false, a.type("selection.editor"));
+            start = a.exactMethod("audio.event.sampleStart", double.class, false);
+            end = a.exactMethod("audio.event.sampleEnd", double.class, false);
+        }
+
+        List<double[]> ranges(Object clip) {
+            List<double[]> out = new ArrayList<>();
+            if (audioClip.isInstance(clip))
+                for (Object event : audio.events(clip))
+                    out.add(new double[] {(Double) a.invoke(start, event), (Double) a.invoke(end, event)});
+            return out;
+        }
+    }
+
+    @Override
+    public ArrangerCopies.Reversed reverse(
+            Object trackProxy, JsonObject ref, Runnable check, Consumer<JsonObject> admit) {
+        Reversing b = reversing.get(Reversing::new);
+        NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
+        List<double[]> before = b.ranges(clip.clip);
+        Object editor = b.audio.arrangerEditor(clip.lane.project);
+        clip.guard();
+        admit.accept(clip.row());
+        clip.lane.transaction(REVERSE_LABEL, () -> a.invoke(b.reverse, clip.clip, editor));
+        clip.guard();
+        return new ArrangerCopies.Reversed(before, b.ranges(clip.clip));
     }
 
     @Override

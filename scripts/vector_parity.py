@@ -237,7 +237,19 @@ def with_partner(key, value):
     return fix
 
 
+def one_track(key):
+    """Distinct clips a call takes on one track only: every item keeps the first item's track, at its own start."""
+
+    def fix(params, _):
+        for i, item in enumerate(params.get(key, [])[1:], 1):
+            item["track"] = params[key][0]["track"]
+            item["start"] = params[key][0]["start"] + i
+
+    return fix
+
+
 FIXUPS = {
+    ("clips.consolidate", "targets"): one_track("targets"),
     **{
         ("tracks.routing.set", f"expect.input.{f}"): with_partner("input", {"kind": "all_ins"})
         for f in ("name", "nativeType")

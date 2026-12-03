@@ -45,6 +45,7 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LaunchClock;
@@ -93,7 +94,7 @@ public final class TestServices {
     public final TrackRefs trackRefs;
     public final DeviceSources sources;
     final NativePorts natives;
-    /** The simulated native document behind {@link #chains}. */
+    /** The simulated native document behind {@link #chains}, or null for a host without native access. */
     public final FakeChains nativeChains;
 
     public final NativeChains chains;
@@ -126,7 +127,7 @@ public final class TestServices {
         trackRefs = new TrackRefs(window);
         sources = new DeviceSources(window, trackRefs);
         natives = new NativePorts(host, scheduler);
-        chains = new NativeChains(scheduler, sources, PortHandle.of(nativeChains));
+        chains = new NativeChains(scheduler, sources, port(nativeChains, natives.chains()));
         deviceSelection = nativeChains;
         selection = new SelectionLease();
         lock = new LauncherStructureLock(selection, holds);
@@ -200,6 +201,11 @@ public final class TestServices {
             }
 
             @Override
+            public AutomationLane.Span place(Object proxy, String trackId, JsonObject clip, Runnable check) {
+                throw new UnsupportedOperationException("a listing reads no clip");
+            }
+
+            @Override
             public AutomationLane.Observed read(
                     Object proxy,
                     String trackId,
@@ -250,8 +256,14 @@ public final class TestServices {
                 parameterResolver(parameters(remotes), remotes),
                 transportSafety,
                 port(access, natives.automation()),
-                holds);
+                holds,
+                sends);
     }
+
+    /** The sends an automation module locates by send ref. */
+    public java.util.function.Function<JsonObject, AutomationModule.Send> sends = ref -> {
+        throw dev.bitwigagent.core.Errors.targetNotFound(ref, "No send exists at that index.");
+    };
 
     public DeviceModule device() {
         return new DeviceModule(
@@ -395,10 +407,10 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo) {
-        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null);
+        return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null, null);
     }
 
-    /** {@code fades} null: the clip fade bindings are tried on the test host, which fails closed. */
+    /** {@code fades} or {@code pitch} null: those bindings are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -409,9 +421,11 @@ public final class TestServices {
             LauncherCopies.Access launcherCopies,
             ClipSlicer.Access slices,
             ClipTempo.Access tempo,
-            ClipFades.Access fades) {
+            ClipFades.Access fades,
+            ClipPitch.Access pitch) {
         ArrangerModule lanes = arranger(arranger);
-        ArrangerCopies arrangerCopies = new ArrangerCopies(scheduler, lanes, port(copies, natives.arrangerCopies()));
+        ArrangerCopies arrangerCopies = new ArrangerCopies(
+                scheduler, lanes, port(copies, natives.arrangerCopies()), port(notes, natives.noteWrites()));
         return new ClipModule(
                 launcherState(),
                 trackRefs,
@@ -443,7 +457,8 @@ public final class TestServices {
                         port(slices, natives.clipSlices()),
                         port(notes, natives.noteWrites())),
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
-                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())));
+                new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
+                new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */

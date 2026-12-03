@@ -57,7 +57,8 @@ final class ArrangerCopiesTest {
     // ---- a scene onto the arranger ----
 
     private HostOperation scene(double start, ArrangerLanes.Clip... slots) {
-        ArrangerCopies copies = new ArrangerCopies(f.services.scheduler, f.services.arranger(null), op -> lanes);
+        ArrangerCopies copies =
+                new ArrangerCopies(f.services.scheduler, f.services.arranger(null), op -> lanes, op -> null);
         HostOperation op = new HostOperation(Long.MAX_VALUE);
         copies.fromScene(
                 op,
@@ -138,6 +139,16 @@ final class ArrangerCopiesTest {
         assertEquals(1, lanes.lane(B).size());
         assertNotSame(verse.pattern, lanes.lane(B).get(0).pattern);
         assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aCopyReportsTheAutomationClipsTheAdapterCarried() {
+        JsonObject carried = new JsonObject();
+        carried.add("from", com.google.gson.JsonParser.parseString("{\"start\":8,\"length\":4}"));
+        carried.add("to", com.google.gson.JsonParser.parseString("{\"start\":24,\"length\":4}"));
+        lanes.automationClips.add(carried);
+        JsonObject out = call("clips.copy", params("from", ref(A, 8, "Verse"), "to", to(A, 24)));
+        assertEquals(lanes.automationClips, out.get("automationClips"), out.toString());
     }
 
     @Test

@@ -1,8 +1,10 @@
 package dev.bitwigagent.nativehost;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerEdits;
+import dev.bitwigagent.arranger.ArrangerNotes;
 import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
@@ -38,6 +40,7 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
 
     private final LazyBinding<Slicing> slicing = new LazyBinding<>("Exact slice in place bindings unavailable: ");
     private final LazyBinding<Quantizing> quantizing = new LazyBinding<>("Exact Quantize Audio bindings unavailable: ");
+    private final LazyBinding<Method> consolidating = new LazyBinding<>("Exact Consolidate bindings unavailable: ");
 
     public NativeArrangerEditAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -463,6 +466,64 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         } finally {
             bound.restore(live, saved, settings);
         }
+    }
+
+    /**
+     * Consolidate without a selection (6.1.10 static analysis): Bitwig's Consolidate runs the arranger clip
+     * functions' consolidate ({@code arranger.clipFunctions.consolidate(project, clips, editor)}) on the clip
+     * selection, which in its own "Consolidate" transaction groups the clips by lane and, per lane, builds one clip
+     * over the first clip's start to the last clip's end from the lane's content, clears that range and inserts the
+     * clip, then empties the editor's clip selection and selects the new clip. Here it runs on the clips the refs
+     * name, with the project's arranger editor; the caller puts the user's selection back.
+     */
+    @Override
+    public JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite) {
+        Method bound = consolidating.get(() -> a.exactMethod(
+                "arranger.clipFunctions.consolidate",
+                void.class,
+                true,
+                a.type("project"),
+                Collection.class,
+                a.type("selection.editor")));
+        List<NativeArrangerAccess.Located> located = new ArrayList<>();
+        for (JsonElement ref : refs) located.add(lanes.locate(trackProxy, ref.getAsJsonObject(), check));
+        NativeArrangerAccess.Lane lane = located.get(0).lane;
+        List<Object> targets = new ArrayList<>();
+        double from = Double.MAX_VALUE, to = -Double.MAX_VALUE;
+        for (NativeArrangerAccess.Located clip : located) {
+            double s = (Double) a.invoke(start, clip.clip);
+            from = Math.min(from, s);
+            to = Math.max(to, s + (Double) a.invoke(length, clip.clip));
+            targets.add(clip.clip);
+        }
+        List<Object> before = lane.clips();
+        Selections selections = new Selections(lane.project);
+        for (NativeArrangerAccess.Located clip : located) clip.guard();
+        beforeWrite.run();
+        a.invoke(bound, null, lane.project, targets, selections.editor);
+        lane.guard(check);
+        List<Object> after = lane.clips();
+        List<Object> made = new ArrayList<>(after), gone = new ArrayList<>(before);
+        made.removeIf(clip -> contains(before, clip));
+        gone.removeIf(clip -> contains(after, clip));
+        if (made.size() != 1
+                || !targets.stream().allMatch(clip -> contains(gone, clip))
+                || Math.abs((Double) a.invoke(start, made.get(0)) - from) > ArrangerNotes.EPS
+                || Math.abs((Double) a.invoke(start, made.get(0)) + (Double) a.invoke(length, made.get(0)) - to)
+                        > ArrangerNotes.EPS)
+            throw NativeArrangerAccess.mismatch("the lane does not hold one clip over the consolidated span");
+        JsonArray replaced = new JsonArray();
+        for (Object clip : gone) replaced.add(lanes.describe(clip, before.indexOf(clip)));
+        JsonObject out = new JsonObject();
+        out.add("clip", lanes.describe(made.get(0), after.indexOf(made.get(0))));
+        out.add("replaced", replaced);
+        a.provenance(out);
+        return out;
+    }
+
+    private static boolean contains(List<?> list, Object item) {
+        for (Object o : list) if (o == item) return true;
+        return false;
     }
 
     /** Whether the two lists hold the same objects, by identity. */

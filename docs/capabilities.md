@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 88 of 116 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 91 of 119 common tasks (76%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 88 |
-| ◔ Available, not yet verified | 1 |
-| ◑ Partial | 26 |
+| ● Verified | 91 |
+| ◔ Available, not yet verified | 0 |
+| ◑ Partial | 27 |
 | ○ Not supported | 1 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
@@ -27,12 +27,12 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 0 | 1 | `●●●●●●●●●●●●●●●●●●○○` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
+| [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 18 | 1 | 8 | 0 | `●●●●●●●●●●●●●◔◑◑◑◑◑◑` |
-| [Automation](#automation) | 6 | 4 | 0 | 2 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
-| [Audio events](#audio-events) | 3 | 1 | 0 | 2 | 0 | `●●●●●●●◑◑◑◑◑◑◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
+| [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
@@ -62,8 +62,8 @@ Tasks marked † are less common and not counted above.
 | Make a time selection or clip selection | ○ Not supported | — |
 | Arranger loop and punch in/out | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.10 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Tempo, time signature, key and scale automation lanes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Insert silence, remove or duplicate time across tracks † | ◑ Partial, verified on 6.1.10 Linux: Insert silence, remove time and duplicate time on clip lanes; not cut or paste time (they use the clipboard), not wrap as automation clip, and clips crossing the range edges are refused. (also verified on 6.1.7 Linux) | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Select a track † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.select`](../PROTOCOL.md#domain-controls) |
@@ -90,6 +90,7 @@ Tasks marked † are less common and not counted above.
 | Resize a timeline clip | ◑ Partial, verified on 6.1.10 Linux: Only the end edge moves. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Consolidate timeline clips into one | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
 | Set a timeline clip's loop on/off, start and length | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ Partial, verified on 6.1.10 Linux: Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -136,7 +137,7 @@ Tasks marked † are less common and not counted above.
 | List a device chain, read device state, select a device | ◑ Partial, verified on 6.1.10 Linux: Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Duplicate or copy a device | ◑ Partial, verified on 6.1.10 Linux: A device inside a chain is copied into a chain, not yet onto a track's own chain. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set device parameters, including mix knobs | ◔ Available, not yet verified (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set device parameters, including mix knobs | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Save a device as a preset † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`presets.save`](../PROTOCOL.md#domain-controls) |
 | Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
@@ -152,15 +153,15 @@ Tasks marked † are less common and not counted above.
 | Read a device's modulators | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Add and delete modulators, on Grid devices too | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
 | Set modulator parameters | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Map a modulator to a Grid control or another modulator | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a device parameter | ◑ Partial, verified on 6.1.10 Linux: The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Map a modulator to a Grid control or another modulator | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Map a modulator to a device parameter | ◑ Partial, verified on 6.1.10 Linux: The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. (also verified on 6.1.7 Linux) | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Read and set Remote Controls pages | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Create a Remote Controls page and assign its controls | ◑ Partial, verified on 6.1.10 Linux: A Grid device inside a chain takes only its own parameters, not its modules' parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
-| Add track and project modulators and map them † | ◑ Partial, verified on 6.1.10 Linux: Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
+| Add track and project modulators and map them † | ◑ Partial, verified on 6.1.10 Linux: Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. (also verified on 6.1.7 Linux) | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Track and project Remote Controls pages † | ◑ Partial, verified on 6.1.10 Linux: Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.10 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set plug-in parameters | ◑ Partial, verified on 6.1.10 Linux: Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig versions in status supportedBitwig): plug-in values are read and written natively, elsewhere native_unavailable. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set plug-in parameters | ◑ Partial, verified on 6.1.10 Linux: Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig versions in status supportedBitwig): plug-in values are read and written natively, elsewhere native_unavailable. (also verified on 6.1.7 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Configure a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Parameters, the slicing mode and its setting (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed. (also verified on 6.1.7 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls) |
 | Load a sample into an existing Sampler † | ● Verified on 6.1.10 Linux | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
 | Edit a Sampler's multisample zones † | ◑ Partial, verified on 6.1.10 Linux: A zone's key and velocity ranges, root key and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
@@ -170,13 +171,14 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.10 Linux: Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ Partial, verified on 6.1.10 Linux: Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. (also verified on 6.1.7 Linux) | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.10 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.10 Linux: CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ Partial, verified on 6.1.10 Linux: Create launcher and arranger automation clips and write inside them; not wrap or flatten. (also verified on 6.1.7 Linux) | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ Partial, verified on 6.1.10 Linux: CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. (also verified on 6.1.7 Linux) | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automation inside note and audio clips, which moves and copies with the clip | ◑ Partial, verified on 6.1.10 Linux: Bitwig 6 keeps a clip's automation in an automation clip paired with it: under a launcher clip, at a timeline clip's place. Copies between launcher and arranger and inside the launcher carry it, moving, copying or deleting a clip on its own track's timeline takes it along, and deleting a launcher clip deletes it; a timeline clip moved or copied onto another track leaves it behind, and resizing a timeline clip does not adjust it. (also verified on 6.1.7 Linux) | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 
@@ -185,6 +187,7 @@ Tasks marked † are less common and not counted above.
 | Detect an audio event's tempo, set it as the project tempo | ◑ Partial, verified on 6.1.10 Linux: Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, verified on 6.1.10 Linux: Audio clips on the timeline: a clip's fade in and fade out length, curve (linear or S-curve) and level are set and read back. Audio clips in the Clip Launcher: only auto-fade and reset fades, which are sent and not read back. Fades on the audio events inside a clip and crossfades are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
+| Reverse an audio event or change its pitch | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
 
 ## Notes
 

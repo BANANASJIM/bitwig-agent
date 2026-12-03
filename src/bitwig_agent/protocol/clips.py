@@ -723,7 +723,7 @@ class ClipOp(NamedTuple):
 
 
 CLIP_OPS: dict[str, ClipOp] = {
-    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "reversed"}, arranger=True),
+    "reverse": ClipOp("reverse", {"notes": "notes", "audio": "reversed"}),
     "reversePattern": ClipOp("reverse_pattern", {"notes": "notes"}),
     "legato": ClipOp("legato", {"notes": "notes"}, arranger=True),
     "quantizeToKey": ClipOp("quantize_to_key", {"notes": "notes"}, arranger=True),
@@ -739,7 +739,7 @@ SET_PROJECT_TEMPO_NOTE = (
     "Set Project Tempo temporarily overrides tempo automation, as in Bitwig (the result's note says so)."
 )
 TRANSFORM_OPS = ("doubleContent", SET_PROJECT_TEMPO, *CLIP_OPS)
-NATIVE_ARRANGER_OPS = ("makeUnique",)
+NATIVE_ARRANGER_OPS = ("makeUnique", "reverse")
 """Ops an arranger clip takes through a native model call on the clip, not a Bitwig command under focus."""
 
 
@@ -788,6 +788,22 @@ class ClipTransformArgs(StatusArgs):
                 f"{self.op} takes launcher clips only; arranger clips take "
                 f"{', '.join(ARRANGER_OPS + NATIVE_ARRANGER_OPS)}",
             )
+        return self
+
+
+MAX_PITCH_SEMITONES = 48
+CENTS = 100
+
+
+class ClipPitchArgs(StatusArgs):
+    target: ClipRef = Field(description="An audio clip: launcher (slot ref) or arranger (lane ref).")
+    semitones: int = omitted(ge=-MAX_PITCH_SEMITONES, le=MAX_PITCH_SEMITONES, description="Whole semitones to add.")
+    cents: int = omitted(ge=1 - CENTS, le=CENTS - 1, description="Cents to add, with semitones or alone.")
+
+    @model_validator(mode="after")
+    def validate_shift(self) -> Self:
+        if not (self.semitones or self.cents):
+            raise ValueError("give a nonzero semitones or cents")
         return self
 
 
@@ -925,6 +941,20 @@ class NotesSetArgs(AnyClipTargetArgs):
         return self
 
 
+class ClipConsolidateArgs(StatusArgs):
+    targets: Annotated[list[ArrangerClipRef], Field(min_length=2, max_length=MAX_TRANSFORM_TARGETS)] = Field(
+        description="Distinct arranger clips (lane refs) of one track."
+    )
+
+    @model_validator(mode="after")
+    def validate_targets(self) -> Self:
+        if len({t.track.id for t in self.targets}) > 1:
+            raise ReasonError("unsupported_scope", "consolidate clips of one track per call")
+        if len({(t.start, t.name) for t in self.targets}) < len(self.targets):
+            raise ValueError("targets must be distinct")
+        return self
+
+
 class ClipSplitArgs(StatusArgs):
     target: ArrangerClipRef
     at: list[Beats] = Field(
@@ -978,7 +1008,8 @@ CLIPS_IMPORT_DESCRIPTION = (
     "overwrite option. path must be absolute and normalized, without URI, shell/path expansion or control "
     "characters. The host checks file existence/readability and refuses a .mid/.midi file (unsupported_scope): "
     "Bitwig's own MIDI import adds a track per MIDI track and asks about tempo in a modal dialog. Outcome applied reports only "
-    "an observed slot content transition, not file identity or decoded audio verification. An unobserved insertion is "
+    "an observed slot content transition, not file identity or decoded audio verification; Bitwig reads the whole file "
+    "first, so a long file needs a longer timeoutMs (the transition is awaited until the deadline). An unobserved insertion is "
     "outcome unknown and holds the slot until you inspect it and ack the hold; never retry it."
 )
 CLIPS_IMPORT_MIDI = (
@@ -1027,43 +1058,56 @@ CLIPS_SET_DESCRIPTION = (
     + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Returns the new ref. Never retry unknown."
 )
+AUTOMATION_FOLLOW = "A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. "
 CLIPS_DELETE_DESCRIPTION = (
-    "Delete one clip (launcher or arranger). Needs a stopped transport, recording/automation-write off and the clip "
-    "idle; an arranger delete also needs a settled project. Verified by the slot being empty (launcher) or the clip absent from the lane (arranger). An unobserved "
-    "delete is outcome unknown and holds that slot until you inspect it and ack the hold; never retry."
+    (
+        "Delete one clip (launcher or arranger). Needs a stopped transport, recording/automation-write off and the clip "
+        "idle; an arranger delete also needs a settled project. Verified by the slot being empty (launcher) or the clip absent from the lane (arranger). An arranger delete also deletes the clip's automation clips, in the same Undo step. "
+    )
+    + AUTOMATION_FOLLOW
+    + (
+        "An unobserved "
+        "delete is outcome unknown and holds that slot until you inspect it and ack the hold; never retry."
+    )
 )
 ARRANGER_STRUCTURE = (
     "Arranger writes select nothing (selectionSideEffect none), need a stopped transport and a settled project, and "
     "an unknown outcome refuses further arranger writes until you inspect arranger.list and ack the hold; never retry."
 )
 CLIPS_COPY_DESCRIPTION = (
-    "Copy an occupied launcher clip (from) to another empty slot of the same track (to: a slot ref) or onto the same "
-    "track's arranger timeline (to {track, start}; Bitwig's copy of launcher clips, any overlap is refused). "
-    "Slot to slot works only within 16 scenes of the source (else unsupported_scope: copy via an empty slot within 16 "
-    "scenes, or notes.get + clips.insert {notes} for MIDI clips). Returns the new clip's ref; nameChanged is "
-    "reported if the host renames a slot copy. Needs a stopped transport, recording/automation-write off; arranger "
-    "writes also need a settled project. An unobserved copy is outcome unknown and holds that slot; never retry. "
-    "An arranger clip (from: lane ref) copies onto any audio/instrument/hybrid track's timeline at to.start (a note "
-    "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
-    "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
-    "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
-    "source's pattern (aliasOf in the result) and works on the source clip's own track only (another to.track is "
-    "unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). An arranger clip copies into an empty slot of its own track (to: a "
-    "slot ref; another track, a taken slot or a scene the project does not have is refused before anything changes), "
-    "in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, "
-    "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
-    "unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. A scene (from: scene "
-    "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
-    "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
-    "on any track is refused; an empty scene is target_not_found), one Undo "
-    "step, read back natively per track (clips[]: ref and values); launcher automation clips under them come along as "
-    "arranger automation clips on their lanes (automation.points.get lists them). A part of the arranger (from {range: {tracks, "
-    "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
-    'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
-    "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
-    "scene must be empty and at least one track must have a clip in "
-    "range, else nothing is written; one Undo step, read back natively; an unknown outcome holds those slots. No "
-    "scene is ever added. " + ARRANGER_STRUCTURE
+    (
+        "Copy an occupied launcher clip (from) to another empty slot of the same track (to: a slot ref) or onto the same "
+        "track's arranger timeline (to {track, start}; Bitwig's copy of launcher clips, any overlap is refused). "
+        "Slot to slot works only within 16 scenes of the source (else unsupported_scope: copy via an empty slot within 16 "
+        "scenes, or notes.get + clips.insert {notes} for MIDI clips). Returns the new clip's ref; nameChanged is "
+        "reported if the host renames a slot copy. Needs a stopped transport, recording/automation-write off; arranger "
+        "writes also need a settled project. An unobserved copy is outcome unknown and holds that slot; never retry. "
+        "An arranger clip (from: lane ref) copies onto any audio/instrument/hybrid track's timeline at to.start (a note "
+        "clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is refused), in "
+        "one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and "
+        "pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the "
+        "source's pattern (aliasOf in the result) and works on the source clip's own track only (another to.track is "
+        "unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). On its own track the copy takes the clip's automation clips along in the same Undo step (a copy of each, its own pattern, or an alias with alias:true; one that would land on another automation clip is refused as overlap before anything changes); a copy onto another track gets none and the source keeps them ({from, copied: false}). "
+    )
+    + AUTOMATION_FOLLOW
+    + (
+        "An arranger clip copies into an empty slot of its own track (to: a "
+        "slot ref; another track, a taken slot or a scene the project does not have is refused before anything changes), "
+        "in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, "
+        "read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An "
+        "unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. A scene (from: scene "
+        "ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start "
+        "on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length "
+        "on any track is refused; an empty scene is target_not_found), one Undo "
+        "step, read back natively per track (clips[]: ref and values); launcher automation clips under them come along as "
+        "arranger automation clips on their lanes (automation.points.get lists them). A part of the arranger (from {range: {tracks, "
+        "start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher "
+        'clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] '
+        "ref null); a clip crossing start or end is refused (clips.split it first); every listed track's slot in that "
+        "scene must be empty and at least one track must have a clip in "
+        "range, else nothing is written; one Undo step, read back natively; an unknown outcome holds those slots. No "
+        "scene is ever added. " + ARRANGER_STRUCTURE
+    )
 )
 CLIPS_MOVE_DESCRIPTION = (
     "Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with "
@@ -1071,7 +1115,11 @@ CLIPS_MOVE_DESCRIPTION = (
     "when it is already there. Another track (a note clip needs an instrument or hybrid track, an audio clip an "
     "audio or hybrid track): in one Undo step the clip appears on to.track at to.start with its content (not the "
     "source's pattern, so an alias is not known to stay an alias) and leaves its own track, read back natively; the "
-    "result's ref is the new one. " + ARRANGER_STRUCTURE
+    "result's ref is the new one. On its own track the move takes the clip's automation clips along in the same Undo "
+    "step (one that would land on another automation clip is refused as overlap before anything changes); a clip "
+    "that has automation clips is not moved onto another track (unsupported_scope, nothing changes). "
+    + AUTOMATION_FOLLOW
+    + ARRANGER_STRUCTURE
 )
 CLIPS_RECORD_DESCRIPTION = (
     "Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The "
@@ -1152,9 +1200,11 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     "not_applied/unsupported_scope. "
     "Arranger clips take "
     + ", ".join(ARRANGER_OPS)
-    + " (as Bitwig commands) and makeUnique: a native call on the clip, nothing selected or focused, one Undo step "
-    "each, verified by the clip's pattern changing and no longer being shared (pattern {clips} in the result); a clip "
-    "whose pattern is not shared is already_matched. "
+    + " (as Bitwig commands), and makeUnique and reverse as native calls on the clip, nothing selected or focused, "
+    "one Undo step each: makeUnique is verified by the clip's pattern changing and no longer being shared (pattern "
+    "{clips} in the result; a clip whose pattern is not shared is already_matched); reverse takes note and audio "
+    "clips, mirrors only the clip's content (not automation over it) and is verified by the notes reading back "
+    "mirrored in the clip's loop or play range, or every audio event's sample range swapped. "
     + NATIVE_COMMAND
     + " "
     + ARRANGER_COMMAND
@@ -1242,6 +1292,29 @@ CLIPS_FADES_SET_DESCRIPTION = (
     "requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. "
     "Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown "
     "and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport."
+)
+CLIPS_CONSOLIDATE_DESCRIPTION = (
+    "Consolidate arranger clips of one track into one clip, Bitwig's Consolidate (User Guide, Clip Functions: "
+    "'merges all selected clips (on a track by track basis) into single, contiguous clips'; Ctrl+J), without a "
+    "selection or focus: the new clip spans the first target's start to the last target's end and holds their notes "
+    "or audio as they play; gaps stay silent, and any other clip inside that span is consolidated into it too "
+    "(listed in replaced). One Undo step. Verified by reading the lane back: exactly one new clip over that span and "
+    "every target gone; clip is the new clip {ref, start, length}, replaced the clips it took the place of. Bitwig "
+    "selects the new clip; the user's arranger clip selection and the play position are put back afterwards "
+    "(selectionSideEffect, positionSideEffect). Note and audio clips. A result that does not read back is unknown "
+    "and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport."
+)
+CLIPS_PITCH_DESCRIPTION = (
+    "Shift the pitch of one audio clip, launcher or arranger, by semitones plus cents (relative, not idempotent): "
+    "every point of every audio event's Pitch expression moves by the shift, as Bitwig's Transpose functions move "
+    "it (User Guide, Audio Event Functions), here also by cents; an event without a Pitch point gets one at 0 first. "
+    "No selection or focus; one Undo step. Verified by native readback of every point (events: per event its "
+    "stretchMode, audible and pitch {before, after} in semitones). Bitwig keeps pitch within -96..96 semitones: a shift that "
+    "would take a point outside is out_of_bounds, nothing sent. Pitch is heard only in stretch modes that play it: "
+    "raw and repitch store it but do not play it (User Guide, Inspecting Audio Clips): such an event has audible "
+    "false and the result's note says so. A clip that is not audio or has no audio events is not_applied/"
+    "unsupported_scope. A shift that does not read back is unknown and holds the launcher slot or arranger writes; "
+    "inspect and ack, never retry. Note clips: clips.transpose."
 )
 CLIPS_GAIN_DESCRIPTION = (
     "Change one launcher audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent): composed of "
@@ -1447,7 +1520,7 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "setProjectTempo"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger), makeUnique (arranger, native) or setProjectTempo (one audio clip; overrides tempo automation). Checks every target first; stops at the first entry that fails.",
+        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger; arranger reverse and makeUnique are native) or setProjectTempo (one audio clip; overrides tempo automation). Checks all targets first; stops at the first failure.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
@@ -1496,6 +1569,23 @@ SPECS: dict[str, ToolSpec] = {
         annotations=EDIT,
         requires=STOPPED,
         summary="Set an arranger audio clip's fade in/out length (beats), curve (slope, sCurve) and level (midpoint gain); one Undo step, no selection, read back natively (fades before and after). Needs a stopped transport.",
+    ),
+    "clips.consolidate": ToolSpec(
+        ClipConsolidateArgs,
+        CLIPS_CONSOLIDATE_DESCRIPTION,
+        False,
+        examples=({"targets": [ARRANGER_CLIP_REF, {**ARRANGER_CLIP_REF, "start": 72}]},),
+        annotations=EDIT,
+        requires=STOPPED,
+        summary="Consolidate arranger clips of one track into one clip spanning them (Bitwig's Consolidate, Ctrl+J): one Undo step, no selection, read back from the lane (clip, replaced). Needs a stopped transport.",
+    ),
+    "clips.pitch": ToolSpec(
+        ClipPitchArgs,
+        CLIPS_PITCH_DESCRIPTION,
+        False,
+        examples=({"target": ARRANGER_CLIP_REF, "semitones": -12}, {"target": CLIP_REF, "semitones": 3, "cents": -20}),
+        annotations=EDIT,
+        summary="Shift an audio clip's pitch by semitones and cents (relative; launcher or arranger): every audio event's Pitch expression, one Undo step, no selection, read back natively per event with its stretch mode.",
     ),
     "clips.gain": ToolSpec(
         ClipGainArgs,

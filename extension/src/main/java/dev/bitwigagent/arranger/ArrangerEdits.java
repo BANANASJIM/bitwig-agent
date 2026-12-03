@@ -74,6 +74,13 @@ public final class ArrangerEdits {
                 Runnable check,
                 Runnable beforeWrite);
 
+        /**
+         * Bitwig's Consolidate on the arranger clips {@code refs} name, all on the main lane of the track behind
+         * {@code trackProxy}, in one undo step, and reads the lane back: {clip: the one new clip's row, replaced: the
+         * rows of the clips it took the place of}.
+         */
+        JsonObject consolidate(Object trackProxy, JsonArray refs, Runnable check, Runnable beforeWrite);
+
         /** The beat markers of every audio event of the audio clip {@code ref} names, in order: {sample time, tempo}. */
         List<double[]> markers(Object trackProxy, JsonObject ref, Runnable check);
 
@@ -758,6 +765,54 @@ public final class ArrangerEdits {
                 done);
     }
 
+    /**
+     * clips.consolidate: Bitwig's Consolidate on arranger clips of one track, without a selection (it selects the new
+     * clip; the user's selection and the play position are put back after).
+     */
+    public void consolidate(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
+        JsonArray refs = p.getAsJsonArray("targets");
+        JsonObject ref = refs.get(0).getAsJsonObject();
+        ArrangerModule.Session s = arranger.open(op, ref, true);
+        Access access = port.get(op);
+        step(
+                op,
+                s,
+                ref,
+                restore(),
+                false,
+                Pick.NONE,
+                row -> row,
+                (step, located, row) -> scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> access.consolidate(s.track, refs, s.check, s.beforeWrite),
+                        joined -> {
+                            s.settled();
+                            JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
+                            out.addProperty("op", "consolidate");
+                            JsonObject clip = placed(s, joined.getAsJsonObject("clip"));
+                            out.add("ref", clip.get("ref"));
+                            out.add("clip", clip);
+                            JsonArray replaced = new JsonArray();
+                            for (JsonElement r : joined.getAsJsonArray("replaced"))
+                                replaced.add(placed(s, r.getAsJsonObject()));
+                            out.add("replaced", replaced);
+                            out.addProperty("nativeUndo", true);
+                            step.result.complete(out);
+                        }),
+                done);
+    }
+
+    /** A clip row as {ref, start, length}. */
+    private static JsonObject placed(ArrangerModule.Session s, JsonObject row) {
+        JsonObject clip = new JsonObject();
+        clip.add(
+                "ref", s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
+        clip.add("start", row.get("start"));
+        clip.add("length", row.get("length"));
+        return clip;
+    }
+
     /** Refuses a note grid with no line strictly inside the clip: Bitwig would cut nothing. */
     private static void requireGridLine(String by, JsonObject row) {
         Double step = GRID_BEATS.get(by);
@@ -777,15 +832,7 @@ public final class ArrangerEdits {
             return out;
         }
         JsonArray clips = new JsonArray();
-        for (JsonElement part : parts) {
-            JsonObject row = part.getAsJsonObject(), clip = new JsonObject();
-            clip.add(
-                    "ref",
-                    s.clipRef(row.get("start").getAsDouble(), row.get("name").getAsString()));
-            clip.add("start", row.get("start"));
-            clip.add("length", row.get("length"));
-            clips.add(clip);
-        }
+        for (JsonElement part : parts) clips.add(placed(s, part.getAsJsonObject()));
         JsonObject out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
         out.addProperty("op", "slice");
         out.add("clips", clips);

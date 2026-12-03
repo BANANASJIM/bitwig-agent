@@ -51,8 +51,10 @@ public final class ClipModule implements HostModule {
             "clips.slice",
             "clips.stretch",
             "clips.fades.set",
+            "clips.pitch",
             "clips.gain",
-            "clips.split");
+            "clips.split",
+            "clips.consolidate");
     static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
@@ -65,7 +67,7 @@ public final class ClipModule implements HostModule {
             "nextActionLinkToLoop", ValueMatch.EXACT,
             "nextActionLoopCount", ValueMatch.EXACT,
             "nextActionDelay", ValueMatch.raw(1e-8));
-    private static final String SET_PROJECT_TEMPO = "setProjectTempo";
+    private static final String SET_PROJECT_TEMPO = "setProjectTempo", REVERSE = "reverse";
     private static final Set<String> LOOP_KEYS = Set.of("loopLength", "loopStart", "fields");
 
     private final LauncherState state;
@@ -82,6 +84,7 @@ public final class ClipModule implements HostModule {
     private final ClipSlicer slicer;
     private final ClipTempo tempo;
     private final ClipFades fades;
+    private final ClipPitch pitch;
     private final LauncherCopies launcherCopies;
 
     public ClipModule(
@@ -96,7 +99,8 @@ public final class ClipModule implements HostModule {
             LauncherCopies launcherCopies,
             ClipSlicer slicer,
             ClipTempo tempo,
-            ClipFades fades) {
+            ClipFades fades,
+            ClipPitch pitch) {
         this.state = state;
         this.scheduler = state.scheduler;
         this.window = state.window;
@@ -111,6 +115,7 @@ public final class ClipModule implements HostModule {
         this.slicer = slicer;
         this.tempo = tempo;
         this.fades = fades;
+        this.pitch = pitch;
         this.launcherCopies = launcherCopies;
     }
 
@@ -156,10 +161,16 @@ public final class ClipModule implements HostModule {
             case "clips.fades.set":
                 ClipFades.validate(p);
                 break;
+            case "clips.pitch":
+                ClipPitch.validate(p);
+                break;
             case "clips.quantize":
                 if (!isArranger(p.getAsJsonObject("target")) && (p.has("grid") || p.has("sensitivity")))
                     throw Errors.notApplied(
                             Reason.UNSUPPORTED_SCOPE, "grid and sensitivity take an arranger audio clip");
+                break;
+            case "clips.consolidate":
+                validateConsolidate(p.getAsJsonArray("targets"));
                 break;
             case "clips.split":
                 JsonArray at = p.getAsJsonArray("at");
@@ -169,6 +180,19 @@ public final class ClipModule implements HostModule {
                 break;
             default:
         }
+    }
+
+    /** Consolidate takes distinct clips of one track (the schema says arranger clip refs, two or more). */
+    private static void validateConsolidate(JsonArray targets) {
+        Set<String> tracks = new HashSet<>();
+        Set<JsonElement> clips = new HashSet<>();
+        for (JsonElement t : targets) {
+            tracks.add(t.getAsJsonObject().getAsJsonObject("track").get("id").getAsString());
+            clips.add(t);
+        }
+        if (tracks.size() > 1)
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "consolidate clips of one track per call");
+        if (clips.size() < targets.size()) throw Errors.invalid("targets must be distinct");
     }
 
     /**
@@ -366,6 +390,8 @@ public final class ClipModule implements HostModule {
                             op,
                             p.getAsJsonArray("targets"),
                             commands.op(p.get("op").getAsString()));
+                else if (p.get("op").getAsString().equals(REVERSE))
+                    copies.reverse(op, p.getAsJsonArray("targets"), op.result::complete);
                 else if (commands.op(p.get("op").getAsString()).arrangerNative)
                     copies.makeUnique(op, p.getAsJsonArray("targets"), op.result::complete);
                 else
@@ -392,11 +418,17 @@ public final class ClipModule implements HostModule {
             case "clips.fades.set":
                 fades.set(op, p, op.result::complete);
                 break;
+            case "clips.pitch":
+                pitch.shift(op, p, op.result::complete);
+                break;
             case "clips.gain":
                 command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
                 break;
             case "clips.split":
                 edits.split(op, p, op.result::complete);
+                break;
+            case "clips.consolidate":
+                edits.consolidate(op, p, op.result::complete);
                 break;
             case "clips.transpose":
                 if (isArranger(p.getAsJsonObject("target"))) edits.transpose(op, p, op.result::complete);
@@ -654,10 +686,12 @@ public final class ClipModule implements HostModule {
             op.markDispatched();
             state.beginMutation(target, "clips.import");
             insertion.insertFile(path.toString());
+            // Bitwig reads the whole file before the slot shows it, longer for a longer file (a 10 s wav took longer
+            // than 750 ms, native 6.1.7), so the import is observed until the request deadline, not one window.
             state.awaitGuarded(
                     op,
                     () -> state.guard(op, target),
-                    state.until(op),
+                    state.scheduler.deadlineUntil(op),
                     () -> target.slot.contentVersion > before
                             && target.slot.observedContent
                             && target.slot.api.hasContent().get(),

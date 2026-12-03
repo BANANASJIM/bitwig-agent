@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "2d02dbc4",
+    "build": "2d02dbc4+eeffdbcfe097"
+  },
+  "checks": [
+    {
+      "capability": "devices.parameters",
+      "methods": {
+        "parameters.list": "sha256:0c6a6a12fd2200ea4dd6c0d3af4c7275791d25f44a8f47f4f6300b0968b28e1a",
+        "parameters.set": "sha256:b92aada1cb33dbdf15941c072a86c3dbe9970cb36b501b7db0888059e5288bb5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:83b1ba5c94aff55b"
+}

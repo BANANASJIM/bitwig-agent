@@ -152,7 +152,10 @@ public final class RefResolutionTest {
         f.eqNode.child("exists").emit(false);
         assertRpcError("target_changed", () -> fresh.require(new HostOperation(Long.MAX_VALUE)));
         f.eqNode.child("exists").emit(true);
-        assertRpcError("not_ready", () -> f.resolver.resolve(Refs.parameter(eq, "gain", null)));
+        assertInstanceOf(
+                ParameterResolver.Direct.class,
+                f.resolver.resolve(Refs.parameter(eq, "gain", null)),
+                "the proxy's ids are its current ones; the host does not report them again");
         f.ids.valueChanged(new String[] {"gain"});
         f.eqNode.child("name").emit("Comp");
         RpcException owner =
@@ -391,7 +394,7 @@ public final class RefResolutionTest {
 
     @Test
     void parameterOwnerKindsComeFromTheBundle() {
-        assertEquals(6, ParameterRefs.OWNERS.size());
+        assertEquals(7, ParameterRefs.OWNERS.size());
         assertThrows(IllegalStateException.class, () -> ParameterRefs.check(java.util.List.of("device")));
     }
 }

@@ -35,7 +35,7 @@ class Capability:
     tier: Literal["high", "medium", "low"] = "high"
     """How often producers use it; only high-tier capabilities count in the headline."""
     weight: int = 1
-    """Its weight in the weighted task list: how many common tasks it merges (145 in all)."""
+    """Its weight in the weighted task list: how many common tasks it merges (148 in all)."""
 
 
 @dataclass(frozen=True)
@@ -79,6 +79,7 @@ TAXONOMY = (
     Capability("arranger-clips.resize", "Resize a timeline clip", weight=2),
     Capability("arranger-clips.delete-rename", "Delete or rename a timeline clip"),
     Capability("arranger-clips.split", "Split a timeline clip"),
+    Capability("arranger-clips.consolidate", "Consolidate timeline clips into one"),
     Capability("arranger-clips.loop", "Set a timeline clip's loop on/off, start and length"),
     Capability("arranger-clips.edit-notes", "Edit the notes of an existing timeline clip", weight=2),
     Capability("arranger-clips.quantize", "Quantize a timeline clip"),
@@ -148,9 +149,14 @@ TAXONOMY = (
     Capability("automation.overdub", "Overdub automation"),
     Capability("automation.clips", "Create, wrap and flatten automation clips"),
     Capability("automation.midi-lanes", "MIDI CC, pitch bend and channel pressure automation lanes", tier="medium"),
+    Capability(
+        "automation.in-clips",
+        "Automation inside note and audio clips, which moves and copies with the clip",
+    ),
     Capability("audio.event-tempo", "Detect an audio event's tempo, set it as the project tempo"),
     Capability("audio.slice-in-place", "Slice audio in place"),
     Capability("audio.fades", "Set fades and fade curves"),
+    Capability("audio.reverse-pitch", "Reverse an audio event or change its pitch"),
     Capability("notes.draw", "Draw notes in a launcher clip"),
     Capability("notes.read", "Read a launcher clip's notes"),
     Capability("notes.velocity", "Set note velocity in a launcher clip"),
@@ -340,6 +346,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "launcher.clip-commands",
         "notes.quantize-to-key",
         "audio.fades",
+        "audio.reverse-pitch",
         "arranger-clips.alias",
         "audio.event-tempo",
     ),
@@ -348,7 +355,9 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "clips.stretch": ("audio.event-tempo",),
     "clips.fades.set": ("audio.fades",),
     "clips.gain": ("launcher.clip-commands",),
+    "clips.pitch": ("audio.reverse-pitch",),
     "clips.split": ("arranger-clips.split",),
+    "clips.consolidate": ("arranger-clips.consolidate",),
     "notes.get": ("notes.read", "notes.expression", "operators.readback", "arranger-clips.edit-notes"),
     "notes.set": (
         "notes.draw",
@@ -366,14 +375,20 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "scenes.delete": ("launcher.scenes",),
     "arranger.list": ("arranger-clips.list",),
     "arranger.time": ("arrange.time-menu",),
-    "automation.points.get": ("automation.read", "automation.midi-lanes", "arrange.transport-lanes"),
+    "automation.points.get": (
+        "automation.read",
+        "automation.midi-lanes",
+        "arrange.transport-lanes",
+        "automation.in-clips",
+    ),
     "automation.points.set": (
         "automation.write",
         "automation.any-parameter",
         "automation.midi-lanes",
         "arrange.transport-lanes",
+        "automation.in-clips",
     ),
-    "automation.clips.insert": ("automation.clips",),
+    "automation.clips.insert": ("automation.clips", "automation.in-clips"),
     "export.audio": ("project.export-audio",),
     "export.midi": ("project.export-midi",),
     "tracks.bounce": ("notes-audio.bounce-in-place", "notes-audio.bounce-new-track"),
@@ -413,12 +428,13 @@ PARTIAL = {
     "audio.fades": Partial("fields", "Audio clips on the timeline: a clip's fade in and fade out length, curve (linear or S-curve) and level are set and read back. Audio clips in the Clip Launcher: only auto-fade and reset fades, which are sent and not read back. Fades on the audio events inside a clip and crossfades are not available."),
     "devices.track-remote-pages": Partial("scope", "Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots."),
     "automation.clips": Partial("scope", "Create launcher and arranger automation clips and write inside them; not wrap or flatten."),
-    "automation.midi-lanes": Partial("scope", "CC, pitch bend and channel pressure on the arranger; not NRPN, not inside clips."),
+    "automation.midi-lanes": Partial("scope", "CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN."),
+    "automation.in-clips": Partial("scope", "Bitwig 6 keeps a clip's automation in an automation clip paired with it: under a launcher clip, at a timeline clip's place. Copies between launcher and arranger and inside the launcher carry it, moving, copying or deleting a clip on its own track's timeline takes it along, and deleting a launcher clip deletes it; a timeline clip moved or copied onto another track leaves it behind, and resizing a timeline clip does not adjust it."),
     "launcher.clip-commands": Partial("fields", "Reverse, legato, gain and make unique are read back; normalize is read back when it changes the gain and sent when it does not (an already normalized clip and one Bitwig did not normalize read back the same); auto-fade, reset fades and merge duplicate patterns are sent and not read back."),
     "devices.list-select": Partial("scope", "Selecting a device is read back only where the host has a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10); elsewhere a top-level device is selected and the selection is not read back."),
     "grid.modulator-out": Partial("fields", "The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable."),
     "devices.sampler-sliced": Partial("fields", "Parameters, the slicing mode and its setting (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed."),
-    "automation.any-parameter": Partial("scope", "Track volume and pan, device and Grid parameters; not Remote Controls or modulator parameters."),
+    "automation.any-parameter": Partial("scope", "Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters."),
     "project.export-audio": Partial("fields", "No real-time export."),
     "grid.module-files": Partial("fields", "Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file is not read back: grid.export does not show it, and a re-apply keeps an existing module's file unless replace is set."),
 }  # fmt: skip

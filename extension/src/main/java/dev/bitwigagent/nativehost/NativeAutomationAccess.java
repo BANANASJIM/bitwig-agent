@@ -62,7 +62,11 @@ import java.util.function.Predicate;
  *
  * <p>Arranger automation clips: the lane content holds them as its events, each with its own points; {@link #insert}
  * places one with the lane content's Insert Clip and no selection. Bitwig moves the lane's points inside the new clip
- * into it and adds lane points at its edges, so the lane outside plays as before (observed on 6.1.7 and 6.1.4).
+ * into it and adds lane points at its edges, so the lane outside plays as before (observed on 6.1.7 and 6.1.4). An
+ * arranger clip's own automation clip is the one at exactly its place: Bitwig 6 keeps no automation inside note and
+ * audio clips (their clip automation writers are empty), it pairs an automation clip with the note or audio clip
+ * around it on the track's main lane, and its own model test (AutomationFollowPreviewTest) inserts a following one at
+ * the note clip's place. The clip is located and guarded as for arranger clip edits.
  */
 public final class NativeAutomationAccess implements AutomationModule.Access {
     private final NativeHost.Access a;
@@ -81,6 +85,9 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<Arranged> arranged = new LazyBinding<>("Arranger automation clip bindings unavailable: ");
     private final LazyBinding<Placing> placing =
             new LazyBinding<>("Arranger automation clip creation bindings unavailable: ");
+    private final LazyBinding<NativeArrangerAccess> arranger =
+            new LazyBinding<>("Arranger clip bindings unavailable: ");
+    private final LazyBinding<Sends> sends = new LazyBinding<>("Send level bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -336,6 +343,45 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return placing.get(Placing::new);
     }
 
+    /**
+     * A send's level, bound on first use: the controller Send proxy's target is the native send, whose level is the
+     * parameter the proxy writes ({@code mixer.send.level}). The native send must be one of the target track's.
+     */
+    final class Sends {
+        final Method target, level;
+        final Class<?> send;
+
+        Sends() throws ReflectiveOperationException {
+            target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
+            send = a.type("mixer.send");
+            level = a.exactMethod("mixer.send.level", a.type("mixer.sendLevel"), false);
+        }
+
+        Object level(Object sendProxy, Object channel) {
+            Object found = a.invoke(target, sendProxy);
+            if (!send.isInstance(found) || resolver.owner(found, resolver.channelType()) != channel)
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "The send is not a native send of the target track.");
+            return a.invoke(level, found);
+        }
+    }
+
+    Sends sends() {
+        return sends.get(Sends::new);
+    }
+
+    NativeArrangerAccess arranger() {
+        return arranger.get(() -> new NativeArrangerAccess(a));
+    }
+
+    @Override
+    public AutomationLane.Span place(Object trackProxy, String trackId, JsonObject clip, Runnable check) {
+        return placeOf(arranger().locate(trackProxy, clip, check));
+    }
+
+    private AutomationLane.Span placeOf(NativeArrangerAccess.Located clip) {
+        return new AutomationLane.Span(arranger().start(clip.clip), arranger().length(clip.clip));
+    }
+
     Transport transport() {
         return transport.get(Transport::new);
     }
@@ -480,6 +526,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         final GridSnapshotReader.ParameterBinding grid;
         /** The launcher clip the automation clip sits under; null on the arranger. */
         final NativeLauncherClip.Bound clip;
+        /** The arranger clip whose own automation clip is meant; null otherwise. */
+        final NativeArrangerAccess.Located parent;
 
         final Object[] models;
         final String[] labels;
@@ -500,6 +548,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 laneSet = a.invoke(t.lanes, owner);
                 grid = null;
                 clip = null;
+                parent = null;
                 reference(resolve());
                 models = new Object[] {parameter, laneSet, owner};
                 labels = new String[] {"parameterDeleted", "lanesDeleted", "transportDeleted", "projectDeleted"};
@@ -514,6 +563,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 project = resolver.owner(owner, projectType);
                 clip = spec.clip == null ? null : clips().launcher.clip(spec.clip.slot, trackId, spec.clip.name, check);
                 if (clip != null) requireClipAtScene();
+                parent = spec.arrangerClip == null ? null : arranger().locate(proxy, spec.arrangerClip, check);
+                if (parent != null) requireParentAtPlace();
                 Object found = resolve();
                 if (found == null) {
                     models = new Object[] {laneSet, owner};
@@ -557,6 +608,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     return grid.parameter;
                 case DEVICE:
                     return parameters.device(spec.ref, spec.device, check)[1];
+                case SEND:
+                    return sends().level(spec.send, owner);
                 default:
                     return parameters.mixer(owner, spec.parameterId());
             }
@@ -583,6 +636,12 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             if (clip.track != owner || a.invoke(clips().playerSlot, owner, spec.clip.scene) != clip.slot)
                 throw Errors.notApplied(
                         Reason.TARGET_CHANGED, "The launcher clip is not at that scene of the target track.");
+        }
+
+        /** The arranger clip still has the place its automation clip is looked up at. */
+        private void requireParentAtPlace() {
+            if (!placeOf(parent).equals(spec.automationClip))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "The arranger clip moved during the native operation.");
         }
 
         /**
@@ -619,6 +678,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             if (clip != null) {
                 clip.guard();
                 requireClipAtScene();
+            }
+            if (parent != null) {
+                parent.guard();
+                requireParentAtPlace();
             }
             boolean same = spec.kind == AutomationModule.Target.Kind.TRANSPORT
                     ? a.invoke(transport().target, proxy) == project

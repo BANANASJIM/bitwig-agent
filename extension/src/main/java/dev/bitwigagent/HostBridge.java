@@ -43,6 +43,7 @@ import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
 import dev.bitwigagent.launcher.ClipModule;
+import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
 import dev.bitwigagent.launcher.LaunchClock;
@@ -172,7 +173,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 project,
                 natives.automation());
         NoteModule notes = new NoteModule(launcher, new NativeNotes(natives.noteWrites()), arranger);
-        ArrangerCopies copies = new ArrangerCopies(scheduler, arranger, natives.arrangerCopies());
+        ArrangerCopies copies = new ArrangerCopies(scheduler, arranger, natives.arrangerCopies(), natives.noteWrites());
         register(notes);
         register(new ClipModule(
                 launcher,
@@ -194,14 +195,23 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 new LauncherCopies(launcher, trackRefs, copies, natives.launcherCopies()),
                 new ClipSlicer(launcher, trackRefs, arranger, natives.clipSlices(), natives.noteWrites()),
                 new ClipTempo(launcher, arranger, natives.clipTempo(), transport),
-                new ClipFades(launcher, arranger, natives.clipFades())));
+                new ClipFades(launcher, arranger, natives.clipFades()),
+                new ClipPitch(launcher, arranger, natives.clipPitch())));
         register(new SceneModule(scheduler, window, transportSafety, lock, launcherTargets, project, launchClock));
         register(markers);
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);
         register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
         register(new AutomationModule(
-                scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
+                scheduler,
+                window,
+                project,
+                launcher,
+                parameterResolver,
+                transportSafety,
+                natives.automation(),
+                holds,
+                mix::send));
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);
