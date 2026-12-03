@@ -760,10 +760,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
 
         private boolean inside(int slot, String group) {
-            for (String parent = parents.get(slot); parent != null; ) {
+            int at = slot;
+            for (String parent = parents.get(at); parent != null; parent = parents.get(at)) {
                 if (parent.equals(group)) return true;
                 int up = ids.indexOf(parent);
-                parent = up < 0 ? null : parents.get(up);
+                // A parent is listed above its tracks; the master and a group may report themselves as parent.
+                if (up < 0 || up >= at) return false;
+                at = up;
             }
             return false;
         }
