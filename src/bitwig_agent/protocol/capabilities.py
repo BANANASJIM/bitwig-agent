@@ -35,7 +35,7 @@ class Capability:
     tier: Literal["high", "medium", "low"] = "high"
     """How often producers use it; only high-tier capabilities count in the headline."""
     weight: int = 1
-    """Its weight in the weighted task list: how many common tasks it merges (145 in all)."""
+    """Its weight in the weighted task list: how many common tasks it merges (146 in all)."""
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class Partial:
 
 TAXONOMY = (
     Capability("concepts.transport", "Set tempo, time signature, position, metronome, pre-roll and record buttons"),
-    Capability("concepts.groove", "Set the global groove: shuffle and accent", tier="medium"),
+    Capability("concepts.groove", "Set the global groove: shuffle and accent"),
     Capability("concepts.undo", "Undo and redo"),
     Capability("concepts.actions", "Run any Bitwig command", tier="medium"),
     Capability("arrange.tracks.list", "List tracks and the track tree, read track state"),

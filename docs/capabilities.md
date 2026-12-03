@@ -4,11 +4,11 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 87 of 116 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 88 of 117 common tasks (75%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 87 |
+| ● Verified | 88 |
 | ◔ Available, not yet verified | 1 |
 | ◑ Partial | 27 |
 | ○ Not supported | 1 |
@@ -24,7 +24,7 @@ Tasks marked † are less common and not counted above.
 
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
-| [Concepts and the window](#concepts-and-the-window) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
+| [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 0 | 1 | `●●●●●●●●●●●●●●●●●●○○` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 15 | 9 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
@@ -44,7 +44,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Set tempo, time signature, position, metronome, pre-roll and record buttons | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Set the global groove: shuffle and accent † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
+| Set the global groove: shuffle and accent | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Undo and redo | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`actions.invoke`](../PROTOCOL.md#host-actions) |
 | Run any Bitwig command † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`actions.list`](../PROTOCOL.md#host-actions), [`actions.invoke`](../PROTOCOL.md#host-actions) |
 
