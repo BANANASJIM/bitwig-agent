@@ -2,6 +2,7 @@ package dev.bitwigagent;
 
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
@@ -33,6 +34,7 @@ import dev.bitwigagent.device.RemoteModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridModule;
 import dev.bitwigagent.host.DeviceSources;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.SelectionLease;
@@ -535,6 +537,15 @@ public final class TestServices {
     /** A test's fake port, or with none the production handle, which fails closed on the simulated host. */
     private static <P> PortHandle<P> port(P fake, PortHandle<P> handle) {
         return fake == null ? handle : PortHandle.of(fake);
+    }
+
+    /** {@code access} null: the production port, which a simulated host cannot bind. */
+    public Dialogs dialogs(Dialogs.Access access) {
+        return new Dialogs(scheduler, port(access, natives.dialogs()));
+    }
+
+    public DialogModule dialogModule(Dialogs.Access access) {
+        return new DialogModule(scheduler, application, dialogs(access), holds);
     }
 
     public TransportModule transportModule() {

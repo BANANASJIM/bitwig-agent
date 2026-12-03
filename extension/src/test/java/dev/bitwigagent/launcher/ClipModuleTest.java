@@ -14,12 +14,7 @@ import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.rpc.RpcServer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import javax.sound.midi.MetaMessage;
-import javax.sound.midi.MidiEvent;
-import javax.sound.midi.MidiMessage;
-import javax.sound.midi.MidiSystem;
-import javax.sound.midi.Sequence;
-import javax.sound.midi.ShortMessage;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -151,12 +146,6 @@ public final class ClipModuleTest {
 
     private static Path file(Path dir) throws Exception {
         return Files.createFile(dir.resolve("clip.arbitrary"));
-    }
-
-    private static ShortMessage shortMessage(int command, int a, int b) throws Exception {
-        ShortMessage message = new ShortMessage();
-        message.setMessage(command, 0, a, b);
-        return message;
     }
 
     // ---- clips.insert, launcher slot ----
@@ -398,41 +387,13 @@ public final class ClipModuleTest {
     }
 
     @Test
-    void anEmptyMidiImportFailsBeforeMutation(@TempDir Path dir) throws Exception {
-        Path file = dir.resolve("empty.MID");
-        Sequence sequence = new Sequence(Sequence.PPQ, 480);
-        javax.sound.midi.Track track = sequence.createTrack();
-        MetaMessage end = new MetaMessage();
-        end.setMessage(0x2f, new byte[0], 0);
-        track.add(new MidiEvent(end, 7680));
-        MidiSystem.write(sequence, 1, file.toFile());
-        LauncherFake f = new LauncherFake();
-        assertRpcError("invalid_file", f.start("clips.import", importParams(f, 0, file)));
-        assertEquals(0, f.imports, "an end-of-track-only MIDI never reaches host insertion");
-        track.add(new MidiEvent(shortMessage(ShortMessage.NOTE_ON, 60, 0), 0));
-        MidiSystem.write(sequence, 1, file.toFile());
-        assertRpcError("invalid_file", f.start("clips.import", importParams(f, 0, file)));
-        assertEquals(0, f.imports, "a zero-velocity note-on is not a playable note");
-        Files.writeString(file, "not midi");
-        assertRpcError("invalid_file", f.start("clips.import", importParams(f, 0, file)));
-        assertEquals(0, f.imports, "malformed MIDI is rejected before host insertion");
-        track.add(new MidiEvent(shortMessage(ShortMessage.NOTE_ON, 60, 90), 0));
-        MidiSystem.write(sequence, 1, file.toFile());
-        HostOperation op = f.start("clips.import", importParams(f, 0, file));
-        assertEquals(1, f.imports, "preflight failures do not hold a later valid import");
-        f.observeContent(0, true);
-        f.drain(op);
-        assertEquals("applied", op.result.join().get("outcome").getAsString());
-        Path controller = dir.resolve("controller.mid");
-        Sequence ccSequence = new Sequence(Sequence.PPQ, 480);
-        MidiMessage cc = shortMessage(ShortMessage.CONTROL_CHANGE, 1, 64);
-        ccSequence.createTrack().add(new MidiEvent(cc, 0));
-        MidiSystem.write(ccSequence, 1, controller.toFile());
-        LauncherFake ccHost = new LauncherFake();
-        HostOperation ccImport = ccHost.start("clips.import", importParams(ccHost, 0, controller));
-        assertEquals(1, ccHost.imports, "a controller-only MIDI file remains eligible for host import");
-        ccHost.observeContent(0, true);
-        ccHost.drain(ccImport);
+    void aMidiFileIsRefusedBeforeMutation(@TempDir Path dir) throws Exception {
+        for (String name : List.of("song.MID", "song.midi")) {
+            Path file = Files.writeString(dir.resolve(name), "MThd");
+            LauncherFake f = new LauncherFake();
+            assertRpcError("unsupported_scope", f.start("clips.import", importParams(f, 0, file)));
+            assertEquals(0, f.imports, "Bitwig's own MIDI import is never reached");
+        }
     }
 
     @Test

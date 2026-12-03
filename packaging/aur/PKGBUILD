@@ -7,7 +7,7 @@ pkgdesc='Thin MCP/CLI bridge and controller extension for Bitwig Studio'
 arch=('any')
 url='https://github.com/BANANASJIM/bitwig-agent'
 license=('MIT' 'Apache-2.0')
-depends=('python>=3.11' 'python-mcp>=2.3.0' 'python-mcp<3'
+depends=('python>=3.11' 'python-mcp>=2.3.0' 'python-mcp<3' 'python-mido>=1.3' 'python-mido<2'
          'python-pydantic>=2.12' 'python-pydantic<3' 'python-wcwidth>=0.3' 'python-wcwidth<1')
 makedepends=('python-build' 'python-hatchling' 'python-installer')
 checkdepends=('python-pytest' 'python-hypothesis' 'python-numpy' 'python-scipy' 'python-soundfile')
