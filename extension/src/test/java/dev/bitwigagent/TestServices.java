@@ -45,6 +45,7 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
+import dev.bitwigagent.launcher.ClipImport;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
@@ -424,6 +425,24 @@ public final class TestServices {
             ClipTempo.Access tempo,
             ClipFades.Access fades,
             ClipPitch.Access pitch) {
+        return clips(
+                settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, fades, pitch, null);
+    }
+
+    /** {@code imports} null too: clips.import binds the production port, which the test host fails closed. */
+    public ClipModule clips(
+            LauncherSettingsModule.Access settings,
+            ArrangerModule.Access arranger,
+            NativeNotes.Access notes,
+            ClipCommands.Access commands,
+            ArrangerEdits.Access edits,
+            ArrangerCopies.Access copies,
+            LauncherCopies.Access launcherCopies,
+            ClipSlicer.Access slices,
+            ClipTempo.Access tempo,
+            ClipFades.Access fades,
+            ClipPitch.Access pitch,
+            PortHandle<ClipImport.Access> imports) {
         ArrangerModule lanes = arranger(arranger);
         ArrangerCopies arrangerCopies = new ArrangerCopies(
                 scheduler, lanes, port(copies, natives.arrangerCopies()), port(notes, natives.noteWrites()));
@@ -459,7 +478,8 @@ public final class TestServices {
                         port(notes, natives.noteWrites())),
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
                 new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
-                new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())));
+                new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())),
+                imports != null ? imports : natives.clipImports());
     }
 
     /** arranger.selection.get and .set over {@code access}. */

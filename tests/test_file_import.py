@@ -190,3 +190,25 @@ def test_a_file_soundfile_cannot_read_has_no_seconds(tmp_path):
     midi = tmp_path / "riff.mid"
     midi.write_bytes(b"MThd")
     assert file_import.describe(str(midi)) == {"name": "riff", "seconds": None}
+
+
+AUDIO = {"events": [{"stretchMode": "raw", "beats": 26.61, "seconds": 13.305, "tempo": 120.0}]}
+
+
+def test_an_arranger_import_passes_the_stretch_to_the_slot_import_and_reports_its_audio(beat):
+    host = Host(**{"clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False, "audio": AUDIO}})
+    result = call(host, {"to": TO, "path": beat, "stretch": "raw"})
+    assert host.calls[1] == ("clips.import", {"to": EMPTY, "path": beat, "stretch": "raw"})
+    assert result["audio"] == AUDIO
+    assert leaf_rule_holds(result)
+
+
+def test_a_stretch_is_for_audio_files_only():
+    assert (
+        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/song.mid", "stretch": "raw"}).error["code"]
+        == "invalid_params"
+    )
+    assert (
+        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"]
+        == "invalid_params"
+    )

@@ -85,7 +85,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Read the clips on a track's timeline | ◑ Partial, verified on 6.1.10 Linux: The main clip lane only; automation clips and take or comp lanes are not read. (also verified on 6.1.7 Linux) | [`arranger.list`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Create a MIDI clip with notes on the timeline | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.insert`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Place an audio or MIDI file on the timeline | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.import`](../PROTOCOL.md#domain-controls) |
+| Place an audio or MIDI file on the timeline | ● Verified on 6.1.10 Linux | [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Move a clip on the timeline | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Copy a timeline clip, also to another track | ◑ Partial, verified on 6.1.10 Linux: The main clip lane only; automation clips and take or comp lanes are not copied. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Resize a timeline clip | ◑ Partial, verified on 6.1.10 Linux: Only the end edge moves. (also verified on 6.1.7 Linux) | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -112,7 +112,7 @@ Tasks marked † are less common and not counted above.
 | Switch playback back to the arranger | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`launcher.returnToArrangement`](../PROTOCOL.md#domain-controls) |
 | Add, rename, duplicate and delete scenes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`scenes.list`](../PROTOCOL.md#scenes), [`scenes.insert`](../PROTOCOL.md#scenes), [`scenes.set`](../PROTOCOL.md#scenes), [`scenes.duplicate`](../PROTOCOL.md#scenes), [`scenes.delete`](../PROTOCOL.md#scenes) |
 | Set a launcher clip's name and color | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Create an empty clip or import a file into a launcher slot | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
+| Create an empty clip or import a file into a launcher slot | ● Verified on 6.1.10 Linux | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.record`](../PROTOCOL.md#domain-controls) |
 | Copy a launcher clip to the arranger | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Copy between arranger and launcher both ways, whole scenes too | ◑ Partial, verified on 6.1.10 Linux: On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |

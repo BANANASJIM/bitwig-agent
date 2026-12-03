@@ -434,6 +434,113 @@ public final class ClipModuleTest {
         assertEquals(1, g.imports, "a post-dispatch source change stays unknown without retry");
     }
 
+    private static JsonObject stretched(LauncherFake f, Path file, String stretch) {
+        JsonObject p = importParams(f, 0, file);
+        p.addProperty("stretch", stretch);
+        return p;
+    }
+
+    @Test
+    void aStretchDropsTheFileNativelyAndTheAudioEventsAreReadBack(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        HostOperation op = f.start("clips.import", stretched(f, file, "raw"));
+        until(f, () -> f.importAccess.inserted == 1);
+        assertEquals(ClipImport.Stretch.RAW, f.importAccess.stretch);
+        assertEquals(file.toString(), f.importAccess.path);
+        assertEquals(0, f.imports, "the public insertion, which takes the Dashboard's stretch, is not used");
+        assertFalse(op.result.isDone());
+        f.observeContent(0, true);
+        f.drain(op);
+        JsonObject out = op.result.join();
+        assertEquals("applied", out.get("outcome").getAsString());
+        JsonObject event =
+                out.getAsJsonObject("audio").getAsJsonArray("events").get(0).getAsJsonObject();
+        assertEquals("raw", event.get("stretchMode").getAsString());
+        assertEquals(120.0, event.get("tempo").getAsDouble());
+        assertEquals(13.305, event.get("seconds").getAsDouble());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void anImportWithoutStretchStillReportsItsAudioWhereTheReadbackBinds(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        f.importAccess.events = List.of(new ClipImport.Event("STRETCH", 14, 13.305, null));
+        HostOperation op = f.start("clips.import", importParams(f, 0, file));
+        until(f, () -> f.imports == 1);
+        f.observeContent(0, true);
+        f.drain(op);
+        JsonObject event = op.result
+                .join()
+                .getAsJsonObject("audio")
+                .getAsJsonArray("events")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals("stretch", event.get("stretchMode").getAsString());
+        assertTrue(event.get("tempo").isJsonNull(), "a warped event has no one tempo");
+        assertEquals(0, f.importAccess.inserted);
+        LauncherFake g = new LauncherFake();
+        g.importsBound = true;
+        g.importAccess.audio = false;
+        op = g.start("clips.import", importParams(g, 0, file));
+        until(g, () -> g.imports == 1);
+        g.observeContent(0, true);
+        g.drain(op);
+        assertFalse(op.result.join().has("audio"), "a clip that is not audio has no audio readback");
+    }
+
+    @Test
+    void aStretchIsRefusedBeforeDispatchWhereTheHostCannotDropNatively(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        assertRpcError("native_unavailable", f.startAndDrain("clips.import", stretched(f, file, "neutral")));
+        assertEquals(0, f.imports + f.importAccess.inserted, "nothing was dropped");
+        assertTrue(f.services.holds.list().isEmpty());
+        assertRpcError("invalid_params", f.startAndDrain("clips.import", stretched(f, file, "half")));
+    }
+
+    @Test
+    void aFailedAudioReadbackLeavesAudioOutUnlessAStretchNeedsIt(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        f.importAccess.failRead = true;
+        HostOperation op = f.start("clips.import", importParams(f, 0, file));
+        until(f, () -> f.imports == 1);
+        f.observeContent(0, true);
+        f.drain(op);
+        JsonObject out = op.result.join();
+        assertEquals("applied", out.get("outcome").getAsString(), "the slot fill is the import's outcome");
+        assertFalse(out.has("audio"));
+        assertTrue(f.services.holds.list().isEmpty());
+        LauncherFake g = new LauncherFake();
+        g.importsBound = true;
+        g.importAccess.failRead = true;
+        op = g.start("clips.import", stretched(g, file, "raw"));
+        until(g, () -> g.importAccess.inserted == 1);
+        g.observeContent(0, true);
+        g.drain(op);
+        assertEquals("unknown", op.result.join().get("outcome").getAsString(), "the stretch is unconfirmed");
+        assertEquals(1, g.importAccess.inserted, "never replayed");
+        assertEquals(1, g.services.holds.list().size());
+    }
+
+    @Test
+    void aNativeDropThatFailsAfterDispatchIsUnknownAndHeld(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        f.failImport = true;
+        HostOperation op = f.start("clips.import", stretched(f, file, "sync"));
+        f.drain(op);
+        assertEquals("unknown", op.result.join().get("outcome").getAsString());
+        assertEquals(1, f.importAccess.inserted, "never replayed");
+        assertEquals(1, f.services.holds.list().size());
+    }
+
     /** A 10 s wav took Bitwig longer than 750 ms to show in the slot (native 6.1.7); the import waits for its deadline. */
     @Test
     void aSlowImportIsObservedUntilTheRequestDeadline(@TempDir Path dir) throws Exception {

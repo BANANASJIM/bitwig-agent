@@ -454,9 +454,18 @@ class ClipInsertArgs(StatusArgs):
         return self
 
 
+ImportStretch = Literal["sync", "neutral", "raw"]
+
+
 class ClipImportArgs(StatusArgs):
     to: SlotRef
     path: Nonempty
+    stretch: ImportStretch = omitted(
+        description="Audio only: how Bitwig stretches the file, as a drop with a modifier picks it. sync: Sync to "
+        "Project, stretched to the project tempo from the tempo Bitwig detects in the file; neutral: Original speed "
+        "[neutral], stretching on at the file's own speed; raw: Original speed [Raw], never changes speed. Omitted: "
+        "the Dashboard's Audio Import Stretch behavior (Sync to Project unless changed)."
+    )
 
     @model_validator(mode="after")
     def validate_path(self) -> Self:
@@ -493,6 +502,8 @@ class ClipImportPlacedArgs(ClipImportArgs):
             self.model_fields_set & {"track", "tempo"} or not isinstance(self.to, SlotRef | ArrangerDestination)
         ):
             raise ValueError("track, tempo and a clip ref in to are for a .mid/.midi file only")
+        if is_midi(self.path) and self.stretch is not None:
+            raise ValueError("stretch is for an audio file only")
         return self
 
 
@@ -1048,7 +1059,13 @@ CLIPS_IMPORT_DESCRIPTION = (
     "Bitwig's own MIDI import adds a track per MIDI track and asks about tempo in a modal dialog. Outcome applied reports only "
     "an observed slot content transition, not file identity or decoded audio verification; Bitwig reads the whole file "
     "first, so a long file needs a longer timeoutMs (the transition is awaited until the deadline). An unobserved insertion is "
-    "outcome unknown and holds the slot until you inspect it and ack the hold; never retry it."
+    "outcome unknown and holds the slot until you inspect it and ack the hold; never retry it. Bitwig stretches an "
+    "audio file as its Dashboard Stretch behavior says (Sync to Project by default: a 13.3 s crash came in as 14 "
+    "beats, stretched from the tempo Bitwig detected) unless stretch picks sync, neutral or raw, as a drop with a "
+    "modifier does. Where the native readback binds, the result's audio {events: [{stretchMode, beats, seconds, "
+    "tempo}]} reads what the new clip's audio events became: tempo is the event's own tempo (null for a warped "
+    "event, which has beat markers); beats over seconds shows the stretch. A stretch the host cannot drop natively "
+    "is native_unavailable, nothing sent."
 )
 CLIPS_IMPORT_MIDI = (
     " A .mid/.midi file is read client-side (Standard MIDI File, any type) and one of its tracks is written as notes: "
@@ -1073,7 +1090,8 @@ CLIPS_IMPORT_ARRANGER = (
     "clip of the arranger clip and file {name, seconds}: the name a clip made from the file gets and "
     "the audio's length (null for MIDI, or without the optional audio extra), to compare with the clip. Bitwig may "
     "rename the track after the file once the call returns, so track refs in the result can carry the old name: "
-    "a later write with it is target_changed with current; re-read with tracks.list."
+    "a later write with it is target_changed with current; re-read with tracks.list. stretch goes to the slot "
+    "import, and audio is that import's readback."
 )
 ARRANGER_CURSOR = (
     "the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be "
@@ -1458,11 +1476,12 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=(
             {"to": SLOT_REF, "path": "/absolute/path/audio.wav"},
+            {"to": SLOT_REF, "path": "/absolute/path/crash.wav", "stretch": "raw"},
             {"to": {"track": TRACK_REF, "start": 8}, "path": "/absolute/path/audio.wav"},
             {"to": SLOT_REF, "path": "/absolute/path/song.mid", "track": 1, "tempo": True},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Import an audio or .mid file (absolute path) into an empty slot (to: slot ref) or onto a track's arranger (to {track, start}). A .mid is read client-side: one track (track index) becomes a new clip's notes, or a given clip's (to: clip ref); tempo=true sets its tempo; no dialog. An unobserved step is unknown and holds; never retry.",
+        summary="Import an audio file (stretch sync|neutral|raw, default the Dashboard's; audio reads back the events) or a .mid (client-side: one track (index) becomes a new clip's notes, or a clip ref's; tempo=true sets its tempo) into an empty slot or onto a track's arranger (to {track, start}). Unobserved steps are unknown and hold; never retry.",
         wire=ClipImportArgs,
         wire_description=CLIPS_IMPORT_DESCRIPTION,
     ),
