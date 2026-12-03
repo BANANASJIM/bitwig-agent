@@ -196,7 +196,8 @@ final class FakeSampler implements SamplerModule.Access {
         edits++;
         if (misreport) return;
         Resource single = new Resource(SamplerModule.Kind.SAMPLE);
-        single.sample = new SamplerModule.Sample(java.nio.file.Path.of((String) file).getFileName().toString(), 60, 0, 2);
+        single.sample = new SamplerModule.Sample(
+                java.nio.file.Path.of((String) file).getFileName().toString(), 60, 0, 2);
         ((Sampler) sampler).resource = single;
     }
 
