@@ -19,6 +19,7 @@ These guides describe the public implementation and supported user workflows. Th
 | Add private support for a new platform or Bitwig version | [Name tables](name-tables.md) |
 | See what changed in each version | [Changelog](../CHANGELOG.md) |
 | Run checks or interpret native coverage | [Verification](../VERIFICATION.md) |
+| Ask a question or report a problem | [Getting help](../SUPPORT.md) |
 | Report a vulnerability privately | [Security](../SECURITY.md) |
 
 ## Reading claims correctly

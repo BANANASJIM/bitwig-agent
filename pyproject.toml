@@ -28,7 +28,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/BANANASJIM/bitwig-agent"
-Documentation = "https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md"
+Documentation = "https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md"
 Repository = "https://github.com/BANANASJIM/bitwig-agent"
 Issues = "https://github.com/BANANASJIM/bitwig-agent/issues"
 Releases = "https://github.com/BANANASJIM/bitwig-agent/releases"
