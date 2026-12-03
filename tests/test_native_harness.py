@@ -1374,6 +1374,7 @@ def test_down_never_kills_a_process_that_reused_the_monitor_pid(tmp_path, deskto
     assert desktop.killed == []
     assert bitwig.alive(monitor_pid)
     assert lock.owner() is None
+    assert (run / "real-after.tsv.gz").is_file()  # closed under the free harness lock instead
 
 
 def test_down_without_a_run_quits_only_bitwig_on_the_test_display(tmp_path, desktop, monkeypatch):
