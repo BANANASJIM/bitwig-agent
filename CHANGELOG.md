@@ -13,9 +13,12 @@ The Python package and the Java extension are released as a matched pair: update
 - Sampler key tracking: `devices.sampler.set {target, keyTracking?, rootKey?, sliceTrigger?}` sets the root key and the Keytrack toggle of the single or sliced sample a Sampler plays, and a sliced sample's slice trigger (key, Select or velocity picks the slice); `devices.sampler.zones.set` takes `keyTracking` for a multisample zone (`expect.keyTracking` is compared when given). `devices.sampler.get` reads `keyTracking` in every sample, and `rootKey`, `keyTracking` and `sliceTrigger` on a sliced sample. One Undo step each, read back natively. A note's `transpose` expression is heard only with key tracking on: the zones `clips.slice to:multisample` makes start with it off, and a slice picked by key (the default) plays at its own pitch, so a sliced Sampler plays transpose only with `sliceTrigger` `velocity` or `select` and key tracking on. The `transpose` field help says so.
 - `clips.import` takes `stretch` for an audio file: `sync` (Sync to Project), `neutral` (Original speed [neutral]) or `raw` (Original speed [Raw]), the Stretch behaviors a drop with a modifier key picks in Bitwig. Without it Bitwig's Dashboard setting applies, Sync to Project by default, which stretches the file from the tempo Bitwig detects in it (a 13.3 s crash came in as 14 beats). Where the native readback binds, the result adds `audio {events: [{stretchMode, beats, seconds, tempo}]}`, what the new clip's audio events became; the arranger form passes `stretch` to its slot import and reports the same `audio`. A readback that fails leaves `audio` out of an applied import; with `stretch` it is `unknown`, the stretch unconfirmed.
 
-### Fixed
+### Changed
 
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
+
+### Fixed
+
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
 - `devices.sampler.load` help said the root key is always C3 (60). With key tracking Bitwig takes the note the file name ends in (`chop_Bb4.wav` → 82, C3 = 60), else C3; without key tracking it is C3. The help now says so.
 
