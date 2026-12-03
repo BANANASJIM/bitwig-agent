@@ -263,7 +263,19 @@ public final class SceneModule implements HostModule {
     private void awaitLaunch(
             HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, LaunchClock.Window scheduled) {
         if (scheduled != null && !clips.isEmpty()) {
-            scheduled.confirm(op, () -> playing(clips, false), () -> finishLaunch(op, at, clips, true));
+            scheduled.confirm(
+                    op,
+                    () -> {
+                        boolean queued = false;
+                        for (ClipLauncherSlot slot : clips)
+                            queued |= slot.isPlaybackQueued().get();
+                        return queued;
+                    },
+                    () -> playing(clips, false),
+                    confirmed -> {
+                        if (confirmed) finishLaunch(op, at, clips, true);
+                        else complete(op, at, clips, result(Outcome.SENT, null));
+                    });
             return;
         }
         scheduler.poll(
@@ -282,7 +294,10 @@ public final class SceneModule implements HostModule {
     private void finishLaunch(HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, boolean done) {
         // A scene without clips has nothing to observe: sent, never claimed as playing.
         boolean playing = playing(clips, false);
-        JsonObject out = clips.isEmpty() || done && !playing ? result(Outcome.SENT, null) : result(done);
+        complete(op, at, clips, clips.isEmpty() || done && !playing ? result(Outcome.SENT, null) : result(done));
+    }
+
+    private void complete(HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, JsonObject out) {
         out.add("ref", at.sceneRef);
         out.addProperty("clipCount", clips.size());
         op.result.complete(out);

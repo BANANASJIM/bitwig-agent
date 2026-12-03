@@ -33,40 +33,53 @@ public final class LaunchClock {
     }
 
     /**
-     * The beat a sent launch or stop is due on and its quantization step: had it missed {@code at}, Bitwig would apply
-     * it a whole step later. Observed in effect while the play position is less than half a step past {@code at}, it
-     * took effect at {@code at}: the half step absorbs a play position reported only once per audio block.
+     * A sent launch or stop, due at {@code at}; had it missed {@code at}, Bitwig would apply it a whole step later.
+     * It took effect at {@code at} when it was observed pending (queued) after the send and is observed in effect, no
+     * longer pending, while the play position is less than half a step past {@code at}: the half step absorbs a play
+     * position reported only once per audio block, and the pending state tells a change from a state that already held
+     * (a playing clip launched again, a stopped track stopped).
      */
     final class Window {
         final double at, by;
+        private final double[] last;
 
-        private Window(double at, double step) {
+        private Window(double at, double step, double[] last) {
             this.at = at;
             this.by = at + step / 2;
+            this.last = last;
         }
 
         /**
-         * Polls {@code reached} (the module's guard included) and runs {@code onTime} once it holds before {@code by}.
-         * Not reached by then, it may have landed a step late: unknown.
+         * Polls {@code pending} and {@code reached} (the module's guard included) and runs {@code finish} with true
+         * once it took effect at {@code at}, or with false when it was never observed pending (nothing to tell it
+         * from the state before: sent). Pending but not in effect by {@code by}, it may have landed a step late:
+         * unknown.
          */
-        void confirm(HostOperation op, BooleanSupplier reached, Runnable onTime) {
+        void confirm(HostOperation op, BooleanSupplier pending, BooleanSupplier reached, Consumer<Boolean> finish) {
+            boolean[] seen = {false};
             scheduler.await(
                     op,
                     () -> {
-                        if (position() < by) return reached.getAsBoolean();
+                        double now = moved(last, true);
+                        boolean queued = pending.getAsBoolean();
+                        seen[0] |= queued;
+                        if (now < at) return false;
+                        if (now < by) return !queued && reached.getAsBoolean() && seen[0];
+                        if (!seen[0]) return true;
                         throw Errors.unknown(
                                 Reason.READBACK_MISMATCH,
                                 "It was not observed in effect between beat " + at + " and half a step later (" + by
                                         + "), so it may have landed a step late: inspect launcher.list and arranger.list.");
                     },
-                    onTime);
+                    () -> finish.accept(seen[0]));
         }
     }
 
     /**
      * Without {@code at} runs {@code send} with null, then {@code observe} with null. With it, checks the schedule
      * before anything is sent, waits (running {@code guard} on every poll), runs {@code send} with the quantization to
-     * launch with, and runs {@code observe} with the window once the play position reaches {@code at}.
+     * launch with, and runs {@code observe} with the window right after the send. The deadline must leave room to
+     * confirm it, up to half a step past {@code at}.
      */
     void hold(HostOperation op, JsonObject p, Runnable guard, Consumer<String> send, Consumer<Window> observe) {
         if (!p.has("at")) {
@@ -85,7 +98,7 @@ public final class LaunchClock {
         requireInsideLoop(at);
         double sendAt = at - step / 2, latest = at - step / 4;
         requireAhead(at, latest);
-        double wait = Math.max(0, at - position());
+        double wait = Math.max(0, at + step / 2 - position());
         long waitNanos = (long) (TimeUnit.MINUTES.toNanos(1) * wait / number("tempo"));
         if (scheduler.now() + waitNanos + Scheduler.OBSERVE_WINDOW_NANOS > scheduler.deadlineUntil(op))
             throw Errors.notApplied(
@@ -104,7 +117,7 @@ public final class LaunchClock {
                 () -> {
                     requireAhead(at, latest);
                     send.accept(with);
-                    scheduler.await(op, () -> moved(last, true) >= at, () -> observe.accept(new Window(at, step)));
+                    observe.accept(new Window(at, step, last));
                 });
     }
 

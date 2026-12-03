@@ -125,11 +125,17 @@ public final class LauncherModule implements HostModule {
             for (int t : tracks(track)) if (reached(playback(t), stop) != Outcome.APPLIED) return false;
             return true;
         };
-        if (scheduled != null) scheduled.confirm(op, reached, () -> finish(op, tracks(track), stop, ref));
-        else scheduler.poll(op, state.until(op), reached, done -> finish(op, tracks(track), stop, ref));
+        BooleanSupplier pending = () -> {
+            for (int t : tracks(track)) if (QUEUED.equals(playback(t))) return true;
+            return false;
+        };
+        if (scheduled != null)
+            scheduled.confirm(op, pending, reached, confirmed -> finish(op, tracks(track), stop, ref, confirmed));
+        else scheduler.poll(op, state.until(op), reached, done -> finish(op, tracks(track), stop, ref, true));
     }
 
-    private void finish(HostOperation op, List<Integer> tracks, boolean stop, JsonObject ref) {
+    /** {@code confirmed} false: a scheduled stop never seen queued, so the state it reads may have held before (sent). */
+    private void finish(HostOperation op, List<Integer> tracks, boolean stop, JsonObject ref, boolean confirmed) {
         Outcome outcome = Outcome.APPLIED;
         JsonArray rows = new JsonArray();
         String last = null;
@@ -147,7 +153,7 @@ public final class LauncherModule implements HostModule {
                         || window.scenesObserved()
                                 && window.sceneOffset() == 0
                                 && window.sceneCount() <= HostLimits.SCENES);
-        if (outcome == Outcome.APPLIED && !complete) outcome = Outcome.SENT;
+        if (outcome == Outcome.APPLIED && !(complete && confirmed)) outcome = Outcome.SENT;
         JsonObject out = Results.outcome(outcome, Verification.API_READBACK);
         if (outcome == Outcome.UNKNOWN) out.addProperty("reason", Reason.NOT_OBSERVED.wire());
         if (ref != null) {

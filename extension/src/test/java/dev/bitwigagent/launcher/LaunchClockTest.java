@@ -165,6 +165,39 @@ public final class LaunchClockTest {
     }
 
     @Test
+    void playingFirstSeenOnceThePositionReachedByIsNotOnTime() {
+        LauncherFake f = playing(0);
+        // Scheduled after the audio block that reports beat 10 (by: 8 plus half a 4-beat step), so it flips right after
+        // the position reached by, with no poll in between.
+        f.tasks.schedule(
+                () -> f.tasks.schedule(
+                        () -> {
+                            f.slots[0].playing = true;
+                            f.slots[0].queued = false;
+                        },
+                        5),
+                4995);
+        assertUnknown("readback_mismatch", run(f, "clips.launch", at(params("target", f.clip(0)), 8)));
+    }
+
+    @Test
+    void aStopOfAStoppedTrackIsNeverSeenQueuedSoItIsSent() {
+        LauncherFake f = playing(0);
+        JsonObject out = run(f, "launcher.stop", at(params("target", f.track()), 8))
+                .result
+                .join();
+        assertEquals("sent", out.get("outcome").getAsString(), "nothing tells the stop from the state before it");
+    }
+
+    @Test
+    void theTimeoutMustLeaveRoomToConfirmHalfAStepPastTheBeat() {
+        LauncherFake f = playing(0);
+        f.base.transport.child("defaultLaunchQuantization").emit("1/2");
+        assertRpcError("deadline", run(f, "clips.launch", at(params("target", f.clip(0)), 18)));
+        assertEquals(0, f.launches.size());
+    }
+
+    @Test
     void aPlainLaunchIsSentAtOnceAsTheGuiDoes() {
         LauncherFake f = playing(0);
         run(f, "clips.launch", params("target", f.clip(0)));
