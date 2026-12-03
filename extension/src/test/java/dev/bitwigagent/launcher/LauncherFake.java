@@ -61,6 +61,7 @@ public final class LauncherFake {
     public final TempoAccess tempo = new TempoAccess();
     public final FadeAccess fades = new FadeAccess();
     public final PitchAccess pitch = new PitchAccess();
+    public final GainAccess gain = new GainAccess();
     public final ImportAccess importAccess = new ImportAccess();
     /** Whether the native import port binds; false is a host without the name table entries. */
     public boolean importsBound;
@@ -503,6 +504,7 @@ public final class LauncherFake {
                 tempo,
                 fades,
                 pitch,
+                gain,
                 op -> {
                     if (!importsBound)
                         throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Fixture: no native import binding.");
@@ -1308,6 +1310,33 @@ public final class LauncherFake {
                                         .toArray()));
             afterWrite.run();
             return new ClipPitch.Shifted(before, List.copyOf(events));
+        }
+    }
+
+    /**
+     * An audio clip's gain curves as Bitwig's gain change makes them (6.1.7 command readback, 6.1.10 bytecode): an
+     * imported clip has one event with an empty curve; a change by dB gives an empty curve one point at 1 and scales
+     * every point by 10^(dB/60), clamped at 2. The clip is audio when {@link #audio}; the change takes effect when
+     * {@link #apply}.
+     */
+    public final class GainAccess implements ClipGain.Access {
+        public boolean audio = true, apply = true;
+        public List<double[]> curves = new ArrayList<>(List.of(new double[0]));
+        public int dispatched;
+
+        @Override
+        public void execute(Runnable work) {
+            work.run();
+        }
+
+        @Override
+        public ClipGain.Gained gain(AudioClipWrite.Clip clip, int db, Runnable check, ClipGain.Admit admit) {
+            check.run();
+            List<double[]> before = audio ? List.copyOf(curves) : null;
+            if (!admit.admit(before)) return new ClipGain.Gained(before, before);
+            dispatched++;
+            if (apply) curves = AudioReadback.gained(curves, new int[] {db});
+            return new ClipGain.Gained(before, List.copyOf(curves));
         }
     }
 
