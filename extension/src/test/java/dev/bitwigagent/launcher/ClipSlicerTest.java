@@ -251,6 +251,36 @@ final class ClipSlicerTest {
     }
 
     @Test
+    void theNoteClipWaitsForSlicesBitwigIsStillAnalysing() {
+        LauncherFake f = loop();
+        f.slices.analysing = 5;
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "onset"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(5, out.get("slices").getAsInt(), "planned from the slices once they appeared");
+        assertEquals(5, f.slices.planned.size());
+        assertTrue(f.slices.reads > 6, "read until the count stood still");
+    }
+
+    @Test
+    void slicesThatNeverSettleLeaveTheTrackWithoutANoteClipAndUnknown() {
+        LauncherFake f = loop();
+        f.slices.analysing = Integer.MAX_VALUE;
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler", "by", "onset"));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("not_observed", out.get("reason").getAsString());
+        assertNull(f.slices.planned, "no note clip was added");
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+    }
+
+    @Test
+    void bitwigsDefaultSlicingReadsNoSlicingSettings() {
+        LauncherFake f = loop();
+        JsonObject out = f.call("clips.slice", params("target", f.clip(2), "to", "slicedSampler"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertFalse(out.has("slicing"), "the default path binds no slicing settings");
+    }
+
+    @Test
     void aSlicedSamplerWhoseSlicingDoesNotReadBackIsUnknown() {
         LauncherFake f = loop();
         f.slices.misslice = true;

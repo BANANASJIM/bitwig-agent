@@ -19,7 +19,6 @@ import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.host.TrackRefs;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 /**
@@ -43,15 +42,15 @@ public final class ClipSlicer {
         /**
          * Makes a Sampler holding the clip's audio event, sliced in Bitwig's default slicing and then, unless {@code
          * slicing} is null, in the slicing mode and setting it names ({@link SlicingSettings#with}), and the
-         * instrument track with it and the note clip {@code notes} plans from the event and the Sampler's slices, in
-         * one Undo step; what it made.
+         * instrument track with it, in one Undo step; what it made.
          */
-        Sampled sampler(
-                AudioClipWrite.Clip clip,
-                Runnable check,
-                Shape admit,
-                JsonObject slicing,
-                BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> notes);
+        Sampled sampler(AudioClipWrite.Clip clip, Runnable check, Shape admit, JsonObject slicing);
+
+        /** The slices the Sampler {@code made} holds now, with their keys. */
+        List<SamplerNotes.Slice> slices(Sampled made);
+
+        /** Adds the note clip of {@code notes} on the new track, placed by the source, in its own Undo step. */
+        void place(Sampled made, List<Note> notes);
     }
 
     /** Runs right before the sliced Sampler is made with the clip's kind and audio events: refuses, or dispatches. */
@@ -66,17 +65,28 @@ public final class ClipSlicer {
         final String track;
         /** The Sampler's name. */
         final String device;
-        /** The slices the Sampler holds. */
-        final int slices;
-        /** The slicing asked for and the slicing read back after the slices were made. */
+        /** The audio event the note clip plays the slices of. */
+        final SamplerNotes.Event event;
+        /** The slicing asked for and the slicing read back; both null for Bitwig's default slicing. */
         final SlicingSettings asked, slicing;
+        /** The native objects the note clip is placed with; only the native port reads them. */
+        public final Object handle;
+        /** The slices the note clip plays, once they settled. */
+        int slices;
 
-        public Sampled(String track, String device, int slices, SlicingSettings asked, SlicingSettings slicing) {
+        public Sampled(
+                String track,
+                String device,
+                SamplerNotes.Event event,
+                SlicingSettings asked,
+                SlicingSettings slicing,
+                Object handle) {
             this.track = track;
             this.device = device;
-            this.slices = slices;
+            this.event = event;
             this.asked = asked;
             this.slicing = slicing;
+            this.handle = handle;
         }
     }
 
@@ -86,14 +96,19 @@ public final class ClipSlicer {
         JsonObject finish(AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes);
     }
 
-    /** What a native slice made: the new track's id (null when not exactly one) and how its note clip is reported. */
+    /**
+     * What a native slice made: the new track's id (null when not exactly one), how its note clip is reported, and the
+     * sliced Sampler whose note clip is still to come (null for the other slices).
+     */
     private static final class Made {
         final String track;
         final Finish finish;
+        final Sampled sampled;
 
-        Made(String track, Finish finish) {
+        Made(String track, Finish finish, Sampled sampled) {
             this.track = track;
             this.finish = finish;
+            this.sampled = sampled;
         }
     }
 
@@ -126,6 +141,8 @@ public final class ClipSlicer {
     static final String DEFAULT_BY = "1/8";
     static final double DEFAULT_SENSITIVITY = 1;
     static final int MAX_SLICES = 128;
+    /** How long a sliced Sampler's slice count must stand still before its note clip is planned. */
+    static final long SETTLED_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250);
     /** The note clip Bitwig makes has no name (X12a probe, 6.1.7). */
     static final String NOTE_CLIP = "";
 
@@ -193,8 +210,10 @@ public final class ClipSlicer {
     public void run(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         JsonObject ref = p.getAsJsonObject("target");
         AudioClipWrite.Body<Access, Made> body;
+        Access[] used = new Access[1];
         if (p.get("to").getAsString().equals(SLICED_SAMPLER))
             body = (access, write, dispatch) -> {
+                used[0] = access;
                 Sampled made = access.sampler(
                         write.clip,
                         write.check,
@@ -202,9 +221,8 @@ public final class ClipSlicer {
                             admitSampler(audio, events);
                             dispatch.run();
                         },
-                        samplerSlicing(p),
-                        SamplerNotes::notes);
-                return new Made(made.track, (w, track, clip, notes) -> sampled(w, track, clip, notes, made));
+                        samplerSlicing(p));
+                return new Made(made.track, (w, track, clip, notes) -> sampled(w, track, clip, notes, made), made);
             };
         else {
             Slice slice = slice(p);
@@ -213,7 +231,8 @@ public final class ClipSlicer {
                         AudioClipWrite.requireAudio(audio, METHOD);
                         dispatch.run();
                     }),
-                    ClipSlicer::cut);
+                    ClipSlicer::cut,
+                    null);
         }
         boolean onArranger = ArrangerEdits.isArranger(ref);
         NativeNotes.Access[] reader = new NativeNotes.Access[1];
@@ -229,12 +248,65 @@ public final class ClipSlicer {
                 port,
                 body,
                 (step, write, made) -> {
-                    if (onArranger)
-                        awaitArranger(
-                                step, write, reader[0], made, ref.get("start").getAsDouble());
-                    else awaitLauncher(step, write, reader[0], made);
+                    Runnable await = () -> {
+                        if (onArranger)
+                            awaitArranger(
+                                    step,
+                                    write,
+                                    reader[0],
+                                    made,
+                                    ref.get("start").getAsDouble());
+                        else awaitLauncher(step, write, reader[0], made);
+                    };
+                    if (made.sampled == null || made.track == null) await.run();
+                    else settle(step, write, used[0], made.sampled, new int[] {-1}, new long[1], await);
                 },
                 out -> done.accept(onArranger ? withSliceNext(out) : out));
+    }
+
+    /**
+     * Reads the new Sampler's slices until their count has stood still, above zero, for {@link #SETTLED_NANOS}: Onsets,
+     * Beats and Pitch slices of a file Bitwig is still analysing appear moments after the slicing (6.1.10: a fresh file
+     * read 0 onset slices at once and 104 three seconds later). Then plans the note clip from them and places it, and
+     * runs {@code next}; slices that do not settle before the request's deadline leave the track without its note clip,
+     * unknown with the holds kept.
+     */
+    private void settle(
+            HostOperation step,
+            AudioClipWrite.Write write,
+            Access access,
+            Sampled made,
+            int[] count,
+            long[] since,
+            Runnable next) {
+        scheduler.afterNative(step, access::execute, () -> access.slices(made), slices -> {
+            long now = scheduler.now();
+            if (slices.size() != count[0]) {
+                count[0] = slices.size();
+                since[0] = now;
+            }
+            if (count[0] > 0 && now - since[0] >= SETTLED_NANOS)
+                scheduler.afterNative(
+                        step,
+                        access::execute,
+                        () -> {
+                            access.place(made, SamplerNotes.notes(made.event, slices));
+                            return slices.size();
+                        },
+                        placed -> {
+                            made.slices = placed;
+                            next.run();
+                        });
+            else if (now >= scheduler.deadlineUntil(step))
+                step.result.complete(write.unresolved(
+                        Reason.NOT_OBSERVED,
+                        "The sliced Sampler track was made, but its slices had not settled (" + count[0]
+                                + " read) by the deadline, so no note clip was added: Bitwig may still be analysing "
+                                + "the audio. Inspect devices.sampler.get and tracks.list before anything else."));
+            else
+                scheduler.schedule(
+                        step, () -> settle(step, write, access, made, count, since, next), Scheduler.POLL_MS);
+        });
     }
 
     /** A sliced Sampler takes an audio clip with one audio event, warped or not. */
@@ -252,7 +324,7 @@ public final class ClipSlicer {
      */
     private static JsonObject sampled(
             AudioClipWrite.Write write, JsonObject track, JsonObject clip, int notes, Sampled made) {
-        if (notes != made.slices || !made.slicing.equals(made.asked))
+        if (notes != made.slices || made.asked != null && !made.slicing.equals(made.asked))
             return write.unresolved(
                     Reason.READBACK_MISMATCH,
                     "The sliced Sampler track was made but read back with " + made.slices + " slices, " + notes
@@ -261,9 +333,11 @@ public final class ClipSlicer {
         write.settle();
         JsonObject out = applied(track, clip, notes);
         out.add("device", Refs.device(track, 0, made.device));
-        JsonObject slicing = new JsonObject();
-        made.slicing.write(slicing);
-        out.add("slicing", slicing);
+        if (made.slicing != null) {
+            JsonObject slicing = new JsonObject();
+            made.slicing.write(slicing);
+            out.add("slicing", slicing);
+        }
         return out;
     }
 

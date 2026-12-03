@@ -45,6 +45,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     private final Class<?> atomicType, samplerType, slicedType, multisampleType, singleType;
     private final Method contents, find, component, resource;
     private final LazyBinding<Slices> slices = new LazyBinding<>("Exact Sampler slice bindings unavailable: ");
+    private final LazyBinding<Rates> rates = new LazyBinding<>("Exact Sampler slicing rate bindings unavailable: ");
     private final LazyBinding<Edits> edits = new LazyBinding<>("Exact Sampler slice edit bindings unavailable: ");
     private final LazyBinding<Single> single = new LazyBinding<>("Exact Sampler sample bindings unavailable: ");
     private final LazyBinding<Zones> zones = new LazyBinding<>("Exact Sampler zone bindings unavailable: ");
@@ -77,21 +78,17 @@ final class NativeSamplerAccess implements SamplerModule.Access {
 
     /** A sliced resource's slicing settings and slices. */
     private static final class Slices {
-        final Method list, mode, divisions, beat, onsetSensitivity, pitchSensitivity, rangeStart, rangeEnd;
+        final Method list, mode, divisions, onsetSensitivity, rangeStart, rangeEnd;
         final Method start, end, manual;
         final Map<Object, SlicingSettings.Mode> modes = new IdentityHashMap<>();
         final Map<SlicingSettings.Mode, Object> modeConstants = new EnumMap<>(SlicingSettings.Mode.class);
-        final Map<Object, SlicingSettings.Beat> beats = new IdentityHashMap<>();
-        final Map<SlicingSettings.Beat, Object> beatConstants = new EnumMap<>(SlicingSettings.Beat.class);
 
         Slices(NativeHost.Access a) throws ReflectiveOperationException {
-            Class<?> modeType = a.type("sample.slicingMode"), beatType = a.type("sample.beatRate");
+            Class<?> modeType = a.type("sample.slicingMode");
             list = a.exactMethod("sample.slicedBase.slices", List.class, false);
             mode = a.exactMethod("sample.slicedBase.mode", modeType, false);
             divisions = a.exactMethod("sample.slicedBase.divisions", int.class, false);
-            beat = a.exactMethod("sample.slicedBase.beatRate", beatType, false);
             onsetSensitivity = a.exactMethod("sample.slicedBase.onsetSensitivity", double.class, false);
-            pitchSensitivity = a.exactMethod("sample.slicedBase.pitchSensitivity", double.class, false);
             rangeStart = a.exactMethod("sample.slicedBase.rangeStart", double.class, false);
             rangeEnd = a.exactMethod("sample.slicedBase.rangeEnd", double.class, false);
             start = a.exactMethod("sample.slice.start", double.class, false);
@@ -102,6 +99,19 @@ final class NativeSamplerAccess implements SamplerModule.Access {
                 modes.put(constants.get(each.getValue()), each.getKey());
                 modeConstants.put(each.getKey(), constants.get(each.getValue()));
             }
+        }
+    }
+
+    /** The Beats length and pitch sensitivity reads, added after the slice reads shipped. */
+    private static final class Rates {
+        final Method beat, pitchSensitivity;
+        final Map<Object, SlicingSettings.Beat> beats = new IdentityHashMap<>();
+        final Map<SlicingSettings.Beat, Object> beatConstants = new EnumMap<>(SlicingSettings.Beat.class);
+
+        Rates(NativeHost.Access a) throws ReflectiveOperationException {
+            Class<?> beatType = a.type("sample.beatRate");
+            beat = a.exactMethod("sample.slicedBase.beatRate", beatType, false);
+            pitchSensitivity = a.exactMethod("sample.slicedBase.pitchSensitivity", double.class, false);
             List<String> beatNames = new ArrayList<>();
             for (SlicingSettings.Beat each : SlicingSettings.Beat.values()) beatNames.add(each.name());
             Map<String, Object> rates = NativeHost.constants(beatType, beatNames);
@@ -207,6 +217,10 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         return slices.get(() -> new Slices(a));
     }
 
+    private Rates rates() {
+        return rates.get(() -> new Rates(a));
+    }
+
     private Edits edits() {
         return edits.get(() -> new Edits(a));
     }
@@ -246,13 +260,14 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public SamplerModule.Slicing slicing(Object sliced) {
         Slices b = slices();
+        Rates r = rates();
         return new SamplerModule.Slicing(
                 new SlicingSettings(
                         b.modes.get(a.invoke(b.mode, sliced)),
                         (Integer) a.invoke(b.divisions, sliced),
-                        b.beats.get(a.invoke(b.beat, sliced)),
+                        r.beats.get(a.invoke(r.beat, sliced)),
                         (Double) a.invoke(b.onsetSensitivity, sliced),
-                        (Double) a.invoke(b.pitchSensitivity, sliced)),
+                        (Double) a.invoke(r.pitchSensitivity, sliced)),
                 (Double) a.invoke(b.rangeStart, sliced),
                 (Double) a.invoke(b.rangeEnd, sliced));
     }
@@ -330,6 +345,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
     @Override
     public void requireSlicing() {
         setters.get(() -> new Setters(a));
+        rates();
     }
 
     @Override
@@ -348,7 +364,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
                 break;
             case BEATS:
                 if (to.beat != from.beat)
-                    a.invoke(b.beat, sliced, slices().beatConstants.get(to.beat));
+                    a.invoke(b.beat, sliced, rates().beatConstants.get(to.beat));
                 break;
             case ONSETS:
                 if (to.onsetSensitivity != from.onsetSensitivity)

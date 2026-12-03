@@ -310,10 +310,24 @@ public final class SamplerModule implements HostModule {
             JsonObject settings = new JsonObject();
             bridge.slicing(now).settings.write(settings);
             result.add("slicing", settings);
-            result.add("slices", rows(bridge, bridge.slices(now)));
+            JsonArray slices = rows(bridge, bridge.slices(now));
+            result.add("slices", slices);
+            result.addProperty("settled", settled(bridge.slicing(now).settings.mode, slices));
             bridge.provenance(result);
             return result;
         });
+    }
+
+    /**
+     * Whether the slices read are the slicing's own: false while an Onsets, Beats or Pitch slicing reads no computed
+     * slice, as when Bitwig is still analysing a newly loaded file (6.1.10: 0 onset slices at once, 104 three seconds
+     * later) or the setting finds none.
+     */
+    static boolean settled(SlicingSettings.Mode mode, JsonArray slices) {
+        if (mode == SlicingSettings.Mode.DIVISIONS || mode == SlicingSettings.Mode.MANUAL) return true;
+        for (JsonElement slice : slices)
+            if (!slice.getAsJsonObject().get("manual").getAsBoolean()) return true;
+        return false;
     }
 
     /** Loads an audio file into the Sampler and reads back the single sample it plays. */

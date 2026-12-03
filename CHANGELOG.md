@@ -8,6 +8,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Breaking changes
 
+- `clips.slice` `to:"slicedSampler"` now makes two Undo steps (the track with its Sampler, then the note clip, planned once the Sampler's slices stand still); slices that do not settle by the deadline leave the track without a note clip and answer `unknown`/`not_observed`. Without `by` or `divisions` the result has no `slicing`.
+
 - Writes that answered `sent` now read their effect back natively, so clients matching on `sent` see `applied`/`already_matched` instead (hosts with a name table): `devices.select` (root and chain devices) and `tracks.select` read the editor selection (elsewhere a root device and a track are still selected through the API, `sent`) (`applied`, or `already_matched` with nothing sent when it already held the target); `clips.gain` reads every audio event's gain curve (`gainDb {before, after}`); `clips.transform` `reverse` on audio clips reads the events' sample ranges swapped, `normalize` the gain changed (still `sent` when it reads back unchanged), launcher `makeUnique` the clip's pattern as its own (`already_matched` with nothing selected when it is not shared); `clips.duplicate` reads the copy's pattern: an alias shares the source's (`aliasOf`), a plain copy has its own (`pattern {clips}`). `autoFade`, `resetFades`, `mergeDuplicatePatterns` and `clips.stretch` with `detected`/`project` stay `sent`. `clips.duplicate` now verifies with `native_readback` (was `api_readback`). A gain the clamp or silence leaves unchanged is `already_matched` with nothing sent; `reverse`, `normalize` and `clips.gain` on a clip without audio events are `not_applied`/`unsupported_scope`.
 - `clips.transpose`, `clips.quantize` and `clips.transform doubleContent` on a launcher clip: the result's `compared.verifiedChannel` is removed (every channel is now verified).
 - `devices.catalog`: `scope` is now `installed_bitwig_devices_and_plugins` (was `installed_bitwig_factory_devices`), and `completePluginCatalog` is removed; the result now also lists installed plug-ins.
@@ -108,6 +110,8 @@ The Python package and the Java extension are released as a matched pair: update
 Protocol 0.5. No compatibility with 0.4 clients, extensions or field names. Supported hosts: Bitwig Studio 6.1.4 and 6.1.7 (API 25), each with the exact loaded-JAR gate for private access. The public API works on all platforms; the private API is supported on Linux.
 
 ### Breaking changes
+
+- `clips.slice` `to:"slicedSampler"` now makes two Undo steps (the track with its Sampler, then the note clip, planned once the Sampler's slices stand still); slices that do not settle by the deadline leave the track without a note clip and answer `unknown`/`not_observed`. Without `by` or `divisions` the result has no `slicing`.
 
 - `bitwig-agent` is the Unix CLI and `bitwig-agent-mcp` the MCP server; `bitwig-agent-rpc` is removed. Regenerate MCP configs with `bitwig-agent-install --mcp-config` (#103, #104).
 - Every request carries `"protocol":"0.5"`; every result has one top-level `outcome`; an error means nothing changed (#102).

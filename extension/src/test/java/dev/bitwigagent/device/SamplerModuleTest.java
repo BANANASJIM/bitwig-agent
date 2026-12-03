@@ -256,7 +256,9 @@ public final class SamplerModuleTest {
         assertEquals(4, result.getAsJsonObject("slicing").get("divisions").getAsInt());
         assertArrayEquals(new double[] {0, 0.5, 1, 1.5}, starts(result), "the computed slices of the new setting");
         assertEquals(1, fake.transactions);
+        assertTrue(result.get("settled").getAsBoolean());
         JsonObject onsets = assertOutcome("applied", run(SamplerModule.SLICING, "mode", "onsets", "sensitivity", 0.4));
+        assertFalse(onsets.get("settled").getAsBoolean(), "no computed slice read yet: Bitwig may still be analysing");
         assertEquals("onsets", onsets.getAsJsonObject("slicing").get("mode").getAsString());
         assertEquals(
                 0.4, onsets.getAsJsonObject("slicing").get("onsetSensitivity").getAsDouble());
