@@ -34,7 +34,11 @@ final class SamplerNotesTest {
     void aSliceAboveTheHighestKeyGetsNoNote() {
         SamplerNotes.Event event = SamplerNotes.Event.linear(0, 4, 0, 2);
         List<Note> notes = SamplerNotes.notes(
-                event, List.of(new SamplerNotes.Slice(0, 1, 127), new SamplerNotes.Slice(1, 2, 128)));
+                event,
+                List.of(
+                        new SamplerNotes.Slice(0, 1, 127),
+                        new SamplerNotes.Slice(1, 2, 128),
+                        new SamplerNotes.Slice(1, 2, -1)));
         assertEquals(List.of(Note.canonical(0, 127, 0, 2, 127)), notes);
     }
 }
