@@ -7,12 +7,15 @@ for a parameter not reached) is not the unknown step's own and stays allowed.
 """
 
 import re
+import tempfile
+from pathlib import Path
 
 import pytest
 import test_batch
 import test_configured_insert
 import test_file_import
-from fakes import SPEC, FakeGrid, apply_grid
+import test_midi_import
+from fakes import SPEC, FakeGrid, apply_grid, write_midi
 
 from bitwig_agent.core.composed import HANDLERS
 from bitwig_agent.errors import unknown_result
@@ -33,12 +36,20 @@ MODULATOR = {
 }
 PAD = {"to": test_configured_insert.DRUMS, "pad": 38, "insert": test_configured_insert.SNARE}
 IMPORT = {"to": test_file_import.TO, "path": "/samples/beat.wav"}
+MIDI = {
+    "to": test_file_import.SLOT,
+    "path": write_midi(Path(tempfile.mkdtemp()) / "lead.mid", [test_midi_import.LEAD], tempos=[(0, 100)]),
+    "tempo": True,
+}
 STEP_METHOD = {
     "fill": "devices.insert",
     "chain": "chains.insert",
     "import": "clips.import",
     "copy": "clips.copy",
     "delete": "clips.delete",
+    "clip": "clips.insert",
+    "notes": "notes.set",
+    "tempo": "transport.set",
 }
 EXEMPT = {
     "grid.probe": "an unknown result only for a restore whose leftover cables it reads back and lists",
@@ -123,6 +134,10 @@ def imports(**answers):
     return composed("clips.import", IMPORT, lambda: test_file_import.Host(**answers))
 
 
+def midi(**answers):
+    return composed("clips.import", MIDI, lambda: test_midi_import.Host(**answers))
+
+
 def grid(method):
     host = FakeGrid()
     host.fail[method] = UNKNOWN
@@ -152,6 +167,8 @@ CASES = {
     "clips.import import": imports(**{"clips.import": UNKNOWN}),
     "clips.import copy": imports(**{"clips.copy": UNKNOWN}),
     "clips.import delete": imports(**{"clips.delete": UNKNOWN}),
+    "clips.import midi clip": midi(**{"clips.insert": UNKNOWN}),
+    "clips.import midi tempo": midi(**{"transport.set": UNKNOWN}),
     "batch": composed(
         "batch", {"calls": [test_batch.WRITE] * 3}, lambda: test_batch.Host(["unknown", "native", "native"])
     ),

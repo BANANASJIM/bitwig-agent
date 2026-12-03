@@ -372,6 +372,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "audio.analyze": NO_CAPABILITY,
     "actions.list": ("concepts.actions",),
     "actions.invoke": ("concepts.undo", "concepts.actions"),
+    "dialog.answer": NO_CAPABILITY,
     "batch": NO_CAPABILITY,
 }
 """By exposed method, the capabilities it does (a composer like grid.apply carries its inner methods' tags)."""

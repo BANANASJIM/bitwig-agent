@@ -18,6 +18,7 @@ import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.device.PresetSaveModule;
 import dev.bitwigagent.grid.GridAdapter;
 import dev.bitwigagent.grid.GridRemotePageWriter;
+import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipSlicer;
 import dev.bitwigagent.launcher.ClipTempo;
@@ -100,6 +101,8 @@ public final class NativePorts {
             port("Exact clip slice bindings unavailable: ", NativeClipSliceAccess::new);
     private final PortHandle<ClipTempo.Access> clipTempo =
             port("Exact clip tempo bindings unavailable: ", NativeClipTempoAccess::new);
+    private final PortHandle<Dialogs.Access> dialogs =
+            port("Exact dialog bindings unavailable: ", NativeDialogAccess::new);
 
     /** The gate opens on the first request that needs it: hashing the jar checks that request for cancellation. */
     public NativePorts(ControllerHost host, Scheduler scheduler) {
@@ -145,6 +148,10 @@ public final class NativePorts {
 
     public PortHandle<DeviceModule.Selection> deviceSelection() {
         return deviceSelection;
+    }
+
+    public PortHandle<Dialogs.Access> dialogs() {
+        return dialogs;
     }
 
     public PortHandle<NativeChains.Access> chains() {
@@ -251,7 +258,8 @@ public final class NativePorts {
                 launcherCopies,
                 arrangerTime,
                 clipSlices,
-                clipTempo);
+                clipTempo,
+                dialogs);
     }
 
     /** A port whose binding refuses a closed gate as {@code native_unavailable}, not the gate's own host mismatch. */

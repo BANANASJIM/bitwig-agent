@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import PurePath
 from typing import Annotated, Any, Literal, NamedTuple, Self
 
 from pydantic import Discriminator, Field, Tag, field_validator, model_validator
@@ -50,6 +51,15 @@ MIN_EVENT_TEMPO, MAX_EVENT_TEMPO = 20, 9999
 MAX_GAIN_DB = 24
 MAX_SPLIT_POINTS = 16
 MAX_SLICES = 128
+MAX_CLIP_NAME = 128
+MIDI_SUFFIXES = (".mid", ".midi")
+
+
+def is_midi(path: str) -> bool:
+    """Whether clips.import reads the file as a Standard MIDI File client-side."""
+    return PurePath(path).suffix.lower() in MIDI_SUFFIXES
+
+
 COLOR = r"^#[0-9a-fA-F]{6}$"
 
 
@@ -390,7 +400,7 @@ class ClipInsertArgs(StatusArgs):
     # Without the native binding the notes are written window by window: with notes the call waits longer.
     timeoutMs: int = long_timeout()
     to: Destination
-    name: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=MAX_CLIP_NAME)
     loop: InsertLoop = omitted(description="Launcher slot only: the loop length.")
     length: Annotated[float, Field(ge=BEAT_GRID, le=MAX_ARRANGER_CLIP_BEATS)] = omitted(
         description="Arranger position only: the clip length."
@@ -440,10 +450,36 @@ class ClipImportArgs(StatusArgs):
         return self
 
 
+def _import_tag(value: Any) -> str:
+    kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    return kind if kind in {"slot", "clip"} else "arranger"
+
+
+ImportDestination = Annotated[
+    Annotated[SlotRef, Tag("slot")] | Annotated[ArrangerDestination, Tag("arranger")] | Annotated[ClipRef, Tag("clip")],
+    Discriminator(_import_tag),
+]
+
+
 class ClipImportPlacedArgs(ClipImportArgs):
-    to: Destination = Field(  # type: ignore[assignment]
-        description="An empty launcher slot (slot ref), or {track, start}: the arranger timeline of that track at start (beats)."
+    to: ImportDestination = Field(  # type: ignore[assignment]
+        description="An empty launcher slot (slot ref), {track, start}: the arranger timeline of that track at start "
+        "(beats), or (MIDI file only) a clip ref: that clip's notes become the file's."
     )
+    track: Annotated[int, Field(ge=0)] = omitted(
+        description="MIDI file only: the index of the file's track to import (required when several have notes)."
+    )
+    tempo: bool = omitted(
+        description="MIDI file only: true also sets the project tempo and time signature to the file's first ones."
+    )
+
+    @model_validator(mode="after")
+    def validate_midi(self) -> Self:
+        if not is_midi(self.path) and (
+            self.model_fields_set & {"track", "tempo"} or not isinstance(self.to, SlotRef | ArrangerDestination)
+        ):
+            raise ValueError("track, tempo and a clip ref in to are for a .mid/.midi file only")
+        return self
 
 
 class LoopExpect(StrictModel):
@@ -478,7 +514,7 @@ SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
 class ClipSetArgs(StatusArgs):
     target: ClipRef
-    name: Annotated[str, Field(min_length=1, max_length=128)] = omitted()
+    name: Annotated[str, Field(min_length=1, max_length=MAX_CLIP_NAME)] = omitted()
     color: Annotated[str, Field(pattern=COLOR)] = omitted(
         description='"#rrggbb"; Bitwig may store it one step off per channel (applied, the stored color is reported) or snap it further (unknown/readback_mismatch).'
     )
@@ -887,10 +923,23 @@ CLIPS_INSERT_DESCRIPTION = (
 CLIPS_IMPORT_DESCRIPTION = (
     "Import a local audio or clip file into an EMPTY launcher slot (to: a slot ref). Occupied slots reject; no "
     "overwrite option. path must be absolute and normalized, without URI, shell/path expansion or control "
-    "characters. The host checks file existence/readability; .mid/.midi files must parse and contain a "
-    "positive-velocity note-on or another channel event (use clips.insert for silence). Outcome applied reports only "
+    "characters. The host checks file existence/readability and refuses a .mid/.midi file (unsupported_scope): "
+    "Bitwig's own MIDI import adds a track per MIDI track and asks about tempo in a modal dialog. Outcome applied reports only "
     "an observed slot content transition, not file identity or decoded audio verification. An unobserved insertion is "
     "outcome unknown and holds the slot until you inspect it and ack the hold; never retry it."
+)
+CLIPS_IMPORT_MIDI = (
+    " A .mid/.midi file is read client-side (Standard MIDI File, any type) and one of its tracks is written as notes: "
+    "track names the file's track by index (needed when several hold notes; the refusal lists tracks {index, name, "
+    "notes}). to a slot or {track, start}: clips.insert makes a new clip named after the MIDI track (else the file), "
+    "in whole bars of the file's first time signature; to a clip ref (launcher or arranger): notes.set replaces that "
+    "clip's notes (range all). Note rules: a note runs to its note-off; of notes starting together on one channel and "
+    "pitch the longest stays (dropped counts the rest and zero-length notes), an earlier overlapping note ends where "
+    "the next starts (shortened). Only notes are imported: controllers, pitch bend and program changes are not. "
+    "tempo=true then sets the project tempo and time signature to the file's first (transport.set; later tempo "
+    "changes are listed in file.tempos, not written). No other track, scene or setting changes and no dialog opens. "
+    "Result: ref, file {name, track {index, name, notes, dropped, shortened}, meter, tempos} and entries (clip or "
+    "notes, then tempo); an unknown step is held as its own call holds it, never retried."
 )
 CLIPS_IMPORT_ARRANGER = (
     " to {track, start} puts the file on that track's arranger timeline at start (beats): the API has no arranger "
@@ -1213,14 +1262,15 @@ SPECS: dict[str, ToolSpec] = {
     ),
     "clips.import": ToolSpec(
         ClipImportPlacedArgs,
-        CLIPS_IMPORT_DESCRIPTION + CLIPS_IMPORT_ARRANGER,
+        CLIPS_IMPORT_DESCRIPTION + CLIPS_IMPORT_ARRANGER + CLIPS_IMPORT_MIDI,
         False,
         examples=(
             {"to": SLOT_REF, "path": "/absolute/path/audio.wav"},
             {"to": {"track": TRACK_REF, "start": 8}, "path": "/absolute/path/audio.wav"},
+            {"to": SLOT_REF, "path": "/absolute/path/song.mid", "track": 1, "tempo": True},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Import a local audio or .mid file (absolute path) into an empty launcher slot (to: slot ref) or onto a track's arranger at a beat (to {track, start}; via an empty slot, clips.copy and clips.delete). Never overwrites; compare file {name, seconds} with the new clip. An unobserved step is unknown and holds its slot; never retry.",
+        summary="Import an audio or .mid file (absolute path) into an empty slot (to: slot ref) or onto a track's arranger (to {track, start}). A .mid is read client-side: one track (track index) becomes a new clip's notes, or a given clip's (to: clip ref); tempo=true sets its tempo; no dialog. An unobserved step is unknown and holds; never retry.",
         wire=ClipImportArgs,
         wire_description=CLIPS_IMPORT_DESCRIPTION,
     ),
