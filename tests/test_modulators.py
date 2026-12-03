@@ -199,14 +199,10 @@ def test_map_targets_take_any_device_parameter_and_grid_and_modulator_controls_o
         "owner": {"kind": "gridModule", "device": {**PARENT, "index": 1}, "id": MOD, "name": "M"},
         "id": "X",
     }
-    control = {
-        "kind": "parameter",
-        "owner": {"kind": "remotePage", "device": PARENT, "index": 0, "name": "Perform"},
-        "id": "0",
-        "name": "Cutoff",
-    }
+    page = {"kind": "remotePage", "device": PARENT, "index": 0, "name": "Perform"}
+    control: dict[str, Any] = {"kind": "parameter", "owner": page, "id": "0", "name": "Cutoff"}
     assert validate_call("modulators.map", {**base, "target": control})[0]["target"] == control
-    other_control = {**control, "owner": {**control["owner"], "device": {**PARENT, "index": 1}}}
+    other_control = {**control, "owner": {**page, "device": {**PARENT, "index": 1}}}
     track_parameter = {"kind": "parameter", "owner": TRACK_REF, "id": "volume"}
     for target in (other_module, other_control, track_parameter):
         with pytest.raises(ValueError, match="source's device"):

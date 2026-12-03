@@ -288,8 +288,8 @@ def test_duplicate_takes_a_device_and_replace_an_insert_object():
             validate_call("devices.replace", bad)
     copy = {"target": DEVICE, "to": TRACK_REF, "position": {"after": DEVICE}}
     assert validate_call("devices.duplicate", copy)[0] == copy
-    for bad in ({"target": DEVICE, "position": 1}, {"target": DEVICE, "to": DEVICE}):
+    for wrong in ({"target": DEVICE, "position": 1}, {"target": DEVICE, "to": DEVICE}):
         with pytest.raises(ValidationError):
-            validate_call("devices.duplicate", bad)
+            validate_call("devices.duplicate", wrong)
     assert TOOLS["devices.replace"].inspect == "devices.list"
     assert TOOLS["devices.duplicate"].inspect == "devices.list"
