@@ -152,17 +152,46 @@ public final class SamplerModuleTest {
     }
 
     @Test
-    void refusesStaleSlicesAndImpossibleEdits() {
+    void refusesSlicesThatChangedSinceTheyWereRead() {
         JsonObject observed = assertRpcError(
                         "target_changed", run(SamplerModule.DELETE, "index", 0, "expect", expect(0, 0.5)))
                 .observed;
         assertEquals(expect(0, 0.5, 1), observed);
-        assertRpcError("invalid_params", run(SamplerModule.MOVE, "index", 0, "start", 1, "expect", expect(0, 0.5, 1)));
-        assertRpcError("invalid_params", run(SamplerModule.MOVE, "index", 1, "start", 2, "expect", expect(0, 0.5, 1)));
-        assertRpcError("invalid_params", run(SamplerModule.INSERT, "start", 0.00001, "expect", expect(0, 0.5, 1)));
         assertRpcError("invalid_params", run(SamplerModule.DELETE, "index", 3, "expect", expect(0, 0.5, 1)));
-        fake.sampler(root).resource = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
-        assertRpcError("invalid_target", run(SamplerModule.INSERT, "start", 0.25, "expect", expect(0)));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void refusesAnEditOnASamplerThatPlaysNoSlicedSample() {
+        for (SamplerModule.Kind kind :
+                new SamplerModule.Kind[] {SamplerModule.Kind.SAMPLE, SamplerModule.Kind.MULTISAMPLE}) {
+            fake.sampler(root).resource = new FakeSampler.Resource(kind);
+            assertRpcError("invalid_target", run(SamplerModule.INSERT, "start", 0.25, "expect", expect(0)));
+        }
+        fake.sampler(root).resource = null;
+        assertRpcError("invalid_target", run(SamplerModule.DELETE, "index", 0, "expect", expect(0)));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void refusesAnInsertOrMoveOutsideTheSlicingRange() {
+        FakeSampler.Resource sliced = fake.sliced(root, 0.5, 1);
+        sliced.rangeStart = 0.5;
+        sliced.rangeEnd = 1.5;
+        assertRpcError("invalid_params", run(SamplerModule.INSERT, "start", 0.25, "expect", expect(0.5, 1)));
+        assertRpcError("invalid_params", run(SamplerModule.INSERT, "start", 1.6, "expect", expect(0.5, 1)));
+        assertRpcError("invalid_params", run(SamplerModule.INSERT, "start", 0.5 + 0.00001, "expect", expect(0.5, 1)));
+        assertRpcError("invalid_params", run(SamplerModule.MOVE, "index", 1, "start", 1.5, "expect", expect(0.5, 1)));
+        assertRpcError("invalid_params", run(SamplerModule.MOVE, "index", 1, "start", 0.4, "expect", expect(0.5, 1)));
+        assertEquals(0, fake.edits);
+        assertOutcome("applied", run(SamplerModule.MOVE, "index", 1, "start", 1.4, "expect", expect(0.5, 1)));
+    }
+
+    @Test
+    void refusesAMoveOntoAnotherSlicesStart() {
+        assertRpcError("invalid_params", run(SamplerModule.MOVE, "index", 0, "start", 1, "expect", expect(0, 0.5, 1)));
+        assertRpcError(
+                "invalid_params", run(SamplerModule.MOVE, "index", 2, "start", 0.5, "expect", expect(0, 0.5, 1)));
         assertEquals(0, fake.edits);
     }
 

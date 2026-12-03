@@ -34,7 +34,12 @@ final class SliceEdit {
     }
 
     /**
-     * The starts the edit must leave, or null when {@code before} already has them (nothing to write). A new or moved
+     * Move and delete take any slice, computed or manual, in any slicing mode, as Bitwig 6.1 allows ("slices can be
+     * adjusted, created and deleted by hand in every mode"): the 6.1.7 and 6.1.4 native E2E moved computed slice 4 in
+     * Divisions mode, and a 6.1.7 probe deleted a computed slice there, each read back as asked, so the slice starts
+     * read back are the whole proof and neither {@code manual} nor the mode is checked.
+     *
+     * <p>The starts the edit must leave, or null when {@code before} already has them (nothing to write). A new or moved
      * slice must start inside the slicing range, {@code [rangeStart, rangeEnd)}, where no other slice starts.
      */
     List<Double> after(List<Double> before, double rangeStart, double rangeEnd) {

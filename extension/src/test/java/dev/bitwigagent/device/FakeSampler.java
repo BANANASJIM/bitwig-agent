@@ -11,8 +11,8 @@ import java.util.Map;
  * A Sampler's sample resource as observed natively (6.1.7): a device's Sampler model holds one resource; a sliced
  * resource of a two-second sample slices all of it and keeps its slices in start order; an inserted slice is manual and
  * starts {@link SliceEdit#INSERT_LEAD} before the time asked; a moved slice becomes manual, starts exactly there and
- * takes its place in start order; a deleted slice is gone. {@link #misreport} is the coordinator-requested branch of an edit that does
- * not read back.
+ * takes its place in start order; a deleted slice is gone. {@link #misreport} is an injected failure: the edit is
+ * called but changes nothing, so it does not read back.
  */
 final class FakeSampler implements SamplerModule.Access {
     /** One slice: its start and end in seconds and whether it was made or moved by hand. */
@@ -31,6 +31,9 @@ final class FakeSampler implements SamplerModule.Access {
     static final class Resource {
         final SamplerModule.Kind kind;
         SamplerModule.Mode mode = SamplerModule.Mode.DIVISIONS;
+        /** The sliced part of the sample, in seconds; the whole two-second sample by default. */
+        double rangeStart, rangeEnd = 2;
+
         final List<Slice> slices = new ArrayList<>();
         final List<SamplerModule.Zone> zones = new ArrayList<>();
         SamplerModule.Sample sample;
@@ -78,7 +81,8 @@ final class FakeSampler implements SamplerModule.Access {
 
     @Override
     public SamplerModule.Slicing slicing(Object sliced) {
-        return new SamplerModule.Slicing(((Resource) sliced).mode, 8, 1, 0, 2);
+        Resource r = (Resource) sliced;
+        return new SamplerModule.Slicing(r.mode, 8, 1, r.rangeStart, r.rangeEnd);
     }
 
     @Override
@@ -106,6 +110,9 @@ final class FakeSampler implements SamplerModule.Access {
     public SamplerModule.Zone zone(Object zone) {
         return (SamplerModule.Zone) zone;
     }
+
+    @Override
+    public void requireEdits() {}
 
     @Override
     public void insert(Object sliced, double start) {

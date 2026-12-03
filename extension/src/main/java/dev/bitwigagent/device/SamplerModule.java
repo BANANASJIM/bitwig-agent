@@ -114,6 +114,7 @@ public final class SamplerModule implements HostModule {
         /** The sample resource the Sampler plays now, or null when it has none. */
         Object resource(Object sampler);
 
+        /** The resource's kind; a resource of any other class is refused (unsupported_scope). */
         Kind kind(Object resource);
 
         Slicing slicing(Object sliced);
@@ -130,6 +131,9 @@ public final class SamplerModule implements HostModule {
         List<Object> zones(Object multisample);
 
         Zone zone(Object zone);
+
+        /** Binds the slice edits before anything is written; native_unavailable when the host lacks them. */
+        void requireEdits();
 
         /** Bitwig's insert manual slice: a slice starting at {@code start}; one Undo step. */
         void insert(Object sliced, double start);
@@ -202,6 +206,7 @@ public final class SamplerModule implements HostModule {
             JsonObject result;
             if (after == null) result = Results.alreadyMatched();
             else {
+                bridge.requireEdits();
                 walk.dispatch();
                 switch (edit.op) {
                     case INSERT:
