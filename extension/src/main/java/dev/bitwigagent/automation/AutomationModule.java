@@ -30,8 +30,9 @@ import java.util.function.Predicate;
 
 /**
  * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
- * transport lane, with {@code scope.clip} the launcher automation clip under a launcher clip, or with {@code
- * scope.automationClip} an arranger automation clip on the lane; {@code automation.clips.insert} creates either.
+ * transport lane, with {@code scope.clip} a clip's own automation clip (the launcher automation clip under a launcher
+ * clip, the arranger automation clip at an arranger clip's place), or with {@code scope.automationClip} an arranger
+ * automation clip on the lane; {@code automation.clips.insert} creates either.
  */
 public final class AutomationModule implements HostModule {
     static final String GET = "automation.points.get",
@@ -42,7 +43,7 @@ public final class AutomationModule implements HostModule {
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
      * parameter or a transport lane; and where on it: the arranger, the launcher automation clip of {@link #clip}, or
-     * the arranger automation clip at {@link #automationClip}.
+     * the arranger automation clip at {@link #automationClip} (with {@link #arrangerClip}: at that clip's place).
      */
     public static final class Target {
         public final Kind kind;
@@ -54,6 +55,8 @@ public final class AutomationModule implements HostModule {
         public final Clip clip;
         /** The arranger automation clip meant, by its place on the lane; null otherwise. */
         public final AutomationLane.Span automationClip;
+        /** The arranger clip ref whose place {@link #automationClip} is; null otherwise. */
+        public final JsonObject arrangerClip;
 
         public enum Kind {
             VOLUME,
@@ -79,15 +82,27 @@ public final class AutomationModule implements HostModule {
 
         /** The arranger lane of a transport parameter ref. */
         public static Target transport(JsonObject ref) {
-            return new Target(Kind.TRANSPORT, null, ref, null, null);
+            return new Target(Kind.TRANSPORT, null, ref, null, null, null);
         }
 
-        Target(Kind kind, DeviceSources.Source device, JsonObject ref, Clip clip, AutomationLane.Span automationClip) {
+        Target(
+                Kind kind,
+                DeviceSources.Source device,
+                JsonObject ref,
+                Clip clip,
+                AutomationLane.Span automationClip,
+                JsonObject arrangerClip) {
             this.kind = kind;
             this.device = device;
             this.ref = ref;
             this.clip = clip;
             this.automationClip = automationClip;
+            this.arrangerClip = arrangerClip;
+        }
+
+        /** This arranger clip target at the clip's place, as read on the lane. */
+        Target at(AutomationLane.Span place) {
+            return new Target(kind, device, ref, null, place, arrangerClip);
         }
 
         public UUID moduleId() {
@@ -109,6 +124,9 @@ public final class AutomationModule implements HostModule {
      */
     public interface Access {
         void execute(Runnable work);
+
+        /** The place (start and length) of the clip an arranger clip ref names on the track's main lane. */
+        AutomationLane.Span place(Object trackProxy, String trackId, JsonObject clip, Runnable check);
 
         /** The lane now, with each of {@code displays} resolved on its parameter. */
         Observed read(Object proxy, String trackId, Target target, List<String> displays, Runnable check);
@@ -474,12 +492,23 @@ public final class AutomationModule implements HostModule {
                 throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
         };
         if (clip == null) {
-            run(op, p, method, new Target(kind, resolved.device(), ref, null, automationClip), track, id, check, after);
+            run(
+                    op,
+                    p,
+                    method,
+                    new Target(kind, resolved.device(), ref, null, automationClip, null),
+                    track,
+                    id,
+                    check,
+                    after);
             return;
         }
         if (!id.equals(clip.getAsJsonObject("track").get("id").getAsString()))
-            throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "scope.clip must be a launcher clip on the parameter's own track.");
+            throw Errors.notApplied(Reason.INVALID_TARGET, "scope.clip must be a clip on the parameter's own track.");
+        if (clip.has("lane")) {
+            run(op, p, method, new Target(kind, resolved.device(), ref, null, null, clip), track, id, check, after);
+            return;
+        }
         launcher.targets.enterClip(op, clip, false, at -> {
             LauncherState.Target slot = launcher.target(at);
             LauncherState.ready(slot.slot);
@@ -489,6 +518,7 @@ public final class AutomationModule implements HostModule {
                     resolved.device(),
                     ref,
                     new Target.Clip(slot.slot.api, slot.slot.api.name().get(), at.scene),
+                    null,
                     null);
             run(
                     op,
@@ -513,7 +543,7 @@ public final class AutomationModule implements HostModule {
             HostOperation op,
             JsonObject p,
             String method,
-            Target target,
+            Target scoped,
             Object proxy,
             String id,
             Runnable check,
@@ -532,6 +562,9 @@ public final class AutomationModule implements HostModule {
             bridge.execute(() -> {
                 try {
                     check.run();
+                    Target target = scoped.arrangerClip == null
+                            ? scoped
+                            : scoped.at(bridge.place(proxy, id, scoped.arrangerClip, check));
                     JsonObject result;
                     if (method.equals(INSERT))
                         result = inserted(

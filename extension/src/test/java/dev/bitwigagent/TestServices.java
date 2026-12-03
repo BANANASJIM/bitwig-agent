@@ -200,6 +200,11 @@ public final class TestServices {
             }
 
             @Override
+            public AutomationLane.Span place(Object proxy, String trackId, JsonObject clip, Runnable check) {
+                throw new UnsupportedOperationException("a listing reads no clip");
+            }
+
+            @Override
             public AutomationLane.Observed read(
                     Object proxy,
                     String trackId,

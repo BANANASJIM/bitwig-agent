@@ -7,7 +7,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from bitwig_agent.protocol.base import MAX_BEAT, STOPPED, StatusArgs, StrictModel, ToolSpec, omitted
 from bitwig_agent.protocol.limits import MAX_CURVE, POINT_BEAT_DIVISOR
-from bitwig_agent.protocol.refs import AutomationParameterRef, LauncherClipRef
+from bitwig_agent.protocol.refs import AutomationParameterRef, ClipRef
 from bitwig_agent.protocol.values import Expect, Normalized
 
 
@@ -35,8 +35,8 @@ class AutomationClipPlace(StrictModel):
 class AutomationScope(StrictModel):
     model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["clip"]}, {"required": ["automationClip"]}]})
 
-    clip: LauncherClipRef = omitted(
-        description="A launcher clip as launcher.list read it: the automation clip under it on the target's lane (same track)."
+    clip: ClipRef = omitted(
+        description="A note or audio clip on the target's track, as launcher.list or arranger.list read it: its own automation clip on the target's lane (a launcher clip's in the automation slot under it, an arranger clip's at exactly its place)."
     )
     automationClip: AutomationClipPlace = omitted(
         description="An arranger automation clip on the target's lane by its place, as automationClips of an arranger read lists it."
@@ -53,7 +53,7 @@ class AutomationPoint(StrictModel):
     beat: float = Field(
         ge=0,
         le=MAX_BEAT,
-        description="Position in beats (quarter notes): from the arrangement start; with scope.clip from the clip start; with scope.automationClip in the clip's content beats (it plays at start + beat - playStart).",
+        description="Position in beats (quarter notes): from the arrangement start; with a launcher scope.clip from the clip start; with scope.automationClip or an arranger scope.clip in the automation clip's content beats (it plays at start + beat - playStart).",
     )
     value: Normalized = Field(
         description='The normalized 0..1 value a read returned, or {display: "800 Hz"} in the form the parameter displays (a bare number reads in the unit it shows).'
@@ -73,7 +73,7 @@ class AutomationPoint(StrictModel):
     )
 
 
-SCOPE_DESCRIPTION = "Omitted: the arranger lane. {clip}: the launcher automation clip under that clip. {automationClip: {start, length}}: that arranger automation clip on the lane."
+SCOPE_DESCRIPTION = "Omitted: the arranger lane. {clip}: that note or audio clip's own automation clip (launcher: under it; arranger: at its place). {automationClip: {start, length}}: that arranger automation clip on the lane."
 
 
 class AutomationPointsGetArgs(StatusArgs):
@@ -114,7 +114,7 @@ class AutomationPointsSetArgs(StatusArgs):
 class AutomationClipsInsertArgs(StatusArgs):
     target: AutomationParameterRef
     scope: AutomationScope = Field(
-        description="{clip}: create the launcher automation clip under that clip. {automationClip: {start, length}}: create an arranger automation clip there."
+        description="{clip}: create that note or audio clip's own automation clip (launcher: under it; arranger: at its place). {automationClip: {start, length}}: create an arranger automation clip there."
     )
 
 
@@ -151,10 +151,11 @@ LAUNCHER_CLIP = {
     "slot": {"scene": {"kind": "scene", "index": 0, "name": None}},
     "name": "Bass",
 }
-AUTOMATION_POINTS_GET_DESCRIPTION = "Read the automation points of one parameter. target is a parameter ref as read: a track's volume or pan (tracks.get) on an audio/instrument track, a MIDI lane of a track (tracks.get midiLanes, or written as id midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure; a group's are on its own channel), a direct parameter of a device on the track or inside one of its chains (parameters.list), a float Grid module parameter (an owner gridModule ref as grid.export read it, id the parameter key), or a transport lane: owner {kind: transport}, id tempo, timeSignature, rootKey or scale (the project's own lanes); Remote Control and modulator refs are unsupported_scope. Without scope the arranger lane is read, with automationClips [{start, length, playStart, loopEnabled, loop {start, length}}] listing the arranger automation clips on it (Bitwig plays a clip instead of the lane over its range); scope {clip: a launcher clip ref from launcher.list} reads the launcher automation clip under that clip on the parameter's lane (the clip's track must be the parameter's; beats are then from the clip start); scope {automationClip: {start, length}} reads that arranger automation clip (beats are its content beats: a point at beat b plays at start + b - playStart while its loop is off; points outside its played content never play); transport lanes take no scope. Returns ref, lane {exists (the lane, or with scope the automation clip), count, pointsHash} for the whole lane (pass pointsHash as expect to automation.points.set) and points [{beat, value (normalized 0..1), display (the parameter's own text for value, e.g. \"128 bpm\", \"7/8\", \"D\", \"Minor\"), interpolation linear|hold, curve -1..1, spread 0..1 (normalized like value: the range in which Bitwig lets the point land anew on each pass, the Inspector's Spread; 0 none)}] in lane order (a step is several points at one beat) inside the optional range, at most 1024 (truncated says more exist). Beats are quarter notes. Time signature and option lanes (rootKey, scale, device list parameters) are stepped: their points always hold with curve 0. Boolean parameters are unsupported_scope. A MIDI lane's value is the message value: CC n/127 (display 0.0..127.0), pitch bend 0.5 centre (display -100 %..100 %); reading a missing MIDI lane never creates it (lane.exists false). Native read (version-gated); no selection."
+ARRANGER_CLIP = {"kind": "clip", "track": TRACK_VOLUME["owner"], "lane": "main", "start": 16, "name": "Bass"}
+AUTOMATION_POINTS_GET_DESCRIPTION = "Read the automation points of one parameter. target is a parameter ref as read: a track's volume or pan (tracks.get) on an audio/instrument track, a MIDI lane of a track (tracks.get midiLanes, or written as id midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure; a group's are on its own channel), a direct parameter of a device on the track or inside one of its chains (parameters.list), a float Grid module parameter (an owner gridModule ref as grid.export read it, id the parameter key), or a transport lane: owner {kind: transport}, id tempo, timeSignature, rootKey or scale (the project's own lanes); Remote Control and modulator refs are unsupported_scope. Without scope the arranger lane is read, with automationClips [{start, length, playStart, loopEnabled, loop {start, length}}] listing the arranger automation clips on it (Bitwig plays a clip instead of the lane over its range); scope {clip} reads a note or audio clip's own automation (clip automation, which moves with the clip and is copied with it between launcher and arranger): with a launcher clip ref from launcher.list the launcher automation clip under it (beats from the clip start), with an arranger clip ref from arranger.list the arranger automation clip at exactly its place (content beats, as for automationClip; a shorter automation clip inside it is reached with automationClip); the clip's track must be the parameter's; scope {automationClip: {start, length}} reads that arranger automation clip (beats are its content beats: a point at beat b plays at start + b - playStart while its loop is off; points outside its played content never play); transport lanes take no scope. Returns ref, lane {exists (the lane, or with scope the automation clip), count, pointsHash} for the whole lane (pass pointsHash as expect to automation.points.set) and points [{beat, value (normalized 0..1), display (the parameter's own text for value, e.g. \"128 bpm\", \"7/8\", \"D\", \"Minor\"), interpolation linear|hold, curve -1..1, spread 0..1 (normalized like value: the range in which Bitwig lets the point land anew on each pass, the Inspector's Spread; 0 none)}] in lane order (a step is several points at one beat) inside the optional range, at most 1024 (truncated says more exist). Beats are quarter notes. Time signature and option lanes (rootKey, scale, device list parameters) are stepped: their points always hold with curve 0. Boolean parameters are unsupported_scope. A MIDI lane's value is the message value: CC n/127 (display 0.0..127.0), pitch bend 0.5 centre (display -100 %..100 %); reading a missing MIDI lane never creates it (lane.exists false). Native read (version-gated); no selection."
 AUTOMATION_POINTS_SET_DESCRIPTION = 'Write the automation points of one parameter (target and scope as automation.points.get). points [{beat, value, interpolation linear|hold, curve -1..1, spread 0..1}] have non-decreasing beats (a step is points at one beat in order, the last carrying the outgoing segment shape); value is the normalized 0..1 value a read returned or {display: "800 Hz"}, which Bitwig\'s own text parser reads on that parameter, a bare number in the unit it shows (text it cannot read, or a number in another unit than the parameter shows, is unsupported_unit; past either end of its range is out_of_bounds; nothing is written). Points are identified by beat and order at that beat: omitted interpolation/curve/spread: without range a listed point keeps the value of the point in the same place (a new point: linear, 0, 0); with range they are linear, 0 and 0. Without range only the listed points are written and nothing is removed (at a beat holding several points list all of them, else an invalid_target error); range {start, end} makes the points with start <= beat <= end exactly the listed ones (they must lie inside it); range "all" does that for the whole lane; of two adjacent range writes the later owns the boundary beat. Points read by automation.points.get can be written back as {beat, value, interpolation, curve, spread}: the same request again is already_matched. expect.pointsHash, when given, must equal a fresh automation.points.get (else stale/target_changed with observed, nothing changed). Creates the lane when missing, a MIDI lane together with its MIDI parameter in the same Undo step ({display} values need the lane to exist: create it with normalized values first); with scope the automation clip must already exist (else target_not_found with next automation.clips.insert; a point write never creates it). Without scope a write never reaches behind an arranger automation clip, where Bitwig plays the clip instead of the lane: a range reaching into one, or a listed point strictly inside one, is refused as overlap (nothing written); write into the clip with scope automationClip. MIDI lanes send their messages into the track\'s device chain: plug-ins and MIDI-reading modulators follow them, Bitwig\'s own instruments ignore pitch bend from a lane. On a stepped lane (timeSignature, option lanes) points hold with curve 0 and no spread (linear, a curve or a spread is invalid_params), timeSignature takes {display: "7/8"} (also "3+3+2/8") or the value a read returned (any other normalized value is invalid_params), and an option lane takes the option label as {display: "D"} or {display: "Minor"} (a bare string is invalid_params) or a normalized value, which snaps to the nearest option; tempo takes {display: "128 bpm"} and stores only linear points with curve 0 and no spread (Bitwig turns hold, a curve or a spread into them there, so they are unsupported_scope; write a step as two points at one beat). An empty points list with a range clears it, leaving only Bitwig\'s own base point at beat 0, which counts as cleared. Returns summary {inserted, updated, removed, unchanged}. One native undoable edit, verified by reading the whole lane back; untouched points stay the same native objects. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry.'
 
-AUTOMATION_CLIPS_INSERT_DESCRIPTION = "Create an automation clip of one parameter, so automation.points.set with that scope can write into it (target as automation.points.get; transport lanes have none). scope {clip}: the launcher automation clip under that launcher clip (the clip's track must be the parameter's), Bitwig's own Create Automation Clip: it follows its parent clip, taking its loop and play range, and starts with one linear point at beat 0 holding the parameter's current value (write range \"all\" to replace it); when the slot already holds one nothing is written (already_matched). scope {automationClip: {start, length}}: an arranger automation clip there, Bitwig's own Insert Clip on the lane: the lane's automation over that range is copied into the clip (the lane points inside it and the values at its edges; a flat or empty lane gives one hold point with the value there), and Bitwig removes the lane points inside it and adds lane points at its edges, so the lane outside plays as before; the clip's content starts at the bar line at or before start (playStart is the rest, loop off); a clip already at exactly that place is already_matched, one overlapping another automation clip is refused as overlap (nothing written). The parameter's arranger lane is created first when missing (a MIDI lane together with its parameter), in the same Undo step. Changes no selection. Returns lane {exists, count, pointsHash} and points of the automation clip, automationClips (on the arranger), laneCreated. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry."
+AUTOMATION_CLIPS_INSERT_DESCRIPTION = "Create an automation clip of one parameter, so automation.points.set with that scope can write into it (target as automation.points.get; transport lanes have none). scope {clip} with a launcher clip: the launcher automation clip under it (the clip's track must be the parameter's), Bitwig's own Create Automation Clip: it follows its parent clip, taking its loop and play range, and starts with one linear point at beat 0 holding the parameter's current value (write range \"all\" to replace it); when the slot already holds one nothing is written (already_matched). scope {automationClip: {start, length}}: an arranger automation clip there, Bitwig's own Insert Clip on the lane: the lane's automation over that range is copied into the clip (the lane points inside it and the values at its edges; a flat or empty lane gives one hold point with the value there), and Bitwig removes the lane points inside it and adds lane points at its edges, so the lane outside plays as before; the clip's content starts at the bar line at or before start (playStart is the rest, loop off); a clip already at exactly that place is already_matched, one overlapping another automation clip is refused as overlap (nothing written). scope {clip} with an arranger clip ref: the same at exactly that clip's place, the automation clip that follows the clip (the clip's track must be the parameter's). The parameter's arranger lane is created first when missing (a MIDI lane together with its parameter), in the same Undo step. Changes no selection. Returns lane {exists, count, pointsHash} and points of the automation clip, automationClips (on the arranger), laneCreated. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry."
 
 
 SPECS: dict[str, ToolSpec] = {
@@ -170,8 +171,9 @@ SPECS: dict[str, ToolSpec] = {
             {"target": TIME_SIGNATURE},
             {"target": FILTER_FREQUENCY, "scope": {"clip": LAUNCHER_CLIP}},
             {"target": TRACK_VOLUME, "scope": {"automationClip": {"start": 32, "length": 16}}},
+            {"target": MIDI_CC74, "scope": {"clip": ARRANGER_CLIP}},
         ),
-        summary="Read the automation points of a parameter by ref (track volume/pan, MIDI CC/pitch bend/pressure lane, device or Grid parameter, transport tempo/timeSignature/rootKey/scale) on the arranger lane (with its automationClips), or with scope.clip / scope.automationClip in an automation clip. Returns lane {exists, count, pointsHash} and points.",
+        summary="Read the automation points of a parameter by ref (track volume/pan, MIDI CC/pitch bend/pressure lane, device or Grid parameter, transport tempo/timeSignature/rootKey/scale) on the arranger lane (with its automationClips), with scope.clip in a launcher or arranger clip's own automation, or with scope.automationClip in an arranger automation clip. Returns lane {exists, count, pointsHash} and points.",
     ),
     "automation.points.set": ToolSpec(
         AutomationPointsSetArgs,
@@ -228,6 +230,12 @@ SPECS: dict[str, ToolSpec] = {
                 "points": [{"beat": 0, "value": 0.3}, {"beat": 16, "value": 0.9}],
                 "range": "all",
             },
+            {
+                "target": {**TRACK_VOLUME, "id": "midi/1/pitchBend"},
+                "scope": {"clip": ARRANGER_CLIP},
+                "points": [{"beat": 0, "value": 0.5}, {"beat": 2, "value": 1}],
+                "range": "all",
+            },
         ),
         summary='Write points of one parameter ref (optional scope), value normalized or {display}, optional curve: without range only the listed points (nothing removed); range {start,end} or "all" becomes exactly the listed points; never behind an arranger automation clip. Optional expect.pointsHash. Stopped transport only.',
         requires=STOPPED,
@@ -238,9 +246,10 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=(
             {"target": FILTER_FREQUENCY, "scope": {"clip": LAUNCHER_CLIP}},
+            {"target": MIDI_CC74, "scope": {"clip": ARRANGER_CLIP}},
             {"target": TRACK_VOLUME, "scope": {"automationClip": {"start": 32, "length": 16}}},
         ),
-        summary="Create an automation clip of a parameter: under a launcher clip (scope.clip) or on the arranger lane (scope.automationClip {start, length}), so scoped automation.points.set can write into it. Stopped transport only.",
+        summary="Create an automation clip of a parameter: a launcher or arranger clip's own (scope.clip) or one on the arranger lane (scope.automationClip {start, length}), so scoped automation.points.set can write into it. Stopped transport only.",
         requires=STOPPED,
     ),
 }
