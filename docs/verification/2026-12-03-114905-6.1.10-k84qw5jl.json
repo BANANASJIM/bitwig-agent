@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "7012d2e9",
+    "build": "7012d2e9+2bac821410d8"
+  },
+  "checks": [
+    {
+      "capability": "devices.sidechain",
+      "methods": {
+        "devices.sidechain.get": "sha256:5f47d9537026aa984df4d8ca882808fbe22d0172311949cf169a8718185fef86",
+        "devices.sidechain.set": "sha256:53b74017bbd131f17388487113b564f89d47598aa11f55aaa082b2ef1e905a5e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.modulators-read",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.describe": "sha256:b190be9bec1703707a372b84aea8a581f839490b2aaefaa389a308ef32a07acb",
+        "modulators.get": "sha256:6c3ec6b2c8bf103a8170b8e0cbd5bf3092d146f73671a43f69dbefb2d6b3225a"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:c59862ddc375a9f0"
+}

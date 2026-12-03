@@ -502,9 +502,8 @@ def test_arranger_targets_take_the_ops_bitwig_runs_on_arranger_clips():
     assert validate_call("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": "makeUnique"})
     for op in ("doubleContent", "autoFade", "normalize"):
         assert reason("clips.transform", {"targets": [ARRANGER_CLIP_REF], "op": op}) == "unsupported_scope"
-    # On an arranger audio clip Bitwig ran gain on the previously selected clip (X9a native run): launcher only.
-    with pytest.raises(ValidationError):
-        validate_call("clips.gain", {"target": ARRANGER_CLIP_REF, "deltaDb": -3})
+    # An arranger clip's gain is a native call on its events, never Bitwig's command (X9a: it ran on another clip).
+    assert validate_call("clips.gain", {"target": ARRANGER_CLIP_REF, "deltaDb": -3})
     with pytest.raises(ValidationError):
         validate_call("clips.duplicate", {"target": ARRANGER_CLIP_REF})
     with pytest.raises(ValidationError):

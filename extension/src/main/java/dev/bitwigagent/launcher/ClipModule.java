@@ -91,6 +91,7 @@ public final class ClipModule implements HostModule {
     private final ClipTempo tempo;
     private final ClipFades fades;
     private final ClipPitch pitch;
+    private final ClipGain gain;
     private final PortHandle<ClipImport.Access> imports;
     private final LauncherCopies launcherCopies;
 
@@ -108,6 +109,7 @@ public final class ClipModule implements HostModule {
             ClipTempo tempo,
             ClipFades fades,
             ClipPitch pitch,
+            ClipGain gain,
             PortHandle<ClipImport.Access> imports) {
         this.state = state;
         this.scheduler = state.scheduler;
@@ -124,6 +126,7 @@ public final class ClipModule implements HostModule {
         this.tempo = tempo;
         this.fades = fades;
         this.pitch = pitch;
+        this.gain = gain;
         this.imports = imports;
         this.launcherCopies = launcherCopies;
     }
@@ -432,7 +435,8 @@ public final class ClipModule implements HostModule {
                 pitch.shift(op, p, op.result::complete);
                 break;
             case "clips.gain":
-                command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
+                if (isArranger(p.getAsJsonObject("target"))) gain.change(op, p, op.result::complete);
+                else command(op, method, p, ClipCommands.gain(p.get("deltaDb").getAsInt()));
                 break;
             case "clips.split":
                 edits.split(op, p, op.result::complete);
