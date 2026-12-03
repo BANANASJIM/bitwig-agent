@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -135,10 +136,11 @@ def managed(session: int) -> bitwig.Process | None:
     return next((p for p in bitwig.processes() if p.session == session), None)
 
 
-def start_monitor(run: Path) -> int:
-    """The link monitor, once it holds its first pw-dump snapshot (before Bitwig starts)."""
+def start_monitor(run: Path, fd: int) -> int:
+    """The link monitor, holding the harness lock fd until native-down ends it, once it holds its first pw-dump
+    snapshot (before Bitwig starts)."""
     log = run / "monitor.log"
-    pid = spawn([sys.executable, "-m", "native.monitor", run.name], log)
+    pid = spawn([sys.executable, "-m", "native.monitor", run.name], log, pass_fds=(fd,))
     if not bitwig.wait_until(lambda: monitor.STARTED in log.read_text(encoding="utf-8"), MONITOR_SECONDS, 0.1):
         os.kill(pid, signal.SIGTERM)
         raise SystemExit(f"refusing: the link monitor did not start within {MONITOR_SECONDS}s; see {log}")
@@ -146,9 +148,12 @@ def start_monitor(run: Path) -> int:
 
 
 def start_run(config: Config, host: Host, extension: str, jar: str | None) -> tuple[Path, list[sandbox.Mount]]:
-    """The run directory with its project copy, run.json and the real-directory snapshot before launch."""
-    run = config.runs / f"{time.strftime('%Y-%m-%d-%H%M%S')}-{host.name}"
-    run.mkdir(parents=True)
+    """The run directory with its project copy, run.json and the real-directory snapshot before launch.
+
+    The run id starts with the time, so ids sort by start, and ends in a unique suffix, so two starts in one second
+    get two directories."""
+    config.runs.mkdir(parents=True, exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y-%m-%d-%H%M%S')}-{host.name}-", dir=config.runs))
     shutil.copytree(config.fixture, run / "project" / config.fixture.name)
     table = host_mounts(config, host)
     iso, user = config.iso(host), run / "user"
@@ -214,7 +219,19 @@ def settle(config: Config, run: Path, session: int) -> int:
     return process.pid
 
 
-def up(config: Config, name: str, extension: str) -> Path:
+def take_lock(wait: float) -> int:
+    """The harness lock, waiting up to wait seconds for it (see lock.acquire)."""
+    fd = lock.acquire()
+    if fd is None and wait:
+        print(f"waiting for the harness lock; owner {json.dumps(lock.owner())}", flush=True)
+        fd = lock.acquire(wait)
+    if fd is None:
+        raise SystemExit(f"refusing: another run holds the harness lock: {lock.owner()}")
+    return fd
+
+
+def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
+    """Every refusal comes before the run directory exists; wait is how long to queue for the lock."""
     host = config.host(name)
     expected, found = doctor.expected_jar(host), doctor.jar_sha(host)
     if found != expected:
@@ -228,17 +245,20 @@ def up(config: Config, name: str, extension: str) -> Path:
     )
     if installed.is_file():
         require_adapter(host, installed)
-    refuse_running()
-    fd = lock.acquire()
-    if fd is None:
-        raise SystemExit(f"refusing: another run holds the harness lock: {lock.owner()}")
+    sandbox.refuse_real_user_dirs(config.iso(host) / "BWS")
+    fd = take_lock(wait)
+    try:
+        refuse_running()  # after the lock: a queued run starts only once the previous sandbox has released it
+    except SystemExit:
+        os.close(fd)
+        raise
     run, table = start_run(config, host, extension, found)
     pipewire.ensure_sink()
-    monitor_pid = start_monitor(run)
+    monitor_pid = start_monitor(run, fd)
     argv = sandbox.argv(table, run / "project" / config.fixture.name / f"{config.fixture.name}.bwproject")
     (run / "bwrap-argv.txt").write_text(subprocess.list2cmdline(argv) + "\n", encoding="utf-8")
     env = sandbox.environment(os.environ, config.display, config.port)
-    session = spawn(argv, run / "bitwig.out", env=env, pass_fds=(fd,))
+    session = spawn(argv, run / "bitwig.out", env=env, pass_fds=(fd, lock.hold(lock.sandbox_path(run))))
     try:
         lock.write_owner(
             {"run": str(run), "host": name, "session": session, "monitor": monitor_pid, "port": config.port}
@@ -264,7 +284,10 @@ def owned_run() -> tuple[dict[str, Any], Path]:
         raise SystemExit("no harness run; start one with native-up")
     run = Path(owner["run"])
     if os.environ.get(TOKEN) != run.name:
-        raise SystemExit(f"refusing: the current run is not yours; native-up printed its id as {TOKEN}=<run id>")
+        raise SystemExit(
+            f"refusing: the current run is not yours; native-up printed its id as {TOKEN}=<run id>: export it, "
+            f"or prefix each call with it where the shell keeps no exports ({TOKEN}=<run id> pixi run native-cli ...)"
+        )
     return owner, run
 
 
@@ -277,14 +300,12 @@ def down(config: Config) -> None:
     owner, run = owned_run()
     process = managed(owner["session"])
     quit_kind = bitwig.quit_bitwig(process, run) if process else evidence.read_run(run).get("aborted", "gone")
-    if quit_kind == "alive" or not bitwig.wait_until(lambda: not lock.held(), LOCK_SECONDS):
+    sandbox_lock = lock.sandbox_path(run)
+    if quit_kind == "alive" or not bitwig.wait_until(lambda: not lock.held(sandbox_lock), LOCK_SECONDS):
         raise SystemExit(
-            f"FAIL: the sandbox is still running (quit: {quit_kind}, lock held); the monitor keeps recording "
+            f"FAIL: the sandbox is still running (quit: {quit_kind}, sandbox lock held); the monitor keeps recording "
             "and the run stays owned. Inspect with native-status, end it, then run native-down again."
         )
-    if bitwig.alive(owner["monitor"]):
-        os.kill(owner["monitor"], signal.SIGTERM)
-    bitwig.wait_until(lambda: not bitwig.alive(owner["monitor"]), 5)
     host = config.host(owner["host"])
     after = evidence.snapshot(snapshot_roots(host_mounts(config, host)))
     evidence.write_snapshot(run / "real-after.tsv.gz", after)
@@ -294,13 +315,16 @@ def down(config: Config) -> None:
     if log_dir.is_dir():
         shutil.copytree(log_dir, run / "bitwig-log", dirs_exist_ok=True)
     evidence.update_run(run, quit=quit_kind, lockReleased=True, ended=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-    lock.clear_owner()
+    lock.clear_owner(run)
+    if bitwig.alive(owner["monitor"]):  # ending the monitor releases the harness lock to the next run
+        os.kill(owner["monitor"], signal.SIGTERM)
+    bitwig.wait_until(lambda: not bitwig.alive(owner["monitor"]), 5)
     proof(config, str(run))
 
 
-def reset(config: Config, name: str, extension: str) -> None:
+def reset(config: Config, name: str, extension: str, wait: float = 0) -> None:
     down(config)
-    up(config, name, extension)
+    up(config, name, extension, wait)
 
 
 def cli(args: list[str]) -> int:
@@ -344,7 +368,7 @@ def shot(config: Config) -> Path:
 def status(config: Config) -> None:
     """Read-only: the harness owner, the lock and every Bitwig process with its sandbox mounts."""
     owner = lock.owner()
-    print(f"lock {'held' if lock.held() else 'free'}; owner {json.dumps(owner)}")
+    print(f"lock {'held' if lock.held(lock.lock_path()) else 'free'}; owner {json.dumps(owner)}")
     for process in bitwig.processes():
         line = f"Bitwig pid {process.pid} display {process.display or '-'} port {process.port}"
         if owner and process.session == owner["session"]:

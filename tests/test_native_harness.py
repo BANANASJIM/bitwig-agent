@@ -7,6 +7,7 @@ bitwig-agent CLI); every decision runs in the harness code itself.
 import gzip
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -105,6 +106,29 @@ def test_load_reads_the_selected_file_and_refuses_a_missing_one(tmp_path, monkey
         config.load()
 
 
+def test_load_falls_back_from_the_checkout_to_the_per_user_file(tmp_path, monkeypatch):
+    monkeypatch.delenv("BWA_NATIVE_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setattr(config, "LOCAL", tmp_path / "checkout/native-hosts.local.toml")
+    with pytest.raises(SystemExit, match=re.escape(f"copy native-hosts.example.toml to {tmp_path}/xdg/bitwig-agent/")):
+        config.load()
+    (tmp_path / "xdg/bitwig-agent").mkdir(parents=True)
+    write_config(tmp_path / "xdg/bitwig-agent/native-hosts.toml", tmp_path, tmp_path / "user-root")
+    assert config.load().hosts["6.1.7"].root == tmp_path / "user-root"  # what a worktree without a copy finds
+    (tmp_path / "checkout").mkdir()
+    write_config(config.LOCAL, tmp_path, tmp_path / "checkout-root")
+    assert config.load().hosts["6.1.7"].root == tmp_path / "checkout-root"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("BWA_NATIVE_CONFIG", "~/xdg/bitwig-agent/native-hosts.toml")
+    assert config.load().hosts["6.1.7"].root == tmp_path / "user-root"
+
+
+def test_the_per_user_file_defaults_to_dot_config(monkeypatch):
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", "/home/someone")
+    assert config.user_config() == Path("/home/someone/.config/bitwig-agent/native-hosts.toml")
+
+
 def test_example_config_parses():
     with (config.ROOT / "native-hosts.example.toml").open("rb") as handle:
         import tomllib  # noqa: PLC0415 - only this test reads TOML directly
@@ -159,12 +183,11 @@ def test_user_dirs_are_fresh_folders_of_the_run_under_one_name_inside_and_outsid
     assert (bws / "Library/x.bwpreset").resolve() == tmp_path / "runs/b/user/Library/x.bwpreset"
 
 
-def test_user_dirs_refuse_a_real_directory_and_create_nothing(tmp_path):
+def test_user_dirs_refuse_a_real_directory_and_change_nothing(tmp_path):
     bws = tmp_path / "iso/BWS"
     (bws / "Library").mkdir(parents=True)
     with pytest.raises(SystemExit, match="are real directories; move them aside once"):
-        sandbox.link_user_dirs(bws, tmp_path / "runs/a/user")
-    assert not (tmp_path / "runs").exists()
+        sandbox.refuse_real_user_dirs(bws)
     assert not (bws / "Projects").exists()
     assert (bws / "Library").is_dir()
     assert not (bws / "Library").is_symlink()
@@ -522,14 +545,70 @@ def test_lock_is_exclusive_until_the_descriptor_closes(tmp_path, monkeypatch):
     fd = lock.acquire()
     assert fd is not None
     assert lock.acquire() is None
-    assert lock.held()
+    assert lock.held(lock.lock_path())
     os.close(fd)
-    assert not lock.held()
+    assert not lock.held(lock.lock_path())
+    sandbox_fd = lock.hold(lock.sandbox_path(tmp_path))
+    assert lock.held(lock.sandbox_path(tmp_path))
+    os.close(sandbox_fd)
+    assert not lock.held(lock.sandbox_path(tmp_path))
+
+
+def test_closing_a_run_never_removes_the_owner_of_a_newer_run(tmp_path, monkeypatch):
+    """Regression: the down of one run deleted the owner.json a run started right after it had just written."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
     assert lock.owner() is None
-    lock.write_owner({"run": "r"})
-    assert lock.owner() == {"run": "r"}
-    lock.clear_owner()
+    lock.write_owner({"run": str(tmp_path / "runs/new")})
+    lock.clear_owner(tmp_path / "runs/old")
+    assert lock.owner() == {"run": str(tmp_path / "runs/new")}
+    lock.clear_owner(tmp_path / "runs/new")
     assert lock.owner() is None
+
+
+HOLDER = """
+import os, sys, time
+sys.path.insert(0, sys.argv[1])
+from native import lock
+fd = lock.acquire()
+print("held" if fd is not None else "busy", flush=True)
+time.sleep(float(sys.argv[2]))
+"""
+
+
+def hold_in_another_process(tmp_path: Path, seconds: float) -> subprocess.Popen[str]:
+    """A separate process (another agent's run) that takes the harness lock and keeps it for seconds."""
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(Path(lock.__file__).parents[1]), str(seconds)],
+        env={**os.environ, "XDG_RUNTIME_DIR": str(tmp_path)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout is not None
+    assert holder.stdout.readline() == "held\n"
+    return holder
+
+
+def test_a_waiting_acquire_takes_the_lock_once_the_other_process_releases_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    holder = hold_in_another_process(tmp_path, 0.5)
+    assert lock.acquire() is None
+    fd = lock.acquire(math.inf)
+    assert fd is not None
+    assert holder.wait(5) == 0  # the lock came only after the holder exited
+    os.close(fd)
+
+
+def test_a_waiting_acquire_gives_up_after_its_timeout_and_restores_the_alarm(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    holder = hold_in_another_process(tmp_path, 30)
+    try:
+        before = signal.getsignal(signal.SIGALRM)
+        assert lock.acquire(0.2) is None
+        assert signal.getsignal(signal.SIGALRM) is before
+        assert signal.getitimer(signal.ITIMER_REAL) == (0.0, 0.0)
+    finally:
+        holder.kill()
+        holder.wait()
 
 
 # evidence
@@ -647,7 +726,8 @@ class Desktop:
         self.spawned: list[list[str]] = []
         self.calls: list[list[str]] = []
         self.killed: list[tuple[int, int]] = []
-        self.fds: list[int] = []
+        self.fds: list[int] = []  # descriptors the sandbox inherited
+        self.monitor_fds: dict[int, list[int]] = {}  # descriptors each monitor inherited
         self.bitwig_links: set[tuple[str, str]] = set()
         self.ignores: tuple = ()  # signals the sandbox survives
         self.monitor_starts = True
@@ -681,6 +761,7 @@ class Desktop:
             self.pw.links |= self.bitwig_links
             output.write_text("started\n", encoding="utf-8")
         else:
+            self.monitor_fds[pid] = [os.dup(fd) for fd in options["pass_fds"]]  # its own copy, as on fork
             (self.proc / str(pid)).mkdir()
             (self.proc / str(pid) / "comm").write_text("python\n", encoding="utf-8")
             output.write_text(f"[r] {monitor.STARTED}\n" if self.monitor_starts else "", encoding="utf-8")
@@ -720,13 +801,15 @@ class Desktop:
     def kill(self, pid, sig):
         self.killed.append((pid, sig))
         shutil.rmtree(self.proc / str(pid))
+        for fd in self.monitor_fds.pop(pid, []):
+            os.close(fd)
 
 
 @pytest.fixture
 def desktop(tmp_path, monkeypatch):
     fake = Desktop(tmp_path, monkeypatch)
     yield fake
-    for fd in fake.fds:
+    for fd in [*fake.fds, *(fd for fds in fake.monitor_fds.values() for fd in fds)]:
         os.close(fd)
 
 
@@ -793,9 +876,10 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert desktop.spawned[1][0] == "bwrap"
     assert desktop.calls == [["status"], ["audio", "route", "--mode=silent"]]
     assert (lock.owner() or {})["session"] == 102
-    assert lock.held()
-    with pytest.raises(SystemExit, match=re.escape("Bitwig already running (pid 1102 on :9)")):
+    assert lock.held(lock.lock_path())
+    with pytest.raises(SystemExit, match="another run holds the harness lock"):
         harness.up(cfg, "6.1.7", "")
+    assert list(cfg.runs.iterdir()) == [run]
     harness.status(cfg)
     assert "managed; missing mounts []" in capsys.readouterr().out
     monkeypatch.setenv("BWA_NATIVE_RUN", run.name)
@@ -809,6 +893,7 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     assert desktop.home / "Bitwig Studio" in harness.snapshot_roots(harness.host_mounts(cfg, cfg.host("6.1.7")))
     assert desktop.killed == [(101, signal.SIGTERM)]
     assert lock.owner() is None
+    assert not lock.held(lock.lock_path())  # ending the monitor handed the lock to the next run
     assert evidence.read_run(run)["quit"] == "clean"
     proof = (run / "proof.txt").read_text(encoding="utf-8")
     assert "FAIL  audio monitor" in proof  # the fake monitor wrote no summary line
@@ -871,7 +956,9 @@ def test_down_keeps_a_run_that_does_not_end(tmp_path, desktop, monkeypatch):
     run = owned(desktop, monkeypatch, cfg)
     monkeypatch.setattr(harness, "LOCK_SECONDS", 0)
     monkeypatch.setattr(bitwig, "quit_bitwig", lambda process, run: "clean")
-    with pytest.raises(SystemExit, match=re.escape("FAIL: the sandbox is still running (quit: clean, lock held)")):
+    with pytest.raises(
+        SystemExit, match=re.escape("FAIL: the sandbox is still running (quit: clean, sandbox lock held)")
+    ):
         harness.down(cfg)  # a child of the fake sandbox still holds the lock
 
     def quit_but_stay(process, run):
@@ -881,7 +968,8 @@ def test_down_keeps_a_run_that_does_not_end(tmp_path, desktop, monkeypatch):
     monkeypatch.setattr(bitwig, "quit_bitwig", quit_but_stay)
     with pytest.raises(SystemExit, match=re.escape("FAIL: the sandbox is still running (quit: alive")):
         harness.down(cfg)
-    assert not lock.held()  # refused on the quit result alone
+    assert not lock.held(lock.sandbox_path(run))  # refused on the quit result alone
+    assert lock.held(lock.lock_path())  # the monitor keeps the run's place: no next run starts
     assert lock.owner() is not None
     assert bitwig.alive(101)  # the monitor keeps recording
     assert not (run / "real-after.tsv.gz").exists()
@@ -1052,6 +1140,8 @@ def test_up_refuses_a_running_bitwig_a_held_lock_an_uninitialised_home_and_a_wro
     running = fake_process(desktop.proc, 5, DISPLAY=":0")
     with pytest.raises(SystemExit, match=re.escape("Bitwig already running (pid 5 on :0)")):
         harness.up(cfg, "6.1.7", "")
+    assert not lock.held(lock.lock_path())
+    assert not cfg.runs.exists()
     (running / "comm").write_text("bash\n", encoding="utf-8")
     projects = cfg.iso(cfg.host("6.1.7")) / "BWS/Projects"
     projects.symlink_to(tmp_path / "runs/other/user/Projects")
@@ -1066,6 +1156,62 @@ def test_up_refuses_a_running_bitwig_a_held_lock_an_uninitialised_home_and_a_wro
     monkeypatch.setattr(doctor, "shared", lambda name: [{"version": "6.1.7", "jarSha256": "other"}])
     with pytest.raises(SystemExit, match=re.escape("is not 6.1.7's other")):
         harness.up(cfg, "6.1.7", "")
+
+
+def test_up_refuses_real_user_dirs_before_it_creates_or_locks_anything(tmp_path, desktop, monkeypatch):
+    """Regression G-H1: the refusal came after the run directory and the project copy existed."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    (cfg.iso(cfg.host("6.1.7")) / "BWS/Library").mkdir()
+    with pytest.raises(SystemExit, match="are real directories"):
+        harness.up(cfg, "6.1.7", "")
+    assert not cfg.runs.exists()
+    assert not lock.held(lock.lock_path())
+    assert desktop.spawned == []
+
+
+def test_two_runs_started_in_the_same_second_get_their_own_directories(tmp_path, desktop, monkeypatch):
+    """Regression G-H2: run ids had one-second resolution, so the second start crashed with FileExistsError."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    monkeypatch.setattr(harness.time, "strftime", lambda fmt: "2026-12-02-120000")
+    first, _ = harness.start_run(cfg, cfg.host("6.1.7"), "", None)
+    second, _ = harness.start_run(cfg, cfg.host("6.1.7"), "", None)
+    assert first != second
+    assert first.name.startswith("2026-12-02-120000-6.1.7-")
+    assert second.name.startswith("2026-12-02-120000-6.1.7-")
+    assert sorted(cfg.runs.iterdir()) == sorted([first, second])
+
+
+def test_a_waiting_up_starts_once_the_other_run_releases_the_lock(tmp_path, desktop, monkeypatch, capsys):
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    capsys.readouterr()
+    holder = hold_in_another_process(tmp_path, 0.5)
+    lock.write_owner({"run": "elsewhere"})  # the other run's owner, removed by its own down
+    run = harness.up(cfg, "6.1.7", "", math.inf)
+    assert holder.wait(5) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('waiting for the harness lock; owner {"run": "elsewhere"}\n')
+    assert (lock.owner() or {})["run"] == str(run)
+
+
+def test_a_queued_up_waits_for_the_previous_down_to_finish_not_for_bitwig_to_exit(tmp_path, desktop, monkeypatch):
+    """Regression: Bitwig's exit released the lock, so the next run started and wrote its owner.json while the
+    previous native-down was still closing its evidence, and that down then deleted the new run's owner."""
+    cfg = prepared(tmp_path, desktop, monkeypatch)
+    first = owned(desktop, monkeypatch, cfg)
+    desktop.end_bitwig()  # the sandbox has exited; native-down has not closed the run yet
+    with pytest.raises(SystemExit, match="another run holds the harness lock"):
+        harness.up(cfg, "6.1.7", "", 0.2)
+    assert (lock.owner() or {})["run"] == str(first)
+    assert list(cfg.runs.iterdir()) == [first]
+    harness.down(cfg)
+    assert lock.owner() is None
+    monkeypatch.delenv("BWA_NATIVE_RUN")
+    second = harness.up(cfg, "6.1.7", "", 0.2)
+    assert (lock.owner() or {})["run"] == str(second)
+    monkeypatch.setenv("BWA_NATIVE_RUN", first.name)
+    with pytest.raises(SystemExit, match="the current run is not yours"):
+        harness.down(cfg)  # the first run's owner cannot close the second run
+    assert (lock.owner() or {})["run"] == str(second)
 
 
 def test_down_without_a_run_quits_only_bitwig_on_the_test_display(tmp_path, desktop, monkeypatch):
@@ -1099,6 +1245,12 @@ def test_entry_point_dispatches_commands(tmp_path, desktop, monkeypatch, capsys)
         entry.main(["shot"])
     finished_run(tmp_path / "state/runs/r")
     assert entry.main(["proof", str(tmp_path / "state/runs/r")]) == 0
+    calls = []
+    monkeypatch.setattr(harness, "up", lambda cfg, host, ext, wait: calls.append((host, ext, wait)))
+    monkeypatch.setattr(harness, "reset", lambda cfg, host, ext, wait: calls.append((host, ext, wait)))
+    for argv in (["up", "6.1.7"], ["up", "6.1.7", "", "--wait"], ["reset", "6.1.7", "x", "--wait", "90"]):
+        assert entry.main(argv) == 0
+    assert calls == [("6.1.7", "", 0), ("6.1.7", "", math.inf), ("6.1.7", "x", 90.0)]
 
 
 def test_shot_captures_the_bitwig_window_into_the_run(tmp_path, monkeypatch, quiet):
@@ -1242,7 +1394,7 @@ def test_entry_point_records_verdicts_of_the_current_run(tmp_path, desktop, monk
     monkeypatch.setenv("BWA_NATIVE_RUN", RUN_ID)
     assert entry.main(["verdict", "project.save", "pass", "--judgement=tester"]) == 0
     assert json.loads(capsys.readouterr().out)["judgement"] == "tester"
-    lock.clear_owner()
+    lock.clear_owner(run)
     assert entry.main(["record", RUN_ID]) == 0
     assert capsys.readouterr().out == f"{tmp_path / 'verification' / RUN_ID}.json\n"
 

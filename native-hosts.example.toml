@@ -1,5 +1,6 @@
-# Native test harness configuration (scripts/native). Copy this file to native-hosts.local.toml
-# (git-ignored) or point BWA_NATIVE_CONFIG at your copy, then edit the paths. Paths may start with ~.
+# Native test harness configuration (scripts/native). Copy this file to ~/.config/bitwig-agent/native-hosts.toml
+# (every checkout and worktree finds it), to native-hosts.local.toml of one checkout (git-ignored), or point
+# BWA_NATIVE_CONFIG at your copy, then edit the paths. Paths may start with ~.
 # Everything under state_root stays outside any repository: isolated homes with licence copies,
 # fixtures and run evidence.
 
