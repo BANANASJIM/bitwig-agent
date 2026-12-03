@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 91 of 120 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 92 of 120 common tasks (77%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 91 |
+| ● Verified | 92 |
 | ◔ Available, not yet verified | 0 |
-| ◑ Partial | 29 |
+| ◑ Partial | 28 |
 | ○ Not supported | 0 |
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
@@ -30,7 +30,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 18 | 0 | 9 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -77,7 +77,7 @@ Tasks marked † are less common and not counted above.
 | Search preset files by name, folder, creator and category | ◑ Partial, verified on 6.1.10 Linux: Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Browse the device catalog | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | Insert a device or preset | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Drop a sample on a track to get a Sampler | ◑ Partial, verified on 6.1.10 Linux: Makes a plain Sampler; the drop modifiers for other Sampler setups are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Drop a sample on a track to get a Sampler | ◑ Partial, verified on 6.1.10 Linux: Makes a plain Sampler, which devices.sampler.slicing.set turns into a sliced one as a Ctrl-drop does; the other drop modifiers (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
 ## Arranger clips
 
@@ -142,7 +142,7 @@ Tasks marked † are less common and not counted above.
 | Read and set device parameters, including mix knobs | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Save a device as a preset † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`presets.save`](../PROTOCOL.md#domain-controls) |
-| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◑ Partial, verified on 6.1.10 Linux: Insert and parameters; a Sampler's sample, multisample zones (key and velocity ranges, sample region) and slices are read, but zones cannot be edited, and a sample loads only into a new Sampler. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
+| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
 | Use Drum Machine pads mapped to notes | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Use the effect devices: dynamics, EQ, filters and more | ◑ Partial, verified on 6.1.10 Linux: Insert and parameters only; graphic editors outside the parameter list are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Insert and edit Grid devices | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
@@ -164,7 +164,9 @@ Tasks marked † are less common and not counted above.
 | Choose a device's sidechain source | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ Partial, verified on 6.1.10 Linux: The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set plug-in parameters | ◑ Partial, verified on 6.1.10 Linux: Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig versions in status supportedBitwig): plug-in values are read and written natively, elsewhere native_unavailable. (also verified on 6.1.7 Linux) | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Configure a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Parameters, and slices: read with the slicing mode, divisions, onset sensitivity and sliced range, and inserted, moved and deleted by hand; the slicing mode and settings and per-slice settings cannot be changed. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls) |
+| Configure a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Parameters, the slicing mode and its setting (read and set), and slices inserted, moved and deleted by hand; per-slice settings cannot be changed. (also verified on 6.1.7 Linux) | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls) |
+| Load a sample into an existing Sampler † | ● Verified on 6.1.10 Linux | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
+| Edit a Sampler's multisample zones † | ◑ Partial, verified on 6.1.10 Linux: A zone's key and velocity ranges, root key and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
 | Move a device in its chain † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
 ## Automation
@@ -185,7 +187,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Detect an audio event's tempo, set it as the project tempo | ◑ Partial, verified on 6.1.10 Linux: Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
-| Slice audio in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Set fades and fade curves | ◑ Partial, verified on 6.1.10 Linux: Audio clips on the timeline: a clip's fade in and fade out length, curve (linear or S-curve) and level are set and read back. Audio clips in the Clip Launcher: only auto-fade and reset fades, which are sent and not read back. Fades on the audio events inside a clip and crossfades are not available. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
 | Reverse an audio event or change its pitch | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
 
@@ -215,8 +217,8 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Bounce in place | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Bounce to a new track, keeping the source † | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Slice audio to a Drum Machine | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
-| Slice audio to a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Launcher and timeline audio clips become a sliced Sampler track with a clip that plays the slices, but always in Bitwig's default slicing (8 equal slices); the slicing mode and count cannot be chosen, and clips with several audio events or warped audio are not taken. (also verified on 6.1.7 Linux, 6.1.4 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio to a Drum Machine | ● Verified on 6.1.10 Linux (also verified on 6.1.7 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Slice audio to a sliced Sampler | ◑ Partial, verified on 6.1.10 Linux: Launcher and timeline audio clips with one audio event become a sliced Sampler track with a clip that plays the slices, sliced by transients, beats or equal divisions; clips with several audio events are not taken, and a warped clip's slices play at the sample's own speed (Bitwig's own command bounces the clip first). (also verified on 6.1.7 Linux) | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
 ## Projects and export
 

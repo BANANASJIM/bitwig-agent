@@ -1,5 +1,7 @@
 package dev.bitwigagent.nativehost;
 
+import com.google.gson.JsonObject;
+import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.TrackFactories;
 import dev.bitwigagent.launcher.AudioClipWrite;
 import dev.bitwigagent.launcher.ClipSlicer;
@@ -10,7 +12,6 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.BiFunction;
 
 /**
  * Exact bindings for Slice to Drum Machine and Slice to Multisample without the dialog (X12a probe, 6.1.7). The
@@ -30,7 +31,9 @@ import java.util.function.BiFunction;
  * new Sampler's own root key), appends an instrument track to the root group ({@code track.root.create}, {@code
  * track.groupNode.add}), inserts the Sampler first in its devices ({@code device.list.insert}) and then slices it
  * ({@code sampler.factory.slice}: the single sample becomes a sliced one in Bitwig's default slicing, Divisions 8 from
- * key C1, which needs the device in the project). Here the Sampler is made from the audio event's own file and the
+ * key C1, which needs the device in the project); a requested slicing mode and setting are then set with the Sampler's
+ * own slicing setters ({@link NativeSamplerAccess#slicing}), whose transactions merge into this one. Here the Sampler
+ * is made from the audio event's own file and the
  * seconds it plays, so nothing is bounced. The note clip is the slice destination's: a new note clip spanning the slice
  * source ({@code slice.source.start}, {@code slice.source.end}) with a note per slice on the key the Sampler plays it
  * with ({@code sample.sliced.sliceKey}), placed by the source on the new track ({@code slice.source.place}: the
@@ -63,7 +66,7 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
 
     /** Building a sliced Sampler track from an audio event, bound on first use. */
     final class Sampling {
-        static final String LABEL = "Slice to Sampler";
+        static final String LABEL = "Slice to Sampler", NOTES_LABEL = "Insert Slice Notes";
         /** A warp map that plays its audio linearly has its two end anchors only. */
         static final int LINEAR = 2;
 
@@ -71,6 +74,9 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         final NativeNoteWriteAccess notes;
         final Object instrument;
         final Method file, start, length, sampleStart, sampleEnd, points, sampler, slice;
+        /** A warp point's second of the audio, bound only for a warped event. */
+        final LazyBinding<Method> time = new LazyBinding<>("Exact warp point bindings unavailable: ");
+
         final Method track, add, devices, insert, name, sliceStart, sliceEnd, key, from, to, clip, place;
 
         Sampling() throws ReflectiveOperationException {
@@ -109,6 +115,27 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
                     "arranger.noteClip.create", a.type("arranger.noteClip"), true, double.class, double.class);
             place = a.exactMethod(
                     "slice.source.place", void.class, false, a.type("arranger.noteClip"), a.type("track.player"));
+        }
+
+        /**
+         * The event as the note plan maps it: a linear warp map by the event's start, length and sample range (the
+         * Slice to sliced Sampler path verified on 6.1.4, 6.1.7 and 6.1.10), a warped one by its beat markers, each a
+         * point of the warp map on its beat ({@code event.timed.start}) at its second of the sample.
+         */
+        SamplerNotes.Event event(Object event) {
+            double start = (Double) a.invoke(this.start, event), from = (Double) a.invoke(sampleStart, event);
+            List<?> anchors = (List<?>) a.invoke(points, clips.warpMap(event));
+            if (anchors.size() == LINEAR)
+                return SamplerNotes.Event.linear(
+                        start, (Double) a.invoke(length, event), from, (Double) a.invoke(sampleEnd, event));
+            double[] seconds = new double[anchors.size()], beats = new double[anchors.size()];
+            for (int i = 0; i < seconds.length; i++) {
+                seconds[i] = (Double) a.invoke(
+                        time.get(() -> a.exactMethod("audio.warpPoint.sampleTime", double.class, false)),
+                        anchors.get(i));
+                beats[i] = (Double) a.invoke(this.start, anchors.get(i));
+            }
+            return new SamplerNotes.Event(start, from, seconds, beats);
         }
 
         /** The slices of the sliced sample the Sampler holds, with their keys. */
@@ -156,41 +183,69 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         return TrackFactories.added(before, tracks.ids(at.project));
     }
 
+    /** The native objects a made sliced Sampler's note clip is placed with. */
+    private static final class Placing {
+        final Object project, device, track, source;
+
+        Placing(Object project, Object device, Object track, Object source) {
+            this.project = project;
+            this.device = device;
+            this.track = track;
+            this.source = source;
+        }
+    }
+
     @Override
     public ClipSlicer.Sampled sampler(
-            AudioClipWrite.Clip target,
-            Runnable check,
-            ClipSlicer.Shape admit,
-            BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
+            AudioClipWrite.Clip target, Runnable check, ClipSlicer.Shape admit, JsonObject slicing) {
         Sampling b = sampling();
         NativeAudioClip.Located at = clips.locate(target, check);
         List<Object> events = at.audio ? clips.events(at.clip) : List.of();
-        boolean linear = events.size() == 1
-                && ((List<?>) a.invoke(b.points, clips.warpMap(events.get(0)))).size() == Sampling.LINEAR;
         Object source = a.construct(target.arrangerRef != null ? arrangerSource : launcherSource, at.clip);
         List<String> before = tracks.ids(at.project);
         at.guard.run();
-        admit.admit(at.audio, events.size(), linear);
+        admit.admit(at.audio, events.size());
         Object event = events.get(0);
         double sampleStart = (Double) a.invoke(b.sampleStart, event), sampleEnd = (Double) a.invoke(b.sampleEnd, event);
-        SamplerNotes.Event played = new SamplerNotes.Event(
-                (Double) a.invoke(b.start, event), (Double) a.invoke(b.length, event), sampleStart, sampleEnd);
-        Object[] device = new Object[1];
-        int[] slices = new int[1];
+        SamplerNotes.Event played = b.event(event);
+        Object[] made = new Object[2];
+        SlicingSettings[] asked = new SlicingSettings[1];
+        if (slicing != null) b.samplers.requireSlicing();
         b.notes.transaction(at.project, Sampling.LABEL, () -> {
-            device[0] = a.invoke(b.sampler, null, a.invoke(b.file, event), sampleStart, sampleEnd, false);
-            Object track = a.invoke(b.track, tracks.root(at.project), b.instrument);
-            a.invoke(b.add, tracks.root(at.project), track);
-            a.invoke(b.insert, a.invoke(b.devices, track), device[0], 0, false, null);
-            a.invoke(b.slice, null, device[0]);
-            List<SamplerNotes.Slice> made = b.slices(device[0]);
-            slices[0] = made.size();
-            double from = (Double) a.invoke(b.from, source);
-            Object clip = a.invoke(b.clip, null, from, (Double) a.invoke(b.to, source) - from);
-            for (Note note : plan.apply(played, made)) b.notes.add(clip, note);
-            a.invoke(b.place, source, clip, track);
+            made[0] = a.invoke(b.sampler, null, a.invoke(b.file, event), sampleStart, sampleEnd, false);
+            made[1] = a.invoke(b.track, tracks.root(at.project), b.instrument);
+            a.invoke(b.add, tracks.root(at.project), made[1]);
+            a.invoke(b.insert, a.invoke(b.devices, made[1]), made[0], 0, false, null);
+            a.invoke(b.slice, null, made[0]);
+            if (slicing == null) return;
+            Object sliced = b.samplers.resource(b.samplers.sampler(made[0]));
+            SlicingSettings initial = b.samplers.slicing(sliced).settings;
+            asked[0] = initial.with(slicing);
+            b.samplers.slicing(sliced, initial, asked[0]);
         });
         return new ClipSlicer.Sampled(
-                TrackFactories.added(before, tracks.ids(at.project)), (String) a.invoke(b.name, device[0]), slices[0]);
+                TrackFactories.added(before, tracks.ids(at.project)),
+                (String) a.invoke(b.name, made[0]),
+                played,
+                asked[0],
+                slicing == null ? null : b.samplers.slicing(b.samplers.resource(b.samplers.sampler(made[0]))).settings,
+                new Placing(at.project, made[0], made[1], source));
+    }
+
+    @Override
+    public List<SamplerNotes.Slice> slices(ClipSlicer.Sampled made) {
+        return sampling().slices(((Placing) made.handle).device);
+    }
+
+    @Override
+    public void place(ClipSlicer.Sampled made, List<Note> notes) {
+        Sampling b = sampling();
+        Placing at = (Placing) made.handle;
+        b.notes.transaction(at.project, Sampling.NOTES_LABEL, () -> {
+            double from = (Double) a.invoke(b.from, at.source);
+            Object clip = a.invoke(b.clip, null, from, (Double) a.invoke(b.to, at.source) - from);
+            for (Note note : notes) b.notes.add(clip, note);
+            a.invoke(b.place, at.source, clip, at.track);
+        });
     }
 }

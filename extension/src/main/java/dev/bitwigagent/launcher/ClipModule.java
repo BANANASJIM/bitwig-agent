@@ -201,13 +201,17 @@ public final class ClipModule implements HostModule {
     }
 
     /**
-     * A sliced Sampler takes no slice settings, a slice in place an arranger clip and no slice limit; sensitivity goes
-     * with onset slicing.
+     * A sliced Sampler takes no slice limit and alone takes divisions (without by), a slice in place an arranger clip
+     * and no slice limit; sensitivity goes with onset slicing.
      */
     private static void validateSlice(JsonObject p) {
         String to = p.get("to").getAsString();
-        if (to.equals("slicedSampler") && (p.has("by") || p.has("sensitivity") || p.has("maxSlices")))
-            throw Errors.invalid("slicedSampler takes no by, sensitivity or maxSlices");
+        if (to.equals("slicedSampler") && p.has("maxSlices"))
+            throw Errors.invalid(
+                    "slicedSampler takes no maxSlices: the Sampler has no slice limit (use divisions or by)");
+        if (p.has("divisions") && !to.equals("slicedSampler"))
+            throw Errors.invalid("divisions goes with slicedSampler");
+        if (p.has("divisions") && p.has("by")) throw Errors.invalid("divisions goes without by");
         if (to.equals("inPlace")) {
             if (!isArranger(p.getAsJsonObject("target")))
                 throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "inPlace takes an arranger clip");

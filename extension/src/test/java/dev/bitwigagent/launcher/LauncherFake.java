@@ -21,6 +21,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Verification;
+import dev.bitwigagent.device.SlicingSettings;
 import dev.bitwigagent.host.ProjectState;
 import java.util.*;
 import java.util.function.Consumer;
@@ -975,12 +976,17 @@ public final class LauncherFake {
         return t == 0 ? trackId : t == 1 ? secondTrackId : "track-" + t;
     }
 
+    /** A new sliced Sampler's slicing (6.1.10 native read): Divisions 8, the other modes at their defaults. */
+    static final SlicingSettings DEFAULT_SLICING =
+            new SlicingSettings(SlicingSettings.Mode.DIVISIONS, 8, SlicingSettings.Beat.SIXTEENTH, 1, 0.7);
+
     /**
      * Slice to Drum Machine or Multisample: the clip is audio when {@link #audio}; by default the slice appends a track
      * after the last one with a note clip, one note per slice, in the source's scene (launcher) or at the source's
      * start (arranger), and names that track, as Bitwig does (X12a probe, 6.1.7). A slice to a sliced Sampler does the
      * same with a Sampler holding the clip's event (grid8: two seconds over four beats) in Divisions 8 from key C1 and
-     * the note clip the plan makes from its slices (6.1.7 native probe).
+     * the note clip the plan makes from its slices (6.1.7 native probe), then in the slicing it is asked for: Divisions
+     * cuts the two seconds into that many slices, any other mode finds {@link #onsets} slices.
      */
     public final class SlicesAccess implements ClipSlicer.Access {
         /**
@@ -991,10 +997,8 @@ public final class LauncherFake {
 
         public int cut = 8, dispatched;
         public ClipSlicer.Slice slice;
-        /** The sliced Sampler's source: its audio events and whether its one event's warp map is linear. */
+        /** The sliced Sampler's source: its audio events. */
         public int events = 1;
-
-        public boolean linear = true;
         /**
          * The sliced Sampler's note clip reads back one note short, which only exercises that branch (the harness
          * cannot stage it).
@@ -1002,6 +1006,22 @@ public final class LauncherFake {
         public boolean dropNote;
         /** The notes the last sliced Sampler planned. */
         public List<Note> planned;
+        /** The slicing the last sliced Sampler was asked for. */
+        public SlicingSettings sliced;
+        /** The slices a non-Divisions mode finds in the fake source. */
+        public int onsets = 5;
+        /**
+         * How many reads of the new Sampler's slices find none yet, as while Bitwig analyses a fresh file (6.1.10: 0
+         * onset slices at once, all of them three seconds later); and the reads made.
+         */
+        public int analysing, reads;
+
+        private List<SamplerNotes.Slice> ready;
+        /**
+         * The sliced Sampler's slicing reads back as Bitwig's default instead of as asked, which only exercises that
+         * branch (the harness cannot stage it).
+         */
+        public boolean misslice;
         /**
          * Another track appears while the slice makes its own, so two tracks are new and the slice names neither: it
          * returns null, which only exercises that branch (the harness cannot stage it).
@@ -1024,23 +1044,39 @@ public final class LauncherFake {
 
         @Override
         public ClipSlicer.Sampled sampler(
-                AudioClipWrite.Clip clip,
-                Runnable check,
-                ClipSlicer.Shape admit,
-                java.util.function.BiFunction<SamplerNotes.Event, List<SamplerNotes.Slice>, List<Note>> plan) {
+                AudioClipWrite.Clip clip, Runnable check, ClipSlicer.Shape admit, com.google.gson.JsonObject slicing) {
             Runnable noteClip = noteClip(clip, check);
-            admit.admit(audio, events, linear);
+            admit.admit(audio, events);
             dispatched++;
             List<String> before = trackIds();
             trackCount++;
-            List<SamplerNotes.Slice> slices = new ArrayList<>();
-            for (int i = 0; i < 8; i++) slices.add(new SamplerNotes.Slice(i * .25, (i + 1) * .25, 36 + i));
-            planned = plan.apply(new SamplerNotes.Event(0, 4, 0, 2), slices);
-            noteClip.run();
-            notes = planned.size() - (dropNote ? 1 : 0);
+            SlicingSettings asked = slicing == null ? null : DEFAULT_SLICING.with(slicing);
+            sliced = asked == null ? DEFAULT_SLICING : asked;
+            int count = sliced.mode == SlicingSettings.Mode.DIVISIONS ? sliced.divisions : onsets;
             made = "track-" + (trackCount - 1);
+            ready = new ArrayList<>();
+            for (int i = 0; i < count; i++)
+                ready.add(new SamplerNotes.Slice(i * 2.0 / count, (i + 1) * 2.0 / count, 36 + i));
             return new ClipSlicer.Sampled(
-                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()), "Sampler", slices.size());
+                    dev.bitwigagent.host.TrackFactories.added(before, trackIds()),
+                    "Sampler",
+                    SamplerNotes.Event.linear(0, 4, 0, 2),
+                    asked,
+                    asked == null ? null : misslice ? DEFAULT_SLICING : asked,
+                    noteClip);
+        }
+
+        @Override
+        public List<SamplerNotes.Slice> slices(ClipSlicer.Sampled sampled) {
+            reads++;
+            return analysing-- > 0 ? List.of() : ready;
+        }
+
+        @Override
+        public void place(ClipSlicer.Sampled sampled, List<Note> plan) {
+            planned = plan;
+            ((Runnable) sampled.handle).run();
+            notes = planned.size() - (dropNote ? 1 : 0);
         }
 
         /** Locates the clip; what makes its note clip seen on the new track (the launcher slot's content). */

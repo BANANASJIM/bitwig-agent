@@ -288,6 +288,7 @@ FIXUPS = {
     ("project.saveAs", "path"): project_path,
     ("export.midi", "path"): suffixed_file("path", ".mid"),
     ("presets.save", "path"): suffixed_file("path", ".bwpreset"),
+    ("devices.sampler.load", "file"): suffixed_file("file", ".wav"),
     ("devices.sampler.slices.move", "index"): slice_index_fix,
     ("devices.sampler.slices.delete", "index"): slice_index_fix,
     ("export.audio", "directory"): lambda p, v: p.__setitem__("directory", as_path(v)),

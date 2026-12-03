@@ -40,3 +40,68 @@ def test_edits_take_a_slice_and_the_slices_read(method: str, args: dict[str, Any
 def test_edits_refuse_a_slice_outside_the_slices_read(method: str, args: dict[str, Any]):
     with pytest.raises(ValidationError):
         validate_call(method, {**TARGET, **args, "expect": EXPECT})
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"mode": "divisions", "divisions": 64},
+        {"mode": "beats", "beat": "1/16T"},
+        {"mode": "onsets", "sensitivity": 0.4},
+        {"mode": "pitch", "sensitivity": 1},
+        {"mode": "manual"},
+    ],
+)
+def test_slicing_takes_a_mode_and_its_own_setting(args: dict[str, Any]):
+    call = {**TARGET, **args}
+    assert validate_call("devices.sampler.slicing.set", call)[0] == call
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"mode": "divisions", "divisions": 65},
+        {"mode": "beats", "divisions": 4},
+        {"mode": "divisions", "beat": "1/8"},
+        {"mode": "manual", "sensitivity": 0.5},
+        {"mode": "onsets", "sensitivity": 1.5},
+        {"mode": "beats", "beat": "1/3"},
+    ],
+)
+def test_slicing_refuses_a_setting_of_another_mode(args: dict[str, Any]):
+    with pytest.raises(ValidationError):
+        validate_call("devices.sampler.slicing.set", {**TARGET, **args})
+
+
+def test_load_takes_an_absolute_audio_file():
+    for file in ("/samples/vocal.wav", "/samples/Vocal.AIFF", "/samples/loop.flac"):
+        call = {**TARGET, "file": file, "keyTracking": False}
+        assert validate_call("devices.sampler.load", call)[0] == call
+    for file in ("samples/vocal.wav", "/samples/vocal.multisample", "/samples/../vocal.wav"):
+        with pytest.raises(ValidationError):
+            validate_call("devices.sampler.load", {**TARGET, "file": file})
+
+
+ZONE = {
+    "count": 2,
+    "lowKey": 0,
+    "highKey": 59,
+    "lowVelocity": 0,
+    "highVelocity": 127,
+    "rootKey": 60,
+    "start": 0,
+    "end": 1,
+}
+
+
+def test_zone_edit_takes_the_zone_read_and_its_fields():
+    call = {**TARGET, "index": 1, "lowKey": 48, "rootKey": 53, "end": 0.5, "expect": ZONE}
+    assert validate_call("devices.sampler.zones.set", call)[0] == call
+    for bad in (
+        {"index": 2, "expect": ZONE},
+        {"index": 0, "lowKey": 128, "expect": ZONE},
+        {"index": 0, "start": -1, "expect": ZONE},
+        {"index": 0},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("devices.sampler.zones.set", {**TARGET, **bad})
