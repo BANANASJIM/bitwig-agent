@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerNotes;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.SplitReadback;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
@@ -28,7 +29,7 @@ import java.util.*;
  * selection.base.setClipCursor(null)}, which the cursor setter accepts), so the API cursor clip is observed empty before
  * it is observed on the target.
  */
-public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
+public final class NativeArrangerEditAccess implements ArrangerEdits.Access, ArrangerSelection.Access {
     static final String SPLIT_LABEL = "Split";
     private final NativeHost.Access a;
     private final NativeArrangerAccess lanes;
@@ -519,6 +520,78 @@ public final class NativeArrangerEditAccess implements ArrangerEdits.Access {
         out.add("replaced", replaced);
         a.provenance(out);
         return out;
+    }
+
+    /** The main lanes of the tracks behind {@code proxies}, all in one project. */
+    private List<NativeArrangerAccess.Lane> lanes(List<Object> proxies, List<String> ids, Runnable check) {
+        List<NativeArrangerAccess.Lane> out = new ArrayList<>();
+        for (int i = 0; i < proxies.size(); i++) out.add(lanes.lane(proxies.get(i), ids.get(i), check));
+        return out;
+    }
+
+    /**
+     * The arranger clip selection ({@code selection.panel.objects}, its items) and time selection ({@code
+     * selection.panel.time}: its items are clip lanes, its range {@code selection.timeBase.from/to}), mapped onto the
+     * lanes by identity.
+     */
+    private ArrangerSelection.Selected read(List<NativeArrangerAccess.Lane> all) {
+        Selections now = new Selections(all.get(0).project);
+        List<Object> objects = now.selected(now.objects), timeLanes = now.selected(now.time);
+        List<Integer> clipTracks = new ArrayList<>(), timeTracks = new ArrayList<>();
+        List<JsonObject> rows = new ArrayList<>();
+        int found = 0;
+        for (int i = 0; i < all.size(); i++) {
+            List<Object> clips = all.get(i).clips();
+            for (int j = 0; j < clips.size(); j++)
+                if (contains(objects, clips.get(j))) {
+                    clipTracks.add(i);
+                    rows.add(lanes.describe(clips.get(j), j));
+                    found++;
+                }
+            if (contains(timeLanes, all.get(i).lane)) timeTracks.add(i);
+        }
+        return new ArrangerSelection.Selected(
+                clipTracks,
+                rows,
+                timeTracks,
+                (Double) a.invoke(from, now.time),
+                (Double) a.invoke(to, now.time),
+                objects.size() - found);
+    }
+
+    @Override
+    public ArrangerSelection.Selected selection(List<Object> proxies, List<String> ids, Runnable check) {
+        return read(lanes(proxies, ids, check));
+    }
+
+    @Override
+    public ArrangerSelection.Selected select(
+            List<Object> proxies,
+            List<String> ids,
+            JsonArray clipRefs,
+            int[] timeTracks,
+            double start,
+            double end,
+            Runnable check) {
+        List<NativeArrangerAccess.Lane> all = lanes(proxies, ids, check);
+        Selections now = new Selections(all.get(0).project);
+        if (clipRefs != null) {
+            List<Object> clips = new ArrayList<>();
+            for (JsonElement ref : clipRefs) {
+                JsonObject clip = ref.getAsJsonObject();
+                int track = ids.indexOf(clip.getAsJsonObject("track").get("id").getAsString());
+                clips.add(lanes.locate(proxies.get(track), clip, check).clip);
+            }
+            a.invoke(set, now.time, new ArrayList<>());
+            a.invoke(setRange, now.time, 0.0, 0.0);
+            a.invoke(set, now.objects, clips);
+        } else {
+            List<Object> chosen = new ArrayList<>();
+            for (int track : timeTracks) chosen.add(all.get(track).lane);
+            a.invoke(set, now.time, chosen);
+            a.invoke(setRange, now.time, start, end);
+        }
+        return read(all);
     }
 
     private static boolean contains(List<?> list, Object item) {

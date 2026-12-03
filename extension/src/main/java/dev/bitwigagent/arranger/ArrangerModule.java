@@ -149,18 +149,28 @@ public final class ArrangerModule implements HostModule {
         return out;
     }
 
+    /** The track window's slots whose tracks have a main clip lane (audio, instrument, hybrid), in order. */
+    List<Integer> laneSlots() {
+        if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
+        List<Integer> slots = new ArrayList<>();
+        for (int i = 0; i < HostLimits.TRACKS; i++)
+            if (window.at(i).exists().get()
+                    && LANE_TYPES.contains(window.at(i).trackType().get())) slots.add(i);
+        return slots;
+    }
+
+    /** The refs of the tracks with a main clip lane, in window order. */
+    public List<JsonObject> laneTracks() {
+        List<JsonObject> out = new ArrayList<>();
+        for (int slot : laneSlots()) out.add(trackRefs.ref(slot));
+        return out;
+    }
+
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
-        List<Integer> slots = new ArrayList<>();
-        if (p.has("target")) slots.add(trackRefs.resolve(p.getAsJsonObject("target"), false));
-        else {
-            if (!window.observed())
-                throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
-            for (int i = 0; i < HostLimits.TRACKS; i++)
-                if (window.at(i).exists().get()
-                        && LANE_TYPES.contains(window.at(i).trackType().get())) slots.add(i);
-        }
+        List<Integer> slots =
+                p.has("target") ? List.of(trackRefs.resolve(p.getAsJsonObject("target"), false)) : laneSlots();
         int[] indexes = slots.stream().mapToInt(Integer::intValue).toArray();
         JsonObject[] refs = new JsonObject[indexes.length];
         for (int i = 0; i < indexes.length; i++) refs[i] = trackRefs.ref(indexes[i]);

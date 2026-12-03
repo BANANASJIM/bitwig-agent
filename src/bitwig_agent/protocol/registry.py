@@ -132,6 +132,7 @@ INSPECT: dict[str, str] = {
     "clips.gain": "clips.get",
     "clips.split": "arranger.list",
     "arranger.time": "arranger.list",
+    "arranger.selection.set": "arranger.selection.get",
     "notes.get": "clips.get",
     "notes.set": "clips.get",
     "scenes.insert": "scenes.list",

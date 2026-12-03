@@ -7,6 +7,7 @@ import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationModule;
@@ -200,6 +201,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new MeterModule(scheduler, window, trackRefs, transportSafety));
         register(arranger);
         register(new ArrangerTime(scheduler, arranger, natives.arrangerTime(), transport));
+        register(new ArrangerSelection(scheduler, arranger, natives.arrangerSelection()));
         register(new AutomationModule(
                 scheduler, window, project, launcher, parameterResolver, transportSafety, natives.automation(), holds));
         register(new RoutingModule(

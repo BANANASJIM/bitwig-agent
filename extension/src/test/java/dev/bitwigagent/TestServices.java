@@ -6,6 +6,7 @@ import dev.bitwigagent.actions.DialogModule;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
+import dev.bitwigagent.arranger.ArrangerSelection;
 import dev.bitwigagent.arranger.ArrangerTime;
 import dev.bitwigagent.arranger.MarkerModule;
 import dev.bitwigagent.automation.AutomationLane;
@@ -444,6 +445,10 @@ public final class TestServices {
     }
 
     /** arranger.time over {@code access}, on the arranger module of {@code lanes}. */
+    public ArrangerSelection arrangerSelection(ArrangerSelection.Access access) {
+        return new ArrangerSelection(scheduler, arranger(null), port(access, natives.arrangerSelection()));
+    }
+
     public ArrangerTime arrangerTime(ArrangerModule.Access lanes, ArrangerTime.Access access) {
         return new ArrangerTime(scheduler, arranger(lanes), port(access, natives.arrangerTime()), transport);
     }
