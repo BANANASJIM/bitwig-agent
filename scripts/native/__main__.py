@@ -2,9 +2,12 @@
 
   doctor            check system tools, pixi, host jars and initialised homes
   init HOST         build the isolated home of HOST from your own installation (licence, prefs, fixture)
-  up HOST [EXT]     install EXT into the isolated home, launch HOST silent in bwrap, start the evidence
+  up HOST [EXT] [--wait [SECONDS]]
+                    install EXT into the isolated home, launch HOST silent in bwrap, start the evidence;
+                    --wait queues for the harness lock (without SECONDS until it is free) instead of refusing
   down              save, quit and close the evidence of the current run, then print its proof
-  reset HOST [EXT]  down, then up
+  reset HOST [EXT] [--wait [SECONDS]]
+                    down, then up
   status            read-only: lock, owner and Bitwig processes
   cli ARGS...       bitwig-agent ARGS against the current run, logged to its cli.log
   shot              screenshot the test Bitwig window into the current run
@@ -13,14 +16,23 @@
                     record your verdict on a capability for the current run (judgement: agent by default)
   record RUN        write the run's verification record to docs/verification/ (proof passing, clean build)
 
-Machine paths come from native-hosts.local.toml (see native-hosts.example.toml) or BWA_NATIVE_CONFIG.
+Machine paths come from BWA_NATIVE_CONFIG, else native-hosts.local.toml of this checkout, else
+$XDG_CONFIG_HOME/bitwig-agent/native-hosts.toml (default ~/.config); see native-hosts.example.toml.
 """
 
 import argparse
+import math
 import sys
 
 from . import doctor, harness, record
 from .config import load
+
+
+def seconds(text: str) -> float:
+    value = float(text)
+    if not value >= 0:  # NaN fails this comparison too
+        raise argparse.ArgumentTypeError(f"{text} is not a number of seconds >= 0")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -35,6 +47,7 @@ def main(argv: list[str] | None = None) -> int:
         sub = commands.add_parser(name)
         sub.add_argument("host")
         sub.add_argument("extension", nargs="?", default="")
+        sub.add_argument("--wait", nargs="?", type=seconds, const=math.inf, default=0, metavar="SECONDS")
     commands.add_parser("cli").add_argument("args", nargs=argparse.REMAINDER)
     commands.add_parser("proof").add_argument("run", nargs="?", default="")
     verdict = commands.add_parser("verdict")
@@ -61,8 +74,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     actions = {
         "init": lambda: harness.init(config, args.host),
-        "up": lambda: harness.up(config, args.host, args.extension),
-        "reset": lambda: harness.reset(config, args.host, args.extension),
+        "up": lambda: harness.up(config, args.host, args.extension, args.wait),
+        "reset": lambda: harness.reset(config, args.host, args.extension, args.wait),
         "down": lambda: harness.down(config),
         "status": lambda: harness.status(config),
         "shot": lambda: harness.shot(config),
