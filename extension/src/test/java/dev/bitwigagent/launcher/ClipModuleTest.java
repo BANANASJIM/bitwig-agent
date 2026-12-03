@@ -503,6 +503,32 @@ public final class ClipModuleTest {
     }
 
     @Test
+    void aFailedAudioReadbackLeavesAudioOutUnlessAStretchNeedsIt(@TempDir Path dir) throws Exception {
+        Path file = file(dir);
+        LauncherFake f = new LauncherFake();
+        f.importsBound = true;
+        f.importAccess.failRead = true;
+        HostOperation op = f.start("clips.import", importParams(f, 0, file));
+        until(f, () -> f.imports == 1);
+        f.observeContent(0, true);
+        f.drain(op);
+        JsonObject out = op.result.join();
+        assertEquals("applied", out.get("outcome").getAsString(), "the slot fill is the import's outcome");
+        assertFalse(out.has("audio"));
+        assertTrue(f.services.holds.list().isEmpty());
+        LauncherFake g = new LauncherFake();
+        g.importsBound = true;
+        g.importAccess.failRead = true;
+        op = g.start("clips.import", stretched(g, file, "raw"));
+        until(g, () -> g.importAccess.inserted == 1);
+        g.observeContent(0, true);
+        g.drain(op);
+        assertEquals("unknown", op.result.join().get("outcome").getAsString(), "the stretch is unconfirmed");
+        assertEquals(1, g.importAccess.inserted, "never replayed");
+        assertEquals(1, g.services.holds.list().size());
+    }
+
+    @Test
     void aNativeDropThatFailsAfterDispatchIsUnknownAndHeld(@TempDir Path dir) throws Exception {
         Path file = file(dir);
         LauncherFake f = new LauncherFake();

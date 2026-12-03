@@ -699,7 +699,7 @@ public final class ClipModule implements HostModule {
             long before = target.slot.contentVersion;
             op.markDispatched();
             state.beginMutation(target, "clips.import");
-            Runnable observe = () -> observeImport(op, target, before, access);
+            Runnable observe = () -> observeImport(op, target, before, access, stretch != null);
             if (stretch == null) {
                 insertion.insertFile(path.toString());
                 observe.run();
@@ -730,9 +730,11 @@ public final class ClipModule implements HostModule {
     /**
      * Awaits the slot's content transition until the request deadline (Bitwig reads the whole file before the slot
      * shows it, longer for a longer file: a 10 s wav took longer than 750 ms, native 6.1.7), then reads the new clip's
-     * audio events natively when {@code access} is bound.
+     * audio events natively when {@code access} is bound. The slot fill is the import's outcome: a readback that fails
+     * leaves audio out, unless a stretch was asked, which only the readback confirms (then unknown, the slot held).
      */
-    private void observeImport(HostOperation op, LauncherState.Target target, long before, ClipImport.Access access) {
+    private void observeImport(
+            HostOperation op, LauncherState.Target target, long before, ClipImport.Access access, boolean stretched) {
         state.awaitGuarded(
                 op,
                 () -> state.guard(op, target),
@@ -755,7 +757,14 @@ public final class ClipModule implements HostModule {
                     state.scheduler.afterNative(
                             op,
                             access::execute,
-                            () -> access.events(target.slot.api, target.id(), name, check),
+                            () -> {
+                                try {
+                                    return access.events(target.slot.api, target.id(), name, check);
+                                } catch (RuntimeException failure) {
+                                    if (stretched) throw failure;
+                                    return null;
+                                }
+                            },
                             events -> {
                                 if (events != null) out.add("audio", ClipImport.audio(events));
                                 state.finishMutation();

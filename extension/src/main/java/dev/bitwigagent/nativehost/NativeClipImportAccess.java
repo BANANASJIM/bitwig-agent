@@ -83,7 +83,7 @@ final class NativeClipImportAccess implements ClipImport.Access {
                     ((Enum<?>) a.invoke(stretchMode, event)).name(),
                     beats,
                     seconds,
-                    linear ? 60 * beats / seconds : null));
+                    linear && seconds > 0 ? 60 * beats / seconds : null));
         }
         return out;
     }

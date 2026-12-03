@@ -1249,7 +1249,7 @@ public final class LauncherFake {
         public ClipImport.Stretch stretch;
         public String path;
         public List<ClipImport.Event> events = List.of(new ClipImport.Event("RAW", 26.61, 13.305, 120.0));
-        public boolean audio = true;
+        public boolean audio = true, failRead;
 
         @Override
         public void execute(Runnable work) {
@@ -1269,6 +1269,7 @@ public final class LauncherFake {
         public List<ClipImport.Event> events(Object slot, String trackId, String name, Runnable check) {
             check.run();
             read++;
+            if (failRead) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Fixture readback failure");
             return audio ? events : null;
         }
     }
