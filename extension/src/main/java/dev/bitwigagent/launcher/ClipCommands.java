@@ -343,8 +343,13 @@ public final class ClipCommands {
                             verify == Verify.TRACKS ? access.tracks(target.slot.api, id, name, check) : null;
                     Snapshot clip =
                             SNAPSHOTS.contains(verify) ? access.snapshot(target.slot.api, id, name, check) : null;
-                    // A clip whose pattern is already its own is left alone: nothing to select or send.
-                    if (verify == Verify.UNIQUE && clip.patternClips == 1) return new Read(verify, null, null, clip);
+                    if (EVENTS.contains(verify) && clip.ranges.isEmpty())
+                        throw Errors.notApplied(
+                                Reason.UNSUPPORTED_SCOPE,
+                                command.name
+                                        + " has nothing to change on a clip without audio events; nothing was sent.");
+                    // A clip already in the state the command makes is left alone: nothing to select or send.
+                    if (matched(command, verify, clip)) return new Read(verify, null, null, clip);
                     if (!restore.focusRead) {
                         restore.focus = access.focused(check);
                         restore.focusRead = true;
@@ -357,10 +362,47 @@ public final class ClipCommands {
                     return new Read(verify, before, tracks, clip);
                 },
                 read -> {
-                    if (read.verify == Verify.UNIQUE && read.clip.patternClips == 1)
-                        done.accept(unique(command, Outcome.ALREADY_MATCHED, state.clipRef(target), 1));
+                    if (matched(command, read.verify, read.clip)) done.accept(alreadyMatched(command, read, target));
                     else select(op, method, target, command, read, restore, access, reader, done);
                 });
+    }
+
+    /**
+     * Whether the clip is already what the command would make of it: a pattern of its own (makeUnique), or a gain the
+     * command's steps leave as it is (Bitwig's clamp at +18.06 dB, or silence).
+     */
+    private static boolean matched(Command command, Verify verify, Snapshot clip) {
+        if (verify == Verify.UNIQUE) return clip.patternClips == 1;
+        return verify == Verify.GAIN
+                && AudioReadback.close(AudioReadback.gained(clip.gains, steps(command)), clip.gains);
+    }
+
+    /** The already_matched result of a command {@link #matched} leaves out, read back natively. */
+    private JsonObject alreadyMatched(Command command, Read read, LauncherState.Target target) {
+        if (read.verify == Verify.UNIQUE)
+            return unique(command, Outcome.ALREADY_MATCHED, state.clipRef(target), read.clip.patternClips);
+        JsonObject out = Results.outcome(Outcome.ALREADY_MATCHED, Verification.NATIVE_READBACK);
+        out.addProperty("op", command.name);
+        out.add("ref", state.clipRef(target));
+        out.add("gainDb", gainDb(read.clip, read.clip));
+        return out;
+    }
+
+    /** The dB each of the command's gain actions adds, in order. */
+    private static int[] steps(Command command) {
+        int[] out = new int[command.actions.size()];
+        for (Map.Entry<Integer, String> step : GAIN_ACTIONS.entrySet())
+            for (int i = 0; i < out.length; i++)
+                if (step.getValue().equals(command.actions.get(i))) out[i] = step.getKey();
+        return out;
+    }
+
+    /** The gain before and after, in dB: every curve point of every audio event. */
+    private static JsonObject gainDb(Snapshot before, Snapshot after) {
+        JsonObject gain = new JsonObject();
+        gain.add("before", AudioReadback.decibels(before.gains));
+        gain.add("after", AudioReadback.decibels(after.gains));
+        return gain;
     }
 
     /**
@@ -451,9 +493,15 @@ public final class ClipCommands {
         return null;
     }
 
-    /** The verifications that compare a {@link Snapshot} of the clip before and after the command. */
+    /** The verifications that compare the clip's audio events. */
+    private static final Set<Verify> EVENTS = EnumSet.of(Verify.REVERSED, Verify.GAIN, Verify.NORMALIZED);
+
+    /**
+     * The verifications that read a {@link Snapshot} of the clip before the command: to compare it after, or (a
+     * duplicate's pattern readback) so its bindings are bound before anything is sent.
+     */
     private static final Set<Verify> SNAPSHOTS =
-            EnumSet.of(Verify.REVERSED, Verify.GAIN, Verify.NORMALIZED, Verify.UNIQUE);
+            EnumSet.of(Verify.REVERSED, Verify.GAIN, Verify.NORMALIZED, Verify.UNIQUE, Verify.CLIPS);
 
     /**
      * The kind's verification and, for its check, the clip's notes, the project's tracks or the clip's snapshot before
@@ -579,7 +627,7 @@ public final class ClipCommands {
                     out.add("compared", compared);
                     return out;
                 case GAIN:
-                    return AudioReadback.close(AudioReadback.gained(before.gains, steps()), now.gains)
+                    return AudioReadback.close(AudioReadback.gained(before.gains, steps(command)), now.gains)
                             ? gains(applied(Verification.NATIVE_READBACK), now)
                             : null;
                 case NORMALIZED:
@@ -593,21 +641,9 @@ public final class ClipCommands {
             }
         }
 
-        /** The dB each of the command's gain actions adds, in order. */
-        private int[] steps() {
-            int[] out = new int[command.actions.size()];
-            for (Map.Entry<Integer, String> step : GAIN_ACTIONS.entrySet())
-                for (int i = 0; i < out.length; i++)
-                    if (step.getValue().equals(command.actions.get(i))) out[i] = step.getKey();
-            return out;
-        }
-
         /** {@code out} with the clip's gain before and after, in dB, every curve point of every audio event. */
         private JsonObject gains(JsonObject out, Snapshot now) {
-            JsonObject gain = new JsonObject();
-            gain.add("before", AudioReadback.decibels(read.clip.gains));
-            gain.add("after", AudioReadback.decibels(now.gains));
-            out.add("gainDb", gain);
+            out.add("gainDb", gainDb(read.clip, now));
             return out;
         }
 

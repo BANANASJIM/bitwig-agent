@@ -723,6 +723,8 @@ public final class LauncherFake {
         public Object focus = "device panel";
         /** Whether the commands change nothing (an effect that is never observed). */
         public boolean inert;
+        /** Whether the readback bindings are missing on this host (snapshot and copied refuse). */
+        public boolean unreadable;
         /** The gain curve value Normalize gives the clip: the one observed for a drum loop on 6.1.7. */
         public double normalized = 1.0062208075946188;
 
@@ -752,6 +754,7 @@ public final class LauncherFake {
 
         @Override
         public ClipCommands.Snapshot snapshot(Object slot, String trackId, String expectedName, Runnable check) {
+            unbound();
             int scene = nativeNotes.target(slot, trackId, expectedName, check);
             SlotData data = slots[scene];
             boolean audio = kinds.getOrDefault(scene, kind) == ClipCommands.Kind.AUDIO;
@@ -764,9 +767,14 @@ public final class LauncherFake {
         @Override
         public ClipCommands.Copied copied(
                 Object slot, Object copy, String trackId, String expectedName, Runnable check) {
+            unbound();
             Object source = slots[nativeNotes.target(slot, trackId, expectedName, check)].pattern;
             Object made = slots[nativeNotes.target(copy, trackId, expectedName, check)].pattern;
             return new ClipCommands.Copied(made == source, users(made));
+        }
+
+        private void unbound() {
+            if (unreadable) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: no readback bindings");
         }
 
         /** How many clips use {@code pattern}. */

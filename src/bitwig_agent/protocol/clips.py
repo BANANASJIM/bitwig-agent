@@ -1044,7 +1044,8 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     "point of every event; 0 dB is unity), and when it reads back unchanged (already normalized, or Bitwig did not "
     "run it: nothing else tells them apart) the entry is sent; launcher makeUnique by the clip's pattern read back "
     "as its own (pattern {clips: 1}), already_matched with nothing selected or sent when it is not shared. autoFade, "
-    "resetFades and mergeDuplicatePatterns are sent (not read back). A clip of a kind the op does not take is "
+    "resetFades and mergeDuplicatePatterns are sent (not read back). reverse and normalize on an audio clip without "
+    "audio events are not_applied/unsupported_scope with nothing sent. A clip of a kind the op does not take is "
     "not_applied/unsupported_scope. "
     "Arranger clips take "
     + ", ".join(ARRANGER_OPS)
@@ -1124,7 +1125,9 @@ CLIPS_GAIN_DESCRIPTION = (
     "Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. Verified by native readback of every audio "
     "event's gain curve: each point moved by deltaDb, Bitwig's clip gain clamped at +18.06 dB (gainDb {before, "
     "after}: every point of every event, 0 dB is unity). A gain that reads back otherwise is "
-    "unknown/readback_mismatch, one that does not change unknown/not_observed; both hold the slot. " + NATIVE_COMMAND
+    "unknown/readback_mismatch, one that does not change unknown/not_observed; both hold the slot. A gain the clamp or "
+    "silence leaves as it is is already_matched with nothing selected or sent; a clip without audio events is "
+    "not_applied/unsupported_scope. " + NATIVE_COMMAND
 )
 CLIPS_SPLIT_DESCRIPTION = (
     "Split one arranger clip at each beat of at (arranger time, increasing, each strictly inside the clip): Bitwig's "

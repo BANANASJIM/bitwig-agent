@@ -272,6 +272,49 @@ final class ClipCommandsTest {
     }
 
     @Test
+    void aGainThatCannotChangeTheClipIsAlreadyMatchedWithNothingSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2, 3);
+        f.slots[2].gains.set(0, new double[] {AudioReadback.MAX_GAIN});
+        f.slots[3].gains.set(0, new double[] {0});
+        JsonObject clamped = f.call("clips.gain", params("target", f.clip(2), "deltaDb", 6));
+        assertEquals("already_matched", clamped.get("outcome").getAsString());
+        assertEquals("native_readback", clamped.get("verification").getAsString());
+        assertEquals(json("{\"before\":[18.06],\"after\":[18.06]}"), clamped.get("gainDb"));
+        JsonObject silent = f.call("clips.gain", params("target", f.clip(3), "deltaDb", -6));
+        assertEquals("already_matched", silent.get("outcome").getAsString());
+        assertEquals(List.of(), f.actions, "nothing is sent");
+        assertEquals(-1, f.selected, "nothing is selected");
+        JsonObject lowered = f.call("clips.gain", params("target", f.clip(2), "deltaDb", -1));
+        assertEquals("applied", lowered.get("outcome").getAsString());
+    }
+
+    @Test
+    void anAudioCommandOnAClipWithoutEventsIsRefusedBeforeAnythingIsSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 2);
+        f.slots[2].ranges.clear();
+        f.slots[2].gains.clear();
+        for (String op : List.of("reverse", "normalize")) {
+            JsonObject entry = entry(transform(f, op, 2), 0);
+            assertEquals("not_applied", entry.get("outcome").getAsString());
+            assertEquals("unsupported_scope", entry.get("reason").getAsString());
+        }
+        assertRpcError("unsupported_scope", f.startAndDrain("clips.gain", params("target", f.clip(2), "deltaDb", 6)));
+        assertEquals(List.of(), f.actions);
+    }
+
+    @Test
+    void aDuplicateWhosePatternCannotBeReadIsRefusedBeforeItIsSent() {
+        LauncherFake f = clips(ClipCommands.Kind.AUDIO, 4);
+        f.onAction = id -> duplicated(f, 4, 5, true);
+        f.commands.unreadable = true;
+        JsonObject p = params("target", f.clip(4));
+        p.addProperty("alias", true);
+        assertRpcError("native_unavailable", f.startAndDrain("clips.duplicate", p));
+        assertEquals(List.of(), f.actions, "no clip is made that could not be read back");
+        assertFalse(f.slots[5].content);
+    }
+
+    @Test
     void makeUniqueIsVerifiedByThePatternAndLeavesAnUnsharedClipAlone() {
         LauncherFake f = clips(ClipCommands.Kind.NOTES, 2, 3);
         JsonObject alone = entry(transform(f, "makeUnique", 2), 0);
