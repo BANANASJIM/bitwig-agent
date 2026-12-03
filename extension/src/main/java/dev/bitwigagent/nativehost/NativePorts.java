@@ -242,7 +242,8 @@ public final class NativePorts {
                 launcherCopies,
                 arrangerTime,
                 clipSlices,
-                clipTempo);
+                clipTempo,
+                dialogs);
     }
 
     /** A port whose binding refuses a closed gate as {@code native_unavailable}, not the gate's own host mismatch. */
