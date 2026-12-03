@@ -152,7 +152,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new SamplerModule(scheduler, chains, natives.sampler()));
         LauncherTargets launcherTargets =
                 new LauncherTargets(window, trackRefs, new SceneWindowLease(window, scheduler));
-        LaunchClock launchClock = new LaunchClock(transport, scheduler, transportSafety);
+        LaunchClock launchClock = new LaunchClock(transportModule, scheduler, transportSafety);
         LauncherState launcher = new LauncherState(
                 host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets, launchClock);
         register(new LauncherModule(launcher, trackRefs, application, transport));

@@ -34,11 +34,13 @@ class LauncherTrackArgs(StatusArgs):
 
 LAUNCH_AT = (
     "Beat (quarter notes) at which it takes effect. The call sends it half a step of the project's default launch "
-    "quantization (transport.get defaultLaunchQuantization) before at, launching with that quantization, so Bitwig "
-    "starts or stops it exactly at at, and returns once at has passed with the state read there. Needs the transport "
-    "playing, a default quantization other than none, at on its grid (steps of bars from beat 0) and at least a "
-    "quarter step ahead, and the wait inside timeoutMs; else nothing is sent. Calls with at in a batch are a "
-    "performance plan; launch several clips on one beat with a scene."
+    "quantization (transport.get defaultLaunchQuantization; use 1 or 1/2 bar) before at, launching with that "
+    "quantization, so Bitwig starts or stops it exactly at at. applied only when it is observed in effect within half a "
+    "step after at; else unknown (readback_mismatch: it may have landed a step late), as when the transport stops "
+    "(unsafe_state) or the position jumps back (out_of_bounds) after the send. Needs the transport playing, a "
+    "quantization other than none, at on its grid (steps of bars of the current time signature from beat 0), inside "
+    "the arranger loop when it is on, at least a quarter step ahead, and the wait inside timeoutMs; else nothing is "
+    "sent. Calls with at in a batch are a performance plan; launch several clips on one beat with a scene."
 )
 
 

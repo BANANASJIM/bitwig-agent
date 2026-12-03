@@ -19,6 +19,7 @@ import dev.bitwigagent.host.TrackWindow;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 /**
  * Launcher playback per track or across the project: every scene of one track's slots, stopping one track or all, and
@@ -81,7 +82,7 @@ public final class LauncherModule implements HostModule {
                     op.markDispatched();
                     send.run();
                 },
-                () -> await(op, () -> scheduler.check(op), -1, stop, null));
+                scheduled -> await(op, () -> scheduler.check(op), -1, stop, null, scheduled));
     }
 
     private Runnable stopAll() {
@@ -110,23 +111,22 @@ public final class LauncherModule implements HostModule {
                     if (stop) track.clipLauncherSlotBank().stop();
                     else track.returnToArrangement();
                 },
-                () -> await(op, () -> state.guard(op, target), t, stop, trackRef));
+                scheduled -> await(op, () -> state.guard(op, target), t, stop, trackRef, scheduled));
     }
 
     /**
      * Polls the tracks (one, or every existing window track when track is -1) until each reaches the wanted state or the
      * observation window ends; a queued stop keeps the poll going, since Bitwig queues a stop before it applies it.
      */
-    private void await(HostOperation op, Runnable guard, int track, boolean stop, JsonObject ref) {
-        scheduler.poll(
-                op,
-                state.until(op),
-                () -> {
-                    guard.run();
-                    for (int t : tracks(track)) if (reached(playback(t), stop) != Outcome.APPLIED) return false;
-                    return true;
-                },
-                done -> finish(op, tracks(track), stop, ref));
+    private void await(
+            HostOperation op, Runnable guard, int track, boolean stop, JsonObject ref, LaunchClock.Window scheduled) {
+        BooleanSupplier reached = () -> {
+            guard.run();
+            for (int t : tracks(track)) if (reached(playback(t), stop) != Outcome.APPLIED) return false;
+            return true;
+        };
+        if (scheduled != null) scheduled.confirm(op, reached, () -> finish(op, tracks(track), stop, ref));
+        else scheduler.poll(op, state.until(op), reached, done -> finish(op, tracks(track), stop, ref));
     }
 
     private void finish(HostOperation op, List<Integer> tracks, boolean stop, JsonObject ref) {

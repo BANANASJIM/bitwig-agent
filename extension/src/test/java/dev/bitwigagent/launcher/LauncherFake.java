@@ -1694,14 +1694,29 @@ public final class LauncherFake {
         n.on("setIsMuted", a -> found.set(b -> b.muted = (Boolean) a[0]));
     }
 
-    /** Starts the transport at {@code beat}; the play position then follows the virtual clock at the fixture tempo. */
+    /**
+     * Starts the transport at {@code beat}: while it plays the play position follows the virtual clock at the fixture
+     * tempo and is reported once per {@link #BLOCK_MS} audio block, as the host does.
+     */
     public void play(double beat) {
         long from = tasks.now();
         double bpm = (Double) base.transport.child("tempo").child("value").data;
         transportPlaying = true;
-        base.transport.child("playPosition").reading(() -> beat + (tasks.now() - from) * bpm / 60e9);
-        base.transport.child("playPosition").emit(beat);
+        playFrom = beat;
+        base.transport.child("playPosition").reading(() -> playFrom + (tasks.now() - from) * bpm / 60e9);
         base.transport.child("isPlaying").emit(true);
+        reportPosition();
+    }
+
+    static final long BLOCK_MS = 10;
+    /** Where the virtual playback started; a test moves it to model a loop or a relocation. */
+    public double playFrom;
+
+    private void reportPosition() {
+        if (!transportPlaying) return;
+        FakeHost position = base.transport.child("playPosition");
+        position.emit(position.proxy(BeatTimeValue.class).get());
+        tasks.schedule(this::reportPosition, BLOCK_MS);
     }
 
     /** The play position at each dispatched launch, with the quantization it was sent with (null for a plain launch). */

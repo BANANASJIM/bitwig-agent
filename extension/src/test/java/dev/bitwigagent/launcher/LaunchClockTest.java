@@ -60,10 +60,13 @@ public final class LaunchClockTest {
         assertTrue(f.tasks.now() >= 4_000_000_000L, "observed at or after beat 8");
 
         LauncherFake late = playing(0);
-        out = run(late, "clips.launch", at(params("target", late.clip(0)), 8))
-                .result
-                .join();
-        assertEquals("sent", out.get("outcome").getAsString(), "still queued after the beat is not claimed playing");
+        late.tasks.schedule(
+                () -> {
+                    late.slots[0].playing = true;
+                    late.slots[0].queued = false;
+                },
+                6000);
+        assertUnknown("readback_mismatch", run(late, "clips.launch", at(params("target", late.clip(0)), 8)));
     }
 
     @Test
@@ -76,11 +79,8 @@ public final class LaunchClockTest {
         assertEquals("applied", out.get("outcome").getAsString());
         assertSentHalfAStepAhead(f, "1");
 
-        LauncherFake late = playing(0);
-        out = run(late, "scenes.launch", at(params("target", late.scene(0)), 8))
-                .result
-                .join();
-        assertEquals("sent", out.get("outcome").getAsString());
+        LauncherFake queued = playing(0);
+        assertUnknown("readback_mismatch", run(queued, "scenes.launch", at(params("target", queued.scene(0)), 8)));
     }
 
     @Test
@@ -102,6 +102,66 @@ public final class LaunchClockTest {
         assertEquals("applied", out.get("outcome").getAsString(), "observed stopped at the beat");
         assertEquals(1, f.playbackDispatches);
         assertTrue(f.tasks.now() >= 4_000_000_000L);
+    }
+
+    @Test
+    void aStopNotObservedBeforeTheNextStepIsUnknown() {
+        LauncherFake f = playing(0);
+        f.slots[0].playing = true;
+        f.stopped = false;
+        f.queueStop = true;
+        assertUnknown("readback_mismatch", run(f, "launcher.stop", at(params("target", f.track()), 8)));
+    }
+
+    @Test
+    void aSixteenthStepLeavesAnEighthOfABeatAndStillLandsOnItsBeat() {
+        LauncherFake f = playing(0);
+        f.base.transport.child("defaultLaunchQuantization").emit("1/16");
+        f.tasks.schedule(
+                () -> {
+                    f.slots[0].playing = true;
+                    f.slots[0].queued = false;
+                },
+                1000);
+        JsonObject out = run(f, "clips.launch", at(params("target", f.clip(0)), 2))
+                .result
+                .join();
+        assertEquals("applied", out.get("outcome").getAsString());
+        double sentAt = (Double) f.launches.get(0)[0];
+        assertTrue(
+                sentAt >= 1.875 && sentAt <= 1.9375,
+                "sent between half and a quarter of a 1/4-beat step, was " + sentAt);
+        assertEquals("1/16", f.launches.get(0)[1]);
+    }
+
+    @Test
+    void aStopOrAJumpBackAfterTheSendIsUnknownWithItsOwnReason() {
+        LauncherFake stopped = playing(0);
+        stopped.tasks.schedule(
+                () -> {
+                    stopped.transportPlaying = false;
+                    stopped.base.transport.child("isPlaying").emit(false);
+                },
+                3500);
+        assertUnknown("unsafe_state", run(stopped, "clips.launch", at(params("target", stopped.clip(0)), 8)));
+        assertEquals(1, stopped.launches.size(), "sent before the stop");
+        LauncherFake looped = playing(0);
+        looped.tasks.schedule(() -> looped.playFrom = -6, 3500);
+        assertUnknown("out_of_bounds", run(looped, "clips.launch", at(params("target", looped.clip(0)), 8)));
+        LauncherFake early = playing(0);
+        early.tasks.schedule(() -> early.playFrom = -2, 1000);
+        assertRpcError("out_of_bounds", run(early, "clips.launch", at(params("target", early.clip(0)), 8)));
+        assertEquals(0, early.launches.size(), "a jump back before the send sends nothing");
+    }
+
+    @Test
+    void aBeatTheLoopNeverReachesIsRefused() {
+        LauncherFake f = playing(0);
+        f.base.transport.child("isArrangerLoopEnabled").emit(true);
+        f.base.transport.child("arrangerLoopStart").emit(0.0);
+        f.base.transport.child("arrangerLoopDuration").emit(8.0);
+        assertRpcError("out_of_bounds", run(f, "clips.launch", at(params("target", f.clip(0)), 8)));
+        assertEquals(0, f.launches.size());
     }
 
     @Test

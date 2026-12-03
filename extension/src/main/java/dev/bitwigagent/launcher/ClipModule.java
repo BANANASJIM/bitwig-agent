@@ -689,7 +689,7 @@ public final class ClipModule implements HostModule {
                         op.markDispatched();
                         LaunchClock.launch(target.slot.api, quantization);
                     },
-                    () -> state.awaitPlayback(op, target, target.slot, state.clipRef(target), p.has("at")));
+                    scheduled -> state.awaitPlayback(op, target, target.slot, state.clipRef(target), scheduled));
         });
     }
 

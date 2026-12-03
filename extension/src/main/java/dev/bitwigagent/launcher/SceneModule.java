@@ -246,7 +246,7 @@ public final class SceneModule implements HostModule {
                 });
     }
 
-    /** Launches the scene; past a scheduled beat ({@code at}) the clips are awaited playing, not just queued. */
+    /** Launches the scene; a scheduled launch ({@code at}) is confirmed playing before its next step. */
     private void launch(HostOperation op, LauncherTargets.Loc at, JsonObject p) {
         clock.hold(
                 op,
@@ -257,35 +257,35 @@ public final class SceneModule implements HostModule {
                     op.markDispatched();
                     LaunchClock.launch(window.scene(at.position()), quantization);
                 },
-                () -> awaitLaunch(op, at, occupied(at.position()), p.has("at")));
+                scheduled -> awaitLaunch(op, at, occupied(at.position()), scheduled));
     }
 
     private void awaitLaunch(
-            HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, boolean untilPlaying) {
+            HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, LaunchClock.Window scheduled) {
+        if (scheduled != null && !clips.isEmpty()) {
+            scheduled.confirm(op, () -> playing(clips, false), () -> finishLaunch(op, at, clips, true));
+            return;
+        }
         scheduler.poll(
-                op,
-                scheduler.observeUntil(op),
-                () -> {
-                    boolean playing = !clips.isEmpty();
-                    for (ClipLauncherSlot slot : clips)
-                        playing &= slot.isPlaying().get()
-                                || !untilPlaying && slot.isPlaybackQueued().get();
-                    return playing;
-                },
-                done -> {
-                    // A scene without clips has nothing to observe: sent, never claimed as playing.
-                    boolean playing = !clips.isEmpty(), started = true;
-                    for (ClipLauncherSlot slot : clips) {
-                        playing &= slot.isPlaying().get();
-                        started &= slot.isPlaying().get()
-                                || slot.isPlaybackQueued().get();
-                    }
-                    JsonObject out =
-                            clips.isEmpty() || started && !playing ? result(Outcome.SENT, null) : result(playing);
-                    out.add("ref", at.sceneRef);
-                    out.addProperty("clipCount", clips.size());
-                    op.result.complete(out);
-                });
+                op, scheduler.observeUntil(op), () -> playing(clips, true), done -> finishLaunch(op, at, clips, done));
+    }
+
+    /** Every clip observed playing (or queued, when {@code queued} counts); a scene without clips never is. */
+    private static boolean playing(List<ClipLauncherSlot> clips, boolean queued) {
+        boolean playing = !clips.isEmpty();
+        for (ClipLauncherSlot slot : clips)
+            playing &=
+                    slot.isPlaying().get() || queued && slot.isPlaybackQueued().get();
+        return playing;
+    }
+
+    private void finishLaunch(HostOperation op, LauncherTargets.Loc at, List<ClipLauncherSlot> clips, boolean done) {
+        // A scene without clips has nothing to observe: sent, never claimed as playing.
+        boolean playing = playing(clips, false);
+        JsonObject out = clips.isEmpty() || done && !playing ? result(Outcome.SENT, null) : result(done);
+        out.add("ref", at.sceneRef);
+        out.addProperty("clipCount", clips.size());
+        op.result.complete(out);
     }
 
     /** The names the window shows, with the positional default blanked so a shifted label is not mistaken for a rename. */

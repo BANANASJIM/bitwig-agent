@@ -403,16 +403,26 @@ public final class LauncherState implements RenderModule.LauncherContent {
 
     // ---- playback ----
 
-    /** Waits for a launch to be observed playing or queued (playing only past a scheduled beat), then completes the result. */
-    void awaitPlayback(HostOperation op, Target target, Slot slot, JsonObject ref, boolean untilPlaying) {
+    /** Waits for a launch to be observed playing or queued (a scheduled one playing before its next step), then completes the result. */
+    void awaitPlayback(HostOperation op, Target target, Slot slot, JsonObject ref, LaunchClock.Window scheduled) {
         BooleanSupplier observed = () -> slot.api.isPlaying().get();
         BooleanSupplier queued = () -> slot.api.isPlaybackQueued().get();
+        if (scheduled != null) {
+            scheduled.confirm(
+                    op,
+                    () -> {
+                        guard(op, target);
+                        return observed.getAsBoolean();
+                    },
+                    () -> finishPlayback(op, target, slot, ref, true, false));
+            return;
+        }
         scheduler.poll(
                 op,
                 until(op),
                 () -> {
                     guard(op, target);
-                    return observed.getAsBoolean() || !untilPlaying && queued.getAsBoolean();
+                    return observed.getAsBoolean() || queued.getAsBoolean();
                 },
                 done -> finishPlayback(op, target, slot, ref, observed.getAsBoolean(), queued.getAsBoolean()));
     }

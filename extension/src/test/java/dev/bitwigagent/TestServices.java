@@ -294,7 +294,7 @@ public final class TestServices {
     }
 
     public LaunchClock launchClock() {
-        if (launchClock == null) launchClock = new LaunchClock(transport, scheduler, transportSafety);
+        if (launchClock == null) launchClock = new LaunchClock(transportModule(), scheduler, transportSafety);
         return launchClock;
     }
 

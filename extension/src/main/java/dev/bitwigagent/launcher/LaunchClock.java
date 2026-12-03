@@ -1,90 +1,142 @@
 package dev.bitwigagent.launcher;
 
-import com.bitwig.extension.callback.DoubleValueChangedCallback;
-import com.bitwig.extension.callback.EnumValueChangedCallback;
-import com.bitwig.extension.callback.StringValueChangedCallback;
 import com.bitwig.extension.controller.api.ClipLauncherSlotOrScene;
-import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.TransportSafety;
+import dev.bitwigagent.transport.TransportModule;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
  * Holds a launch or stop with {@code at} until half a step of the project's default launch quantization before that
  * beat and sends it then, so Bitwig's quantization makes it take effect exactly at {@code at}. A step is counted from
- * beat 0 in bars of the current time signature.
+ * beat 0 in bars of the current time signature (time signature changes on the transport lane are not followed). Reads
+ * the transport through {@link TransportModule}'s observations.
  */
 public final class LaunchClock {
     private static final String NO_QUANTIZATION = "none";
     private static final double GRID_TOLERANCE = 1e-6;
 
-    private final Transport transport;
+    private final TransportModule transport;
     private final Scheduler scheduler;
     private final TransportSafety safety;
-    /** Set by each value's first observer call; getter defaults before it are not evidence. */
-    private volatile boolean seenPosition, seenTempo, seenSignature, seenQuantization;
 
-    public LaunchClock(Transport transport, Scheduler scheduler, TransportSafety safety) {
+    public LaunchClock(TransportModule transport, Scheduler scheduler, TransportSafety safety) {
         this.transport = transport;
         this.scheduler = scheduler;
         this.safety = safety;
-        transport.playPosition().addValueObserver((DoubleValueChangedCallback) v -> seenPosition = true);
-        transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> seenTempo = true);
-        transport.timeSignature().addValueObserver((StringValueChangedCallback) v -> seenSignature = true);
-        transport.defaultLaunchQuantization().addValueObserver((EnumValueChangedCallback) v -> seenQuantization = true);
     }
 
     /**
-     * Without {@code at} runs {@code send} with null, then {@code observe}. With it, checks the schedule before anything
-     * is sent, waits (running {@code guard} on every poll), runs {@code send} with the quantization to launch with, and
-     * runs {@code observe} once the play position reaches {@code at}, so the result reports the state at the beat.
+     * The beat a sent launch or stop is due on and its quantization step: had it missed {@code at}, Bitwig would apply
+     * it a whole step later. Observed in effect while the play position is less than half a step past {@code at}, it
+     * took effect at {@code at}: the half step absorbs a play position reported only once per audio block.
      */
-    void hold(HostOperation op, JsonObject p, Runnable guard, Consumer<String> send, Runnable observe) {
+    final class Window {
+        final double at, by;
+
+        private Window(double at, double step) {
+            this.at = at;
+            this.by = at + step / 2;
+        }
+
+        /**
+         * Polls {@code reached} (the module's guard included) and runs {@code onTime} once it holds before {@code by}.
+         * Not reached by then, it may have landed a step late: unknown.
+         */
+        void confirm(HostOperation op, BooleanSupplier reached, Runnable onTime) {
+            scheduler.await(
+                    op,
+                    () -> {
+                        if (position() < by) return reached.getAsBoolean();
+                        throw Errors.unknown(
+                                Reason.READBACK_MISMATCH,
+                                "It was not observed in effect between beat " + at + " and half a step later (" + by
+                                        + "), so it may have landed a step late: inspect launcher.list and arranger.list.");
+                    },
+                    onTime);
+        }
+    }
+
+    /**
+     * Without {@code at} runs {@code send} with null, then {@code observe} with null. With it, checks the schedule
+     * before anything is sent, waits (running {@code guard} on every poll), runs {@code send} with the quantization to
+     * launch with, and runs {@code observe} with the window once the play position reaches {@code at}.
+     */
+    void hold(HostOperation op, JsonObject p, Runnable guard, Consumer<String> send, Consumer<Window> observe) {
         if (!p.has("at")) {
             send.accept(null);
-            observe.run();
+            observe.accept(null);
             return;
         }
         double at = p.get("at").getAsDouble();
         String with = quantization();
-        double step = fraction(with) * beatsPerBar(transport.timeSignature().get());
+        double step = fraction(with) * beatsPerBar(text("timeSignature"));
         if (Math.abs(at / step - Math.rint(at / step)) > GRID_TOLERANCE)
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS,
                     "at " + at + " is not on the launch quantization grid (" + with + " bar = " + step
                             + " beats from beat 0); nothing was sent.");
+        requireInsideLoop(at);
         double sendAt = at - step / 2, latest = at - step / 4;
         requireAhead(at, latest);
         double wait = Math.max(0, at - position());
-        long waitNanos = (long)
-                (TimeUnit.MINUTES.toNanos(1) * wait / transport.tempo().value().getRaw());
+        long waitNanos = (long) (TimeUnit.MINUTES.toNanos(1) * wait / number("tempo"));
         if (scheduler.now() + waitNanos + Scheduler.OBSERVE_WINDOW_NANOS > scheduler.deadlineUntil(op))
             throw Errors.notApplied(
                     Reason.DEADLINE,
                     "at " + at + " is about " + TimeUnit.NANOSECONDS.toMillis(waitNanos)
                             + " ms away, more than timeoutMs leaves; nothing was sent. Raise timeoutMs or call"
                             + " closer to at.");
+        double[] last = {position()};
         scheduler.await(
                 op,
                 () -> {
                     guard.run();
                     safety.observation().requirePlaying();
-                    return position() >= sendAt;
+                    return moved(last, false) >= sendAt;
                 },
                 () -> {
                     requireAhead(at, latest);
                     send.accept(with);
-                    scheduler.await(op, () -> position() >= at, observe);
+                    scheduler.await(op, () -> moved(last, true) >= at, () -> observe.accept(new Window(at, step)));
                 });
     }
 
-    private double position() {
-        return transport.playPosition().get();
+    /**
+     * The play position, refused when it jumped back (a loop or a relocation) or the transport stopped: before the
+     * send nothing was sent, after it ({@code sent}) the launch or stop is pending somewhere else in time: unknown.
+     */
+    private double moved(double[] last, boolean sent) {
+        if (sent && !Boolean.TRUE.equals(safety.playing()))
+            throw Errors.unknown(
+                    Reason.UNSAFE_STATE,
+                    "The transport stopped after the launch or stop was sent and before its beat; it may still be queued:"
+                            + " inspect launcher.list.");
+        double now = position();
+        if (now < last[0]) {
+            String message =
+                    "The play position jumped back from " + last[0] + " to " + now + " (a loop or a relocation)";
+            if (sent) throw Errors.unknown(Reason.OUT_OF_BOUNDS, message + " after the send: inspect launcher.list.");
+            throw Errors.notApplied(Reason.OUT_OF_BOUNDS, message + "; nothing was sent.");
+        }
+        last[0] = now;
+        return now;
+    }
+
+    private void requireInsideLoop(double at) {
+        if (!flag("loopEnabled")) return;
+        double start = number("loopStart"), end = start + number("loopLength");
+        if (at < start || at >= end)
+            throw Errors.notApplied(
+                    Reason.OUT_OF_BOUNDS,
+                    "The arranger loop (" + start + " to " + end + ") is on and at " + at
+                            + " is outside it, so the play position never reaches it; nothing was sent.");
     }
 
     private void requireAhead(double at, double latest) {
@@ -99,16 +151,33 @@ public final class LaunchClock {
     /** The default launch quantization, once the transport state that scheduling reads is observed and usable. */
     private String quantization() {
         safety.observation().requirePlaying();
-        if (!seenPosition || !seenTempo || !seenSignature || !seenQuantization)
-            throw Errors.notApplied(
-                    Reason.NOT_READY, "Play position, tempo, time signature or launch quantization not observed.");
-        String value = transport.defaultLaunchQuantization().get();
+        for (String key :
+                new String[] {"position", "tempo", "timeSignature", "defaultLaunchQuantization", "loopEnabled"})
+            if (transport.observed(key) == null)
+                throw Errors.notApplied(Reason.NOT_READY, "Transport field not observed: " + key + ".");
+        String value = text("defaultLaunchQuantization");
         if (NO_QUANTIZATION.equals(value))
             throw Errors.notApplied(
                     Reason.UNSAFE_STATE,
                     "The default launch quantization is none, so a launch cannot be placed on a beat; set"
                             + " transport.set defaultLaunchQuantization (for example \"1\"). Nothing was sent.");
         return value;
+    }
+
+    private double position() {
+        return number("position");
+    }
+
+    private double number(String key) {
+        return transport.observed(key).getAsDouble();
+    }
+
+    private String text(String key) {
+        return transport.observed(key).getAsString();
+    }
+
+    private boolean flag(String key) {
+        return transport.observed(key).getAsBoolean();
     }
 
     /** Launches with the scheduled quantization, or as the GUI does when unscheduled. */
