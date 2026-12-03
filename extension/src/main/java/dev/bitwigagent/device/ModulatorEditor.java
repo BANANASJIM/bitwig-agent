@@ -68,6 +68,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
 
         boolean isTarget(Object child);
 
+        /** A sidechain source chooser (routing component), such as Note Sidechain's note source. */
+        boolean isSidechain(Object child);
+
         String identifier(Object child);
 
         Object owner(Object model, Owner kind);
@@ -619,7 +622,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         }
         if (children.size() > MAX_CHILDREN)
             throw Errors.notApplied(Reason.OUT_OF_BOUNDS, "Modulator has more than 256 direct children.");
-        JsonArray parameters = new JsonArray(), outputs = new JsonArray();
+        JsonArray parameters = new JsonArray(), outputs = new JsonArray(), sidechains = new JsonArray();
         for (Object child : children) {
             s.check.run();
             String id = a.identifier(child);
@@ -638,12 +641,15 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 JsonObject value = a.value(child, s.check, partial);
                 for (String reason : partial) unsupported.add(index + ":" + id + ":" + reason);
                 parameters.add(parameterEntry(ref, value));
+            } else if (a.isSidechain(child)) {
+                sidechains.add(id);
             } else if (id != null && !id.isEmpty()) {
                 unsupported.add(index + ":" + id + ":" + a.modelClass(child));
             }
         }
         row.add("parameters", parameters);
         row.add("outputs", outputs);
+        if (sidechains.size() > 0) row.add("sidechains", sidechains);
         return row;
     }
 
