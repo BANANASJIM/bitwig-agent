@@ -252,6 +252,29 @@ public final class MixModuleTest {
     }
 
     @Test
+    void aSendRefLocatesItsSendForAutomationAndTheSnapshotSeesItChange() {
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        JsonObject track = HostFixture.track(HostFixture.A);
+        AutomationModule.Send send = module.send(Refs.send(track, 0, "Reverb"));
+        assertEquals(0, send.trackSlot());
+        assertTrue(send.proxy() instanceof com.bitwig.extension.controller.api.Send, "the controller Send proxy");
+        dev.bitwigagent.host.RequestSnapshot snapshot = send.snapshot();
+        HostOperation op = new HostOperation(Long.MAX_VALUE);
+        snapshot.require(op);
+        f.tracks[0].child("sendBank").item(0).child("name").emit("Delay");
+        assertThrows(RpcException.class, () -> snapshot.require(op), "a renamed send is target_changed");
+        RpcException renamed = assertThrows(RpcException.class, () -> module.send(Refs.send(track, 0, "Reverb")));
+        assertEquals(Reason.TARGET_CHANGED, renamed.reason);
+        assertEquals(
+                Reason.TARGET_NOT_FOUND,
+                assertThrows(RpcException.class, () -> module.send(Refs.send(track, 1, ""))).reason);
+        assertEquals(
+                Reason.OUTSIDE_WINDOW,
+                assertThrows(RpcException.class, () -> module.send(Refs.send(track, 99, "Reverb"))).reason);
+    }
+
+    @Test
     void aSendReadValueWritesBackUnchanged() {
         HostFixture f = new HostFixture();
         MixModule module = f.services.mix();
