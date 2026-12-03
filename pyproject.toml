@@ -154,7 +154,7 @@ validate-skills = "agentskills validate skills/bitwig-agent"
 check = "python scripts/check.py"
 build = { depends-on = ["dist", "extension"] }
 install = { cmd = "bitwig-agent-install --extension build/BitwigAgent.bwextension", depends-on = ["extension"] }
-# Native test harness (scripts/native, configured by native-hosts.local.toml); extra arguments follow the task.
+# Native test harness (scripts/native; config lookup in scripts/native/config.py); options follow `--`, e.g. native-up 6.1.7 ext -- --wait.
 native-doctor = { cmd = "python -m native doctor", env = { PYTHONPATH = "scripts" } }
 native-init = { cmd = "python -m native init {{ host }}", args = ["host"], env = { PYTHONPATH = "scripts" } }
 native-up = { cmd = "python -m native up {{ host }} '{{ ext }}'", args = ["host", { arg = "ext", default = "" }], env = { PYTHONPATH = "scripts" } }

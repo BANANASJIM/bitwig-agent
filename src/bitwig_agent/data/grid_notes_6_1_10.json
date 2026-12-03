@@ -1,6 +1,6 @@
 {
   "hostVersion": "6.1.10",
-  "source": "measured natively on Bitwig 6.1.4 and carried to 6.1.7 and 6.1.10 unchanged; neither the schema and raw scales the notes rely on nor the audio behaviour was re-measured on 6.1.10 (its release notes fix zero-time ADSR, AD, AR and Pluck envelopes); no parameter values",
+  "source": "measured natively on Bitwig 6.1.4; on 6.1.7 the schema and raw scales the notes rely on were re-measured unchanged; on 6.1.10 the schema was re-measured unchanged and the raw scales re-checked by display writes (cube-root and log10 seconds, semitones, Hz, percent, gain), the audio behaviour was not re-measured (6.1.10's release notes fix zero-time ADSR, AD, AR and Pluck envelopes); no parameter values",
   "general": [
     "Grid pitch signal: 0 = MIDI 60, 0.1 per octave (1 semitone = 1/120).",
     "A Poly Grid voice ends immediately unless something affects voice lifetime (Note In with Affect Voice Lifetime, or an envelope with lifetime on).",
