@@ -379,7 +379,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
 PARTIAL = {
     "notes.quantize-to-key": Partial("scope", "The whole clip only, not a note selection."),
     "arranger-clips.quantize-audio": Partial("scope", "Arranger audio clips only; the other Quantize Audio settings stay at their defaults."),
-    "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (Bitwig 6.1.4 and 6.1.7); without it the notes of timeline clips are not available."),
+    "arranger-clips.edit-notes": Partial("scope", "Needs the version-gated private note binding (the Bitwig versions status lists in supportedBitwig); without it the notes of timeline clips are not available."),
     "notes-audio.slice-to-sampler": Partial("scope", "Only audio clips in the Clip Launcher; it makes a track with the sliced Sampler but no clip to play the slices, and clips on the timeline are not available."),
     "audio.event-tempo": Partial("fields", "Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported."),
     "browser.preset-search": Partial("fields", "Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites."),
@@ -395,7 +395,7 @@ PARTIAL = {
     "devices.synths": Partial("fields", "Insert and parameters only; sample zones and slice points are not available, and a sample loads only into a new Sampler."),
     "devices.plugin-insert": Partial("fields", "The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested."),
     "devices.preset-load": Partial("scope", "Top-level devices only, not devices inside a chain."),
-    "devices.plugin-params": Partial("fields", "Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig 6.1.4 and 6.1.7): plug-in values are read and written natively, elsewhere native_unavailable."),
+    "devices.plugin-params": Partial("fields", "Normalized values only (a display cannot be written), and only where the host has a name table (Linux Bitwig versions in status supportedBitwig): plug-in values are read and written natively, elsewhere native_unavailable."),
     "devices.effects": Partial("fields", "Insert and parameters only; graphic editors outside the parameter list are not available."),
     "devices.remote-define": Partial("scope", "Pages on top-level devices only, not devices inside chains."),
     "devices.track-modulators": Partial("scope", "Map to device parameters, track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators."),

@@ -23,7 +23,7 @@ public final class SharedData {
         return parse(name).getAsJsonArray();
     }
 
-    /** The host versions the bundled native name tables map, in {@code host.json} order: "6.1.4, 6.1.7". */
+    /** The host versions the bundled native name tables map, in {@code host.json} order: "6.1.4, 6.1.7, 6.1.10". */
     public static String hostVersions() {
         List<String> versions = new ArrayList<>();
         for (JsonElement entry : readArray("host"))
