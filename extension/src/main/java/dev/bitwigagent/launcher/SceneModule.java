@@ -29,6 +29,7 @@ public final class SceneModule implements HostModule {
     private final LauncherStructureLock lock;
     private final LauncherTargets targets;
     private final Project project;
+    private final LaunchClock clock;
     private final long[] nameSequence = new long[HostLimits.SCENES];
     private final String[] observedNames = new String[HostLimits.SCENES];
 
@@ -38,8 +39,10 @@ public final class SceneModule implements HostModule {
             TransportSafety transportSafety,
             LauncherStructureLock lock,
             LauncherTargets targets,
-            Project project) {
+            Project project,
+            LaunchClock clock) {
         this.scheduler = scheduler;
+        this.clock = clock;
         this.window = window;
         this.transportSafety = transportSafety;
         this.lock = lock;
@@ -92,7 +95,7 @@ public final class SceneModule implements HostModule {
                     rename(op, at, p.get("name").getAsString());
                     break;
                 case "scenes.launch":
-                    launch(op, at);
+                    launch(op, at, p);
                     break;
                 case "scenes.duplicate":
                     duplicate(op, at);
@@ -243,12 +246,18 @@ public final class SceneModule implements HostModule {
                 });
     }
 
-    private void launch(HostOperation op, LauncherTargets.Loc at) {
-        transportSafety.recheck(op);
+    private void launch(HostOperation op, LauncherTargets.Loc at, JsonObject p) {
+        clock.hold(op, p, () -> requireShown(at), quantization -> {
+            requireShown(at);
+            dispatchLaunch(op, at, quantization);
+        });
+    }
+
+    private void dispatchLaunch(HostOperation op, LauncherTargets.Loc at, String quantization) {
         List<ClipLauncherSlot> clips = occupied(at.position());
         scheduler.check(op);
         op.markDispatched();
-        window.scene(at.position()).launch();
+        LaunchClock.launch(window.scene(at.position()), quantization);
         scheduler.poll(
                 op,
                 scheduler.observeUntil(op),

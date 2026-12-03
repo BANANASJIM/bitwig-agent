@@ -6,7 +6,7 @@ from pydantic import Field
 
 from bitwig_agent.protocol.annotations import RETRIGGER
 from bitwig_agent.protocol.base import ENGINE, NOT_RECORDING, PROJECT_READY, STOPPED, StatusArgs, ToolSpec, omitted
-from bitwig_agent.protocol.launcher import SCENE_REF, SceneOffset
+from bitwig_agent.protocol.launcher import SCENE_REF, SceneOffset, ScheduledArgs
 from bitwig_agent.protocol.refs import SceneRef
 
 MAX_SCENES_PER_INSERT = 128
@@ -21,6 +21,10 @@ class ScenesInsertArgs(StatusArgs):
 
 
 class SceneTargetArgs(StatusArgs):
+    target: SceneRef
+
+
+class ScenesLaunchArgs(ScheduledArgs):
     target: SceneRef
 
 
@@ -47,10 +51,11 @@ SCENES_SET_DESCRIPTION = (
     "re-read scenes.list, never blindly repeat."
 )
 SCENES_LAUNCH_DESCRIPTION = (
-    "Launch one scene (every clip in its row). Playback can produce audio: needs the audio engine active and "
-    "recording/automation write off. Outcome applied when every occupied slot of the scene is observed playing; sent "
-    "when the clips are only queued or the scene has no clips (nothing to observe); unknown (reason not_observed) "
-    "when neither playing nor queued was observed. Quantization applies as in the GUI."
+    "Launch one scene (every clip in its row). Playback can produce audio: needs the audio engine active. With Global "
+    "Record on (transport.set arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied when "
+    "every occupied slot of the scene is observed playing; sent when the clips are only queued or the scene has no "
+    "clips (nothing to observe); unknown (reason not_observed) when neither playing nor queued was observed. "
+    "Quantization applies as in the GUI; with at the launch is placed on that beat (see at)."
 )
 SCENES_DUPLICATE_DESCRIPTION = (
     "Duplicate one scene with its clips; the copy goes directly after the source (Bitwig's Duplicate) and its ref is "
@@ -80,11 +85,11 @@ SPECS: dict[str, ToolSpec] = {
         ScenesSetArgs, SCENES_SET_DESCRIPTION, False, examples=({"target": SCENE_REF, "name": "Intro"},)
     ),
     "scenes.launch": ToolSpec(
-        SceneTargetArgs,
+        ScenesLaunchArgs,
         SCENES_LAUNCH_DESCRIPTION,
         False,
-        examples=({"target": SCENE_REF},),
-        requires=ENGINE + NOT_RECORDING,
+        examples=({"target": SCENE_REF}, {"target": SCENE_REF, "at": 64}),
+        requires=ENGINE,
         annotations=RETRIGGER,
     ),
     "scenes.duplicate": ToolSpec(

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from bitwig_agent.protocol.annotations import STEER
-from bitwig_agent.protocol.base import StatusArgs, ToolSpec, omitted
+from bitwig_agent.protocol.base import StatusArgs, ToolSpec, long_timeout, omitted
 from bitwig_agent.protocol.limits import SCENE_WINDOW
 from bitwig_agent.protocol.refs import Index, TrackRef
 
@@ -32,6 +32,24 @@ class LauncherTrackArgs(StatusArgs):
     )
 
 
+LAUNCH_AT = (
+    "Beat (quarter notes) at which it takes effect. The call waits until half a step of the project's default launch "
+    "quantization (transport.get defaultLaunchQuantization) before at and sends it then, launches with that "
+    "quantization, so Bitwig starts or stops it exactly at at. Needs the transport playing, a default quantization "
+    "other than none, at on its grid (steps of bars from beat 0) and at least a quarter step ahead when sent, and the "
+    "wait inside timeoutMs; else nothing is sent. A batch of calls with at is a performance plan."
+)
+
+
+class ScheduledArgs(StatusArgs):
+    at: Annotated[float, Field(ge=0)] = omitted(description=LAUNCH_AT)
+    timeoutMs: int = long_timeout()
+
+
+class LauncherStopArgs(LauncherTrackArgs, ScheduledArgs):
+    pass
+
+
 LAUNCHER_LIST_DESCRIPTION = (
     "List the launcher slots of one track across every scene: rows {ref (slot), clip (clip ref, only when occupied), "
     "hasContent, playing, queued, recording, selected}. selected marks the slot of the UI cursor clip (null if not yet "
@@ -44,7 +62,8 @@ LAUNCHER_STOP_DESCRIPTION = (
     "does not delete clips or stop the transport. A stopped track renders silent until launcher.returnToArrangement. "
     "Bitwig queues a stop first; the call waits for it. Every track observed stopped: outcome applied; still queued "
     'when the observation window ends: outcome sent, observe again before dependent edits. "all" reads back the tracks of the track window (tracks[], complete=false when the project '
-    "has more, then at most sent). No stop or queue observed: outcome unknown (reason not_observed); never blindly retry."
+    "has more, then at most sent). No stop or queue observed: outcome unknown (reason not_observed); never blindly retry. "
+    "With at the stop is sent ahead and takes effect at that beat (see at); the result is then sent (queued)."
 )
 LAUNCHER_RETURN_DESCRIPTION = (
     'Return one track, or with target "all" every track, from the launcher to Arranger playback (Bitwig\'s Switch '
@@ -60,7 +79,10 @@ SPECS: dict[str, ToolSpec] = {
         LauncherListArgs, LAUNCHER_LIST_DESCRIPTION, True, examples=({"target": TRACK_REF},), records="slots"
     ),
     "launcher.stop": ToolSpec(
-        LauncherTrackArgs, LAUNCHER_STOP_DESCRIPTION, False, examples=({"target": TRACK_REF}, {"target": "all"})
+        LauncherStopArgs,
+        LAUNCHER_STOP_DESCRIPTION,
+        False,
+        examples=({"target": TRACK_REF}, {"target": "all"}, {"target": "all", "at": 128}),
     ),
     "launcher.returnToArrangement": ToolSpec(
         LauncherTrackArgs,

@@ -65,39 +65,44 @@ public final class LauncherModule implements HostModule {
         }
         boolean stop = method.equals(STOP);
         JsonElement target = p.get("target");
-        if (target.isJsonPrimitive()) all(op, stop);
-        else track(op, target.getAsJsonObject(), stop);
+        if (target.isJsonPrimitive()) all(op, p, stop);
+        else track(op, p, target.getAsJsonObject(), stop);
     }
 
     /** Every track at once: Bitwig's stop-all action, or Transport.returnToArrangement; read back over the window. */
-    private void all(HostOperation op, boolean stop) {
+    private void all(HostOperation op, JsonObject p, boolean stop) {
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
-        Runnable dispatch = transport::returnToArrangement;
-        if (stop) {
-            Action action = application.getAction(STOP_ALL_ACTION);
-            if (action == null)
-                throw Errors.notApplied(
-                        Reason.UNKNOWN_NAME, "Action " + STOP_ALL_ACTION + " is absent from the host catalog.");
-            dispatch = action::invoke;
-        }
-        op.markDispatched();
-        dispatch.run();
-        await(op, () -> scheduler.check(op), -1, stop, null);
+        Runnable send = stop ? stopAll() : transport::returnToArrangement;
+        state.clock.hold(op, p, () -> scheduler.check(op), quantization -> {
+            op.markDispatched();
+            send.run();
+            await(op, () -> scheduler.check(op), -1, stop, null);
+        });
+    }
+
+    private Runnable stopAll() {
+        Action action = application.getAction(STOP_ALL_ACTION);
+        if (action == null)
+            throw Errors.notApplied(
+                    Reason.UNKNOWN_NAME, "Action " + STOP_ALL_ACTION + " is absent from the host catalog.");
+        return action::invoke;
     }
 
     /** One track: its launcher slot bank's stop, or Track.returnToArrangement. */
-    private void track(HostOperation op, JsonObject ref, boolean stop) {
+    private void track(HostOperation op, JsonObject p, JsonObject ref, boolean stop) {
         int t = trackRefs.resolve(ref, true);
         if (!state.stopReady[t]) throw Errors.notApplied(Reason.NOT_READY, "Track stop state has not been observed");
         Track track = window.at(t);
         JsonObject trackRef = trackRefs.ref(t);
         LauncherState.Target target =
                 new LauncherState.Target(new LauncherTargets.Loc(t, -1, -1, trackRef, null), track, null);
-        state.guard(op, target);
-        op.markDispatched();
-        if (stop) track.clipLauncherSlotBank().stop();
-        else track.returnToArrangement();
-        await(op, () -> state.guard(op, target), t, stop, trackRef);
+        state.clock.hold(op, p, () -> state.guard(op, target), quantization -> {
+            state.guard(op, target);
+            op.markDispatched();
+            if (stop) track.clipLauncherSlotBank().stop();
+            else track.returnToArrangement();
+            await(op, () -> state.guard(op, target), t, stop, trackRef);
+        });
     }
 
     /**

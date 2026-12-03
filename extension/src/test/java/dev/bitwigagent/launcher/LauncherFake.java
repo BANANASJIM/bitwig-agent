@@ -24,6 +24,7 @@ import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
@@ -221,15 +222,18 @@ public final class LauncherFake {
                     if (applyDelete && trackIndex == 0) observeContent(bankOffset + position, false);
                     return null;
                 });
-                slot.on("launch", a -> {
+                Function<Object[], Object> launch = a -> {
                     playbackDispatches++;
+                    launchedWith(a);
                     if (emitPlaybackState) {
                         data(position).playing = launchPlaying;
                         data(position).queued = !launchPlaying;
                         stopped = false;
                     }
                     return null;
-                });
+                };
+                slot.on("launch", launch);
+                slot.on("launchWithOptions", launch);
                 FakeHost insertion = FakeHost.of(InsertionPoint.class, "insertion");
                 insertion.on("copySlotsOrScenes", a -> {
                     copies++;
@@ -522,15 +526,18 @@ public final class LauncherFake {
                 }
                 return null;
             });
-            scene.on("launch", a -> {
+            Function<Object[], Object> launch = a -> {
                 sceneLaunches++;
+                launchedWith(a);
                 SlotData data = data(position);
                 if (data.content && applySceneLaunch) {
                     data.playing = launchPlaying;
                     data.queued = !launchPlaying;
                 }
                 return null;
-            });
+            };
+            scene.on("launch", launch);
+            scene.on("launchWithOptions", launch);
             scene.on("duplicateObject", a -> {
                 sceneDuplicates++;
                 if (applyDuplicate) {
@@ -1685,6 +1692,25 @@ public final class LauncherFake {
         n.on("setIsOccurrenceEnabled", a -> (Boolean) a[0] ? null : found.set(b -> b.occurrence = null));
         n.on("setOccurrence", a -> found.set(b -> b.occurrence = (NoteOccurrence) a[0]));
         n.on("setIsMuted", a -> found.set(b -> b.muted = (Boolean) a[0]));
+    }
+
+    /** Starts the transport at {@code beat}; the play position then follows the virtual clock at the fixture tempo. */
+    public void play(double beat) {
+        long from = tasks.now();
+        double bpm = (Double) base.transport.child("tempo").child("value").data;
+        transportPlaying = true;
+        base.transport.child("playPosition").reading(() -> beat + (tasks.now() - from) * bpm / 60e9);
+        base.transport.child("playPosition").emit(beat);
+        base.transport.child("isPlaying").emit(true);
+    }
+
+    /** The play position at each dispatched launch, with the quantization it was sent with (null for a plain launch). */
+    public final List<Object[]> launches = new ArrayList<>();
+
+    private void launchedWith(Object[] args) {
+        Object position =
+                base.transport.child("playPosition").proxy(BeatTimeValue.class).get();
+        launches.add(new Object[] {position, args.length == 0 ? null : args[0]});
     }
 
     /** What HostBridge does for a request: schema, the module's own rules, then a queued dispatch. */

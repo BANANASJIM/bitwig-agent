@@ -24,7 +24,14 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
+from bitwig_agent.protocol.launcher import (
+    ARRANGER_CLIP_REF,
+    CLIP_REF,
+    SCENE_REF,
+    SLOT_REF,
+    TRACK_REF,
+    ScheduledArgs,
+)
 from bitwig_agent.protocol.limits import (
     BEAT_GRID,
     DURATION_RESOLUTION,
@@ -385,6 +392,10 @@ Destination = Annotated[
 
 
 class ClipTargetArgs(StatusArgs):
+    target: LauncherClipRef
+
+
+class ClipsLaunchArgs(ScheduledArgs):
     target: LauncherClipRef
 
 
@@ -1062,11 +1073,11 @@ CLIPS_RECORD_DESCRIPTION = (
 )
 
 CLIPS_LAUNCH_DESCRIPTION = (
-    "Launch an existing launcher clip. Can start playback and produce audio. Recording and both automation-write "
-    "flags must be observed false; modes are never silently disabled. Outcome applied means the clip was observed "
+    "Launch an existing launcher clip. Can start playback and produce audio. With Global Record on (transport.set "
+    "arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied means the clip was observed "
     "playing, not that audio is heard. Queued playback returns outcome sent; observe launcher.list before dependent "
-    "edits. Missing queue/playback observation returns outcome unknown (reason not_observed): stop the writer, "
-    "never blindly retry."
+    "edits. With at the launch is placed on that beat (see at) and the result is sent (queued). Missing "
+    "queue/playback observation returns outcome unknown (reason not_observed): stop the writer, never blindly retry."
 )
 CLIPS_TRANSPOSE_DESCRIPTION = (
     "Transpose every note of every channel of one launcher clip by semitones (-48..48, nonzero; no observed loop "
@@ -1367,13 +1378,13 @@ SPECS: dict[str, ToolSpec] = {
         summary="Move an arranger clip to to.start, on its own track or another (to.track); overlaps are refused. Read back natively; a move to another track returns the new ref.",
     ),
     "clips.launch": ToolSpec(
-        ClipTargetArgs,
+        ClipsLaunchArgs,
         CLIPS_LAUNCH_DESCRIPTION,
         False,
-        examples=({"target": CLIP_REF},),
-        requires=ENGINE + NOT_RECORDING,
+        examples=({"target": CLIP_REF}, {"target": CLIP_REF, "at": 32}),
+        requires=ENGINE,
         annotations=RETRIGGER,
-        summary="Launch a launcher clip; can start playback. Needs the engine active and recording/automation write off. applied: observed playing; sent: queued; unknown: not observed, stop the writer and never retry blindly.",
+        summary="Launch a launcher clip; can start playback, and with Global Record on it is recorded into the arranger. at places it on that beat via launch quantization. applied: observed playing; sent: queued; unknown: not observed, stop the writer and never retry blindly.",
     ),
     "clips.record": ToolSpec(
         ClipRecordArgs,

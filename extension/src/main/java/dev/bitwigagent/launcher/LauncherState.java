@@ -93,6 +93,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
     final Scheduler scheduler;
     final TrackWindow window;
     final TransportSafety transportSafety;
+    final LaunchClock clock;
     final SelectionLease selection;
     final LauncherStructureLock lock;
     final Holds holds;
@@ -115,8 +116,10 @@ public final class LauncherState implements RenderModule.LauncherContent {
             SelectionLease selection,
             LauncherStructureLock lock,
             Holds holds,
-            LauncherTargets targets) {
+            LauncherTargets targets,
+            LaunchClock clock) {
         this.scheduler = scheduler;
+        this.clock = clock;
         this.window = window;
         this.transportSafety = transportSafety;
         this.selection = selection;
