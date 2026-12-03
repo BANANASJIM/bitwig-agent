@@ -502,12 +502,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return midi.get(Midi::new);
     }
 
-    /** The channel that carries the lane; only a MIDI lane lives on a group (on its own channel). */
-    private Object channel(Object proxy, String trackId, AutomationModule.Target.Kind kind) {
-        NativeTrackResolver.Kind[] allowed = kind == AutomationModule.Target.Kind.MIDI
-                ? new NativeTrackResolver.Kind[] {NativeTrackResolver.Kind.CHANNEL, NativeTrackResolver.Kind.GROUP}
-                : new NativeTrackResolver.Kind[] {NativeTrackResolver.Kind.CHANNEL};
-        return resolver.channel(resolver.resolve(proxy, trackId, allowed));
+    /** The channel that carries the lane: the track itself, or a group's own channel (its channel alias). */
+    private Object channel(Object proxy, String trackId) {
+        return resolver.channel(
+                resolver.resolve(proxy, trackId, NativeTrackResolver.Kind.CHANNEL, NativeTrackResolver.Kind.GROUP));
     }
 
     @Override
@@ -553,7 +551,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 models = new Object[] {parameter, laneSet, owner};
                 labels = new String[] {"parameterDeleted", "lanesDeleted", "transportDeleted", "projectDeleted"};
             } else {
-                owner = channel(proxy, trackId, spec.kind);
+                owner = channel(proxy, trackId);
                 laneSet = a.invoke(lanes, owner);
                 if (laneSet == null)
                     throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no automation lane set.");
@@ -1029,7 +1027,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
         a.documentThread();
         check.run();
-        List<String> ids = midi().ids(channel(trackProxy, trackId, AutomationModule.Target.Kind.MIDI));
+        List<String> ids = midi().ids(channel(trackProxy, trackId));
         check.run();
         return ids;
     }
