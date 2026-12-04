@@ -23,7 +23,10 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_poly
 
+from bitwig_agent.analysis import pitch
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
+from bitwig_agent.analysis.pitch import MODES
+from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
 from bitwig_agent.audio import loudness
 from bitwig_agent.audio.source import Signal, WavError, load
@@ -197,9 +200,6 @@ def find_onsets(x: Signal, rate: int, threshold: float, skip: float, method: str
     return flux_onsets(x, rate, threshold, skip)
 
 
-NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
-
 def _melody_summary(notes: list[tuple[float, float]], rounded: list[int]) -> dict[str, Any]:
     ivs = [b - a for a, b in pairwise(rounded)]
     leaps = [i for i, v in enumerate(ivs) if abs(v) >= LEAP_SEMITONES]
@@ -282,27 +282,14 @@ CHROMA_STOP_DB = 80.0
 CHROMA_FLOOR = 1e-6  # in-range power 60 dB below the window's total mean square (all frequencies) is no pitched content
 CHROMA_MAX_SAMPLES = 65536  # longest single chroma FFT (about 16 s at CHROMA_RATE); longer windows are split
 CHROMA_MIN_SAMPLES = 4000  # a leftover shorter than this (1 s) is dropped
-MODES = {
-    "ionian": (0, 2, 4, 5, 7, 9, 11),
-    "dorian": (0, 2, 3, 5, 7, 9, 10),
-    "phrygian": (0, 1, 3, 5, 7, 8, 10),
-    "lydian": (0, 2, 4, 6, 7, 9, 11),
-    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
-    "aeolian": (0, 2, 3, 5, 7, 8, 10),
-    "locrian": (0, 1, 3, 5, 6, 8, 10),
-    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
-}
-_TONICS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
 def parse_key(key: str) -> tuple[int, str]:
     """'F:aeolian' / 'C#:dorian' / 'Bb:ionian' -> (tonic pitch class, mode)."""
-    tonic, _, mode = key.partition(":")
-    pc = _TONICS.get(tonic[:1].upper())
-    accidental = tonic[1:]
-    if pc is None or accidental not in ("", "#", "b") or mode.lower() not in MODES:
-        raise WavError(f"key must look like 'F:aeolian' (tonic A-G with optional #/b; mode one of {', '.join(MODES)})")
-    return (pc + {"": 0, "#": 1, "b": -1}[accidental]) % 12, mode.lower()
+    try:
+        return pitch.parse_key(key)
+    except ValueError as exc:
+        raise WavError(str(exc)) from exc
 
 
 def _frame_power(x: Signal, starts: Any) -> Signal:
