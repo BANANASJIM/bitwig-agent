@@ -18,9 +18,11 @@ The Python package and the Java extension are released as a matched pair: update
 ### Changed
 
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
+- `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
 
 ### Fixed
 
+- `export.audio` no longer warns that a group track renders silent when only the tracks inside it hold arranger clips in the range: a group's own lane holds no clip, so the clips of the tracks inside it now count (the stem rendered as expected).
 - `project.saveAs` into a plain folder whose name is not the project's states Bitwig's rule and the path that works: Bitwig names a new project's folder after the project, so `<dir>/<Name>/<Name>.bwproject` (or a file inside an existing project folder) is the target. The `path` help and PROTOCOL.md say so.
 - `automation.points.get`, `automation.points.set` and `automation.clips.insert` take a group track's volume, pan and send lanes and the parameters of devices on the group, like any track's; they were refused as `unsupported_scope` (only MIDI lanes were taken). The lanes are on the group's own channel, and the playing group follows them (native run 6.1.10).
 - `modulators.list` and `modulators.get` reported a Note Sidechain or Audio Sidechain modulator's source as an unsupported control (`complete:false`). The row now lists the chooser in `sidechains` (Note Sidechain `["SOURCE"]`, Audio Sidechain `["SIDECHAIN"]`), and the help says that `devices.sidechain.get` gives its sidechain ref and `devices.sidechain.set` sets it, a Note Sidechain to another track's notes (`track_notes`, native run 6.1.10).
