@@ -228,10 +228,10 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Read the project state and whether it has unsaved changes | ● 6.1.10 · 6.1.7 | [`status`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`context.get`](../PROTOCOL.md#domain-controls) |
-| Save the project | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.save`](../PROTOCOL.md#domain-controls) |
+| Save the project | ● 6.1.10 | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Save the project as a new file | ● 6.1.10 · 6.1.7 | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
 | Open a saved project | ● 6.1.10 | [`project.open`](../PROTOCOL.md#domain-controls) |
-| Collect and Save: copy the samples a project uses into its folder † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.save`](../PROTOCOL.md#domain-controls) |
+| Collect and Save: copy the samples a project uses into its folder † | ● 6.1.10 | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
 | Export audio: formats, sources, range, sample rate, real time | ◑ 6.1.10 — No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Export the arrangement as a MIDI file † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`export.midi`](../PROTOCOL.md#domain-controls) |
