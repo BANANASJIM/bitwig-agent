@@ -61,6 +61,42 @@ class Track:
 
 
 @dataclass(frozen=True)
+class Control:
+    """One mixer control as tracks.get reads it: its parameter or send ref, normalized value and the host's text."""
+
+    ref: dict[str, Any] | None
+    value: float | None
+    display: str | None
+
+
+@dataclass(frozen=True)
+class Send:
+    control: Control
+    name: str
+    enabled: bool | None
+    pre_fader: bool | None
+    effect_track: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One track's mixer strip (every track in the window, groups, effect tracks and the master included)."""
+
+    ref: dict[str, Any]
+    type: str
+    parent: dict[str, Any] | None
+    volume: Control
+    pan: Control
+    mute: bool | None
+    solo: bool | None
+    sends: tuple[Send, ...] = ()
+
+    @property
+    def name(self) -> str:
+        return str(self.ref.get("name", self.ref["id"]))
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -69,6 +105,7 @@ class Song:
     end: float  # the end of the last note or region, rounded up to a whole bar
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
+    channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
 
     def bars(self) -> list[Bar]:
         """The whole bars inside [start, end) on the meter's grid."""

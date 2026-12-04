@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any
 
-from bitwig_agent.analysis.metrics import REGISTRY, MissingExtra, evaluate
+from bitwig_agent.analysis.metrics import REGISTRY, Metric, MissingExtra, evaluate
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section, sections_from_args
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
@@ -22,8 +22,20 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     if "midiPath" in args:
         song = acquire.from_midi(args["midiPath"])
     else:
-        song = await acquire.from_host(client, timeout_ms)
+        run, _ = select(args.get("metrics"))
+        song = await acquire.from_host(client, timeout_ms, frozenset(i for m in run for i in m.inputs))
     return analyze(song, args)
+
+
+def select(names: list[str] | None) -> tuple[list[Metric], list[dict[str, Any]]]:
+    """The project metrics to run and the ones skipped (the core's Registry.select under project.)."""
+    unknown = sorted(set(names or ()) - set(NAMES))
+    if unknown:
+        raise bridge_error("invalid_params", f"Unknown project metrics {unknown}.", metrics=list(NAMES))
+    try:
+        return REGISTRY.select(None if names is None else [PREFIX + n for n in names], PREFIX)
+    except MissingExtra as exc:
+        raise bridge_error("unsupported_platform", str(exc)) from exc
 
 
 def resolve(song: Song, section: Section) -> Section:
@@ -82,15 +94,8 @@ def summary(song: Song, sections: list[Section], span_flags: dict[str, bool]) ->
 
 
 def analyze(song: Song, args: dict[str, Any]) -> dict[str, Any]:
-    names = args.get("metrics")
-    unknown = sorted(set(names or ()) - set(NAMES))
-    if unknown:
-        raise bridge_error("invalid_params", f"Unknown project metrics {unknown}.", metrics=list(NAMES))
+    run, skipped = select(args.get("metrics"))
     song, sections, span_flags = view(song, args)
-    try:
-        run, skipped = REGISTRY.select(None if names is None else [PREFIX + n for n in names], PREFIX)
-    except MissingExtra as exc:
-        raise bridge_error("unsupported_platform", str(exc)) from exc
     out: dict[str, Any] = {"song": summary(song, sections, span_flags), "metrics": {}}
     for metric in run:  # every project metric is whole-scope: it gets the song and every section at once
         out["metrics"][metric.name.removeprefix(PREFIX)] = evaluate(metric, {}, sections, lambda _: (song, {}), args)

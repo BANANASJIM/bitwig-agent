@@ -15,8 +15,11 @@ from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis.model import (
+    Channel,
+    Control,
     Note,
     Region,
+    Send,
     Song,
     Track,
     TrackKind,
@@ -73,7 +76,44 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     return out
 
 
-async def from_host(client: Any, timeout_ms: int) -> Song:
+def control(read: dict[str, Any] | None) -> Control:
+    read = read or {}
+    return Control(read.get("ref"), read.get("value"), read.get("display"))
+
+
+async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[Channel, ...]:
+    """Every track's mixer strip: tracks.get of each tracks.list row, for the parameter and send refs."""
+    out = []
+    for row in rows:
+        read = await client.call("tracks.get", {"target": row["ref"]}, timeout_ms)
+        sends = tuple(
+            Send(
+                Control(s.get("ref"), (s.get("value") or {}).get("value"), (s.get("value") or {}).get("display")),
+                s.get("name", ""),
+                s.get("enabled"),
+                s.get("preFader"),
+                s.get("effectTrack"),
+            )
+            for s in read.get("sends") or []
+        )
+        volume, pan = control(read.get("volume")), control(read.get("pan"))
+        out.append(
+            Channel(
+                row["ref"],
+                row.get("type", ""),
+                row.get("parent"),
+                volume,
+                pan,
+                read.get("mute"),
+                read.get("solo"),
+                sends,
+            )
+        )
+    return tuple(out)
+
+
+async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = frozenset()) -> Song:
+    """The arrangement; with "mixer" in inputs also every track's mixer strip."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
     arranger = await client.call("arranger.list", {}, timeout_ms)
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
@@ -124,7 +164,8 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         source["partialClips"] = partial
     bpm = arranger.get("tempo")
     tempo = None if bpm is None else ConstantTempo(float(bpm))
-    return Song(tuple(tracks), markers, meter, tempo, end, source)
+    mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
+    return Song(tuple(tracks), markers, meter, tempo, end, source, channels=mixer)
 
 
 def from_midi(path: str) -> Song:
