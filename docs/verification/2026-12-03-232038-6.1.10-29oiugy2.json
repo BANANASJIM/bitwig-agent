@@ -1,0 +1,35 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "1a2b9c86",
+    "build": "1a2b9c86+0032c5a7b18d"
+  },
+  "checks": [
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.lanes.list": "sha256:abce81ec8890cf8e82608fcf0fb299f250f2516856e6139c7ab7eb97c71ba986",
+        "automation.points.get": "sha256:5a5639b192f1c8a2634ce2e8dba4156e824968418820e20fb4a63bdea45be56d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "devices.list-select",
+      "methods": {
+        "devices.list": "sha256:35be93d5b54bd006d108b2a9596e68680d797a35a9ba2b77d0761f5d45c40f24",
+        "devices.get": "sha256:903c2ffac38f666dc0ba1e4796b87f8cca8ae100402ef276a3a06334691610fb",
+        "devices.select": "sha256:5b267c4a1d5ae037015f9b0e2053b805059d0ed038e304f9ebdd7e649d8f37e0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:84b45c93bbf05967"
+}
