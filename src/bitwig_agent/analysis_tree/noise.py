@@ -1,6 +1,6 @@
-"""How far two renders of the same project state differ, per source: the noise floor a change must exceed.
+"""How far renders of the same project state differ, per source: the noise floor a change must exceed.
 
-null = 10 log10(mean((a-b)^2) / mean(a^2)) dB over both channels; about +3 dB means the two renders are
+null = 10 log10(mean((a-b)^2) / mean(a^2)) dB over both channels; about +3 dB means two renders are
 uncorrelated, a very negative value or `exact` means a render of this source repeats. Needs the audio extra."""
 
 from __future__ import annotations

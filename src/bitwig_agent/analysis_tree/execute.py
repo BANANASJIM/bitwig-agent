@@ -5,9 +5,9 @@ Order of one run: reads (tracks, clips, notes, devices, tempo; nothing written),
 (`classify`), the plan (`plan`), one export.audio of the mix, every group and every track over the span plus a tail
 margin (only the span is analysed, so a tail ends after the section), the measurements through audio.analyze (the one
 measurement path, `audio_compare`) and the findings (`findings`). With calibrate the job renders once to warm up the
-engine (the first render after project.open differs from every later one) and discards it, then twice more: the two
-renders (A/A) give each source its null residual and each measured field its noise threshold,
-max(2 |A1 - A2|, resolution). With `since` the run compares each node's envelopes with those of an earlier run, field
+engine (the first render after project.open differs from every later one) and discards it, then renders the stems
+three times (A1, A2, A3): the three A/A pairs give each source its worst null residual and each measured field its
+noise threshold, max(2 max|Ai - Aj|, resolution). With `since` the run compares each node's envelopes with those of an earlier run, field
 by field, against that run's thresholds (or its own when it calibrates). Nothing is rendered twice for the earlier
 side, but nothing of an earlier render is reused for this one: the fingerprint cannot see device parameters, so a
 stem's render cannot be proved unchanged. Files and `tree.json` live in the run folder (`cache`).
@@ -121,6 +121,10 @@ async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
 REPEATS = 2  # calibrate: renders after the first, so three renders and three A/A pairs
 
 
+def repeat_folder(run: Path, i: int) -> Path:
+    return run / f"repeat{i}"
+
+
 async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[dict[str, Path], list[dict[str, Path]]]:
     """The stems and, with calibrate, two repeat renders of them: a warm-up render first (discarded), then the stems
     three times. The repeats' folders (repeat1, repeat2) are the caller's to remove once they are measured."""
@@ -128,7 +132,7 @@ async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[
         await render(host, job, run / "warmup")
         shutil.rmtree(run / "warmup")  # the first render after project.open is its own regime
     files = await render(host, job, run / "render")
-    return files, [await render(host, job, run / f"repeat{i}") for i in range(1, REPEATS + 1)] if calibrate else []
+    return files, [await render(host, job, repeat_folder(run, i)) for i in range(1, REPEATS + 1)] if calibrate else []
 
 
 async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
@@ -391,7 +395,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
             repeated.append({k: compare.measurements(v) for k, v in repeats.items()})
         noise, thresholds = calibration(files, again, measured, repeated)
         for i in range(1, len(again) + 1):
-            shutil.rmtree(run / f"repeat{i}")
+            shutil.rmtree(repeat_folder(run, i))
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds)
     sinces, exact = since_runs(earlier, stems, planned.nodes, measured)

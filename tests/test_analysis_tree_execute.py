@@ -66,6 +66,7 @@ class TreeHost:
         self.calls: list[str] = []
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
+        self.hat_noise: dict[int, float] = {}  # export number -> noise of the Hat in it (default 0.003)
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
@@ -124,7 +125,7 @@ class TreeHost:
             key = "master" if source == "master" else source["id"]
             signal = tone(seconds, self.levels[key])
             if key == HAT["id"]:  # a random element: every render differs
-                signal = signal + np.random.default_rng(count).normal(0, 0.003, signal.shape)
+                signal = signal + np.random.default_rng(count).normal(0, self.hat_noise.get(count, 0.003), signal.shape)
             path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
             sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
             files.append({"source": source, "file": str(path)})
@@ -354,6 +355,20 @@ def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_three_re
     assert by_id(result)["track:Hat"]["noise"] == noisy
     assert Path(host.exports[0]["directory"]).name == "warmup"
     assert not Path(host.exports[0]["directory"]).exists()
+
+
+def test_the_third_render_counts_in_the_threshold_and_the_nodes_noise(tmp_path):
+    def hat(noise_of_third):
+        host = TreeHost(tmp_path / str(noise_of_third))
+        host.folder.mkdir()
+        host.hat_noise = {2: 0.001, 3: 0.001, 4: noise_of_third}  # exports: warm-up, render, repeat1, repeat2
+        result = run(host.folder, host, calibrate=True)[1]
+        rows = {n["id"]: n for n in json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]}
+        return result["noise"]["track:Hat"], rows["track:Hat"]["thresholds"]["loudness.integratedLufs"]
+
+    (calm_noise, calm), (loud_noise, loud) = hat(0.001), hat(0.05)
+    assert loud > 5 * calm  # a render taken but not measured would leave the threshold at the first pair's
+    assert loud_noise["nullDb"] > calm_noise["nullDb"] + 10
 
 
 def test_calibrate_gives_each_measured_field_its_noise_threshold_in_the_tree_file(tmp_path):
