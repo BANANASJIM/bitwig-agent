@@ -17,7 +17,7 @@ How to read the Status column. Numbers are Bitwig versions, all tested on Linux,
 
 - ● `6.1.10 · …`: works, tested end to end on a real Bitwig of each version listed.
 - ◔ `not yet`: the methods exist but have not been tried on a real Bitwig 6.1.10; `6.1.4 only` means it passed on that version alone.
-- ◑ versions (or `not yet`), then what is missing: only part of the task works.
+- ◑ versions (or `not yet`), then what is missing: only part of the task works; [recipes](recipes.md) names other paths to the goal.
 - ○ `no`: no method does it yet.
 
 Tasks marked † are less common and not counted above.
