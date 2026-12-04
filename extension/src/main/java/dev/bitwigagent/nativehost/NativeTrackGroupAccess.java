@@ -49,10 +49,18 @@ public final class NativeTrackGroupAccess implements TrackLifecycleModule.GroupA
     }
 
     @Override
-    public JsonObject group(List<Object> proxies, List<String> ids, String name, Runnable check, Runnable beforeWrite) {
+    public JsonObject group(
+            List<Object> proxies,
+            List<String> ids,
+            List<Object> groupProxies,
+            List<String> groupIds,
+            String name,
+            Runnable check,
+            Runnable beforeWrite) {
         a.documentThread();
         check.run();
         List<Object> tracks = resolve(proxies, ids);
+        Map<String, Object> groups = resolver.groups(groupProxies, groupIds);
         Object common = parent(tracks);
         Object owningProject = resolver.owner(common, projectType);
         Object[] models = new Object[tracks.size() + 1];
@@ -76,9 +84,17 @@ public final class NativeTrackGroupAccess implements TrackLifecycleModule.GroupA
         };
         guard.run();
         beforeWrite.run();
-        if (name == null) a.invoke(groupTracks, common, new ArrayList<>(tracks));
-        else groupAndName(owningProject, common, tracks, name);
+        Object created;
+        if (name == null) {
+            a.invoke(groupTracks, common, new ArrayList<>(tracks));
+            created = newGroup(common, tracks);
+        } else created = groupAndName(owningProject, common, tracks, name);
         JsonObject out = new JsonObject();
+        // The new group's public parent proxy names only itself: the native parent is the one evidence of its parent.
+        // Grouping moves other groups too (a wrapped group, one inside it): their parents are read from the model now.
+        JsonObject parents = resolver.parentIds(groups);
+        parents.addProperty(resolver.identity(created).toString(), resolver.parentId(common));
+        out.add("groupParents", parents);
         out.addProperty("nativeOperation", "track_group.group_tracks");
         out.addProperty("nativeUndo", true);
         out.addProperty("undoGrouping", name == null ? "group_transaction" : "group_and_name_one_transaction");
@@ -87,11 +103,13 @@ public final class NativeTrackGroupAccess implements TrackLifecycleModule.GroupA
     }
 
     /** One outer transaction: group the tracks, find the new group as their new common parent, name it. */
-    private void groupAndName(Object project, Object common, List<Object> tracks, String name) {
+    private Object groupAndName(Object project, Object common, List<Object> tracks, String name) {
         a.invoke(begin, project, UNDO_LABEL, false);
         try {
             a.invoke(groupTracks, common, new ArrayList<>(tracks));
-            a.invoke(rename, newGroup(common, tracks), name);
+            Object created = newGroup(common, tracks);
+            a.invoke(rename, created, name);
+            return created;
         } finally {
             a.invoke(end, project, false);
         }

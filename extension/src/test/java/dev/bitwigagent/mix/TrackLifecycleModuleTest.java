@@ -11,11 +11,13 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.TrackWindow;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -105,6 +107,37 @@ public final class TrackLifecycleModuleTest {
                 nothing.result.isDone()
                         && nothing.result.join().get("outcome").getAsString().equals("unknown"),
                 "no observed change stays unknown");
+    }
+
+    @Test
+    void deletingAMiddleTrackIsObservedWhileTheShiftedSlotsStillRebind() {
+        HostFixture f = new HostFixture();
+        f.addTrack(2, HostFixture.C, "Audio");
+        TrackLifecycleModule module = lifecycle(f);
+        // The track below moves into the freed slot and Bitwig renames it (auto-named "Inst 5" becomes "Inst 4"); its
+        // slot has a new identity, so its type and index are unreadable until a later flush.
+        f.delete = slot -> {
+            f.tracks[1].child("channelId").emit(HostFixture.C);
+            f.tracks[1].child("name").emit("Track 1");
+            f.removeTrack(2, 2);
+        };
+        HostOperation op = f.submit(module, "tracks.delete", delete(HostFixture.B, "Track 1"));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) f.next();
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(3, result.get("trackCountBefore").getAsInt());
+        assertEquals(2, result.get("trackCountAfter").getAsInt());
+        // The wrong track gone is still not applied: the ids decide, never the names.
+        HostFixture g = new HostFixture();
+        g.addTrack(2, HostFixture.C, "Audio");
+        g.delete = slot -> {
+            g.tracks[0].child("channelId").emit(HostFixture.C);
+            g.removeTrack(2, 2);
+        };
+        HostOperation wrong =
+                g.submit(lifecycle(g), "tracks.delete", delete(HostFixture.B, "Track 1"), g.tasks.after(400));
+        while (!wrong.result.isDone() && !g.tasks.isEmpty()) g.next();
+        assertEquals("unknown", wrong.result.join().get("outcome").getAsString());
     }
 
     private static void verifyCreation(String type) {
@@ -724,6 +757,10 @@ public final class TrackLifecycleModuleTest {
         return p;
     }
 
+    private static String before(JsonObject ref) {
+        return "{\"before\":" + ref + "}";
+    }
+
     private static String after(JsonObject ref) {
         return "{\"after\":" + ref + "}";
     }
@@ -778,8 +815,101 @@ public final class TrackLifecycleModuleTest {
         parent(h, 0, ROOT);
         parent(h, 1, HostFixture.A);
         TrackLifecycleModule inside = lifecycle(h);
-        refuse(h, inside, "unsupported_scope", insertAt("audio", after(ref(h, HostFixture.B))));
+        refuse(h, inside, "unsupported_scope", insertAt("effect", after(ref(h, HostFixture.B))));
         assertEquals(0, h.application.actions);
+    }
+
+    /** Group A (expanded, parent ROOT) holding B and C, then top-level D; each child's index counts in A. */
+    private static HostFixture groupWithTwoChildren() {
+        HostFixture f = new HostFixture();
+        f.addTrack(2, HostFixture.C, "Audio");
+        f.addTrack(3, D, "Audio");
+        f.tracks[0].child("trackType").emit("Group");
+        f.tracks[0].child("isGroup").data = true;
+        f.tracks[0].child("isGroupExpanded").data = true;
+        parent(f, 0, ROOT);
+        parent(f, 1, HostFixture.A);
+        parent(f, 2, HostFixture.A);
+        parent(f, 3, ROOT);
+        return f;
+    }
+
+    @Test
+    void aTrackAnchoredInsideAGroupIsCreatedInsideThatGroup() {
+        HostFixture f = groupWithTwoChildren();
+        f.create = factory -> {
+            f.addTrack(4, E, "Audio");
+            parent(f, 4, HostFixture.A);
+            // The new track sits between B and C in pre-order.
+            f.tracks[2].child("position").emit(3);
+            f.tracks[3].child("position").emit(4);
+            f.tracks[4].child("position").emit(2);
+        };
+        HostOperation op = f.submit(lifecycle(f), "tracks.insert", insertAt("audio", after(ref(f, HostFixture.B))));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) f.next();
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(List.of("into", "out"), f.navigation, "navigates into the group and back out around the factory");
+        assertEquals(0, f.navigationDepth, "the arranger ends at the level it started from");
+        assertEquals(1, f.createPosition, "the index counts the group's tracks: after B is index 1");
+        JsonObject insertion = result.getAsJsonObject("insertion");
+        assertEquals("inside_group", insertion.get("parentScope").getAsString());
+        assertEquals(
+                HostFixture.A, insertion.getAsJsonObject("parent").get("id").getAsString());
+        assertEquals(E, id(result));
+    }
+
+    @Test
+    void aTrackBesideAGroupNestedTwoLevelsDeepNavigatesDownAndBackOutByTheSameLevels() {
+        // Outer[Inner[B, C]], top-level D.
+        HostFixture f = new HostFixture();
+        group(f, 0, G, 0);
+        parent(f, 0, ROOT);
+        group(f, 1, D, 1);
+        parent(f, 1, G);
+        f.addTrack(2, HostFixture.C, "Audio");
+        parent(f, 2, D);
+        f.addTrack(3, KEYS, "Audio");
+        parent(f, 3, D);
+        f.addTrack(4, VOX, "Audio");
+        parent(f, 4, ROOT);
+        f.create = factory -> {
+            f.addTrack(5, E, "Audio");
+            parent(f, 5, D);
+            f.tracks[3].child("position").emit(4);
+            f.tracks[4].child("position").emit(5);
+            f.tracks[5].child("position").emit(3);
+        };
+        HostOperation op = f.submit(lifecycle(f), "tracks.insert", insertAt("audio", after(ref(f, HostFixture.C))));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) {
+            mix(f).flush();
+            f.next();
+        }
+        assertEquals(
+                "applied",
+                op.result.join().get("outcome").getAsString(),
+                op.result.join().toString());
+        assertEquals(
+                List.of("into", "into", "out", "out"), f.navigation, "down through Outer then Inner, then up twice");
+        assertEquals(0, f.navigationDepth, "the arranger ends at the level it started from");
+    }
+
+    @Test
+    void aTrackCreatedOutsideTheGroupItWasAskedForIsNeverNamed() {
+        HostFixture f = groupWithTwoChildren();
+        f.create = factory -> {
+            f.addTrack(4, E, "Audio");
+            parent(f, 4, ROOT);
+        };
+        HostOperation op = f.submit(lifecycle(f), "tracks.insert", insertAt("audio", before(ref(f, HostFixture.C))));
+        f.next();
+        f.next();
+        f.next();
+        assertFalse(op.result.isDone(), "a track in the wrong parent is not attributed");
+        f.services.scheduler.close();
+        f.next();
+        assertTrue(f.tracks[4].child("name").writes == 0, "a track in the wrong parent is not the requested one");
+        assertUnknown("not_ready", op);
     }
 
     @Test
@@ -973,6 +1103,162 @@ public final class TrackLifecycleModuleTest {
                 "a missing group parent observation fails closed");
     }
 
+    static final String SUB = "00000000-0000-0000-0000-000000000009",
+            KEYS = "00000000-0000-0000-0000-00000000000a",
+            VOX = "00000000-0000-0000-0000-00000000000b";
+
+    /**
+     * Low (a group with Bass and Sub), then Music, a group whose own parent proxy names only itself, holding Keys, then
+     * a top-level Vox: the group follows another group's child, so pre-order cannot place it.
+     */
+    private static HostFixture musicAfterLowChild() {
+        HostFixture f = new HostFixture();
+        group(f, 0, G, 0);
+        parent(f, 0, ELSEWHERE);
+        parent(f, 1, G);
+        f.addTrack(2, SUB, "Audio");
+        parent(f, 2, G);
+        group(f, 3, D, 3);
+        parent(f, 3, ELSEWHERE);
+        f.addTrack(4, KEYS, "Audio");
+        parent(f, 4, D);
+        f.addTrack(5, VOX, "Audio");
+        parent(f, 5, ROOT);
+        f.addTrack(6, MASTER, "Master");
+        parent(f, 6, null);
+        return f;
+    }
+
+    @Test
+    void groupAfterAnotherGroupsChildIsPlacedByTheParentTheNativeModelReported() {
+        HostFixture f = musicAfterLowChild();
+        TrackTree open = TrackTree.capture(f.services.window);
+        assertTrue(
+                !open.complete
+                        && "group_parent_ambiguous".equals(open.reason)
+                        && open.nativeOnly().size() == 1
+                        && D.equals(open.nativeOnly().get(0).id),
+                "the proxies alone leave the group unplaced");
+        f.services.window.rememberGroupParents(Map.of(D, TrackWindow.ROOT_PARENT));
+        TrackTree top = TrackTree.capture(f.services.window);
+        TrackTree.Node music = top.byId.get(D);
+        assertTrue(
+                top.complete && music.topLevel && "native_parent".equals(music.parentSource),
+                "the root the native model named: " + top.reason);
+        assertEquals(1, top.byId.get(KEYS).depth);
+        JsonObject row = new JsonObject();
+        top.describe(row, music, f.services.trackRefs::ref);
+        assertEquals("native_parent", row.get("parentSource").getAsString());
+        assertEquals(ELSEWHERE, row.get("parentObserved").getAsString());
+        f.services.window.rememberGroupParents(Map.of(D, G));
+        TrackTree inside = TrackTree.capture(f.services.window);
+        assertTrue(
+                inside.complete && G.equals(inside.byId.get(D).parentId) && inside.byId.get(KEYS).depth == 2,
+                "a group the native model put inside the previous track's group: " + inside.reason);
+        assertTrue(
+                inside.nativeOnly().stream().allMatch(n -> D.equals(n.id)),
+                "only the native-placed group is read again");
+    }
+
+    @Test
+    void aNativeParentThatPreOrderForbidsIsNeverUsed() {
+        for (String reported : new String[] {KEYS, VOX, ELSEWHERE, D}) {
+            HostFixture f = musicAfterLowChild();
+            f.services.window.rememberGroupParents(Map.of(D, reported));
+            TrackTree tree = TrackTree.capture(f.services.window);
+            assertTrue(
+                    !tree.complete && "group_parent_ambiguous".equals(tree.reason),
+                    "a parent that is not a group before it on the previous track's path fails closed: " + reported);
+        }
+    }
+
+    @Test
+    void aGroupMadeAfterAnotherGroupsChildIsAttributedByTheNativeParent() {
+        HostFixture f = new HostFixture();
+        FakeGroup access = new FakeGroup();
+        access.groupId = D;
+        TrackLifecycleModule module = lifecycle(f, access);
+        // Low holds A; the new group takes B's place at the top level after Low's last child.
+        group(f, 0, G, 0);
+        parent(f, 0, ELSEWHERE);
+        f.tracks[1].child("position").emit(1);
+        parent(f, 1, G);
+        f.addTrack(2, HostFixture.C, "Audio");
+        parent(f, 2, ROOT);
+        f.addTrack(3, MASTER, "Master");
+        parent(f, 3, null);
+        access.effect = () -> {
+            group(f, 2, D, 2);
+            parent(f, 2, ELSEWHERE);
+            f.addTrack(3, HostFixture.C, "Audio");
+            parent(f, 3, D);
+            f.addTrack(4, MASTER, "Master");
+            parent(f, 4, null);
+        };
+        HostOperation op = f.submit(module, "tracks.group", groupRequest(f, HostFixture.C));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) {
+            mix(f).flush();
+            f.next();
+        }
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(D, id(result));
+        assertFalse(result.getAsJsonObject("group").has("groupParents"), "the seed is not part of the result");
+    }
+
+    static final String WRAP = "00000000-0000-0000-0000-00000000000c";
+
+    /** Low[Bass], Music[Keys] (placed from the native read), top-level Vox, Master. */
+    private static HostFixture lowThenMusic() {
+        HostFixture f = new HostFixture();
+        group(f, 0, G, 0);
+        parent(f, 0, ELSEWHERE);
+        parent(f, 1, G);
+        group(f, 2, D, 2);
+        parent(f, 2, ELSEWHERE);
+        f.addTrack(3, KEYS, "Audio");
+        parent(f, 3, D);
+        f.addTrack(4, VOX, "Audio");
+        parent(f, 4, ROOT);
+        f.addTrack(5, MASTER, "Master");
+        parent(f, 5, null);
+        f.services.window.rememberGroupParents(Map.of(D, TrackWindow.ROOT_PARENT));
+        return f;
+    }
+
+    @Test
+    void wrappingAnExistingGroupTakesItsNewParentFromTheNativeModel() {
+        HostFixture f = lowThenMusic();
+        FakeGroup access = new FakeGroup();
+        access.groupId = WRAP;
+        // The wrapper takes Music's place and Music moves into it: the cached root for Music is now wrong.
+        access.otherParents = Map.of(D, WRAP, G, TrackWindow.ROOT_PARENT);
+        access.effect = () -> {
+            group(f, 2, WRAP, 2);
+            parent(f, 2, ELSEWHERE);
+            group(f, 3, D, 3);
+            parent(f, 3, ELSEWHERE);
+            f.addTrack(4, KEYS, "Audio");
+            parent(f, 4, D);
+            f.addTrack(5, VOX, "Audio");
+            parent(f, 5, ROOT);
+            f.addTrack(6, MASTER, "Master");
+            parent(f, 6, null);
+        };
+        HostOperation op = f.submit(lifecycle(f, access), "tracks.group", groupRequest(f, D));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) {
+            mix(f).flush();
+            f.next();
+        }
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(WRAP, id(result));
+        assertEquals(WRAP, f.services.window.groupParent(D), "the wrapped group's cached parent is the wrapper");
+        assertTrue(f.services.holds.list().isEmpty(), "no hold is left behind");
+        TrackTree after = TrackTree.capture(f.services.window);
+        assertTrue(after.complete && WRAP.equals(after.byId.get(D).parentId) && after.byId.get(KEYS).depth == 2);
+    }
+
     @Test
     void groupObservedWhenTheGroupParentProxyNamesItself() {
         HostFixture f = new HostFixture();
@@ -1037,12 +1323,24 @@ public final class TrackLifecycleModuleTest {
         int calls;
         List<String> ids;
         String name;
+        /** What the native group operation reports for the new group: its id and its parent's. */
+        String groupId = G, groupParent = TrackWindow.ROOT_PARENT;
 
         public void execute(Runnable work) {
             work.run();
         }
 
-        public JsonObject group(List<Object> proxies, List<String> ids, String name, Runnable check, Runnable before) {
+        /** The native parents of the other groups after the edit, by group id (the wrapped group moves). */
+        Map<String, String> otherParents = Map.of();
+
+        public JsonObject group(
+                List<Object> proxies,
+                List<String> ids,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                String name,
+                Runnable check,
+                Runnable before) {
             calls++;
             this.ids = ids;
             this.name = name;
@@ -1052,6 +1350,10 @@ public final class TrackLifecycleModuleTest {
             if (name != null) rename.accept(name);
             JsonObject out = new JsonObject();
             out.addProperty("nativeOperation", "track_group.group_tracks");
+            JsonObject parents = new JsonObject();
+            otherParents.forEach(parents::addProperty);
+            parents.addProperty(groupId, groupParent);
+            out.add("groupParents", parents);
             return out;
         }
     }

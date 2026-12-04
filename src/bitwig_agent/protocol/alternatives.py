@@ -64,6 +64,10 @@ def _always(_: Mapping[str, Any]) -> bool:
     return True
 
 
+def _group_targets(args: Mapping[str, Any]) -> bool:
+    return bool(args.get("targets"))
+
+
 NORMALIZED_VALUE = Alternative(
     ("parameters.list", "parameters.set"),
     "Read the parameter's value and display with parameters.list, then write a normalized value 0..1 and step it "
@@ -111,6 +115,15 @@ SLICE_TO_MULTISAMPLE = Alternative(
     "verification record.",
     "devices.sampler.get on the new Sampler lists the zones (this path is not yet natively verified).",
 )
+ROUTE_TO_BUS = Alternative(
+    ("tracks.routing.get", "tracks.routing.set"),
+    "Pick an existing audio or group track as the bus (tracks.list), read a layer's routing with tracks.routing.get, "
+    "then tracks.routing.set its output to the bus; repeat per layer. The group folder itself cannot be made while "
+    "the tree is incomplete.",
+    "The layers stay where they are and are not folded in a group: they share a bus, not a folder. Needs the "
+    "transport stopped.",
+    "Each call's fields.output readback (native_readback); tracks.routing.get shows the output.",
+)
 
 RULES: tuple[Rule, ...] = (
     Rule(
@@ -118,6 +131,13 @@ RULES: tuple[Rule, ...] = (
         frozenset({"unsupported_unit", "not_observed", "readback_mismatch", "deadline", "unsafe_state"}),
         _display_value,
         (NORMALIZED_VALUE,),
+    ),
+    Rule(
+        "tracks.group",
+        frozenset({"unsupported_scope"}),
+        _group_targets,
+        (ROUTE_TO_BUS,),
+        message="group_parent_ambiguous",
     ),
     Rule("export.audio", frozenset({"invalid_params"}), _realtime, (OFFLINE_EXPORT,)),
     Rule("clips.set", frozenset({"invalid_params"}), _arranger_start, (TRIM_START,)),

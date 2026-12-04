@@ -1,10 +1,15 @@
 package dev.bitwigagent.nativehost;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.TrackWindow;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.UUID;
 
@@ -27,8 +32,8 @@ final class NativeTrackResolver {
     }
 
     private final NativeHost.Access a;
-    private final Class<?> track, channel, group, alias;
-    private final Method target, uuid, aliasOf, aliasUuid, parent, owner, slotTrack;
+    private final Class<?> track, channel, group, alias, projectType;
+    private final Method target, uuid, aliasOf, aliasUuid, parent, owner, slotTrack, rootTrack;
 
     NativeTrackResolver(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -37,6 +42,7 @@ final class NativeTrackResolver {
         channel = a.type("track.channel");
         group = a.type("track.group");
         alias = a.type("track.alias");
+        projectType = a.type("project");
         for (Class<?>[] pair : new Class<?>[][] {{track, identity}, {channel, track}, {group, track}})
             if (!pair[1].isAssignableFrom(pair[0]))
                 throw new NoSuchMethodException(
@@ -48,6 +54,7 @@ final class NativeTrackResolver {
         parent = a.exactMethod("document.channel.parent", group, false);
         owner = a.exactMethod("model.object.ancestor", Object.class, false, Class.class);
         slotTrack = a.exactMethod("launcher.trackSlot.track", track, false);
+        rootTrack = a.exactMethod("project.rootTrack", a.type("track.root"), false);
     }
 
     /** The native track behind a bank track proxy, required to be of an allowed kind and to carry trackId. */
@@ -135,6 +142,28 @@ final class NativeTrackResolver {
 
     UUID aliasUuid(Object channelAlias) {
         return (UUID) a.invoke(aliasUuid, channelAlias);
+    }
+
+    /** The native groups behind bank proxies, by id; resolved before an edit that moves the proxies. */
+    Map<String, Object> groups(List<Object> proxies, List<String> ids) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (int i = 0; i < proxies.size(); i++) out.put(ids.get(i), resolve(proxies.get(i), ids.get(i), Kind.GROUP));
+        return out;
+    }
+
+    /** The public parent ids of resolved groups, by group id, as the native model has them now. */
+    JsonObject parentIds(Map<String, Object> groups) {
+        JsonObject out = new JsonObject();
+        groups.forEach((id, group) -> out.addProperty(id, parentId(parent(group))));
+        return out;
+    }
+
+    /** The public id of a track's parent: the root's marker, or the parent group's public trackId. */
+    String parentId(Object parent) {
+        // The root is the project's own root track: a group is not told from it by class, which both share.
+        return parent == a.invoke(rootTrack, owner(parent, projectType))
+                ? TrackWindow.ROOT_PARENT
+                : identity(parent).toString();
     }
 
     Object parent(Object model) {

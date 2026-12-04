@@ -114,10 +114,17 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
     }
 
     @Override
-    public JsonObject ungroup(Object proxy, String groupId, Runnable check, Runnable beforeWrite) {
+    public JsonObject ungroup(
+            Object proxy,
+            String groupId,
+            List<Object> groupProxies,
+            List<String> groupIds,
+            Runnable check,
+            Runnable beforeWrite) {
         a.documentThread();
         check.run();
         Object group = resolver.resolve(proxy, groupId, NativeTrackResolver.Kind.GROUP);
+        Map<String, Object> groups = resolver.groups(groupProxies, groupIds);
         Object project = resolver.owner(group, projectType);
         Object selection = tracks.of(project);
         List<Object> previous = tracks.selected(selection);
@@ -133,7 +140,10 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
             restore.remove(group);
             restored = restore(selection, restore);
         }
-        return info("track_group.ungroup", restored, previous.size());
+        JsonObject out = info("track_group.ungroup", restored, previous.size());
+        // Children that are groups now sit in the ungrouped group's parent: read from the model.
+        out.add("groupParents", resolver.parentIds(groups));
+        return out;
     }
 
     /** Sets the selection to {@code items} and reads it back: true when exactly those items are selected. */
