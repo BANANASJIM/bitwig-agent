@@ -185,10 +185,87 @@ class AudioAnalyzeArgs(SpanArgs):
             raise ValueError("startBeat, endBeat and offsetBeats need bpm")
 
 
+COMPARE_MODES = ("loudness", "bands", "stereo", "pump", "dynamics", "level")
+Range = Annotated[dict[Literal["min", "max"], float], Field(min_length=2, max_length=2)]
+
+
+class AudioCompareArgs(SpanArgs):
+    sections: SECTIONS_FIELD = omitted(
+        description="Compare each [{name, startBeat|startSeconds, endBeat|endSeconds}] separately; findings name their section."
+    )
+    a: Nonempty = Field(description="Absolute .wav/.flac: the render measured first (the baseline when b is given).")
+    b: Nonempty = omitted(
+        description="Absolute .wav/.flac of the changed render; its values are compared with a's and with the ranges."
+    )
+    repeat: Nonempty = omitted(
+        description="Absolute .wav/.flac of a second render of a's state (A/A): the larger of twice the difference per field and 0 is the noise a delta must exceed; without it a delta is unknown_noise."
+    )
+    modes: Annotated[list[Literal[COMPARE_MODES]], Field(min_length=1, max_length=len(COMPARE_MODES))] = omitted(  # type: ignore[valid-type]
+        description="audio.analyze modes measured (default loudness); fields are named mode.field."
+    )
+    reference: Nonempty = omitted(
+        description="Absolute .json reference (version 1: levels{level{field{min,max,median,n,p10?,p90?}}}, source) holding the ranges."
+    )
+    level: Annotated[str, Field(min_length=1, max_length=128)] = omitted(
+        description="The reference level to use and the node findings name (default mix)."
+    )
+    targets: Annotated[dict[str, Range], Field(min_length=1, max_length=256)] = omitted(
+        description="Inline {mode.field: {min, max}} ranges for the level; they replace the reference's ranges of those fields."
+    )
+    limit: Annotated[int, Field(ge=1, le=200)] = omitted(
+        description="Findings returned, ranked (default 10); truncated counts the rest."
+    )
+    emitReference: Nonempty = omitted(
+        description="Absolute .json path to write a reference built from the measured runs (a, and b), whole-span values, as level `level`."
+    )
+    overwrite: OnlyTrue = omitted(description="Replace an existing emitReference file.")
+    bpm: Annotated[float, Field(ge=20, le=666)] = omitted(
+        description="Tempo for beats and for the modes that need it (pump, dynamics punch)."
+    )
+    channel: Literal["mid", "left", "right", "side"] = omitted(description="Signal analyzed, as audio.analyze.")
+
+    @field_validator("a", "b", "repeat")
+    @classmethod
+    def validate_audio(cls, value: str) -> str:
+        return audio_path(value)
+
+    @field_validator("reference", "emitReference")
+    @classmethod
+    def validate_json(cls, value: str) -> str:
+        validate_local_path(value)
+        if not value.lower().endswith(".json"):
+            raise ValueError("reference and emitReference must end in .json")
+        return value
+
+    @model_validator(mode="after")
+    def validate_compare(self) -> Self:
+        if self.repeat is not None and self.b is None:
+            raise ValueError("repeat gives the noise of a delta and needs b")
+        if self.b is None and self.reference is None and self.targets is None and self.emitReference is None:
+            raise ValueError("give b, a reference or targets to compare with, or emitReference")
+        if self.overwrite and self.emitReference is None:
+            raise ValueError("overwrite applies to emitReference")
+        if any(r["min"] > r["max"] for r in (self.targets or {}).values()):
+            raise ValueError("a target needs min <= max")
+        if self.bpm is None and self.uses_beats():
+            raise ValueError("startBeat, endBeat and offsetBeats need bpm")
+        return self
+
+
 AUDIO_ROUTE_DESCRIPTION = "Linux/PipeWire only (else unsupported_platform); client-side, no host call. mode=silent moves Bitwig Studio's out1/out2 links to a 'bwtest' null sink (created if absent), remembering the previous targets in a state file; restore re-links exactly those and drops the bwtest links; status lists current links and whether output is silent. Idempotent: silent/restore read the links back and return outcome applied (already_matched when no link changed) with verification system_readback, status carries none; a pw-link that fails, or links that do not read back as requested, return outcome unknown (inspect with mode=status). Never touches other applications. Restore when done, or Bitwig stays silent."
 AUDIO_CAPTURE_DESCRIPTION = "Linux/PipeWire only; client-side. Records Bitwig's output into an absolute .wav (existing file refused unless overwrite=true). Records Bitwig's own output ports (out1/out2) through a dedicated pw-record node linked by pw-link; only links the capture created are removed afterwards, the user's links and other applications' audio are never involved. Needs audio.route silent (else not_isolated) unless allowAudible=true, which only waives that requirement (the signal stays audible). fromStart (default true): stop transport, seek to 0, start recording, play, stop after seconds; false leaves the transport alone. Isolation: playing launcher clips are read first (context.get) and the result carries otherTracksPlaying, the names of every track with a playing launcher clip, plus a warning when it is not empty, since those clips may be in the recording; with soloTrack a successful capture always returns [] (other playing tracks are refused with their names in the not_isolated details, or stopped by stopOthers). soloTrack=<track ref> really solos that track: the solo states of all tracks are read (tracks.list + tracks.get), solo is set on the target and cleared on other soloed tracks (tracks.set), and every changed state is restored afterwards, also on failure; the result carries soloed, unsoloed, previousSolo and restored (restoreFailed if a restore write failed). It refuses (not_isolated, nothing recorded) while other tracks have playing launcher clips; stopOthers=true (with soloTrack) first stops those clips (stoppedTracks lists them). Returns outcome (applied; unknown with a reason when a transport stop or solo restore could not be confirmed), path, duration, peak, rms, clipping, silent, and transportStopped: true when fromStart played the project for the recording and stopped it afterwards (the levels are then the project playing from beat 0). Grid writes need a stopped transport; this leaves it stopped."
 AUDIO_ANALYZE_DESCRIPTION = "Offline analysis of one absolute .wav or .flac (the mid signal (L+R)/2 unless channel=left|right|side; 8/16/24/32-bit PCM, float, RF64 or FLAC; no Bitwig needed; needs the optional audio extra, pip install 'bitwig-agent[audio]', else unsupported_platform). mode=level: peak/rms/silenceRatio per window (windowBeats with bpm aligns windows to beats; reference=<other .wav> adds per-window deltaDb and a summary, for A/B such as ducking); onsets: onset times and intervals (method=flux default: spectral flux, handles overlapping long decays; method=envelope: old 5 ms envelope threshold); mono_pitch: per-onset MIDI pitch for monophonic material plus summary (pitch classes, intervals, stepwiseRatio, leaps, range) and 16th-grid positions when bpm is given; probe: signed 10 ms means, for reading a logic/CV signal routed straight to Audio Out as a scope. mode=loudness (all channels): ITU-R BS.1770-4 integrated LUFS (K-weighting, 400 ms blocks, -70 LUFS and -10 LU gates), momentary/short-term maxima, EBU 3342 loudness range, sample peak and a 4x-oversampled true-peak estimate (dBTP); `limits` in the result lists the approximations; at most 1800 s per call; bars=true with bpm adds per-bar integrated LUFS. bands: per windowSeconds (default 8) band energy relative to the window total in dB (sub <60, low 60-250, mid 250-2k, high 2-8k, air >8k Hz), spectral centroid and RMS, plus stereoCorrelation (L/R over the analyzed span); optional key 'F:aeolian' (ionian/dorian/phrygian/lydian/mixolydian/aeolian/locrian/harmonic_minor) adds in-key chroma share per window and overall and top pitch classes (drums pollute chroma; empty when no pitched energy lies in 50-1500 Hz), optional spectrogramPath writes a log-frequency PNG. Windows sample up to 16 frames each. mode=stereo (needs two channels): over the span, L/R correlation, sideFraction (side power / (mid + side)), sideToMidDb and the BS.1770 mono-fold loss monoFoldLu (integrated LU of the mid signal on both channels minus that of L and R; negative = the fold loses level), and the same correlation and side figures per band (bands=[[loHz,hiHz],...], default 0-120, 120-500, 500-2000, 2000-6000, 6000-16000 Hz). mode=pump (needs bpm; offsetBeats places beat 0): per band, the 5 ms RMS envelope in a window of stepBeats (default 1) from every beat of that grid: medianDipDb below the pre-beat level (lowest within dipWindowMs, default 120, of the beat; with dipDbP25/dipDbP75), medianDipMs, medianRecoveryMs (from the dip until within recoveryDb, default 1, of the pre-beat level), recoveredFraction, and envelopeDb, the averaged beat envelope in dB re pre-beat level at envelopeTimesMs; the same bands as stereo. mode=dynamics (all channels, or the one channel named): crestFactorDb (sample peak over RMS), BS.1770 integratedLufs, shortTermMaxLufs and the true-peak estimate, plrLu (true peak minus integrated loudness), psrLu (true peak minus the highest short-term loudness), nearPeakRatio (share of samples within nearPeakDb, default 1, of the peak) and, with bpm, downbeatPunchMedianDb/P25/P75 (peak in the 30 ms after each downbeat of beatsPerBar, default 4, over the RMS 60-10 ms before it). bands also takes bands=[[loHz,hiHz],...] to replace the five default band edges. skipSeconds drops warm-up. Any mode takes a span (startBeat/endBeat with bpm and offsetBeats, or startSeconds/endSeconds) or sections=[{name,startBeat,endBeat}] for one result per section."
-
+AUDIO_COMPARE_DESCRIPTION = (
+    "Offline (no Bitwig; the optional audio extra): measure a, and b, with audio.analyze (modes, default loudness; the same span, "
+    "sections and channel) and compare. Against ranges (reference .json of version 1, and/or inline targets {mode.field: {min, max}}; "
+    "level picks the reference level): each measured field outside min..max is a finding in song.diff's shape (id, node, section, kind "
+    "different, value, range{lo,hi,median,source}, verdict low|high, deviation{units,amount,rangeWidths}, refs{file}, suggestion null), "
+    "ranked by range widths outside, at most limit; summary counts in/low/high, unranged lists measured fields without a range. "
+    "Against a previous run (a baseline, b the change): deltas{section,field,before,after,noise,verdict} with verdict unchanged "
+    "(no move), unknown_noise, within_noise (moved no more than the noise), closed, improved, worsened or moved; noise needs repeat, "
+    "a second render of a (threshold = twice the |difference|). pass is true when no field is outside its range and no delta worsened. "
+    "emitReference writes a reference of the measured runs (whole-span values). Ranges are data: genre profiles are files, never defaults."
+)
 
 SPECS: dict[str, ToolSpec] = {
     "audio.route": ToolSpec(
@@ -212,5 +289,17 @@ SPECS: dict[str, ToolSpec] = {
         ),
         host=False,
         summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness (LUFS, LRA, true peak), bands (band energy, centroid, key), stereo (per-band L/R correlation, mono-fold LU), pump (per-band dip and recovery ms after each beat) or dynamics (crest, PLR, PSR, downbeat punch). channel picks mid (default), left, right or side; sections or startBeat/endBeat slice any mode; pump and punch need bpm.",
+    ),
+    "audio.compare": ToolSpec(
+        AudioCompareArgs,
+        AUDIO_COMPARE_DESCRIPTION,
+        True,
+        examples=(
+            {"a": "/tmp/v1.wav", "reference": "/tmp/ref.json", "modes": ["loudness", "dynamics"]},
+            {"a": "/tmp/v1.wav", "b": "/tmp/v2.wav", "repeat": "/tmp/v1-again.wav"},
+            {"a": "/tmp/mix.wav", "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}},
+        ),
+        host=False,
+        summary="Offline: compare the loudness, band, stereo, pump or dynamics fields of a render with reference ranges and with a previous render, ranked findings (song.diff's shape) and deltas against noise; pass/fail.",
     ),
 }

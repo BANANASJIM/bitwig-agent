@@ -1,0 +1,21 @@
+| metric | v4 | v5 | Aiobahn min..max | house min..max | lo-fi min..max | CC kawaii min..max | J-pop min..max | ambient min..max |
+|---|---|---|---|---|---|---|---|---|
+| integrated LUFS | -10.45 | -11.04 | -9.18..-6.29 (LOW/LOW) | -18.01..-7.72 (in/in) | -18.28..-11.56 (HIGH/HIGH) | -15.15..-6.60 (in/in) | -13.07..-9.40 (in/in) | -19.30..-7.95 (in/in) |
+| LRA LU | 8.44 | 5.96 | 2.55..8.60 (in/in) | 3.38..8.43 (HIGH/in) | 4.64..7.61 (HIGH/in) | 2.16..12.97 (in/in) | 3.62..6.42 (HIGH/in) | 2.05..14.11 (in/in) |
+| PLR dB | 8.91 | 9.72 | 7.40..10.48 (in/in) | 9.55..18.01 (LOW/in) | 13.02..17.30 (LOW/LOW) | 8.83..14.20 (in/in) | 10.77..12.50 (LOW/LOW) | 8.06..17.20 (in/in) |
+| PSR dB | 5.19 | 5.94 | 5.54..8.50 (LOW/in) | 7.40..13.95 (LOW/LOW) | 10.67..14.55 (LOW/LOW) | 6.74..10.71 (LOW/LOW) | 8.87..10.53 (LOW/LOW) | 6.64..11.28 (LOW/LOW) |
+| max short-term LUFS | -6.72 | -7.26 | -7.90..-4.16 (in/in) | -13.94..-5.26 (in/in) | -15.53..-9.24 (HIGH/HIGH) | -11.65..-4.62 (in/in) | -11.10..-7.75 (HIGH/HIGH) | -13.38..-6.53 (in/in) |
+| spectral tilt dB/oct | 0.4 | -1.36 | -1.78..-0.33 (HIGH/in) | -2.98..-1.10 (HIGH/in) | -3.94..-2.40 (HIGH/HIGH) | -5.76..0.12 (HIGH/in) | -2.31..-1.29 (HIGH/in) | -7.57..-2.42 (HIGH/HIGH) |
+| first drop fraction | 0.32 | 0.349 | 0.04..0.32 (in/HIGH) | 0.01..0.22 (HIGH/HIGH) | 0.07..0.12 (HIGH/HIGH) | 0.08..0.44 (in/in) | 0.22..0.43 (in/in) | 0.10..0.81 (in/in) |
+| high-energy 4-bar share | 0.448 | 0.582 | 0.43..0.99 (in/in) | 0.29..0.82 (in/in) | 0.68..0.95 (LOW/LOW) | 0.46..0.98 (LOW/in) | 0.73..0.92 (LOW/LOW) | 0.12..1.00 (in/in) |
+| duration s | 164.13 | 164.13 | 169.55..323.45 (LOW/LOW) | 275.36..518.07 (LOW/LOW) | 150.00..230.75 (in/in) | 99.75..274.25 (in/in) | 212.12..251.77 (LOW/LOW) | 190.42..336.00 (LOW/LOW) |
+| side frac low_120_500 | 0.146 | 0.139 | 0.04..0.15 (in/in) | 0.18..0.29 (LOW/LOW) | 0.09..0.25 (in/in) | 0.02..0.51 (in/in) | 0.03..0.13 (HIGH/HIGH) | 0.28..0.47 (LOW/LOW) |
+| side frac mid_500_2k | 0.206 | 0.132 | 0.13..0.36 (in/in) | 0.16..0.35 (in/LOW) | 0.23..0.44 (LOW/LOW) | 0.20..0.67 (in/LOW) | 0.09..0.77 (in/in) | 0.28..0.47 (LOW/LOW) |
+| side frac himid_2k_6k | 0.212 | 0.165 | 0.09..0.42 (in/in) | 0.24..0.46 (LOW/LOW) | 0.10..0.24 (in/in) | 0.15..0.70 (in/in) | 0.12..0.64 (in/in) | 0.27..0.48 (LOW/LOW) |
+| side frac high_6k_16k | 0.208 | 0.15 | 0.09..0.38 (in/in) | 0.21..0.63 (LOW/LOW) | 0.14..0.44 (in/in) | 0.11..0.64 (in/in) | 0.11..0.41 (in/in) | 0.31..0.47 (LOW/LOW) |
+| rhythm onsets_per_bar | 6.34 | 7.53 | 7.41..12.31 (LOW/in) | 8.99..10.61 (LOW/LOW) | 3.40..6.48 (in/HIGH) | 4.93..14.27 (in/in) | 9.40..12.51 (LOW/LOW) | 7.98..20.60 (LOW/LOW) |
+| rhythm sync_index | 0.328 | 0.311 | 0.22..0.62 (in/in) | 0.33..0.45 (in/LOW) | 0.07..0.15 (HIGH/HIGH) | 0.18..0.62 (in/in) | 0.30..0.47 (in/in) | 0.21..0.60 (in/in) |
+| rhythm offbeat16_share | 0.202 | 0.179 | 0.03..0.59 (in/in) | 0.17..0.29 (in/in) | 0.00..0.02 (HIGH/HIGH) | 0.02..0.61 (in/in) | 0.12..0.30 (in/in) | 0.00..0.48 (in/in) |
+| rhythm offbeat8_share | 0.251 | 0.264 | 0.06..0.42 (in/in) | 0.31..0.33 (LOW/LOW) | 0.10..0.29 (in/in) | 0.03..0.40 (in/in) | 0.29..0.38 (LOW/LOW) | 0.25..0.42 (LOW/in) |
+| rhythm micro_ms_sd | 15.08 | 11.97 | 12.52..34.33 (in/LOW) | 13.15..18.97 (in/LOW) | 6.92..21.17 (in/in) | 7.29..33.76 (in/in) | 8.57..12.23 (HIGH/in) | 6.66..30.68 (in/in) |
+| rhythm swing_ratio | 0.889 | 1.063 | 0.96..1.18 (LOW/in) | 0.91..1.09 (LOW/in) | 0.58..1.33 (in/in) | 0.46..1.14 (in/in) | 0.86..1.06 (in/HIGH) | 0.89..1.22 (in/in) |

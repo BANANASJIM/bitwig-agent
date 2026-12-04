@@ -40,6 +40,7 @@ def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer
         "ack",
         "audio.analyze",
         "audio.capture",
+        "audio.compare",
         "audio.route",
         "batch",
         "diagnostics.get",
