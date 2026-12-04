@@ -1,0 +1,109 @@
+"""The shared parts of song.diff: the finding record, what a diff is given, and how intent bar keys expand.
+
+A finding has the shape analysis_tree's compare findings have (`id`, `kind`, `refs`, `suggestion`, ...) with the
+comparison stated as `path`, `expected`, `actual` and `tolerance`. Kinds: `missing` (expected, not there), `extra`
+(there, not expected, only where the intent is exhaustive), `different` (both there, outside tolerance), `unknown`
+(the actual could not be read: never a pass, never a failure, never a suggestion) and `ambiguous` (a name that two
+tracks share).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
+BAR_SPAN = re.compile(r"(-?\d+)(?:-(\d+))?")
+KINDS = ("missing", "extra", "different", "unknown", "ambiguous")
+
+
+@dataclass(frozen=True)
+class Scope:
+    """What the call asked for: the levels, a window of song bars and the tracks."""
+
+    levels: frozenset[int] = frozenset({0, 1, 2})
+    bars: tuple[int, int] | None = None
+    tracks: frozenset[str] | None = None
+
+    def bar(self, bar: int) -> bool:
+        return self.bars is None or self.bars[0] <= bar <= self.bars[1]
+
+    def track(self, name: str) -> bool:
+        return self.tracks is None or name in self.tracks
+
+
+@dataclass
+class Context:
+    """The intent, the view it is compared with, and the findings so far."""
+
+    intent: dict[str, Any]
+    view: dict[str, Any]
+    scope: Scope
+    clips: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
+    """Per track name, the arranger clip spans (start, end) in project beats, for the suggestions that need to know
+    whether a clip lies under a bar."""
+    found: dict[str, dict[str, Any]] = field(default_factory=dict)
+    skip: set[str] = field(default_factory=set)
+    """Track names that cannot be compared (absent or shared by two tracks): already reported once."""
+
+    def __post_init__(self) -> None:
+        song = self.view["song"]
+        self.origin: float = song["originBeat"]
+        self.beats_per_bar: float = song["beatsPerBar"]
+        self.tolerance: dict[str, float] = self.intent.get("tolerance", {})
+
+    def tol(self, name: str) -> float:
+        """A tolerance of the document; without one the comparison is exact."""
+        return float(self.tolerance.get(name, 0))
+
+    def bar_start(self, bar: int) -> float:
+        return self.origin + (bar - 1) * self.beats_per_bar
+
+    def add(self, found: dict[str, Any] | None) -> None:
+        if found is not None:
+            self.found.setdefault(found["id"], found)
+
+    def track_rows(self, name: str) -> list[dict[str, Any]]:
+        return [t for t in self.view["tracks"] if t["name"] == name]
+
+
+def finding(id: str, level: int, kind: str, **fields: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": id,
+        "level": level,
+        "kind": kind,
+        "path": None,
+        "bar": None,
+        "expected": None,
+        "actual": None,
+        "tolerance": None,
+        "source": None,
+        "refs": {},
+        "suggestion": None,
+    }
+    return out | fields
+
+
+def within(actual: float, expected: float, tolerance: float) -> bool:
+    return math.fabs(actual - expected) <= tolerance + EPS
+
+
+def span(key: str) -> tuple[int, int]:
+    first, last = BAR_SPAN.fullmatch(key).groups()  # type: ignore[union-attr]  # keys are schema-checked
+    return int(first), int(last if last is not None else first)
+
+
+def bars_of(key: str) -> range:
+    first, last = span(key)
+    return range(first, last + 1)
+
+
+def narrowest(entries: list[tuple[str, Any]]) -> dict[int, tuple[str, Any]]:
+    """Per bar the entry of the narrowest key that names it (a later key wins a tie): {bar: (key, value)}."""
+    out: dict[int, tuple[str, Any]] = {}
+    for key, value in sorted(entries, key=lambda e: -len(bars_of(e[0]))):
+        for bar in bars_of(key):
+            out[bar] = (key, value)
+    return out

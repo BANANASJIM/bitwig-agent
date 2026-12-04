@@ -413,6 +413,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "project.analyze": NO_CAPABILITY,
     "project.read": NO_CAPABILITY,
     "song.view": NO_CAPABILITY,
+    "song.diff": NO_CAPABILITY,
     "project.analyzeTree": NO_CAPABILITY,
     "actions.list": ("concepts.actions",),
     "actions.invoke": ("concepts.undo", "concepts.actions"),

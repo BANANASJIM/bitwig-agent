@@ -1,0 +1,296 @@
+"""song.diff levels 0-2: the intent against the view, as typed findings with refs and validated suggestions.
+
+`diff(intent, view)` is a pure function over the records `song.view` returns (the handler in `diff_handler` acquires
+them); each comparator is one row of the table in decision 0010 / the design (section 5.3): an intent field, the
+view field it is read from, and its rule. Nothing is measured here. The document's tolerances are the only ones: with
+none, a comparison is exact (bpm excepted, 0.01), because the code holds no defaults. A field that is absent from
+the intent is no expectation; an unreadable actual is an `unknown` finding, never a pass or a failure.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable
+from typing import Any
+
+from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
+from bitwig_agent.song import chords, diff_notes, suggest
+from bitwig_agent.song.findings import Context, Scope, bars_of, finding, narrowest, within
+
+BPM_TOLERANCE = 0.01
+LEVEL_SONG, LEVEL_BARS, LEVEL_NOTES = 0, 1, 2
+Check = Callable[[Any, Any], bool]
+
+
+def unreadable(actual: Any) -> str | None:
+    """The reason an actual is unknown: an `{unknown: reason}` record, or nothing read at all."""
+    if isinstance(actual, dict) and "unknown" in actual:
+        return str(actual["unknown"])
+    return "not_read" if actual is None else None
+
+
+def compare(id: str, path: str, values: tuple[Any, Any], same: Check, **fields: Any) -> dict[str, Any] | None:
+    """One field, (expected, actual): different when outside its rule, unknown when the actual is unreadable, else
+    nothing. The level is the one in the id (L0.bpm)."""
+    (expected, actual), level = values, int(id[1])
+    base = {"path": path, "expected": expected, "actual": actual}
+    if (why := unreadable(actual)) is not None:
+        return finding(id, level, "unknown", **base | {"reason": why} | fields)
+    if same(expected, actual):
+        return None
+    return finding(id, level, "different", **base | fields)
+
+
+# --- level 0: the song map -------------------------------------------------------------------------------------
+
+
+def declared_pair(declared: dict[str, Any]) -> Any:
+    if "unknown" in declared:
+        return declared
+    return parse_key(declared["spec"]) if "spec" in declared else {"root": declared["root"], "scale": declared["scale"]}
+
+
+def key_suggestion(spec: str, actual: Any) -> dict[str, Any] | None:
+    if unreadable(actual) is not None:
+        return None
+    tonic, mode = parse_key(spec)
+    mask = sum(1 << pc for pc in MODES[mode])
+    return suggest.call("project.key.set", root=tonic, scale=mask)
+
+
+SCALARS: tuple[tuple[str, Check, dict[str, Any]], ...] = (
+    ("bpm", lambda e, a: within(a, e, BPM_TOLERANCE), {"tolerance": BPM_TOLERANCE}),
+    ("timeSignature", lambda e, a: e == a, {}),
+    ("bars", lambda e, a: e == a, {}),
+)
+"""The song map's fields that are read as they are: intent key, rule, and what the finding states of it."""
+
+
+def song_findings(c: Context) -> None:
+    want, song = c.intent.get("song"), c.view["song"]
+    if not want:
+        return
+    source = want.get("source")
+    for name, same, extra in SCALARS:
+        if name in want:
+            c.add(compare(f"L0.{name}", f"song.{name}", (want[name], song[name]), same, source=source, **extra))
+    if "key" in want:
+        actual = declared_pair(song["key"]["declared"])
+        found = compare(
+            "L0.key",
+            "song.key",
+            (want["key"], actual),
+            lambda e, a: parse_key(e) == a,
+            source=source,
+            estimated=song["key"]["estimated"],
+        )
+        if found and found["kind"] == "different" and (call := key_suggestion(want["key"], actual)):
+            suggest.offer(found, [call], "project.key.get")
+        c.add(found)
+
+
+def section_findings(c: Context) -> None:
+    sections = c.view["sections"]
+    for want in c.intent.get("sections", []):
+        name, first = want["name"], bars_of(want["bars"]).start
+        same = [s for s in sections if s["name"] == want["name"]]
+        id = f"L0.section.{name}@{first}"
+        base = {"path": "sections", "expected": {"name": name, "startBar": first}, "source": want.get("source")}
+        if any(s["startBar"] == first for s in same):
+            continue
+        beat = c.bar_start(first)
+        insert = suggest.call("markers.insert", beat=beat, name=name)
+        if not same:
+            found = finding(id, 0, "missing", **base)
+            suggest.offer(found, [insert], "markers.list")
+        else:
+            found = finding(id, 0, "different", **base, actual=[s["startBar"] for s in same])
+            ref = same[0]["marker"]
+            if len(same) == 1 and ref is not None:
+                suggest.offer(found, [suggest.call("markers.delete", target=ref), insert], "markers.list")
+        c.add(found)
+
+
+def track_findings(c: Context) -> None:
+    for name, want in c.intent.get("tracks", {}).items():
+        if name in c.skip or not c.scope.track(name):
+            continue
+        row = c.track_rows(name)[0]
+        base = {"source": want.get("source"), "refs": {"track": row["ref"]}}
+        if "kind" in want:
+            same = lambda e, a: e.lower() == str(a).lower()  # noqa: E731
+            c.add(compare(f"L0.track.{name}.kind", f"tracks.{name}.kind", (want["kind"], row["type"]), same, **base))
+        if "drums" in want:
+            same = lambda e, a: e == a  # noqa: E731
+            c.add(
+                compare(
+                    f"L0.track.{name}.drums", f"tracks.{name}.drums", (want["drums"], row.get("drums")), same, **base
+                )
+            )
+
+
+def used_names(c: Context) -> list[str]:
+    """Every track name the in-scope parts of the intent refer to, in document order, once."""
+    names: dict[str, None] = {}
+    if LEVEL_SONG in c.scope.levels:
+        names |= dict.fromkeys(c.intent.get("tracks", {}))
+    if LEVEL_BARS in c.scope.levels:
+        names |= dict.fromkeys(n for bar in c.intent.get("bars", {}).values() for n in bar.get("layers", []))
+    if LEVEL_NOTES in c.scope.levels:
+        notes = c.intent.get("notes", {})
+        names |= dict.fromkeys(n for n in notes if n != "*")
+        if "*" in notes:
+            names |= dict.fromkeys(t["track"] for t in c.view.get("notes", []))
+    return [n for n in names if c.scope.track(n)]
+
+
+def name_findings(c: Context) -> None:
+    """A name no track has is missing and a name two tracks share is ambiguous, each once; neither is compared."""
+    for name in used_names(c):
+        rows = c.track_rows(name)
+        if len(rows) == 1:
+            continue
+        c.skip.add(name)
+        id = f"L0.track.{name}"
+        if not rows:
+            c.add(
+                finding(
+                    id,
+                    0,
+                    "missing",
+                    path=f"tracks.{name}",
+                    expected={"name": name},
+                    source=c.intent.get("tracks", {}).get(name, {}).get("source"),
+                )
+            )
+        else:
+            c.add(
+                finding(
+                    id,
+                    0,
+                    "ambiguous",
+                    path=f"tracks.{name}",
+                    expected={"name": name},
+                    candidates=[r["ref"] for r in rows],
+                    refs={"tracks": [r["ref"] for r in rows]},
+                )
+            )
+
+
+# --- level 1: the bar grid -------------------------------------------------------------------------------------
+
+
+def bar_rows(c: Context) -> dict[int, dict[str, Any]]:
+    out: dict[int, dict[str, Any]] = {}
+    for item in c.view.get("bars", []):
+        per_bar = {row["bar"]: row for row in item["perBar"]}
+        for bar in range(item["from"], item["to"] + 1):
+            out[bar] = {"layers": item["layers"], "chord": per_bar[bar]["chord"]}
+    return out
+
+
+def layer_finding(
+    c: Context, bar: int, want: list[str], layers: list[dict[str, Any]], source: Any
+) -> dict[str, Any] | None:
+    id, path = f"L1.{bar}.layers", f"bars.{bar}.layers"
+    sounding = [la for la in layers if not la.get("mute") and c.scope.track(la["track"]) and la["track"] not in c.skip]
+    expected = [n for n in want if n not in c.skip and c.scope.track(n)]
+    if lost := [la["track"] for la in sounding if "unknown" in la]:
+        return finding(
+            id, 1, "unknown", path=path, bar=bar, expected=expected, actual=lost, reason="notes", source=source
+        )
+    actual = [la["track"] for la in sounding]
+    missing, extra = [n for n in expected if n not in actual], [n for n in actual if n not in expected]
+    if not missing and not extra:
+        return None
+    kind = "different" if missing and extra else "missing" if missing else "extra"
+    refs = {la["track"]: la["ref"] for la in sounding if la["track"] in extra}
+    refs |= {t["name"]: t["ref"] for n in missing for t in c.track_rows(n)}
+    return finding(
+        id,
+        1,
+        kind,
+        path=path,
+        bar=bar,
+        expected=expected,
+        actual=actual,
+        source=source,
+        missing=missing,
+        extra=extra,
+        refs={"tracks": refs},
+    )
+
+
+def chord_finding(
+    c: Context, bar: int, symbol: str, chord: dict[str, Any] | None, source: Any
+) -> dict[str, Any] | None:
+    """The bar's chord against the symbol: its tones contained in the sounding tones and the same bass (lenient)."""
+    id, path = f"L1.{bar}.chord", f"bars.{bar}.chord"
+    base = {"path": path, "bar": bar, "source": source, "provenance": {"metric": "project.harmony"}}
+    if chord is not None and (why := unreadable(chord)) is not None:
+        return finding(id, 1, "unknown", **base, expected={"symbol": symbol}, actual=chord, reason=why)
+    pcs, bass = chords.parse(symbol)
+    expected = {"symbol": symbol, "tones": [FLAT_NAMES[p] for p in sorted(pcs)], "bass": FLAT_NAMES[bass]}
+    if chord is None:
+        return finding(id, 1, "missing", **base, expected=expected)
+    if pcs <= {pitch_class(t) for t in chord["tones"]} and bass == pitch_class(chord["bass"]):
+        return None
+    return finding(id, 1, "different", **base, expected=expected, actual=chord)
+
+
+def bar_findings(c: Context) -> None:
+    rows = bar_rows(c)
+    wants = c.intent.get("bars", {})
+    for name in ("layers", "chord"):
+        entries = [(key, bar[name]) for key, bar in wants.items() if name in bar]
+        for bar, (key, value) in sorted(narrowest(entries).items()):
+            if not c.scope.bar(bar):
+                continue
+            row, source = rows.get(bar), wants[key].get("source")
+            if name == "layers":
+                c.add(layer_finding(c, bar, value, row["layers"] if row else [], source))
+            else:
+                c.add(chord_finding(c, bar, value, row["chord"] if row else None, source))
+
+
+def levels_of(c: Context) -> None:
+    if LEVEL_SONG in c.scope.levels:
+        song_findings(c)
+        section_findings(c)
+        track_findings(c)
+    if LEVEL_BARS in c.scope.levels:
+        bar_findings(c)
+    if LEVEL_NOTES in c.scope.levels:
+        diff_notes.note_findings(c)
+
+
+def summarize(found: list[dict[str, Any]], view: dict[str, Any], skipped: list[str]) -> dict[str, Any]:
+    by_level: dict[str, dict[str, int]] = {}
+    for f in found:
+        row = by_level.setdefault(f"L{f['level']}", {})
+        row[f["kind"]] = row.get(f["kind"], 0) + 1
+    kinds = Counter(f["kind"] for f in found)
+    return {
+        "total": len(found),
+        "byLevel": by_level,
+        "differences": len(found) - kinds["unknown"],
+        "unknown": kinds["unknown"],
+        "viewHash": view["source"]["viewHash"],
+        "complete": view["source"]["complete"],
+        **({"notCompared": skipped} if skipped else {}),
+    }
+
+
+def diff(
+    intent: dict[str, Any],
+    view: dict[str, Any],
+    scope: Scope = Scope(),  # noqa: B008 - frozen
+    clips: dict[str, list[tuple[float, float]]] | None = None,
+) -> dict[str, Any]:
+    """The findings of the intent against the view, in a stable order, with the summary. Pure."""
+    c = Context(intent, view, scope, clips or {})
+    name_findings(c)
+    levels_of(c)
+    found = sorted(c.found.values(), key=lambda f: (f["level"], -(2**31) if f["bar"] is None else f["bar"], f["id"]))
+    skipped: list[str] = [k for k in ("mix", "energy") if k in intent]
+    return {"summary": summarize(found, view, skipped), "findings": found}

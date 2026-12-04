@@ -32,7 +32,8 @@ def summary(counts: Counter[str]) -> dict[str, Any]:
     return {"total": sum(counts.values()), "byMethod": dict(sorted(counts.items()))}
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def read(client: Any, timeout_ms: int) -> tuple[Song, dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
+    """The one acquisition behind a view: (song, declared key, the key's gap or None, the read counts)."""
     replay = await acquire.read_project(client, include_muted=True, inputs=frozenset())
     song = await acquire.acquire(replay, timeout_ms, include_muted=True, keep_unreadable=True)
     reads = replay.served  # the reads the acquisition made, which the one host job answered
@@ -42,7 +43,12 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         gap = None
     except BridgeError as exc:
         declared, gap = {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)
-    return build(song, declared, gap, summary(reads), args)
+    return song, declared, gap, summary(reads)
+
+
+async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    song, declared, gap, reads = await read(client, timeout_ms)
+    return build(song, declared, gap, reads, args)
 
 
 def unread(element: str, method: str, exc: BridgeError) -> dict[str, Any]:
