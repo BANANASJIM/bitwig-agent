@@ -90,10 +90,20 @@ def channel_weights(channels: int) -> tuple[list[float], str]:
     return [1.0] * channels, "assumed_all_front_weight_1"
 
 
+SILENCE_NOTE = "digital silence: every loudness figure is null (-inf LUFS is not reported)"
+
+
 def _lufs(energy: Any) -> Any:
     """LKFS of a mean-square energy (scalar or array); -inf for zero."""
     with np.errstate(divide="ignore"):
         return OFFSET + 10 * np.log10(energy)
+
+
+def max_lufs(window_energies: Energies) -> float | None:
+    """Loudness of the loudest window; None when there is no window or every one is digital silence (-inf LUFS,
+    which JSON cannot carry)."""
+    top = float(np.max(window_energies)) if len(window_energies) else 0.0
+    return round(float(_lufs(top)), 2) if top > 0 else None
 
 
 def _windows(per_sub: Energies, span: int) -> Energies:
@@ -188,13 +198,14 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
     tp = max(t for _, t in peaks)
     return {
         "integratedLufs": None if value is None else round(value, 2),
-        "momentaryMaxLufs": round(float(_lufs(np.max(momentary))), 2) if len(momentary) else None,
-        "shortTermMaxLufs": round(float(_lufs(np.max(short))), 2) if len(short) else None,
+        "momentaryMaxLufs": max_lufs(momentary),
+        "shortTermMaxLufs": max_lufs(short),
         "loudnessRangeLu": None if lra is None else round(lra, 2),
         "truePeakDbtp": db(tp),
         "samplePeakDbfs": db(sample_peak),
         "perChannelTruePeakDbtp": [db(t) for _, t in peaks],
         "gating": gating,
+        **({"silenceNote": SILENCE_NOTE} if sample_peak == 0 else {}),
         "channelWeights": weights,
         "channelLayout": layout,
         "limits": [

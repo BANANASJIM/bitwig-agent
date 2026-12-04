@@ -19,6 +19,7 @@ class ActionListArgs(StatusArgs):
     query: str = omitted(min_length=1, max_length=4096, description="Case-insensitive substring of actionId or name.")
     category: str = omitted(min_length=1, max_length=4096, description="Exact category id or name, case-insensitive.")
     limit: int = Field(default=100, ge=1, le=1000)
+    offset: int = Field(default=0, ge=0, le=100000, description="Matching actions to skip: a previous nextOffset.")
 
 
 DIALOG_BUTTONS = ("yes", "no", "ok", "cancel")
@@ -43,7 +44,7 @@ DIALOG_ANSWER_DESCRIPTION = (
     "(verification native_readback); dialog then names one that opened next. Not observed closed: outcome unknown, "
     "held until ack after you inspect status; never answer again blindly."
 )
-ACTIONS_LIST_DESCRIPTION = "List native host Action IDs, names and categories (catalog is >1000 rows: filter with query/category; default limit 100, check total/complete). Availability does not prove completion in the current UI context."
+ACTIONS_LIST_DESCRIPTION = "List native host Action IDs, names and categories (catalog is several hundred rows: filter with query/category). A page holds limit rows (default 100) from offset; total counts every match, complete is true only when one page held them all, and nextOffset, present while more follow, is the offset of the next page. Availability does not prove completion in the current UI context."
 ACTIONS_INVOKE_DESCRIPTION = "Invoke one exact ID from actions.list in the current host/UI context. May edit the project or open a dialog. Quit closes every open tab and only the current tab is observable, so it always needs discardUnsavedChanges=true; Close needs the current tab observed saved (projectModified=false) or discardUnsavedChanges=true. Consent comes from the user only. New/Open open another tab and are not guarded. Returns outcome sent only, never completion; inspect state before another write and do not blindly retry."
 
 
