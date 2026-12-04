@@ -26,6 +26,9 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     /** What the raw float of a modulator control is compared with: the grid writer verifies exact equality. */
     static final double RAW_TOLERANCE = 0;
 
+    /** The Steps sliders are bipolar; the native array would also hold any other finite value the GUI cannot show. */
+    static final float STEP_LIMIT = 1f;
+
     public static final int MAX_MODULATORS = 64, MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = 1024;
     public static final List<String> TRANSFERS =
             List.of("linear", "rectify_pos", "rectify_neg", "abs_linear", "inv_abs_linear", "cubic", "inv_cubic");
@@ -826,12 +829,18 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             JsonArray expect,
             Runnable check,
             Runnable dispatch) {
+        float[] wanted = floats(values);
+        for (int i = 0; i < wanted.length; i++)
+            if (!(wanted[i] >= -STEP_LIMIT && wanted[i] <= STEP_LIMIT))
+                throw Errors.notApplied(
+                        Reason.OUT_OF_BOUNDS,
+                        "Step values must be within -1..1, the range of the Steps sliders; values[" + i + "] is "
+                                + values.get(i).getAsString() + ".");
         Scope s = new Scope(target.device, deviceRef, check);
         ParameterResolver.NativeParameter bound = target.bind(this, a.natives(), check);
         Object modulator = bound.owner, parameter = bound.parameter;
         if (!"steps".equals(a.kind(parameter)))
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The target is not a step array.");
-        float[] wanted = floats(values);
         float[] live = a.steps(parameter);
         requireWritableSteps(expect, live, wanted.length);
         a.requireParameterWritable(s.device, s.collection, modulator, parameter, check);

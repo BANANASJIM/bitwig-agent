@@ -116,7 +116,9 @@ class ModulatorsDeleteArgs(StatusArgs):
 StepValues = Annotated[
     list[Annotated[float, Field(ge=STEP_MIN, le=STEP_MAX)]], Field(min_length=1, max_length=STEP_ENTRIES)
 ]
-"""Step values from step 0, in the range grid.steps takes (a finite sanity bound, not the modulator's own range)."""
+"""Step values from step 0, in the range grid.steps takes; the host narrows it to the sliders' -1..1 (out_of_bounds).
+
+The wider schema bound keeps the method's contract hash, and so its native verification, unchanged."""
 
 
 class StepsExpect(Expect):
@@ -128,7 +130,7 @@ class ModulatorsStepsSetArgs(StatusArgs):
         description="The step array's parameter ref: the ref of a modulators.list parameters entry whose value.kind is steps."
     )
     values: StepValues = Field(
-        description="The steps to write from step 0, 1..256 numbers within -128..128 (as grid.steps takes them); steps beyond the list stay, a list longer than arrayLength is out_of_bounds."
+        description="The steps to write from step 0, 1..256 numbers within -1..1, the Steps sliders' range (outside it is out_of_bounds, nothing written); steps beyond the list stay, a list longer than arrayLength is out_of_bounds."
     )
     expect: StepsExpect = omitted(
         description="The live steps from step 0 over its own length, as modulators.list reads them; a different one writes nothing."
@@ -219,7 +221,7 @@ MODULATORS_INSERT_CONFIGURE_DESCRIPTION = MODULATORS_INSERT_DESCRIPTION.replace(
     " params {name or id: value} sets its controls and map [{target, amount or depth, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped",
 )
 MODULATORS_DELETE_DESCRIPTION = "Delete one device modulator (and its mappings) with Bitwig's native undoable delete: target is a modulator ref. Membership is verified afterwards. Stopped transport required; never retry an unknown outcome."
-MODULATORS_STEPS_SET_DESCRIPTION = "Write a Steps modulator's step values: target is the parameter ref of the step array from modulators.list/get (the parameters entry whose value.kind is steps, id such as DATA), values the steps from step 0 (1..256 numbers within -128..128, 32-bit floats, nothing clamped; steps beyond the list stay; longer than value.arrayLength is out_of_bounds). expect {values} compares the live steps over its own length first (stale: target_changed, observed {value} the whole array). The whole array is replaced in one native operation and read back exactly: applied (previousValues), already_matched, or unknown when it does not read back; never retry an unknown outcome. Needs recording and automation write off (a playing transport is fine)."
+MODULATORS_STEPS_SET_DESCRIPTION = "Write a Steps modulator's step values: target is the parameter ref of the step array from modulators.list/get (the parameters entry whose value.kind is steps, id such as DATA), values the steps from step 0 (1..256 numbers within -1..1, the Steps sliders' range, else out_of_bounds; 32-bit floats, nothing clamped; steps beyond the list stay; longer than value.arrayLength is out_of_bounds). expect {values} compares the live steps over its own length first (stale: target_changed, observed {value} the whole array). The whole array is replaced in one native operation and read back exactly: applied (previousValues), already_matched, or unknown when it does not read back; never retry an unknown outcome. Needs recording and automation write off (a playing transport is fine)."
 MODULATORS_MAP_DESCRIPTION = "Set a modulation mapping from a modulator output to a control, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator of it (from parameters.list, grid.export refs or modulators.list), one of its Remote Controls (devices.remote.get; the parameter the control drives is mapped, which may belong to a device inside it, such as Polymer's filter), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach (else unsupported_scope), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone), at most the target's modulationRange (not clamped), or instead depth -1..1, a fraction of the target's whole span (0.25 is a quarter of the control's range in any units; written as depth x modulationRange). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome."
 MODULATORS_UNMAP_DESCRIPTION = "Remove one modulation mapping (Bitwig's undoable Clear modulation): source is a modulator ref, target the mapped parameter ref. expect {amount} compares the current mapping first. Verified by readback. Stopped transport required."
 

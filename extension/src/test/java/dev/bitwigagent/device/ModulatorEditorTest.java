@@ -1583,6 +1583,19 @@ public final class ModulatorEditorTest {
     }
 
     @Test
+    void stepValuesOutsideTheSlidersRangeAreOutOfBoundsAndWriteNothing() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        RpcException refused = assertRpcError("out_of_bounds", () -> e.steps(ref, "[0.5,1.5]", null, d));
+        assertTrue(refused.getMessage().contains("-1..1"), refused.getMessage());
+        assertRpcError("out_of_bounds", () -> e.steps(ref, "[-1.0001]", null, d));
+        e.steps(ref, "[1,-1]", null, d);
+        assertEquals(1, d[0]);
+        assertEquals(-1f, data(e).data[1]);
+    }
+
+    @Test
     void stepValuesThatDoNotReadBackAreUnknown() {
         Env e = new Env();
         JsonObject ref = addSteps(e);
