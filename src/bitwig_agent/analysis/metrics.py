@@ -11,7 +11,10 @@ from bitwig_agent.analysis.sections import Section
 
 Fields = dict[str, Any]
 Scope = Literal["span", "whole"]
-EXTRAS = {"audio": ("numpy", "scipy", "soundfile")}  # optional extra -> the modules it installs
+EXTRAS = {
+    "audio": ("numpy", "scipy", "soundfile"),
+    "analysis": ("music21",),
+}  # optional extra -> the modules it installs
 
 
 @dataclass(frozen=True)
