@@ -6,6 +6,7 @@ import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -286,6 +287,84 @@ final class AutomationFake implements AutomationModule.Access {
     public List<String> midiLanes(Object track, String id, Runnable check) {
         check.run();
         return midiLanes;
+    }
+
+    /**
+     * A lane of the track as the native lane set holds it: the parameter object it is the lane of (identity), that
+     * parameter's own name (null: unreadable), its points and its arranger automation clips.
+     */
+    static final class TrackLane {
+        final Object parameter;
+        final String name;
+        final List<Native> points;
+        final int clips;
+        /** Whether automation.points.get reads the lane's values (a boolean parameter's are not). */
+        final boolean readable;
+
+        /** The native event count; more than the points listed for a lane over the read bound. */
+        int events = -1;
+
+        TrackLane(Object parameter, String name, List<Native> points, int clips, boolean readable) {
+            this.parameter = parameter;
+            this.name = name;
+            this.points = points;
+            this.clips = clips;
+            this.readable = readable;
+        }
+
+        int count() {
+            return events < 0 ? points.size() : events;
+        }
+    }
+
+    /** The track's native lanes in Bitwig's order, the native parameter each candidate ref resolves to and each root device's. */
+    final List<TrackLane> trackLanes = new ArrayList<>();
+
+    final Map<JsonObject, Object> candidateParameters = new HashMap<>();
+    final Map<Object, String> deviceParameters = new IdentityHashMap<>();
+    List<AutomationModule.Target> lastCandidates;
+    List<DeviceSources.Source> lastDevices;
+    RuntimeException lanesFault;
+    /** Runs inside the native pass of lanes(), after its check. */
+    Runnable duringLanes = () -> {};
+
+    @Override
+    public AutomationModule.Lanes lanes(
+            Object track,
+            String id,
+            List<AutomationModule.Target> candidates,
+            List<DeviceSources.Source> devices,
+            Runnable check) {
+        check.run();
+        if (lanesFault != null) throw lanesFault;
+        duringLanes.run();
+        lastCandidates = candidates;
+        lastDevices = devices;
+        List<AutomationModule.Listed> out = new ArrayList<>();
+        for (TrackLane lane : trackLanes) {
+            int candidate = -1;
+            for (int i = 0; i < candidates.size() && candidate < 0; i++) // the first candidate of a parameter wins
+            if (candidateParameters.get(candidates.get(i).ref) == lane.parameter) candidate = i;
+            String deviceId = deviceParameters.get(lane.parameter);
+            out.add(new AutomationModule.Listed(
+                    candidate,
+                    deviceId == null || devices.isEmpty() ? null : devices.get(0),
+                    deviceId,
+                    lane.name,
+                    lane.count(),
+                    AutomationModule.Listed.readsPoints(lane.count(), lane.readable)
+                            ? observed(true, lane.points, List.of()).points
+                            : null,
+                    lane.readable,
+                    lane.clips));
+        }
+        return new AutomationModule.Lanes(out, nativeVersion());
+    }
+
+    private static JsonObject nativeVersion() {
+        JsonObject provenance = new JsonObject();
+        provenance.addProperty("nativeVersion", "6.1.10");
+        return provenance;
     }
 
     static List<Native> execute(List<Native> lane, AutomationPlan.Write write) {

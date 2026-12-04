@@ -12,6 +12,10 @@ public final class TrackWindow {
     private final TrackBank bank;
     private final DeviceBank[] devices = new DeviceBank[TRACKS];
     private final Track[] parents = new Track[TRACKS];
+    /** The parent id {@link #groupParent} gives for a group in the root list. */
+    public static final String ROOT_PARENT = "root";
+
+    private final java.util.Map<String, String> groupParents = new java.util.HashMap<>();
     private SceneBank scenes;
     private int scrollTarget = -1;
     private volatile boolean observed, scenesObserved;
@@ -55,6 +59,18 @@ public final class TrackWindow {
 
     public DeviceBank devices(int slot) {
         return devices[slot];
+    }
+
+    /**
+     * The parent the native model reported for a group whose own parent proxy names only itself ({@link #ROOT_PARENT} or
+     * a group's id); null when none was read.
+     */
+    public String groupParent(String groupId) {
+        return groupParents.get(groupId);
+    }
+
+    public void rememberGroupParents(java.util.Map<String, String> parents) {
+        groupParents.putAll(parents);
     }
 
     /** Public createParentTrack proxy of a bank slot, for TrackTree. */

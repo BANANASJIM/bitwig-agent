@@ -109,6 +109,68 @@ class Channel:
 
 
 @dataclass(frozen=True)
+class Device:
+    """One root device of a track as devices.list reads it, with its modulators (modulators.list rows) and sidechain
+    components (devices.sidechain.get rows); None where that read failed, with the reason in unread."""
+
+    ref: dict[str, Any]
+    name: str
+    type: str
+    modulators: tuple[dict[str, Any], ...] | None
+    sidechains: tuple[dict[str, Any], ...] | None
+    unread: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class TrackChain:
+    """A track's place in the routing (group parent, output) and its root devices."""
+
+    ref: dict[str, Any]
+    type: str
+    parent: dict[str, Any] | None
+    output: dict[str, Any] | None  # tracks.routing.get output {entry, name}; None when unread
+    devices: tuple[Device, ...]
+    unread: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class Point:
+    beat: float
+    value: float  # normalized 0..1
+    hold: bool  # the segment to the next point holds this value (stepped) instead of ramping linearly
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One arranger automation lane as automation.lanes.list lists it, with its points from automation.points.get
+    (None when the lane maps to no ref or the read failed; reason says why)."""
+
+    track: dict[str, Any]
+    target: dict[str, Any] | None
+    name: str | None
+    count: int | None
+    points_hash: str | None
+    automation_clips: int | None
+    points: tuple[Point, ...] | None
+    reason: str | None = None
+
+    def value(self, beat: float, left: bool = False) -> float:
+        """The lane's value at beat: the first point's before it, the last's after it, held or linear between
+        (a segment's curve is not applied). At a point it is the value from there on; with left, the value arriving
+        at beat (the limit from the left), so a step exactly at beat is not yet taken. Only for a lane with points."""
+        points = self.points
+        assert points  # only lanes with points are measured
+        taken = sum(1 for p in points if (p.beat < beat if left else p.beat <= beat))
+        if taken == 0:
+            return points[0].value
+        a = points[taken - 1]
+        if taken == len(points) or a.hold:
+            return a.value
+        b = points[taken]
+        return a.value + (b.value - a.value) * (beat - a.beat) / (b.beat - a.beat)
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -118,6 +180,9 @@ class Song:
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
     channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
+    chains: tuple[TrackChain, ...] | None = None  # devices and routing, when a metric needs them and the input has them
+    lanes: tuple[Lane, ...] | None = None  # arranger automation, when a metric needs it and the input has it
+    lane_tracks: tuple[dict[str, Any], ...] = ()  # per track: its lane count, or null with why its list was not read
     marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
     track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 

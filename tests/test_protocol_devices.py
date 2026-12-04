@@ -195,6 +195,7 @@ def test_set_requires_enabled_and_move_a_destination():
 def test_lists_take_a_container_target_and_chains_a_device():
     for parent in (TRACK_REF, CHAIN):
         assert validate_call("devices.list", {"target": parent})[0] == {"target": parent}
+        assert validate_call("devices.list", {"target": parent, "presetNames": True})[0]["presetNames"] is True
     assert validate_call("chains.list", {"target": DEVICE})[0] == {"target": DEVICE}
     for method, parent in (("devices.list", DEVICE), ("chains.list", CHAIN), ("chains.list", TRACK_REF)):
         with pytest.raises(ValidationError):

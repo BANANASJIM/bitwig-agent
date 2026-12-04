@@ -52,7 +52,17 @@ public final class TrackReshapeModule implements HostModule {
                 Runnable check,
                 Runnable beforeWrite);
 
-        JsonObject ungroup(Object groupProxy, String groupId, Runnable check, Runnable beforeWrite);
+        /**
+         * Ungroups; the result's {@code groupParents} holds the native parent, after the edit, of each group in
+         * {@code groupIds} (resolved before it), by group id.
+         */
+        JsonObject ungroup(
+                Object groupProxy,
+                String groupId,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                Runnable check,
+                Runnable beforeWrite);
     }
 
     private final Scheduler scheduler;
@@ -211,7 +221,14 @@ public final class TrackReshapeModule implements HostModule {
         for (TrackTree.Node node : before.nodes)
             if (!node.master() && target.id.equals(node.parentId)) children.add(node.id);
         Object proxy = window.bank().getItemAt(slot);
-        run(op, (a, check, write) -> a.ungroup(proxy, target.id, check, write), info -> {
+        List<Object> groupProxies = new ArrayList<>();
+        List<String> groupIds = new ArrayList<>();
+        for (TrackTree.Node other : before.groups(target.id)) {
+            groupProxies.add(window.bank().getItemAt(other.slot));
+            groupIds.add(other.id);
+        }
+        run(op, (a, check, write) -> a.ungroup(proxy, target.id, groupProxies, groupIds, check, write), info -> {
+            window.rememberGroupParents(TrackTree.reportedParents(info));
             boolean[] seen = {false};
             scheduler.conclude(
                     op,

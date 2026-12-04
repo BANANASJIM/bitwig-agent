@@ -62,6 +62,7 @@ import dev.bitwigagent.mix.MeterModule;
 import dev.bitwigagent.mix.MixModule;
 import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackListModule;
+import dev.bitwigagent.mix.TrackParents;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.nativehost.NativePorts;
 import dev.bitwigagent.project.ContextModule;
@@ -85,6 +86,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
     private final TransportSafety transportSafety;
     private final ProjectState projectState;
     private final Dialogs dialogs;
+    private final TrackParents trackParents;
     private final Map<String, HostModule> modules = new HashMap<>();
     private final List<HostModule> domains = new ArrayList<>();
 
@@ -106,6 +108,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         DeviceSources sources = new DeviceSources(window, trackRefs);
         NativePorts natives = new NativePorts(host, scheduler);
         dialogs = new Dialogs(scheduler, natives.dialogs());
+        trackParents = new TrackParents(scheduler, window, natives.trackParents());
         NativeChains chains = new NativeChains(scheduler, sources, natives.chains());
         SelectionLease selection = new SelectionLease();
         Holds holds = new Holds();
@@ -216,7 +219,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 transportSafety,
                 natives.automation(),
                 holds,
-                mix::send));
+                mix::send,
+                mix::sendRefs));
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);
@@ -280,8 +284,13 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                     operation,
                     () -> {
                         preflight(method, operation);
-                        if (spec.projectWrite) dialogs.admit(operation, () -> module.dispatch(operation, method, copy));
-                        else module.dispatch(operation, method, copy);
+                        Runnable run = () -> {
+                            if (spec.projectWrite)
+                                dialogs.admit(operation, () -> module.dispatch(operation, method, copy));
+                            else module.dispatch(operation, method, copy);
+                        };
+                        if (TrackParents.reads(method)) trackParents.refresh(operation, run);
+                        else run.run();
                     },
                     0);
         } catch (RuntimeException | Error error) {
