@@ -11,8 +11,9 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
+from bitwig_agent.analysis.pitch import FLAT_NAMES, note_name
 from bitwig_agent.analysis.sections import Section
-from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
 from bitwig_agent.project_analysis.model import Note, Song, Track
 
 STEP = 2
@@ -20,8 +21,7 @@ STEP = 2
 
 
 def name(pitch: int) -> str:
-    """Scientific pitch notation with middle C (MIDI 60) as C4."""
-    return f"{NAMES[pitch % 12]}{pitch // 12 - 1}"
+    return note_name(pitch, FLAT_NAMES)
 
 
 def skyline(notes: tuple[Note, ...]) -> list[Note]:
