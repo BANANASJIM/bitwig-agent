@@ -114,11 +114,15 @@ def run_all(folder):
         write(folder / f"{name}.wav", channels, rate, bits, is_float)
     results = {}
     for name, args in calls():
-        call = {**args, "path": str(folder / f"{name}.wav")}
+        # the baseline predates channel (it read channel 0): pin left so it stays comparable
+        pinned = {} if args["mode"] == "loudness" else {"channel": "left"}
+        call = {**args, **pinned, "path": str(folder / f"{name}.wav")}
         if "spectrogramPath" in call:
             call["spectrogramPath"] = str(folder / call["spectrogramPath"])
         out = analysis.analyze(call)
         out.pop("path", None)
+        for added in ("provenance", "units"):  # envelope fields newer than the baseline
+            out.pop(added, None)
         out.get("spectrogram", {}).pop("path", None)
         results[key(name, args)] = out
     return results

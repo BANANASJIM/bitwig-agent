@@ -117,6 +117,12 @@ def test_a_sampler_without_a_multisample_offers_slicing_one_and_another_device_n
     assert offered(call("devices.sampler.zones.set", example("devices.sampler.zones.set"), eq)) == []
 
 
+def test_the_sampler_rule_matches_the_text_the_host_sends():
+    zone_edit = Path(__file__).parent.parent / "extension/src/main/java/dev/bitwigagent/device/ZoneEdit.java"
+    (rule,) = (rule for rule in RULES if rule.message)
+    assert rule.message in zone_edit.read_text(encoding="utf-8")
+
+
 def test_a_batch_entry_carries_its_calls_alternatives():
     envelope = call(
         "batch",

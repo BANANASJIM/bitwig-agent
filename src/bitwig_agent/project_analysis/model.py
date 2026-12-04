@@ -1,0 +1,132 @@
+"""The neutral song model every metric reads: tracks with notes on the timeline, clip regions and sections in beats.
+
+Beats are quarter notes from the arrangement start (beat 0). Bars follow one constant meter from beat 0: bar n (1-based)
+spans [(n - 1) * beats_per_bar, n * beats_per_bar). Seconds come from the shared analysis core's tempo map (one constant
+tempo here), or are None when the tempo is unknown. Sections are the shared core's `analysis.sections.Section`; the
+metrics read them with both bounds in beats (`beat_section`), as project.analyze resolves them once per call.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
+
+from bitwig_agent.analysis.sections import Bar, Bound, Section, TempoMap, bars
+
+TrackKind = Literal["instrument", "audio", "other"]
+
+
+@dataclass(frozen=True)
+class Note:
+    start: float
+    duration: float
+    pitch: int
+    velocity: int
+    channel: int = 0
+    chance: float | None = None  # probability the note plays (Bitwig rolls it per pass); None = always
+    velocity_spread: float | None = None  # random velocity range 0..1 around velocity; None = none
+
+    @property
+    def end(self) -> float:
+        return self.start + self.duration
+
+
+@dataclass(frozen=True)
+class Region:
+    """A clip's span on the timeline (audio or MIDI)."""
+
+    start: float
+    end: float
+
+
+@dataclass(frozen=True)
+class Track:
+    id: str
+    name: str
+    kind: TrackKind
+    notes: tuple[Note, ...] = ()
+    regions: tuple[Region, ...] = ()
+    drums: bool = False  # notes are drum hits, not pitches (a Drum Machine on the track, or MIDI channel 10)
+
+    @property
+    def pitched(self) -> bool:
+        return bool(self.notes) and not self.drums
+
+    def sounding(self, start: float, end: float) -> bool:
+        """Whether anything of the track plays in [start, end): a note for an instrument track, a region otherwise."""
+        if self.kind == "instrument":
+            return any(n.start < end and n.end > start for n in self.notes)
+        return any(r.start < end and r.end > start for r in self.regions)
+
+
+@dataclass(frozen=True)
+class Song:
+    tracks: tuple[Track, ...]
+    markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
+    beats_per_bar: float
+    tempo: TempoMap | None
+    end: float  # the end of the last note or region, rounded up to a whole bar
+    source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
+    start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
+
+    def bars(self) -> list[Bar]:
+        """The whole bars inside [start, end) (the shared core's bar grid: bar 1 at beat 0)."""
+        return bars(self.start, self.end, self.beats_per_bar)
+
+    def bar_of(self, beat: float) -> float:
+        """The 1-based bar position of a beat; fractional inside a bar."""
+        return 1 + beat / self.beats_per_bar
+
+    def seconds(self, beat: float) -> float | None:
+        return None if self.tempo is None else self.tempo.seconds(beat)
+
+
+def song_end(tracks: tuple[Track, ...] | list[Track], beats_per_bar: float) -> float:
+    """The end of the last note or region, rounded up to a whole bar (one bar for an empty song)."""
+    last = max(
+        [n.end for t in tracks for n in t.notes] + [r.end for t in tracks for r in t.regions] + [0.0],
+    )
+    return max(1, math.ceil(last / beats_per_bar - 1e-9)) * beats_per_bar
+
+
+def beat_section(name: str | None, start: float, end: float) -> Section:
+    """A shared-core section with both bounds in beats: the form every project metric reads."""
+    return Section(name, Bound(start, "Beat"), Bound(end, "Beat"))
+
+
+def beats(section: Section) -> tuple[float, float]:
+    """The bounds of a section made by beat_section."""
+    if section.start is None or section.end is None or "Seconds" in (section.start.unit, section.end.unit):
+        raise ValueError(f"{section.label} is not resolved to beats")
+    return section.start.value, section.end.value
+
+
+def marker_sections(song: Song) -> list[Section]:
+    """Each cue marker starts a section that runs to the next marker (the last to the end of the song), clipped to the
+    analyzed stretch. Material before the first marker is "(start)"; without markers the stretch is one "(song)"."""
+    points = sorted((beat, name) for name, beat in song.markers if song.start < beat < song.end)
+    before = [name for beat, name in sorted((b, n) for n, b in song.markers) if beat <= song.start]
+    if before:
+        points.insert(0, (song.start, before[-1]))
+    elif not points:
+        return [beat_section("(song)", song.start, song.end)]
+    elif points[0][0] > song.start:
+        points.insert(0, (song.start, "(start)"))
+    ends = [beat for beat, _ in points[1:]] + [song.end]
+    return [beat_section(name, beat, stop) for (beat, name), stop in zip(points, ends, strict=True) if stop > beat]
+
+
+def crop(song: Song, start: float, end: float) -> Song:
+    """The song inside [start, end): notes that start there (cut at end) and regions clipped to it."""
+    tracks = tuple(
+        replace(
+            t,
+            notes=tuple(replace(n, duration=min(n.end, end) - n.start) for n in t.notes if start <= n.start < end),
+            regions=tuple(
+                Region(max(r.start, start), min(r.end, end)) for r in t.regions if r.start < end and r.end > start
+            ),
+        )
+        for t in song.tracks
+    )
+    return replace(song, tracks=tracks, start=start, end=end)
