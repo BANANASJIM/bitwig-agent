@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 93 of 121 common tasks (77%).**
+**Verified on Bitwig 6.1.10 (Linux): 93 of 122 common tasks (76%).**
 
 | Status | Common tasks |
 |---|---:|
 | ● Verified | 93 |
 | ◔ Available, not yet verified | 0 |
-| ◑ Partial | 28 |
+| ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
 How to read the Status column. Numbers are Bitwig versions, all tested on Linux, with the methods unchanged since. The first number is 6.1.10.
@@ -27,7 +27,7 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -56,6 +56,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | List tracks and the track tree, read track state | ● 6.1.10 · 6.1.7 | [`tracks.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`tracks.get`](../PROTOCOL.md#domain-controls) |
 | Add an instrument, audio or effect track at a position | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
+| Insert a track into a group | ◑ not yet — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
 | Group tracks | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.group`](../PROTOCOL.md#track-tree-and-grouping) |
 | Duplicate a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.duplicate`](../PROTOCOL.md#domain-controls) |
 | Delete a track, including groups | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.delete`](../PROTOCOL.md#domain-controls) |
