@@ -250,6 +250,12 @@ def publish_commands(root: Path, version: str, slug: str, out: Path, notes_file:
     ]  # fmt: skip
 
 
+def withdraw_hint(pushed: list[str]) -> None:
+    """Say which refs this run already pushed and how to withdraw them."""
+    if pushed:
+        report(f"Already pushed: {' '.join(pushed)}. To withdraw them: git push origin --delete {' '.join(pushed)}")
+
+
 def publish(root: Path, version: str, slug: str, commands: list[list[str]]) -> None:
     report("==> Push and create the draft release")
     for index, command in enumerate(commands):
@@ -262,10 +268,7 @@ def publish(root: Path, version: str, slug: str, commands: list[list[str]]) -> N
             report("To finish, run:")
             for remaining in commands[index:]:
                 report("  " + subprocess.list2cmdline(remaining))
-            if pushed:
-                report(
-                    f"Already pushed: {' '.join(pushed)}. To withdraw them: git push origin --delete {' '.join(pushed)}"
-                )
+            withdraw_hint(pushed)
             if index == len(commands) - 1:
                 report(f"If a draft was created anyway: gh release delete v{version} --repo {slug} --yes")
             raise
@@ -274,6 +277,7 @@ def publish(root: Path, version: str, slug: str, commands: list[list[str]]) -> N
                "--jq", '[.isDraft, (.assets | map(.name) | sort | join(","))] | @tsv', cwd=root)  # fmt: skip
     expected = ",".join(sorted((*names(version), SUMS)))
     if view != f"true\t{expected}":
+        withdraw_hint([f"refs/tags/v{version}", f"refs/heads/release-{version}"])
         raise ReleaseError(f"Draft release v{version} is not a draft with exactly {expected}: {view}")
     report(f"    ok: draft release v{version} with {expected}")
 
