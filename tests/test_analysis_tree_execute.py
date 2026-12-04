@@ -689,3 +689,61 @@ def test_a_zero_noise_ranks_first_on_an_exact_node_and_last_on_one_whose_pair_me
         [row("b-pair", None, False), row("c-small", 2.0, False), row("a-exact", None, True), row("d-big", 90.0, False)]
     )
     assert [r["id"].split(".")[0] for r in ranked] == ["a-exact", "d-big", "c-small", "b-pair"]
+
+
+class TwinKeys(TreeHost):
+    """Two tracks named Keys; `order` is their track-window order."""
+
+    X1, X2 = track_ref(uuid(11), "Keys"), track_ref(uuid(12), "Keys")
+
+    def __init__(self, folder, order):
+        super().__init__(folder)
+        self.order = order
+        self.levels = {"master": -10.0, self.X1["id"]: -20.0, self.X2["id"]: -30.0}
+
+    def tracks_list(self, params):
+        row = {"mute": False, "parent": None, "type": "Instrument"}
+        return {"window": {"complete": True}, "tracks": [{**row, "ref": r, "name": "Keys"} for r in self.order]}
+
+    def arranger_list(self, params):
+        return {**ARRANGER, "clips": [clip(r, 0) for r in self.order]}
+
+
+def test_nodes_are_matched_across_runs_by_track_identity_not_by_their_numbered_display_id(tmp_path):
+    first = run(tmp_path, TwinKeys(tmp_path, [TwinKeys.X1, TwinKeys.X2]), calibrate=True)[1]
+    host = TwinKeys(tmp_path, [TwinKeys.X2, TwinKeys.X1])  # the quieter track now comes first, and is raised
+    host.levels[TwinKeys.X2["id"]] = -20.0
+    second = run(tmp_path, host, since=first["runId"])[1]
+    assert second["compare"]["nodes"] == {"compared": 3, "onlyBefore": [], "onlyAfter": []}
+    moved = {c["node"]: c["change"] for c in second["compare"]["changes"] if c["field"] == "loudness.integratedLufs"}
+    assert moved == {"track:Keys": pytest.approx(10.0, abs=0.1)}  # X2 is "track:Keys" now: its own baseline was -30
+    assert by_id(second)["track:Keys#2"]["compare"]["changed"] == 0  # X1 is unchanged against its own
+
+
+def test_a_baseline_without_identities_matches_nothing(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True)[1]
+    tree = Path(first["tree"]["path"])
+    saved = json.loads(tree.read_text(encoding="utf-8"))
+    for row in saved["nodes"]:
+        del row["identity"]
+    tree.write_text(json.dumps(saved), encoding="utf-8")
+    nodes = run(tmp_path, host, since=first["runId"])[1]["compare"]["nodes"]
+    assert nodes["compared"] == 0
+    assert len(nodes["onlyBefore"]) == len(nodes["onlyAfter"]) == 5
+
+
+def test_since_refuses_another_tail_and_checks_targets_against_the_inherited_modes(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True, modes=["loudness", "stereo"])[1]
+    with pytest.raises(BridgeError, match="not comparable"):
+        run(tmp_path, host, since=first["runId"], tailBeats=8)
+    inherited = run(tmp_path, host, since=first["runId"], targets={"stereo.correlation": {"min": 0, "max": 1}})[1]
+    assert inherited["findings"] == [] or all(f["node"] == "mix" for f in inherited["findings"])
+    with pytest.raises(BridgeError, match="not fields of the measured modes"):
+        run(tmp_path, host, since=first["runId"], targets={"spectrum.tiltDbPerOctave": {"min": 0, "max": 1}})
+    with pytest.raises(ValueError, match="not fields of the measured modes"):
+        validate_call(
+            "project.analyzeTree",
+            {"since": first["runId"], "modes": ["loudness"], "targets": {"stereo.correlation": {"min": 0, "max": 1}}},
+        )

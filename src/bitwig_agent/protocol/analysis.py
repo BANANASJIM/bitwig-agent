@@ -152,7 +152,8 @@ class ProjectAnalyzeTreeArgs(StrictModel):
             raise ValueError("end must be after start")
         modes = self.modes or ["loudness", "spectrum"]
         targets = self.targets or {}
-        if unmeasured := [name for name in targets if name.split(".")[0] not in modes]:
+        inherits = self.since is not None and self.modes is None  # the modes come from the earlier run
+        if not inherits and (unmeasured := [name for name in targets if name.split(".")[0] not in modes]):
             raise ValueError(f"targets {unmeasured} are not fields of the measured modes {modes}")
         if any(bounds["min"] > bounds["max"] for bounds in targets.values()):
             raise ValueError("a target needs min <= max")

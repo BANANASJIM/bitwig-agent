@@ -34,6 +34,11 @@ class Node:
     level: str | None = None
 
     @property
+    def identity(self) -> str:
+        """What names this node across runs: the track id (a display id changes with the track order)."""
+        return "master" if self.ref is None else str(self.ref["id"])
+
+    @property
     def source(self) -> Any:
         """What export.audio takes for this node."""
         return "master" if self.ref is None else self.ref

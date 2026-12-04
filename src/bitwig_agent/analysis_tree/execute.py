@@ -192,6 +192,7 @@ def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
         "end": before["span"]["end"],
         "modes": before["modes"],
         "tap": before["tap"],
+        "tailBeats": before["span"]["tailBeats"],
     }
     for key, value in fixed.items():
         if key in args and (sorted(args[key]) if key == "modes" else args[key]) != (
@@ -200,32 +201,37 @@ def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
             raise bridge_error(
                 "invalid_params", f"since: run {args['since']} measured {key} {value}; {args[key]} is not comparable."
             )
-    return {"tailBeats": before["span"]["tailBeats"], **fixed, **args}
+    merged = {**fixed, **args}
+    if unmeasured := [name for name in merged.get("targets", ()) if name.split(".")[0] not in merged["modes"]]:
+        raise bridge_error(
+            "invalid_params", f"targets {unmeasured} are not fields of the measured modes {merged['modes']}"
+        )
+    return merged
 
 
 def since_runs(
-    earlier: dict[str, Any] | None, stems: Stems, measured: dict[str, compare.Measured]
+    earlier: dict[str, Any] | None, stems: Stems, nodes: Sequence[Node], measured: dict[str, compare.Measured]
 ) -> tuple[dict[str, compare.Runs], dict[str, bool]]:
     """For each node of both runs: its earlier measurements and the noise floors its change is judged by (this run's
     own calibration, else the earlier run's), and whether the renders those floors come from were identical."""
     if earlier is None:
         return {}, {}
-    rows = {r["id"]: r for r in earlier["nodes"]}
-    thresholds = stems.thresholds
+    rows = {r["identity"]: r for r in earlier["nodes"] if "identity" in r}  # by track identity, never by display id
+    match = {n.id: rows[n.identity] for n in nodes if n.identity in rows}
     runs = {
-        n: compare.Runs(compare.measurements(rows[n]["metrics"]), floors=thresholds.get(n, rows[n].get("thresholds")))
-        for n in measured
-        if n in rows
+        n: compare.Runs(compare.measurements(row["metrics"]), floors=stems.thresholds.get(n, row.get("thresholds")))
+        for n, row in match.items()
     }
-    exact = {n: (stems.noise.get(n) or rows[n].get("noise") or {}).get("exact", False) for n in runs}
+    exact = {n: (stems.noise.get(n) or match[n].get("noise") or {}).get("exact", False) for n in runs}
     return runs, exact
 
 
 def comparison(
-    earlier: dict[str, Any], view_hash: str, here: Sequence[str], sinces: dict[str, compare.Runs], calibrated: bool
+    earlier: dict[str, Any], view_hash: str, nodes: Sequence[Node], sinces: dict[str, compare.Runs], calibrated: bool
 ) -> dict[str, Any]:
     """Where the noise came from, whether the project data song.view reads changed, and which nodes both runs have."""
-    there = [r["id"] for r in earlier["nodes"]]
+    there = {r["identity"] for r in earlier["nodes"] if "identity" in r}
+    here = {n.identity for n in nodes}
     return {
         "since": earlier["runId"],
         "viewHash": {"before": earlier["viewHash"], "after": view_hash, "equal": earlier["viewHash"] == view_hash},
@@ -236,8 +242,8 @@ def comparison(
         else "none",
         "nodes": {
             "compared": len(sinces),
-            "onlyBefore": [n for n in there if n not in here],
-            "onlyAfter": [n for n in here if n not in there],
+            "onlyBefore": [r["id"] for r in earlier["nodes"] if r.get("identity") not in here],
+            "onlyAfter": [n.id for n in nodes if n.identity not in there],
         },
     }
 
@@ -263,6 +269,7 @@ def tree_rows(
     for n in nodes:
         row: dict[str, Any] = {
             "id": n.id,
+            "identity": n.identity,
             "kind": n.kind,
             "label": n.label,
             "refs": {"track": n.ref} if n.ref else {"source": "master"},
@@ -383,7 +390,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         shutil.rmtree(run / "repeat")
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds)
-    sinces, exact = since_runs(earlier, stems, measured)
+    sinces, exact = since_runs(earlier, stems, planned.nodes, measured)
     done = {n.id: findings.node_result(n, measured[n.id], reference, label, sinces.get(n.id)) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
     moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}
@@ -442,7 +449,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                     if earlier is None
                     else {
                         "compare": {
-                            **comparison(earlier, view_hash, [n.id for n in planned.nodes], sinces, bool(noise)),
+                            **comparison(earlier, view_hash, planned.nodes, sinces, bool(noise)),
                             "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
                             "changes": changes,
                         }
