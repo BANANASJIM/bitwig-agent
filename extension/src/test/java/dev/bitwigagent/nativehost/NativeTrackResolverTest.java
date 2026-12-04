@@ -122,6 +122,8 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).filePath(),
                 "the project's file binds on first use");
+        assertNotNull(
+                ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).opener(), "the project open binds on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

@@ -7,6 +7,7 @@ import dev.bitwigagent.project.ProjectModule;
 import java.io.File;
 import java.lang.reflect.*;
 import java.nio.file.Path;
+import java.util.EnumSet;
 import java.util.Set;
 
 /**
@@ -16,6 +17,12 @@ import java.util.Set;
  * Save dialog's default. The project's file (document.filePath, empty while untitled) is bound on first use. The task
  * callback reports refusal (async.task.refused(String)), failure (async.task.failed(Exception)) or completion
  * (async.task.completed() or async.task.succeeded(Object)).
+ *
+ * <p>Open: app.openProject(path, delegate, flags, completion) is the application's open of a document by path, as
+ * Bitwig's own integration tests open a project: the application as the project's delegate and the flag SELECT. A file
+ * already open selects its tab; otherwise Bitwig opens the project in a new tab. The completion reports success
+ * (async.completion.succeed), a refusal (async.completion.error(String), e.g. while quitting) or a failure
+ * (async.completion.fail(Exception)). Bound on first use, so a host without the keys fails only the open.
  */
 public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAccess {
     private final NativeHost.Access a;
@@ -24,6 +31,34 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
     private final Class<?> callbackType;
     private final Method save, projectsRoot, saving;
     private final LazyBinding<Method> filePath = new LazyBinding<>("Exact project file binding unavailable: ");
+    private final LazyBinding<Opener> opener = new LazyBinding<>("Exact project open binding unavailable: ");
+
+    final class Opener {
+        final Class<?> completion;
+        final Method open, succeed, error, fail;
+        final Set<?> select;
+
+        Opener() throws ReflectiveOperationException {
+            completion = a.type("async.completion");
+            open = a.exactMethod(
+                    "app.openProject",
+                    void.class,
+                    false,
+                    String.class,
+                    a.type("project.delegate"),
+                    Set.class,
+                    completion);
+            succeed = a.exactMethod("async.completion.succeed", void.class, false, Object.class);
+            error = a.exactMethod("async.completion.error", void.class, false, String.class);
+            fail = a.exactMethod("async.completion.fail", void.class, false, Exception.class);
+            select = flags(a.type("app.openFlag"));
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        private Set<?> flags(Class<?> type) {
+            return EnumSet.of(Enum.valueOf((Class) type, "SELECT"));
+        }
+    }
 
     /** The exact bindings, or native_unavailable when a descriptor does not match the loaded host. */
     NativeProjectSaveAsAccess(NativeHost.Access a) throws ReflectiveOperationException {
@@ -135,5 +170,31 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
                 });
         beforeDispatch.run();
         a.invoke(save, project.app, project.window, file.toFile(), collectExternal, collectPackaged, callback);
+    }
+
+    /** The open bindings, bound on first use. */
+    Opener opener() {
+        return opener.get(Opener::new);
+    }
+
+    @Override
+    public void open(Path file, Runnable beforeDispatch, ProjectModule.Completion done) {
+        a.documentThread();
+        Opener o = opener();
+        Object app = windows.app();
+        Object callback = Proxy.newProxyInstance(
+                o.completion.getClassLoader(), new Class<?>[] {o.completion}, (proxy, method, args) -> {
+                    if (method.equals(o.succeed)) done.completed();
+                    else if (method.equals(o.error)) done.failed(String.valueOf(args[0]), true);
+                    else if (method.equals(o.fail))
+                        done.failed(args[0] == null ? "unknown error" : Errors.diagnostic((Throwable) args[0]), false);
+                    else if (method.getName().equals("hashCode")) return System.identityHashCode(proxy);
+                    else if (method.getName().equals("equals")) return proxy == args[0];
+                    else if (method.getName().equals("toString")) return "bitwig-agent project open callback";
+                    else throw new UnsupportedOperationException(method.toString());
+                    return null;
+                });
+        beforeDispatch.run();
+        a.invoke(o.open, app, file.toString(), app, o.select, callback);
     }
 }

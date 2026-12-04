@@ -24,6 +24,7 @@ import dev.bitwigagent.core.SharedData;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.recovery.JobsModule;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -35,11 +36,13 @@ import java.util.function.Function;
  * project.saveAs: the native Save Project pipeline to an explicit path without the dialog, confirmed by its
  * completion callback plus the written file, isModified=false and the new project name.
  * project.save {collect}: Collect and Save, the same pipeline to the open project's own file with its collect flags.
+ * project.open: Bitwig's own open of a document by path, confirmed by its completion callback and the controller's
+ * project name becoming the file's.
  */
 public final class ProjectModule implements HostModule, JobsModule.Source {
-    static final String SAVE = "project.save", SAVE_AS = "project.saveAs";
+    static final String SAVE = "project.save", SAVE_AS = "project.saveAs", OPEN = "project.open";
     static final String ACTIVATE = "project.activateEngine";
-    static final Set<String> METHODS = Set.of(SAVE, SAVE_AS, ACTIVATE);
+    static final Set<String> METHODS = Set.of(SAVE, SAVE_AS, ACTIVATE, OPEN);
     static final String ACTIVATE_ACTION = "Activate Engine For Project";
     static final String SAVE_ACTION = "Save";
     static final String COLLECT = "collect", EXTERNAL = "external", PACKAGED = "packaged";
@@ -69,6 +72,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 boolean collectPackaged,
                 Runnable beforeDispatch,
                 Completion done);
+
+        /** Opens the project file in a new tab and selects it, or selects the tab that has it; native document thread. */
+        void open(Path file, Runnable beforeDispatch, Completion done);
     }
 
     private final Scheduler scheduler;
@@ -149,6 +155,11 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             if (params.has(COLLECT)) collect(params);
             return;
         }
+        if (method.equals(OPEN)) {
+            Params.fields(params, Set.of("path"), Set.of());
+            openedName(Params.absoluteFilePath(params, "path"));
+            return;
+        }
         Params.fields(params, Set.of("path"), Set.of("overwrite", "allowAnyPath"));
         ProjectSaveAsPlan.projectName(Params.absoluteFilePath(params, "path"));
         if (params.has("overwrite")) Params.bool(params, "overwrite");
@@ -171,6 +182,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         }
         if (method.equals(ACTIVATE)) {
             activateEngine(op);
+            return;
+        }
+        if (method.equals(OPEN)) {
+            open(op, Path.of(params.get("path").getAsString()));
             return;
         }
         if (params.has(COLLECT)) {
@@ -248,6 +263,125 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                     result.add("projectModified", Results.modified(projectState.modified()));
                     op.result.complete(result);
                 });
+    }
+
+    /** Bitwig's answer to one project.open. */
+    private static final class Opening implements Completion {
+        volatile boolean done, refused;
+        volatile String failure;
+
+        @Override
+        public void completed() {
+            done = true;
+        }
+
+        @Override
+        public void failed(String message, boolean refused) {
+            failure = message;
+            this.refused = refused;
+            done = true;
+        }
+    }
+
+    /** The name Bitwig gives a project opened from this file: the file name without .bwproject. */
+    static String openedName(Path file) {
+        String text = file.getFileName().toString();
+        if (!text.endsWith(ProjectSaveAsPlan.EXTENSION) || text.equals(ProjectSaveAsPlan.EXTENSION))
+            throw Errors.invalid("path must name a " + ProjectSaveAsPlan.EXTENSION + " file.");
+        return text.substring(0, text.length() - ProjectSaveAsPlan.EXTENSION.length());
+    }
+
+    /**
+     * Opens a project file in a new project tab, or selects the tab that has it open, so the controller follows it.
+     * The selected project's own file is already_matched, nothing dispatched.
+     */
+    private void open(HostOperation op, Path file) {
+        String name = openedName(file);
+        if (!Files.isRegularFile(file))
+            throw Errors.notApplied(Reason.INVALID_TARGET, file + " is not an existing project file.");
+        SaveAsAccess bridge = access.get(op);
+        Opening opening = new Opening();
+        bridge.execute(() -> {
+            try {
+                scheduler.check(op);
+                if (file.equals(bridge.projectFile(project))) {
+                    op.result.complete(opened(Results.alreadyMatched(), name, file, bridge));
+                    return;
+                }
+                bridge.open(
+                        file,
+                        () -> {
+                            scheduler.check(op);
+                            op.markDispatched();
+                        },
+                        opening);
+                scheduler.poll(
+                        op,
+                        scheduler.deadlineUntil(op),
+                        () -> opening.done
+                                && (opening.failure != null
+                                        || name.equals(application.projectName().get())),
+                        done -> finishOpen(op, opening, name, file, bridge));
+            } catch (RuntimeException | Error error) {
+                op.fail(error);
+            }
+        });
+    }
+
+    private void finishOpen(HostOperation op, Opening opening, String name, Path file, SaveAsAccess bridge) {
+        String failure = opening.done ? opening.failure : null;
+        if (failure != null && opening.refused) {
+            op.result.completeExceptionally(
+                    Errors.notApplied(Reason.HOST_REFUSED, "Bitwig refused to open the project: " + failure));
+            return;
+        }
+        if (failure != null) {
+            op.fail(Errors.unknown(
+                    Reason.JOB_FAILED,
+                    "Bitwig failed to open the project: " + failure + ". Inspect status.projectName; never retry."));
+            return;
+        }
+        if (opening.done && name.equals(application.projectName().get())) {
+            bridge.execute(() -> {
+                try {
+                    selected(op, file, name, bridge);
+                } catch (RuntimeException | Error error) {
+                    op.fail(error);
+                }
+            });
+            return;
+        }
+        JsonObject result = Errors.unknownResult(Errors.unknown(
+                Reason.NOT_OBSERVED,
+                (opening.done ? "Bitwig reported the project open" : "Bitwig has not reported the project open")
+                        + " but the controller's project name is not " + name
+                        + " yet. A dialog (missing files, a newer version) may be waiting; inspect status.projectName,"
+                        + " never retry."));
+        op.result.complete(opened(result, name, file, bridge));
+    }
+
+    /**
+     * Applied only when the selected project is the file itself: a project already selected may carry the same name
+     * (another folder). Native document thread.
+     */
+    private void selected(HostOperation op, Path file, String name, SaveAsAccess bridge) {
+        Path selected = bridge.projectFile(project);
+        JsonObject result = file.equals(selected)
+                ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
+                : Errors.unknownResult(Errors.unknown(
+                        Reason.READBACK_MISMATCH,
+                        "Bitwig reported the project open, but the selected project's file is " + selected
+                                + ", not this one (a project of the same name). Inspect status, never retry."));
+        result.addProperty("selectedFile", selected == null ? null : selected.toString());
+        op.result.complete(opened(result, name, file, bridge));
+    }
+
+    private JsonObject opened(JsonObject result, String name, Path file, SaveAsAccess bridge) {
+        result.addProperty("file", file.toString());
+        result.addProperty("expectedProjectName", name);
+        result.addProperty("projectName", application.projectName().get());
+        bridge.provenance(result);
+        return result;
     }
 
     @Override

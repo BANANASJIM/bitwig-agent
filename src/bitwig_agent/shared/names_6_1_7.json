@@ -1,6 +1,7 @@
 {
  "classes": {
   "app": "com.bitwig.flt.app.gEH",
+  "app.openFlag": "com.bitwig.flt.app.lfZ",
   "app.projectWindow": "com.bitwig.flt.app.PES",
   "application": "com.bitwig.flt.app.Hvv",
   "arranger.clipFunctions": "com.bitwig.flt.document.core.master.uDD",
@@ -266,6 +267,7 @@
   "preset.document": "jTE",
   "preset.metadata": "lCK",
   "project": "com.bitwig.flt.document.core.master.CmH",
+  "project.delegate": "com.bitwig.flt.document.core.master.UDV",
   "project.keySignature": "GrF",
   "project.keySignatureBase": "TnR",
   "project.missingFileSet": "com.bitwig.flt.document.core.master.jRO",
@@ -439,6 +441,7 @@
   "app.documentWindow": {"owner": "app", "name": "Anf", "desc": "(Lcom/bitwig/flt/document/core/master/CmH;)Lcom/bitwig/flt/app/PES;"},
   "app.exportMidi": {"owner": "app", "name": "beI", "desc": "(LaCG;Ljava/io/File;Ljava/lang/Runnable;)V"},
   "app.isDocumentThread": {"owner": "app", "name": "isEventDispatchThread", "desc": "()Z"},
+  "app.openProject": {"owner": "app", "name": "beI", "desc": "(Ljava/lang/String;Lcom/bitwig/flt/document/core/master/UDV;Ljava/util/Set;Lcom/bitwig/base/async/PPR;)V"},
   "app.presetCreator": {"owner": "app", "name": "qGB", "desc": "()Ljava/lang/String;"},
   "app.projectsRoot": {"owner": "app", "name": "WYl", "desc": "()Ljava/io/File;"},
   "app.resource": {"owner": "app", "name": "beI", "desc": "(Ljava/util/UUID;)Ljava/io/File;"},

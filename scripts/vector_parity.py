@@ -286,6 +286,7 @@ FIXUPS = {
     ("clips.set", "expect"): lambda p, v: p.__setitem__("expect", {"name": "Hook"}),
     ("clips.split", "at"): lambda p, v: p.__setitem__("at", [64.0 + i for i in range(v)]),
     ("project.saveAs", "path"): project_path,
+    ("project.open", "path"): suffixed_file("path", ".bwproject"),
     ("export.midi", "path"): suffixed_file("path", ".mid"),
     ("presets.save", "path"): suffixed_file("path", ".bwpreset"),
     ("devices.sampler.load", "file"): suffixed_file("file", ".wav"),

@@ -61,6 +61,7 @@ _DOMAINS = (
 INSPECT: dict[str, str] = {
     "project.save": "status",
     "project.saveAs": "status",
+    "project.open": "status",
     "project.activateEngine": "status",
     "project.key.set": "project.key.get",
     "ack": "status",
