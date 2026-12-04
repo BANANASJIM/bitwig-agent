@@ -16,7 +16,9 @@ OUTCOMES = (
     "changed; reason says why), unknown (it may or may not have happened). Reads carry no outcome. An error "
     "means the call was refused before anything changed; its code says what you can do: invalid_params "
     "(fix the call), stale (re-read the target), conflict, pending (wait or ack), unsafe_state (change the "
-    "state it names, see next), unavailable, refused, incompatible, unknown_method, internal. "
+    "state it names, see next), unavailable, refused, incompatible, unknown_method, internal. An error or a "
+    "not_applied result may carry alternatives [{methods, steps, cost, verify}]: other paths to the same goal, what "
+    "each loses and how its result is confirmed. Taking one is your choice and a new call; unknown carries none."
 )
 
 RECOVERY = (

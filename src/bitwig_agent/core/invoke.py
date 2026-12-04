@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from bitwig_agent.client import BridgeClient, configured_port, load_json
 from bitwig_agent.core import composed, views
@@ -16,7 +16,8 @@ from bitwig_agent.protocol import (
     unknown_method_message,
     validate_call,
 )
-from bitwig_agent.protocol.base import SUCCEEDED
+from bitwig_agent.protocol.alternatives import alternatives_for
+from bitwig_agent.protocol.base import SUCCEEDED, Outcome
 
 
 @dataclass(frozen=True)
@@ -46,6 +47,7 @@ class Error:
 
 
 Envelope = Result | Error
+E = TypeVar("E", bound=Result | Error)
 
 
 def decode(text: str) -> Any:
@@ -105,10 +107,25 @@ def prepare(name: str, args: Mapping[str, Any]) -> tuple[dict[str, Any], int] | 
 
 def check(name: str, args: Mapping[str, Any]) -> Error | None:
     prepared = prepare(name, args)
-    return prepared if isinstance(prepared, Error) else None
+    return offer_alternatives(name, args, prepared) if isinstance(prepared, Error) else None
+
+
+def offer_alternatives(name: str, args: Mapping[str, Any], envelope: E) -> E:
+    """Name the other paths to a refused call's goal; only a refusal that changed nothing gets them, never unknown."""
+    body = envelope.error if isinstance(envelope, Error) else envelope.result
+    if isinstance(envelope, Result) and body.get("outcome") != Outcome.NOT_APPLIED:
+        return envelope
+    alternatives = alternatives_for(name, args, body)
+    if alternatives:
+        body["alternatives"] = alternatives
+    return envelope
 
 
 async def invoke(name: str, args: Mapping[str, Any], client: BridgeClient | None = None) -> Envelope:
+    return offer_alternatives(name, args, await _invoke(name, args, client))
+
+
+async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | None) -> Envelope:
     prepared = prepare(name, args)
     if isinstance(prepared, Error):
         return prepared
