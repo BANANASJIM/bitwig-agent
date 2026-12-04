@@ -259,8 +259,7 @@ class Host:
             "solo": False,
             "sends": [
                 {
-                    "ref": {"kind": "send", "track": tid, "index": 0},
-                    "name": "Verb",
+                    "ref": {"kind": "send", "track": tid, "index": 0, "name": "Verb"},
                     "value": {"value": 0.5, "display": "-12.0 dB"},
                     "enabled": True,
                     "preFader": False,
@@ -721,7 +720,7 @@ async def test_the_mixer_reads_every_strip_with_its_refs_from_the_host():
     }
     assert (keys["pan"]["position"], keys["pathDb"]) == (-0.5, -3.0)
     assert keys["sends"][0] == {
-        "ref": {"kind": "send", "track": "k", "index": 0},
+        "ref": {"kind": "send", "track": "k", "index": 0, "name": "Verb"},
         "value": 0.5,
         "display": "-12.0 dB",
         "db": -12.0,
@@ -822,6 +821,7 @@ async def test_devices_and_routing_with_refs_and_unread_reads_from_the_host():
     assert result["feeds"] == {"Bus": ["Keys", "Drums", "Muted"]}
     assert result["deviceNames"] == {"Polysynth": 1, "Drum Machine": 1, "EQ+": 1}
     assert [s["track"]["name"] for s in result["sidechainSources"]] == ["Keys"]
+    assert result["sidechainSources"][0]["source"] == {"kind": "post_fader", "track": track_ref("d", "Drums")}
     assert [(m["name"], m["mappings"]) for m in result["modulation"]] == [("LFO", 1)]
     assert result["unread"] == 2
 
