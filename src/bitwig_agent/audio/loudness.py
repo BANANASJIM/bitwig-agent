@@ -154,6 +154,21 @@ def db(value: float) -> float | None:
     return round(20 * math.log10(value), 2) if value > 0 else None
 
 
+def _weighted_sub_blocks(channels: list[NDArray[np.float64]], rate: int) -> Energies:
+    """Channel-weighted sum of the K-weighted 100 ms sub-block energies."""
+    weights, _ = channel_weights(len(channels))
+    summed: Energies = np.sum(
+        [w * sub_block_energies(ch, rate) for ch, w in zip(channels, weights, strict=False) if w], axis=0
+    )
+    return summed
+
+
+def integrated_lufs(channels: list[NDArray[np.float64]], rate: int) -> float | None:
+    """Gated integrated loudness only, rounded to 0.01 (per-window loudness)."""
+    value, _ = integrated(_windows(_weighted_sub_blocks(channels, rate), MOMENTARY_SUB))
+    return None if value is None else round(value, 2)
+
+
 def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
     if not channels or not len(channels[0]):
         raise ValueError("no samples to measure")
@@ -163,7 +178,7 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
             f"loudness is limited to {MAX_SECONDS} s of audio per call (this file has {seconds:.0f} s); use skipSeconds or a shorter capture"
         )
     weights, layout = channel_weights(len(channels))
-    weighted = np.sum([w * sub_block_energies(ch, rate) for ch, w in zip(channels, weights, strict=False) if w], axis=0)
+    weighted = _weighted_sub_blocks(channels, rate)
     momentary = _windows(weighted, MOMENTARY_SUB)
     short = _windows(weighted, SHORT_TERM_SUB)
     value, gating = integrated(momentary)

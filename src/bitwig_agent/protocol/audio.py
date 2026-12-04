@@ -5,8 +5,9 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, field_validator, model_validator
 
 from bitwig_agent.protocol.annotations import EDIT, SET
-from bitwig_agent.protocol.base import Nonempty, StatusArgs, ToolSpec, omitted, validate_local_path
+from bitwig_agent.protocol.base import Nonempty, OnlyTrue, StatusArgs, ToolSpec, omitted, validate_local_path
 from bitwig_agent.protocol.refs import TrackRef
+from bitwig_agent.protocol.sections import SpanArgs
 
 
 class AudioRouteArgs(StatusArgs):
@@ -50,11 +51,11 @@ class AudioCaptureArgs(StatusArgs):
         return wav_path(value)
 
 
-class AudioAnalyzeArgs(StatusArgs):
+class AudioAnalyzeArgs(SpanArgs):
     path: Nonempty
     mode: Literal["level", "onsets", "mono_pitch", "probe", "loudness", "bands"]
     bpm: Annotated[float, Field(ge=20, le=666)] = omitted(
-        description="mono_pitch: adds 16th-grid positions; level/bands: tempo for windowBeats."
+        description="mono_pitch: adds 16th-grid positions; tempo for windowBeats, startBeat/endBeat and sections in beats."
     )
     skipSeconds: Annotated[float, Field(ge=0, le=3600)] = omitted(
         description="Ignore audio before this time; reported times stay relative to the file start."
@@ -69,10 +70,10 @@ class AudioAnalyzeArgs(StatusArgs):
         description="level: window length (default 0.5); bands: window length (default 8)."
     )
     windowBeats: Annotated[float, Field(ge=0.0625, le=64)] = omitted(
-        description="level/bands: window length in beats at bpm (required) instead of windowSeconds; each window gets beat (0 = file start)."
+        description="level/bands: window length in beats at bpm (required) instead of windowSeconds; each window gets beat (offsetBeats at file start, default 0)."
     )
     reference: Nonempty = omitted(
-        description="level: absolute .wav/.flac to compare against (same skipSeconds and windows); each window gets rmsDb, referenceRmsDb and deltaDb, plus summary{meanDeltaDb,minDeltaDb,maxDeltaDb}."
+        description="level: absolute .wav/.flac to compare against (same span, channel and windows); each window gets rmsDb, referenceRmsDb and deltaDb, plus summary{meanDeltaDb,minDeltaDb,maxDeltaDb}."
     )
     key: str = omitted(
         pattern=r"^[A-Ga-g][#b]?:(ionian|dorian|phrygian|lydian|mixolydian|aeolian|locrian|harmonic_minor)$",
@@ -80,6 +81,13 @@ class AudioAnalyzeArgs(StatusArgs):
     )
     spectrogramPath: Nonempty = omitted(
         description="bands: absolute .png path to write a log-frequency spectrogram to (an existing file is replaced)."
+    )
+    bars: OnlyTrue = omitted(
+        description="loudness: adds bars[{bar, startBeat, endBeat, integratedLufs}] for every full bar inside the span (bar 1 starts at beat 0; needs bpm)."
+    )
+    beatsPerBar: Annotated[float, Field(ge=1, le=32)] = omitted(description="bars: beats per bar (default 4).")
+    channel: Literal["mid", "left", "right", "side"] = omitted(
+        description="Signal analyzed: mid (L+R)/2 (default), left, right or side (L-R)/2; a mono file's one channel is left and right. loudness: default every channel with BS.1770 weights; a channel is measured as mono."
     )
 
     @field_validator("path")
@@ -101,21 +109,33 @@ class AudioAnalyzeArgs(StatusArgs):
         return value
 
     @model_validator(mode="after")
-    def validate_bands_only(self) -> Self:
+    def validate_mode_options(self) -> Self:
         if self.mode != "bands" and (self.key or self.spectrogramPath):
             raise ValueError("key and spectrogramPath apply to mode=bands only")
         if self.windowBeats is not None and (
             self.mode not in ("level", "bands") or self.bpm is None or self.windowSeconds is not None
         ):
             raise ValueError("windowBeats applies to mode=level or bands, needs bpm and replaces windowSeconds")
+        if (self.bars or self.beatsPerBar is not None) and (self.mode != "loudness" or self.bpm is None):
+            raise ValueError("bars and beatsPerBar apply to mode=loudness and need bpm")
+        self._validate_spans()
         if self.reference and self.mode != "level":
             raise ValueError("reference applies to mode=level only")
         return self
 
+    def _validate_spans(self) -> None:
+        top = self.given_bounds()
+        if self.sections is not None and (self.skipSeconds is not None or self.spectrogramPath):
+            raise ValueError("sections replaces skipSeconds and spectrogramPath (one PNG per call)")
+        if top and self.skipSeconds is not None:
+            raise ValueError("startSeconds/startBeat replace skipSeconds")
+        if self.bpm is None and self.uses_beats():
+            raise ValueError("startBeat, endBeat and offsetBeats need bpm")
+
 
 AUDIO_ROUTE_DESCRIPTION = "Linux/PipeWire only (else unsupported_platform); client-side, no host call. mode=silent moves Bitwig Studio's out1/out2 links to a 'bwtest' null sink (created if absent), remembering the previous targets in a state file; restore re-links exactly those and drops the bwtest links; status lists current links and whether output is silent. Idempotent: silent/restore read the links back and return outcome applied (already_matched when no link changed) with verification system_readback, status carries none; a pw-link that fails, or links that do not read back as requested, return outcome unknown (inspect with mode=status). Never touches other applications. Restore when done, or Bitwig stays silent."
 AUDIO_CAPTURE_DESCRIPTION = "Linux/PipeWire only; client-side. Records Bitwig's output into an absolute .wav (existing file refused unless overwrite=true). Records Bitwig's own output ports (out1/out2) through a dedicated pw-record node linked by pw-link; only links the capture created are removed afterwards, the user's links and other applications' audio are never involved. Needs audio.route silent (else not_isolated) unless allowAudible=true, which only waives that requirement (the signal stays audible). fromStart (default true): stop transport, seek to 0, start recording, play, stop after seconds; false leaves the transport alone. Isolation: playing launcher clips are read first (context.get) and the result carries otherTracksPlaying, the names of every track with a playing launcher clip, plus a warning when it is not empty, since those clips may be in the recording; with soloTrack a successful capture always returns [] (other playing tracks are refused with their names in the not_isolated details, or stopped by stopOthers). soloTrack=<track ref> really solos that track: the solo states of all tracks are read (tracks.list + tracks.get), solo is set on the target and cleared on other soloed tracks (tracks.set), and every changed state is restored afterwards, also on failure; the result carries soloed, unsoloed, previousSolo and restored (restoreFailed if a restore write failed). It refuses (not_isolated, nothing recorded) while other tracks have playing launcher clips; stopOthers=true (with soloTrack) first stops those clips (stoppedTracks lists them). Returns outcome (applied; unknown with a reason when a transport stop or solo restore could not be confirmed), path, duration, peak, rms, clipping, silent, and transportStopped: true when fromStart played the project for the recording and stopped it afterwards (the levels are then the project playing from beat 0). Grid writes need a stopped transport; this leaves it stopped."
-AUDIO_ANALYZE_DESCRIPTION = "Offline analysis of one absolute .wav or .flac (channel 0; 8/16/24/32-bit PCM, float, RF64 or FLAC; no Bitwig needed; needs the optional audio extra, pip install 'bitwig-agent[audio]', else unsupported_platform). mode=level: peak/rms/silenceRatio per window (windowBeats with bpm aligns windows to beats; reference=<other .wav> adds per-window deltaDb and a summary, for A/B such as ducking); onsets: onset times and intervals (method=flux default: spectral flux, handles overlapping long decays; method=envelope: old 5 ms envelope threshold); mono_pitch: per-onset MIDI pitch for monophonic material plus summary (pitch classes, intervals, stepwiseRatio, leaps, range) and 16th-grid positions when bpm is given; probe: signed 10 ms means, for reading a logic/CV signal routed straight to Audio Out as a scope. mode=loudness (all channels): ITU-R BS.1770-4 integrated LUFS (K-weighting, 400 ms blocks, -70 LUFS and -10 LU gates), momentary/short-term maxima, EBU 3342 loudness range, sample peak and a 4x-oversampled true-peak estimate (dBTP); `limits` in the result lists the approximations; at most 1800 s per call. bands: per windowSeconds (default 8) band energy relative to the window total in dB (sub <60, low 60-250, mid 250-2k, high 2-8k, air >8k Hz), spectral centroid and RMS, plus stereoCorrelation (L/R, whole file; the only use of channel 1); optional key 'F:aeolian' (ionian/dorian/phrygian/lydian/mixolydian/aeolian/locrian/harmonic_minor) adds in-key chroma share per window and overall and top pitch classes (drums pollute chroma; empty when no pitched energy lies in 50-1500 Hz), optional spectrogramPath writes a log-frequency PNG. Windows sample up to 16 frames each. skipSeconds drops warm-up."
+AUDIO_ANALYZE_DESCRIPTION = "Offline analysis of one absolute .wav or .flac (the mid signal (L+R)/2 unless channel=left|right|side; 8/16/24/32-bit PCM, float, RF64 or FLAC; no Bitwig needed; needs the optional audio extra, pip install 'bitwig-agent[audio]', else unsupported_platform). mode=level: peak/rms/silenceRatio per window (windowBeats with bpm aligns windows to beats; reference=<other .wav> adds per-window deltaDb and a summary, for A/B such as ducking); onsets: onset times and intervals (method=flux default: spectral flux, handles overlapping long decays; method=envelope: old 5 ms envelope threshold); mono_pitch: per-onset MIDI pitch for monophonic material plus summary (pitch classes, intervals, stepwiseRatio, leaps, range) and 16th-grid positions when bpm is given; probe: signed 10 ms means, for reading a logic/CV signal routed straight to Audio Out as a scope. mode=loudness (all channels): ITU-R BS.1770-4 integrated LUFS (K-weighting, 400 ms blocks, -70 LUFS and -10 LU gates), momentary/short-term maxima, EBU 3342 loudness range, sample peak and a 4x-oversampled true-peak estimate (dBTP); `limits` in the result lists the approximations; at most 1800 s per call; bars=true with bpm adds per-bar integrated LUFS. bands: per windowSeconds (default 8) band energy relative to the window total in dB (sub <60, low 60-250, mid 250-2k, high 2-8k, air >8k Hz), spectral centroid and RMS, plus stereoCorrelation (L/R over the analyzed span); optional key 'F:aeolian' (ionian/dorian/phrygian/lydian/mixolydian/aeolian/locrian/harmonic_minor) adds in-key chroma share per window and overall and top pitch classes (drums pollute chroma; empty when no pitched energy lies in 50-1500 Hz), optional spectrogramPath writes a log-frequency PNG. Windows sample up to 16 frames each. skipSeconds drops warm-up. Any mode takes a span (startBeat/endBeat with bpm and offsetBeats, or startSeconds/endSeconds) or sections=[{name,startBeat,endBeat}] for one result per section."
 
 
 SPECS: dict[str, ToolSpec] = {
@@ -139,6 +159,6 @@ SPECS: dict[str, ToolSpec] = {
             {"path": "/tmp/ducked.wav", "mode": "level", "bpm": 128, "windowBeats": 1, "reference": "/tmp/dry.wav"},
         ),
         host=False,
-        summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness (LUFS, loudness range, true peak; at most 1800 s) or bands (band energy, centroid, stereo correlation, optional key). windowBeats with bpm gives beat-aligned windows; reference compares level against another file. skipSeconds drops warm-up.",
+        summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness (LUFS, loudness range, true peak; at most 1800 s) or bands (band energy, centroid, stereo correlation, optional key). windowBeats with bpm gives beat-aligned windows; reference compares level against another file. channel picks mid (default), left, right or side; sections or startBeat/endBeat slice any mode.",
     ),
 }
