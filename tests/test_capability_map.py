@@ -4,6 +4,7 @@ import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from pydantic import ValidationError
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 from bitwig_agent.protocol.bundle import export_bundle
 from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, TAXONOMY
 from bitwig_agent.protocol.shared import shared
-from bitwig_agent.protocol.verification import Record, Verdicts, contract_hash, contract_hashes, headline_host
+from bitwig_agent.protocol.verification import Record, Standing, Verdicts, contract_hash, contract_hashes, headline_host
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capabilities as generator
@@ -282,7 +283,7 @@ def test_json_alone_is_refused(monkeypatch):
 def test_status_cell_names_a_none_row_and_another_platform():
     def cell(coverage, verified_on):
         standing = SimpleNamespace(coverage=coverage, verified_on=verified_on, partial=None)
-        return generator.status_cell(standing, "6.1.10 linux")
+        return generator.status_cell(cast(Standing, standing), "6.1.10 linux")
 
     assert cell("none", []) == "○ no"
     assert cell("full", ["6.1.4 macos", "6.1.10 linux"]) == "● 6.1.10 · 6.1.4 macOS"
