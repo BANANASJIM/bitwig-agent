@@ -11,6 +11,9 @@ from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
 from bitwig_agent.project_analysis.model import Song
 
+NO_BARS = "no whole bar lies in the section"
+NO_BARS_IN_SPAN = "no whole bar lies in the analyzed span"
+
 
 def active(song: Song, start: float, end: float) -> list[str]:
     """The names of the tracks that sound in [start, end), in track order."""
@@ -48,10 +51,12 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         row: dict[str, Any] = {
             **span(section),
             "layers": layers,
-            "activeTracksMean": rounded(fmean(r["activeTracks"] for r in inside)) if inside else 0,
-            "activeTracksMax": max((r["activeTracks"] for r in inside), default=0),
+            "activeTracksMean": rounded(fmean(r["activeTracks"] for r in inside)) if inside else None,
+            "activeTracksMax": max((r["activeTracks"] for r in inside), default=None),
             "onsetsPerBeat": rounded(onsets(song, start, end) / (end - start)),
         }
+        if not inside:
+            row["reason"] = NO_BARS
         if previous is not None:
             row["added"] = [name for name in layers if name not in previous]
             row["removed"] = [name for name in previous if name not in layers]
@@ -60,9 +65,10 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     counts = [r["activeTracks"] for r in bars]
     return {
         "tracks": len(song.tracks),
-        "activeTracksMax": max(counts, default=0),
-        "activeTracksMean": rounded(fmean(counts)) if counts else 0,
-        "onsetsPerBeatMax": max((r["onsetsPerBeat"] for r in bars), default=0),
+        "activeTracksMax": max(counts, default=None),
+        "activeTracksMean": rounded(fmean(counts)) if counts else None,
+        "onsetsPerBeatMax": max((r["onsetsPerBeat"] for r in bars), default=None),
+        **({} if bars else {"reason": NO_BARS_IN_SPAN}),
         "sections": sections,
         "bars": bars,
     }
@@ -73,7 +79,7 @@ METRIC = Metric(
     ("project",),
     "A track is active in a bar or section when a note of it (instrument track) or a clip of it (audio track) "
     "overlaps that span; onsets count note starts in the span; added/removed compare a section's active tracks with "
-    "the previous section's.",
+    "the previous section's. Without a whole bar the counts are null with a reason.",
     compute,
     scope="whole",
     units={"activeTracks": "tracks", "onsetsPerBeat": "note onsets per beat"},

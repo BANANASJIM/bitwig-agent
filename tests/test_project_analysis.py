@@ -13,6 +13,7 @@ from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX, harmony, melody
+from bitwig_agent.project_analysis.metrics import density as density_module
 from bitwig_agent.project_analysis.metrics import peak as peak_module
 from bitwig_agent.project_analysis.model import Note, Region, Song, Track, beat_section, crop, marker_sections
 from bitwig_agent.protocol import validate_call
@@ -336,6 +337,10 @@ def test_harmony_finds_the_key_and_a_chord_and_roman_numeral_per_bar_without_dru
     }
     assert out["sections"][0]["progression"] == [{"label": d, "bars": 1} for d in ["I", "IV", "V", "I"]]
     assert out["sections"][0]["bassProgression"] == [{"label": d, "bars": 1} for d in ["1", "4", "5", "1"]]
+    gap = Track("k", "Keys", "instrument", chords([(48, 60, 64, 67)]))
+    silent = run("harmony", song([gap], end=12))
+    assert [b.get("bassDegree") for b in silent["bars"]] == ["1", None, None]
+    assert silent["sections"][0]["bassProgression"] == [{"label": "1", "bars": 1}, {"label": None, "bars": 2}]
     flat_seven = Track("k", "Keys", "instrument", chords([*I_IV_V_I * 2, (46, 58, 62, 65)]))
     assert run("harmony", song([flat_seven], end=36))["bars"][-1]["bassDegree"] == "b7"
     assert out["sections"][1]["key"]["name"] == "C major"
@@ -407,14 +412,14 @@ def test_velocity_stats_per_song_track_and_section_with_randomized_shares():
 
 def test_view_applies_offset_tracks_sections_and_span():
     base = model([KEYS, BASS, FX], markers=[("A", 0), ("B", 8)])
-    shifted, _ = analyze.view(base, {"offsetBeats": 4})
+    shifted, _, _ = analyze.view(base, {"offsetBeats": 4})
     assert shifted.seconds(4) == 0
     assert [t.name for t in analyze.view(base, {"tracks": ["Bass"]})[0].tracks] == ["Bass"]
     with pytest.raises(BridgeError, match="No track"):
         analyze.view(base, {"tracks": ["Nope"]})
-    _, given = analyze.view(base, {"sections": [{"name": "x", "startBeat": 2, "endSeconds": 5}]})
+    _, given, _ = analyze.view(base, {"sections": [{"name": "x", "startBeat": 2, "endSeconds": 5}]})
     assert given == [SongSection("x", 2, 10)]
-    cropped, inside = analyze.view(base, {"startBeat": 6})
+    cropped, inside, _ = analyze.view(base, {"startBeat": 6})
     assert (cropped.start, inside) == (6, [SongSection("A", 6, 8), SongSection("B", 8, 16)])
     assert analyze.view(base, {"endBeat": 8})[0].end == 8
     with pytest.raises(BridgeError, match="needs a tempo"):
@@ -442,21 +447,51 @@ def test_an_unknown_metric_name_is_invalid_params():
     assert error.value.error["code"] == "invalid_params"
 
 
-@pytest.mark.parametrize(("start", "end"), [(0, 2), (20, 30)])
-def test_spans_without_a_whole_bar_or_outside_the_song_give_null_fields_with_a_reason(start, end):
-    result = analyze.analyze(model([KEYS, FX], markers=[("A", 0)]), {"startBeat": start, "endBeat": end})
-    peak = result["metrics"]["peak"]
-    if end - start < 4:
-        assert peak["firstMaxActiveTracks"] == {"value": None, "reason": peak_module.NO_BARS}
-        assert peak["firstDensestSection"] == {"name": None, "reason": peak_module.NO_BARS}
-        assert result["metrics"]["density"]["bars"] == []
-    else:
-        assert peak["firstMaxActiveTracks"]["value"] == 0
-        assert peak["firstSoundBeat"] is None
-    if start >= 16:
-        assert result["metrics"]["harmony"]["key"] is None
+def test_a_span_without_a_whole_bar_gives_null_fields_with_a_reason():
+    result = analyze.analyze(model([KEYS, FX], markers=[("A", 0)]), {"startBeat": 0, "endBeat": 2})
+    peak, density = result["metrics"]["peak"], result["metrics"]["density"]
+    assert peak["firstMaxActiveTracks"] == {"value": None, "reason": peak_module.NO_BARS}
+    assert peak["firstDensestSection"] == {"name": None, "reason": peak_module.NO_BARS}
+    assert (density["bars"], density["activeTracksMax"], density["reason"]) == (
+        [],
+        None,
+        density_module.NO_BARS_IN_SPAN,
+    )
+    (section,) = density["sections"]
+    assert (section["activeTracksMean"], section["activeTracksMax"], section["reason"]) == (
+        None,
+        None,
+        density_module.NO_BARS,
+    )
+    assert result["song"]["span"] == {"startBeat": 0, "endBeat": 2}
     empty = run("peak", Case(model([KEYS]), []))
     assert empty["firstDensestSection"] == {"name": None, "reason": peak_module.NO_SECTIONS}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"startBeat": 20, "endBeat": 30},
+        {"startBeat": -8, "endBeat": 0},
+        {"sections": [{"name": "late", "startBeat": 16, "endBeat": 24}]},
+    ],
+)
+def test_a_span_or_section_outside_the_song_is_refused(args):
+    with pytest.raises(BridgeError, match="lies outside the song") as error:
+        analyze.analyze(model([KEYS]), args)
+    assert error.value.error["code"] == "invalid_params"
+
+
+def test_spans_and_sections_past_the_song_are_clamped_and_say_so():
+    song_ = model([KEYS])
+    cropped = analyze.analyze(song_, {"startBeat": 8, "endBeat": 40, "metrics": ["phrases"]})["song"]
+    assert cropped["span"] == {"startBeat": 8, "endBeat": 16, "endClamped": True}
+    sections = [{"name": "a", "startBeat": -4, "endBeat": 8}, {"name": "b", "startBeat": 8, "endBeat": 30}]
+    given = analyze.analyze(song_, {"sections": sections, "metrics": ["phrases"]})["song"]["sections"]
+    assert given == [
+        {"name": "a", "startBeat": 0, "endBeat": 8, "startClamped": True},
+        {"name": "b", "startBeat": 8, "endBeat": 16, "endClamped": True},
+    ]
 
 
 def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
