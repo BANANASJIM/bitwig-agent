@@ -7,17 +7,21 @@ out. A bar's chord is an estimate from its pitch classes, not a transcription of
 
 from __future__ import annotations
 
+import re
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
-from bitwig_agent.project_analysis.metrics.base import Metric, Options, rounded, span
+from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span
 from bitwig_agent.project_analysis.model import Song
 
-CHORD_TONE_SHARE = 0.25
+CHORD_TONE_SHARE = 0.5
 """A pitch class is a chord tone of a bar when it sounds at least this share of the bar's most sounding pitch class."""
 BASS_SHARE = 0.25
 """The bass is the lowest pitch that sounds at least this share of the bar (else the lowest pitch)."""
 MAX_CHORD_TONES = 5
+DEGREE = re.compile(r"[b#-]*[iIvV]+[o\u00b0\u00f8/+]?")
 
 
 def weights(song: Song, start: float, end: float) -> tuple[list[float], dict[int, float]]:
@@ -41,7 +45,7 @@ def find_key(classes: list[float]) -> Any:
 
     if not any(classes):
         return None
-    notes = stream.Stream()
+    notes: Any = stream.Stream()
     for pc, beats in enumerate(classes):
         if beats > 0:
             n = note.Note(60 + pc)
@@ -75,13 +79,21 @@ def chord_row(classes: list[float], pitches: dict[int, float], length: float, so
     voiced = [bass] + [bass + (pc - bass) % 12 for pc in tones if pc != bass % 12]
     found = chord.Chord(voiced)
     row: dict[str, Any] = {
-        "pitchClasses": {found.pitches[0].__class__(pc).name: rounded(classes[pc] / sum(classes)) for pc in tones},
-        "bass": found.bass().name,
+        "pitchClasses": {NAMES[pc]: rounded(classes[pc] / sum(classes)) for pc in tones},
+        "bass": NAMES[bass % 12],
         "chord": found.pitchedCommonName,
     }
     if song_key is not None:
-        row["roman"] = roman.romanNumeralFromChord(found, song_key).figure
+        numeral = roman.romanNumeralFromChord(found, song_key)
+        row["roman"] = numeral.figure
+        row["degree"] = degree(numeral.figure)
     return row
+
+
+def degree(figure: str) -> str:
+    """A Roman numeral figure without its inversion and added-tone figures: "bVI7" -> "bVI", "viio65" -> "viio"."""
+    found = DEGREE.match(figure)
+    return found.group(0) if found else figure
 
 
 def runs(labels: list[str | None]) -> list[dict[str, Any]]:
@@ -95,7 +107,7 @@ def runs(labels: list[str | None]) -> list[dict[str, Any]]:
     return out
 
 
-def compute(song: Song, options: Options) -> dict[str, Any]:
+def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
     song_key = find_key(weights(song, 0.0, song.end)[0])
     bars = []
     for bar in song.bars():
@@ -105,7 +117,7 @@ def compute(song: Song, options: Options) -> dict[str, Any]:
     sections = []
     for section in song.sections:
         inside = [row for row in bars if section.start <= row["startBeat"] < section.end]
-        labels = [row.get("roman") or row["chord"] for row in inside]
+        labels = [row.get("degree") or row["chord"] for row in inside]
         sections.append(
             {
                 **span(section),
@@ -113,25 +125,23 @@ def compute(song: Song, options: Options) -> dict[str, Any]:
                 "progression": runs(labels),
             }
         )
-    named = [row.get("roman") for row in bars if row.get("roman")]
+    named = [row["degree"] for row in bars if row.get("degree")]
     return {
-        "value": {
-            "key": key_row(song_key),
-            "pitchedTracks": [t.name for t in song.tracks if t.pitched],
-            "romanNumerals": dict(Counter(named).most_common()),
-        },
+        "key": key_row(song_key),
+        "pitchedTracks": [t.name for t in song.tracks if t.pitched],
+        "degrees": dict(Counter(named).most_common()),
         "sections": sections,
         "bars": bars,
-        "units": {"pitchClasses": "share of the bar's sounding pitch-class beats"},
     }
 
 
 METRIC = Metric(
-    "harmony",
+    "project.harmony",
+    ("project",),
     "Key: music21 Krumhansl-Schmuckler on the beats each pitch class sounds (drum tracks left out), for the song and "
-    "each section. Per bar: pitch classes sounding at least 25% of the bar's top pitch class are the chord tones, the "
-    "bass is the lowest pitch sounding at least a quarter of the bar; music21 names the chord and its Roman numeral in "
-    "the song key.",
+    "each section. Per bar: pitch classes sounding at least half as long as the bar's top pitch class are the chord tones and "
+    "the bass is the lowest pitch sounding at least a quarter of the bar; music21 names the chord and its Roman "
+    "numeral (figure, and degree without figures; the section progression merges equal degrees of consecutive bars) in the song key.",
     compute,
-    extra="analysis",
+    units={"pitchClasses": "share of the bar's sounding pitch-class beats"},
 )

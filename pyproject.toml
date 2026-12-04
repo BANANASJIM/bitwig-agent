@@ -87,6 +87,10 @@ files = ["src/bitwig_agent"]
 module = ["mido", "mido.*", "scipy.*", "soundfile"]  # no type information published
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = ["bitwig_agent.project_analysis.metrics.harmony"]  # music21 publishes no complete type information
+disallow_untyped_calls = false
+
 [tool.pixi.workspace]
 channels = ["conda-forge"]
 platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]

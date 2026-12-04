@@ -3,10 +3,12 @@ or removes against the section before it."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from statistics import fmean
 from typing import Any
 
-from bitwig_agent.project_analysis.metrics.base import Metric, Options, rounded, span
+from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.project_analysis.metrics.base import rounded, span
 from bitwig_agent.project_analysis.model import Song
 
 
@@ -30,13 +32,13 @@ def bar_rows(song: Song) -> list[dict[str, Any]]:
                 "startBeat": bar.start,
                 "activeTracks": len(names),
                 "onsets": count,
-                "onsetsPerBeat": rounded(count / song.beats_per_bar),
+                "onsetsPerBeat": rounded(count / (bar.end - bar.start)),
             }
         )
     return rows
 
 
-def compute(song: Song, options: Options) -> dict[str, Any]:
+def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
     bars = bar_rows(song)
     sections = []
     previous: list[str] | None = None
@@ -57,22 +59,21 @@ def compute(song: Song, options: Options) -> dict[str, Any]:
         previous = layers
     counts = [r["activeTracks"] for r in bars]
     return {
-        "value": {
-            "tracks": len(song.tracks),
-            "activeTracksMax": max(counts),
-            "activeTracksMean": rounded(fmean(counts)),
-            "onsetsPerBeatMax": max(r["onsetsPerBeat"] for r in bars),
-        },
+        "tracks": len(song.tracks),
+        "activeTracksMax": max(counts, default=0),
+        "activeTracksMean": rounded(fmean(counts)) if counts else 0,
+        "onsetsPerBeatMax": max((r["onsetsPerBeat"] for r in bars), default=0),
         "sections": sections,
         "bars": bars,
-        "units": {"activeTracks": "tracks", "onsetsPerBeat": "note onsets per beat"},
     }
 
 
 METRIC = Metric(
-    "density",
-    "A track is active in a bar or section when a note of it (an instrument track) or a clip of it (audio) overlaps "
-    "that span; onsets count note starts in the span; added/removed compare a section's active tracks with the "
-    "previous section's.",
+    "project.density",
+    ("project",),
+    "A track is active in a bar or section when a note of it (instrument track) or a clip of it (audio track) "
+    "overlaps that span; onsets count note starts in the span; added/removed compare a section's active tracks with "
+    "the previous section's.",
     compute,
+    units={"activeTracks": "tracks", "onsetsPerBeat": "note onsets per beat"},
 )

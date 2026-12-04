@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from typing import Any
 
-from bitwig_agent.project_analysis.metrics.base import Metric, Options, rounded, span
+from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.project_analysis.metrics.base import rounded, span
 from bitwig_agent.project_analysis.model import Song
 
 LARGEST_UNIT = 32
@@ -22,7 +24,7 @@ def multiple_of(bars: float) -> int | None:
     return unit
 
 
-def compute(song: Song, options: Options) -> dict[str, Any]:
+def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
     sections = []
     for section in song.sections:
         bars = section.length / song.beats_per_bar
@@ -36,22 +38,20 @@ def compute(song: Song, options: Options) -> dict[str, Any]:
                 "multipleOf": multiple_of(bars),
             }
         )
-    lengths = Counter(str(row["bars"]) for row in sections)
+    lengths = Counter(row["bars"] for row in sections)
     units = Counter(row["multipleOf"] for row in sections)
     return {
-        "value": {
-            "sections": len(sections),
-            "lengthsInBars": dict(sorted(lengths.items(), key=lambda kv: float(kv[0]))),
-            "sectionsByMultipleOf": {str(k): v for k, v in sorted(units.items(), key=lambda kv: kv[0] or 0)},
-        },
+        "lengthsInBars": {str(k): v for k, v in sorted(lengths.items())},
+        "sectionsByMultipleOf": {str(k): v for k, v in sorted(units.items(), key=lambda kv: kv[0] or 0)},
         "sections": sections,
-        "units": {"bars": "bars", "startBar": "bar (1-based)"},
     }
 
 
 METRIC = Metric(
-    "phrases",
+    "project.phrases",
+    ("project",),
     "Section length in bars of the song's meter; multipleOf is the largest power of two up to 32 that divides a whole "
     "number of bars (null when the length is fractional); startsOnBarLine says the section begins on a bar line.",
     compute,
+    units={"bars": "bars", "startBar": "bar (1-based)"},
 )

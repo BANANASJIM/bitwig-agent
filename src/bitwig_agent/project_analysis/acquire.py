@@ -11,8 +11,17 @@ from __future__ import annotations
 from typing import Any
 
 from bitwig_agent import midi_file
+from bitwig_agent.analysis.sections import ConstantTempo
 from bitwig_agent.errors import bridge_error
-from bitwig_agent.project_analysis.model import Note, Region, Section, Song, Track, sections_from_markers, song_end
+from bitwig_agent.project_analysis.model import (
+    Note,
+    Region,
+    Song,
+    Track,
+    TrackKind,
+    sections_from_markers,
+    song_end,
+)
 
 DRUM_DEVICE = "Drum Machine"
 MIDI_DRUM_CHANNEL = 9  # General MIDI channel 10, zero-based
@@ -92,7 +101,7 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
             devices = await client.call("devices.list", {"target": row.get("ref", ref)}, timeout_ms)
             drums = any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
         kinds = {c.get("kind") for c in clips}
-        kind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
+        kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
         regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
         tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
     meter = beats_per_bar(arranger.get("timeSignature"))
@@ -113,7 +122,9 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         source["excluded"] = excluded
     if partial:
         source["partialClips"] = partial
-    return Song(tuple(tracks), sections_from_markers(markers, end), meter, arranger.get("tempo"), end, source)
+    bpm = arranger.get("tempo")
+    tempo = None if bpm is None else ConstantTempo(float(bpm))
+    return Song(tuple(tracks), sections_from_markers(markers, end), meter, tempo, end, source)
 
 
 def from_midi(path: str) -> Song:
@@ -134,22 +145,16 @@ def from_midi(path: str) -> Song:
         raise bridge_error("invalid_file", "The MIDI file has no notes.")
     meter = song.meter[0] * 4 / song.meter[1]
     end = song_end(tracks, meter)
-    source = {"kind": "midi", "path": path, "timeSignature": f"{song.meter[0]}/{song.meter[1]}", "markers": len(song.markers)}
+    source: dict[str, Any] = {
+        "kind": "midi",
+        "path": path,
+        "timeSignature": f"{song.meter[0]}/{song.meter[1]}",
+        "markers": len(song.markers),
+    }
     if len(set(song.tempos)) > 1:
         source["tempoChanges"] = len(song.tempos)
     bpm = song.tempos[0] if song.tempos else midi_file.DEFAULT_BPM
-    return Song(tuple(tracks), sections_from_markers(song.markers, end), meter, bpm, end, source)
-
-
-def with_sections(song: Song, sections: list[dict[str, Any]]) -> Song:
-    """The song with the caller's sections ({name, startBeat, endBeat?}; a missing end runs to the next start or the song
-    end) in place of the marker sections."""
-    ordered = sorted(sections, key=lambda s: s["startBeat"])
-    out = []
-    for index, item in enumerate(ordered):
-        following = ordered[index + 1]["startBeat"] if index + 1 < len(ordered) else song.end
-        out.append(Section(item["name"], float(item["startBeat"]), float(item.get("endBeat", following))))
-    return Song(song.tracks, tuple(out), song.beats_per_bar, song.bpm, song.end, {**song.source, "sections": "given"})
+    return Song(tuple(tracks), sections_from_markers(song.markers, end), meter, ConstantTempo(bpm), end, source)
 
 
 def _order(note: Note) -> tuple[float, int, int]:
