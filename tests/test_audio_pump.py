@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from audio_support import BPM, RATE, V3, run, write
+from audio_support import BPM, RATE, run, write
 from pydantic import ValidationError
 
 from bitwig_agent.audio import pump
@@ -155,32 +155,6 @@ def test_bad_pump_arguments_are_refused(args):
     base = {"path": "/tmp/a.wav", "mode": "pump", "bpm": 120, **args}
     with pytest.raises(ValidationError):
         validate_call("audio.analyze", {k: v for k, v in base.items() if v is not None})
-
-
-# kawaii-bass-v3 (155 bpm, beat 0 at the file start): the dogfood measured drop 1 (beats 128-192) over every beat as the
-# dip of a 5 ms envelope (sosfiltfilt Butterworth) against the 90th percentile of the late beat, and the recovery to
-# within 1 dB of it (analysis/s_final.json pump_drop1: bass 90-250 Hz -21.0 dB, 138 ms; chords 300-2000 -10.2 dB,
-# 130 ms; presence 2000-6000 -8.5 dB, 102 ms). referenceLevel=settled is that reference (here over the second half
-# of the beat instead of from 250 ms on, and 62-63 of the 64 beats because the first has no audio before it): the dips
-# agree within 0.6 dB and the recoveries within 12 ms.
-V3_PUMP = {"90-250": (-21.0, 138), "300-2000": (-10.2, 130), "2000-6000": (-8.5, 102)}
-
-
-@pytest.mark.skipif(not V3.exists(), reason="kawaii-bass-v3 mix not on this machine")
-def test_drop_pump_matches_the_dogfood_measurement():
-    out = run(
-        V3,
-        mode="pump",
-        bpm=155,
-        startBeat=128,
-        endBeat=192,
-        bands=[[90, 250], [300, 2000], [2000, 6000]],
-        referenceLevel="settled",
-    )
-    for row in out["bands"]:
-        dip, recovery = V3_PUMP[row["band"]]
-        assert row["medianDipDb"] == pytest.approx(dip, abs=0.6), row["band"]
-        assert row["medianRecoveryMs"] == pytest.approx(recovery, abs=12), row["band"]
 
 
 def test_bands_above_nyquist_are_listed_as_skipped(tmp_path):

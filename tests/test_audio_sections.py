@@ -4,7 +4,7 @@ import json
 
 import numpy as np
 import pytest
-from audio_support import BPM, RATE, V3, run, steps, tone, write
+from audio_support import BPM, RATE, run, steps, tone, write
 from pydantic import ValidationError
 
 from bitwig_agent.audio import analysis
@@ -207,32 +207,6 @@ def test_spans_past_either_end_of_the_file_are_clamped_and_say_so(tmp_path):
     assert (early["startClamped"], early["startSeconds"], early["endSeconds"]) == (True, 0, 1)
     rows = run(path, mode="level", sections=[{"name": "a", "startSeconds": 1, "endSeconds": 9}])["sections"]
     assert (rows[0]["endClamped"], rows[0]["endSeconds"], "startClamped" in rows[0]) == (True, 2, False)
-
-
-# A real mix: kawaii-bass-v3 (155 bpm, beat 0 at the file start). Expected values are the dogfood's own measurement
-# (pyloudnorm on the same beat ranges, analysis/m_final.json); pyloudnorm's approximate shelf reads about 0.04 LU
-# lower on this material than the standard's coefficients do.
-V3_SECTIONS = {
-    "intro": (0, 32, -12.65),
-    "build1": (96, 128, -13.85),
-    "drop1A": (128, 160, -8.53),
-    "breakA": (192, 224, -15.96),
-    "drop2B": (320, 352, -7.34),
-    "outro": (384, 416, -9.73),
-}
-V3_BARS = {24: -16.4, 31: -11.5, 32: -8.2, 71: -11.8, 72: -7.9}  # bar index (0-based) -> LUFS
-
-
-@pytest.mark.skipif(not V3.exists(), reason="kawaii-bass-v3 mix not on this machine")
-def test_section_and_bar_loudness_match_the_dogfood_measurement():
-    sections = [{"name": k, "startBeat": a, "endBeat": b} for k, (a, b, _) in V3_SECTIONS.items()]
-    out = run(V3, mode="loudness", bpm=155, sections=sections)
-    for row in out["sections"]:
-        assert row["integratedLufs"] == pytest.approx(V3_SECTIONS[row["name"]][2], abs=0.1), row["name"]
-    bars = run(V3, mode="loudness", bpm=155, bars=True)["bars"]
-    for index, lufs in V3_BARS.items():
-        assert bars[index]["bar"] == index + 1
-        assert bars[index]["integratedLufs"] == pytest.approx(lufs, abs=0.15), index
 
 
 MODES = ("level", "onsets", "mono_pitch", "probe", "loudness", "bands", "stereo", "pump", "dynamics", "spectrum")

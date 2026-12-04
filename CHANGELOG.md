@@ -13,6 +13,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- The test suite no longer reads the machine: each test gets an empty home and no `BITWIG_*` or `BWA_*` variable, the real-install and real-jar checks are opt-in (`pytest -m local_resource -o addopts=`), the tests on local dogfood renders are gone, the PNG render test runs on `rsvg-convert` from pixi, `.gitattributes` fixes LF line endings, and `check.py` adds the `extension` layer only when asked.
 - MCP tool descriptions are advertised whole (with the first example): the 600-character cap and the hand-written summaries it needed are gone, so no tool needs a `help` call to recover its semantics.
 - `<verb> --help` prints each field description whole; only the verb index of `<resource> --help` stays one line per verb.
 - The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.
