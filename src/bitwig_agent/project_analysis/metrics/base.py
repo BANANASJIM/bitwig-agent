@@ -4,8 +4,6 @@ parameters."""
 
 from __future__ import annotations
 
-from typing import Any
-
 from bitwig_agent.analysis.metrics import Whole
 from bitwig_agent.analysis.sections import Section
 from bitwig_agent.project_analysis.model import Song, beats
@@ -14,12 +12,3 @@ from bitwig_agent.project_analysis.model import Song, beats
 def unpack(whole: Whole) -> tuple[Song, list[tuple[Section, float, float]]]:
     """The song and each section with its start and end beat."""
     return whole.data, [(s, *beats(s)) for s in whole.sections]
-
-
-def span(section: Section) -> dict[str, Any]:
-    """How every per-section row starts: the section's name and bounds in beats."""
-    return section.fields()
-
-
-def rounded(value: float, digits: int = 3) -> float:
-    return round(value, digits)
