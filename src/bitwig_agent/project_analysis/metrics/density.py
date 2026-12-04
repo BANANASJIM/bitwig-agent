@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from statistics import fmean
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import rounded, span
 from bitwig_agent.project_analysis.model import Song
 
@@ -28,8 +28,7 @@ def bar_rows(song: Song) -> list[dict[str, Any]]:
         count = onsets(song, bar.start, bar.end)
         rows.append(
             {
-                "bar": bar.number,
-                "startBeat": bar.start,
+                **bar.fields(),
                 "activeTracks": len(names),
                 "onsets": count,
                 "onsetsPerBeat": rounded(count / (bar.end - bar.start)),
@@ -38,7 +37,8 @@ def bar_rows(song: Song) -> list[dict[str, Any]]:
     return rows
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     bars = bar_rows(song)
     sections = []
     previous: list[str] | None = None
@@ -75,5 +75,6 @@ METRIC = Metric(
     "overlaps that span; onsets count note starts in the span; added/removed compare a section's active tracks with "
     "the previous section's.",
     compute,
+    scope="whole",
     units={"activeTracks": "tracks", "onsetsPerBeat": "note onsets per beat"},
 )

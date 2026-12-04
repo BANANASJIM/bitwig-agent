@@ -8,7 +8,5 @@ from bitwig_agent.project_analysis.metrics import density, harmony, melody, peak
 
 MODULES = (density, phrases, peak, harmony, melody, velocity)
 PROJECT: tuple[Metric, ...] = tuple(REGISTRY.register(module.METRIC) for module in MODULES)
-NAMES = tuple(metric.name.removeprefix("project.") for metric in PROJECT)
-
-REQUIRES = {"harmony": ("music21", "analysis")}
-"""The optional module each metric imports and the package extra that provides it."""
+PREFIX = "project."
+NAMES = tuple(metric.name.removeprefix(PREFIX) for metric in PROJECT)

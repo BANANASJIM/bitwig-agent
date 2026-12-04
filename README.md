@@ -31,7 +31,7 @@ bitwig-agent-install
 
 This installs the Python tools, then downloads and verifies the matching extension before copying it into your Bitwig Extensions directory (Linux default `~/Bitwig Studio/Extensions/`; `--destination` picks another, see [installation](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#custom-location-and-existing-installations)). Changed existing bytes are backed up; identical bytes are left untouched.
 
-For offline audio analysis (`audio analyze`, and the levels `audio capture` reports) install the optional extra instead: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile).
+For offline audio analysis (`audio analyze`, and the levels `audio capture` reports) install the optional extra instead: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile). The harmony metric of `project analyze` needs `bitwig-agent[analysis]` (music21); both extras combine as `'bitwig-agent[audio,analysis]'`.
 
 See [one-off runs, upgrades and offline installation](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md).
 

@@ -6,7 +6,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import rounded, span
 from bitwig_agent.project_analysis.model import Song
 
@@ -24,7 +24,8 @@ def multiple_of(bars: float) -> int | None:
     return unit
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     sections = []
     for section in song.sections:
         bars = section.length / song.beats_per_bar
@@ -53,5 +54,6 @@ METRIC = Metric(
     "Section length in bars of the song's meter; multipleOf is the largest power of two up to 32 that divides a whole "
     "number of bars (null when the length is fractional); startsOnBarLine says the section begins on a bar line.",
     compute,
+    scope="whole",
     units={"bars": "bars", "startBar": "bar (1-based)"},
 )

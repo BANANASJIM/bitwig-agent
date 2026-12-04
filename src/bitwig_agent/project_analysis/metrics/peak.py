@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from statistics import fmean
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import rounded
 from bitwig_agent.project_analysis.metrics.density import bar_rows
 from bitwig_agent.project_analysis.model import Song
@@ -26,7 +26,8 @@ def first(song: Song, bars: list[dict[str, Any]], field: str) -> dict[str, Any]:
     }
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     bars = bar_rows(song)
     sounding = [n.start for t in song.tracks for n in t.notes] + [r.start for t in song.tracks for r in t.regions]
     means = []
@@ -56,5 +57,6 @@ METRIC = Metric(
     "first bar where note onsets per beat do, and the first section with the highest mean active tracks; seconds "
     "follow the project tempo from offsetBeats.",
     compute,
+    scope="whole",
     units={"beat": "beats", "seconds": "seconds"},
 )

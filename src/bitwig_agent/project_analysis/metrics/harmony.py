@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span
 from bitwig_agent.project_analysis.model import Song
 
@@ -107,13 +107,14 @@ def runs(labels: list[str | None]) -> list[dict[str, Any]]:
     return out
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     song_key = find_key(weights(song, 0.0, song.end)[0])
     bars = []
     for bar in song.bars():
         classes, pitches = weights(song, bar.start, bar.end)
         row = chord_row(classes, pitches, bar.end - bar.start, song_key)
-        bars.append({"bar": bar.number, "startBeat": bar.start, **(row or {"chord": None})})
+        bars.append({**bar.fields(), **(row or {"chord": None})})
     sections = []
     for section in song.sections:
         inside = [row for row in bars if section.start <= row["startBeat"] < section.end]
@@ -143,5 +144,7 @@ METRIC = Metric(
     "the bass is the lowest pitch sounding at least a quarter of the bar; music21 names the chord and its Roman "
     "numeral (figure, and degree without figures; the section progression merges equal degrees of consecutive bars) in the song key.",
     compute,
+    scope="whole",
+    requires="analysis",
     units={"pitchClasses": "share of the bar's sounding pitch-class beats"},
 )

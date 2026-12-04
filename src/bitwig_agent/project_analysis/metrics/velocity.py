@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from statistics import fmean, pstdev
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import rounded, span
 from bitwig_agent.project_analysis.model import Note, Song
 
@@ -25,7 +25,8 @@ def stats(notes: list[Note]) -> dict[str, Any]:
     }
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     every = [n for t in song.tracks for n in t.notes]
     sections = []
     for section in song.sections:
@@ -46,6 +47,7 @@ METRIC = Metric(
     "per track and per section; spreadShare is the share of notes with a velocitySpread operator and chanceShare the "
     "share with chance below 1 (Bitwig re-rolls both at playback).",
     compute,
+    scope="whole",
     units={
         "mean": "velocity",
         "stdev": "velocity",

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from statistics import fmean
 from typing import Any
 
-from bitwig_agent.analysis.metrics import Metric
+from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span
 from bitwig_agent.project_analysis.model import Note, Song, Track
 
@@ -82,7 +82,8 @@ def line(song: Song, track: Track) -> dict[str, Any]:
     }
 
 
-def compute(song: Song, params: Mapping[str, Any]) -> dict[str, Any]:
+def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
+    song: Song = whole.data
     wanted = params.get("melodyTracks")
     chosen = [t for t in song.tracks if t.pitched and (wanted is None or t.name in wanted)]
     return {"tracks": [line(song, track) for track in chosen]}
@@ -96,5 +97,6 @@ METRIC = Metric(
     "direction counts, and the climax (first onset of the highest pitch) with its position from first onset (0) to "
     "last note end (1).",
     compute,
+    scope="whole",
     units={"semitones": "semitones", "beat": "beats", "position": "fraction of the line's span"},
 )

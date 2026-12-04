@@ -9,11 +9,10 @@ tempo here), or are None when the tempo is unknown. Sections are resolved to bea
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from bitwig_agent.analysis.sections import TempoMap
+from bitwig_agent.analysis.sections import Bar, TempoMap, bars
 
 TrackKind = Literal["instrument", "audio", "other"]
 
@@ -75,13 +74,6 @@ class SongSection:
 
 
 @dataclass(frozen=True)
-class Bar:
-    number: int  # 1-based
-    start: float
-    end: float
-
-
-@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     sections: tuple[SongSection, ...]
@@ -91,13 +83,9 @@ class Song:
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
 
-    def bars(self) -> Iterator[Bar]:
-        """The whole bars that start in [start, end), each cut at end."""
-        first = math.ceil(self.start / self.beats_per_bar - 1e-9)
-        number = first
-        while number * self.beats_per_bar < self.end - 1e-9:
-            yield Bar(number + 1, number * self.beats_per_bar, min(self.end, (number + 1) * self.beats_per_bar))
-            number += 1
+    def bars(self) -> list[Bar]:
+        """The whole bars inside [start, end) (the shared core's bar grid: bar 1 at beat 0)."""
+        return bars(self.start, self.end, self.beats_per_bar)
 
     def bar_of(self, beat: float) -> float:
         """The 1-based bar position of a beat; fractional inside a bar."""

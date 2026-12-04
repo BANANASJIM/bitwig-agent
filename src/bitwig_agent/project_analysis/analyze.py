@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 from dataclasses import replace
 from typing import Any
 
-from bitwig_agent.analysis.metrics import REGISTRY, envelope
+from bitwig_agent.analysis.metrics import REGISTRY, MissingExtra, evaluate
 from bitwig_agent.analysis.sections import ConstantTempo, sections_from_args
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
-from bitwig_agent.project_analysis.metrics import NAMES, REQUIRES
+from bitwig_agent.project_analysis.metrics import PREFIX
 from bitwig_agent.project_analysis.metrics.base import rounded
 from bitwig_agent.project_analysis.model import Song, SongSection, crop
 
@@ -69,16 +68,15 @@ def summary(song: Song) -> dict[str, Any]:
 
 def analyze(song: Song, args: dict[str, Any]) -> dict[str, Any]:
     song = view(song, args)
-    requested = args.get("metrics")
+    names = args.get("metrics")
+    try:
+        run, skipped = REGISTRY.select(None if names is None else [PREFIX + n for n in names], PREFIX)
+    except MissingExtra as exc:
+        raise bridge_error("unsupported_platform", str(exc)) from exc
     out: dict[str, Any] = {"song": summary(song), "metrics": {}}
-    for name in requested or NAMES:
-        module, extra = REQUIRES.get(name, (None, None))
-        if module and importlib.util.find_spec(module) is None:
-            message = f"project.{name} needs the optional {extra} extra: pip install 'bitwig-agent[{extra}]'"
-            if requested:
-                raise bridge_error("unsupported_platform", message)
-            out.setdefault("skipped", []).append({"metric": name, "reason": message})
-            continue
-        metric = REGISTRY[f"project.{name}"]
-        out["metrics"][name] = envelope({}, metric, [metric.compute(song, args)], sectioned=False)
+    for metric in run:
+        result = evaluate(metric, {}, [], lambda _section: (song, {}), args)
+        out["metrics"][metric.name.removeprefix(PREFIX)] = result
+    if skipped:
+        out["skipped"] = skipped
     return out
