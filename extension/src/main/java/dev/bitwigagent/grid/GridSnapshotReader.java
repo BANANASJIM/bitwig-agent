@@ -516,19 +516,31 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
         return parameter(binding.parameter, binding.module, true, binding.state);
     }
 
-    /** A scalar control outside any Grid module (a device modulator's own parameter); the caller checks ownership. */
+    /**
+     * A scalar control or step array outside any Grid module (a device modulator's own control); the caller checks
+     * ownership.
+     */
     public Kind detachedKind(Object child) {
         Kind kind = parameterKind(child);
-        return kind == Kind.FLOAT || kind == Kind.INTEGER || kind == Kind.ENUM || kind == Kind.BOOLEAN ? kind : null;
+        return kind == Kind.FLOAT
+                        || kind == Kind.INTEGER
+                        || kind == Kind.ENUM
+                        || kind == Kind.BOOLEAN
+                        || kind == Kind.STEP_ARRAY
+                ? kind
+                : null;
     }
 
     public JsonObject detachedParameter(Object child, Runnable check, Collection<String> unsupported) {
         if (detachedKind(child) == null)
             throw Errors.notApplied(
-                    Reason.UNSUPPORTED_SCOPE, "Only float, integer, enum and boolean controls are supported here.");
+                    Reason.UNSUPPORTED_SCOPE,
+                    "Only float, integer, enum, boolean and step array controls are supported here.");
         if (a.read(Field.OWNER_MODULE, child) != null)
             throw Errors.notApplied(Reason.TARGET_CHANGED, "Control belongs to a Grid module, not a modulator.");
         State state = new State(check);
+        // A modulator's step array is read whole: it has no sibling STEPS count to cut it at.
+        state.full = true;
         JsonObject result = parameter(child, null, false, state);
         unsupported.addAll(state.unsupported);
         return result;
@@ -1008,8 +1020,8 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
         result.add("shortName", JsonNull.INSTANCE);
         int length = integer(a.read(Field.STEP_LENGTH, child));
         float[] steps = effectiveSteps(a.read(Field.STEP_VALUES, child), length);
-        Integer count = stepCount(module, state);
-        if (count == null) state.unsupported("step_count_unavailable");
+        Integer count = module == null ? null : stepCount(module, state);
+        if (count == null && module != null) state.unsupported("step_count_unavailable");
         int exposed = exposedSteps(length, count, state.full);
         JsonArray values = new JsonArray();
         for (int i = 0; i < exposed; i++) {

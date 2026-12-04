@@ -24,7 +24,11 @@ public final class ValueTest {
         assertEquals(ValueInput.Form.DISPLAY, display.form);
         assertEquals("-6 dB", display.text);
         assertEquals(ValueInput.Form.LABEL, ValueInput.parse("value", json("{\"label\":\"Bipolar\"}")).form);
-        for (String wrong : List.of("{\"display\":\"\"}", "{\"display\":1}", "{\"unit\":\"dB\"}", "[0.5]"))
+        ValueInput steps = ValueInput.parse("value", json("[0.5,-1]"));
+        assertEquals(ValueInput.Form.STEPS, steps.form);
+        assertEquals(2, steps.steps.size());
+        assertInvalidParams(() -> steps.normalized("value"));
+        for (String wrong : List.of("{\"display\":\"\"}", "{\"display\":1}", "{\"unit\":\"dB\"}"))
             assertInvalidParams(() -> ValueInput.parse("volume", json(wrong)));
         assertInvalidParams(() -> ValueInput.parse("volume", null));
         assertRpcError("unsupported_unit", () -> display.normalized("volume"));

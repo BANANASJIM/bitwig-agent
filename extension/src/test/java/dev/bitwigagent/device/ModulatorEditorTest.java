@@ -47,6 +47,20 @@ public final class ModulatorEditorTest {
         }
     }
 
+    /** The Steps modulator's float array (the Grid steps.array model): a fixed length, written whole, read back exactly. */
+    static final class StepArray {
+        final String id;
+        final Object owner;
+        float[] data;
+        boolean writable = true;
+
+        StepArray(String id, Object owner, float... data) {
+            this.id = id;
+            this.owner = owner;
+            this.data = data;
+        }
+    }
+
     static final class Mapping {
         final Param target;
         double amount;
@@ -294,14 +308,20 @@ public final class ModulatorEditorTest {
         public String identifier(Object c) {
             return c instanceof Source
                     ? ((Source) c).id
-                    : c instanceof Param ? ((Param) c).id : c instanceof Sidechain ? ((Sidechain) c).id : null;
+                    : c instanceof Param
+                            ? ((Param) c).id
+                            : c instanceof StepArray
+                                    ? ((StepArray) c).id
+                                    : c instanceof Sidechain ? ((Sidechain) c).id : null;
         }
 
         @Override
         public Object owner(Object model, ModulatorEditor.Owner kind) {
             Object owner = model instanceof Source
                     ? ((Source) model).owner
-                    : model instanceof Param ? ((Param) model).owner : null;
+                    : model instanceof Param
+                            ? ((Param) model).owner
+                            : model instanceof StepArray ? ((StepArray) model).owner : null;
             if (model instanceof Module || model instanceof Modulator) owner = null;
             switch (kind) {
                 case MODULATOR:
@@ -320,11 +340,12 @@ public final class ModulatorEditorTest {
 
         @Override
         public String kind(Object p) {
-            return p instanceof Param ? ((Param) p).kind : null;
+            return p instanceof Param ? ((Param) p).kind : p instanceof StepArray ? "steps" : null;
         }
 
         @Override
         public JsonObject value(Object p, Runnable check, Collection<String> unsupported) {
+            if (p instanceof StepArray) return stepRow((StepArray) p);
             Param param = (Param) p;
             JsonObject row = new JsonObject();
             row.addProperty("supported", true);
@@ -360,6 +381,37 @@ public final class ModulatorEditorTest {
                 row.addProperty("display", Math.round(param.value * 100) + " %");
             }
             return row;
+        }
+
+        /** The row the Grid reader gives a step array outside a module: the whole array, no STEPS count. */
+        private static JsonObject stepRow(StepArray array) {
+            JsonObject row = new JsonObject();
+            row.addProperty("supported", true);
+            row.addProperty("kind", "steps");
+            row.addProperty("controlFamily", "step_array");
+            row.addProperty("parameterId", array.id);
+            row.add("name", JsonNull.INSTANCE);
+            row.addProperty("arrayLength", array.data.length);
+            row.add("stepCount", JsonNull.INSTANCE);
+            JsonArray values = new JsonArray();
+            for (float step : array.data) values.add(new java.math.BigDecimal(Float.toString(step)));
+            row.add("values", values);
+            row.addProperty("valuesComplete", true);
+            row.addProperty("minimum", -128.0);
+            row.addProperty("maximum", 128.0);
+            return row;
+        }
+
+        @Override
+        public float[] steps(Object parameter) {
+            return ((StepArray) parameter).data.clone();
+        }
+
+        @Override
+        public Runnable prepareSetSteps(Object parameter, float[] values) {
+            return () -> {
+                if (!ignoreWrites) ((StepArray) parameter).data = values.clone();
+            };
         }
 
         @Override
@@ -492,7 +544,9 @@ public final class ModulatorEditorTest {
         @Override
         public void requireParameterWritable(
                 Object device, Object container, Object owner, Object parameter, Runnable check) {
-            if (!((Param) parameter).writable) throw Errors.notApplied(Reason.UNSAFE_STATE, "touched");
+            boolean writable =
+                    parameter instanceof StepArray ? ((StepArray) parameter).writable : ((Param) parameter).writable;
+            if (!writable) throw Errors.notApplied(Reason.UNSAFE_STATE, "touched");
         }
 
         @Override
@@ -1411,6 +1465,112 @@ public final class ModulatorEditorTest {
         e.f.nativeAccess.retarget = true;
         assertRpcError("target_changed", () -> e.set(e.rate, "0.75", null, d));
         assertEquals(0, d[0]);
+    }
+
+    // ------------------------------------------------------------------ Steps modulator step array
+    static final UUID STEPS = new UUID(7, 3);
+
+    /** A Steps modulator with an output and an eight-entry array, as the kawaii v6 run's modulators list showed it. */
+    static JsonObject addSteps(Env e) {
+        Modulator steps = new Modulator(STEPS, new UUID(8, 3), "Steps");
+        steps.children.add(new Source("OUT", steps));
+        steps.children.add(new StepArray("DATA", steps, 0, 0.5f, -0.5f, 0.25f, 0, 0, 0, 1));
+        e.f.members.add(steps);
+        return Refs.parameter(Refs.modulator(e.device, STEPS.toString(), "Steps"), "DATA", null);
+    }
+
+    static StepArray data(Env e) {
+        return (StepArray) e.f.mod(2).children.get(1);
+    }
+
+    @Test
+    void aStepsModulatorListsItsStepValuesInsteadOfUnsupported() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        JsonObject all = e.read();
+        assertEquals(0, all.getAsJsonArray("unsupported").size());
+        assertTrue(all.get("complete").getAsBoolean());
+        JsonObject entry = all.getAsJsonArray("modulators")
+                .get(2)
+                .getAsJsonObject()
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(ref, entry.get("ref"));
+        JsonObject value = entry.getAsJsonObject("value");
+        assertEquals("steps", value.get("kind").getAsString());
+        assertEquals(8, value.get("arrayLength").getAsInt());
+        assertEquals(HostFixture.json("{\"v\":[0,0.5,-0.5,0.25,0,0,0,1]}").get("v"), value.get("values"));
+    }
+
+    @Test
+    void stepValuesAreWrittenFromStepZeroAndTheRestStays() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        JsonObject result = e.set(ref, "[1,-1,0.75]", "{\"value\":[0,0.5,-0.5]}", d);
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals(1, d[0]);
+        assertArrayEquals(new float[] {1, -1, 0.75f, 0.25f, 0, 0, 0, 1}, data(e).data);
+        assertEquals(HostFixture.json("{\"v\":[0,0.5,-0.5]}").get("v"), result.get("previousValues"));
+        assertEquals(
+                HostFixture.json("{\"v\":[1,-1,0.75,0.25,0,0,0,1]}").get("v"),
+                result.getAsJsonObject("parameter").get("values"));
+        assertEquals(
+                "applied",
+                result.getAsJsonObject("fields")
+                        .getAsJsonObject("value")
+                        .get("outcome")
+                        .getAsString());
+        assertTrue(result.get("nativeMutation").getAsBoolean());
+    }
+
+    @Test
+    void theSameStepValuesAreAlreadyMatchedWithoutDispatch() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        JsonObject result = e.set(ref, "[-0.0,0.5,-0.5]", null, d);
+        assertEquals("already_matched", result.get("outcome").getAsString());
+        assertEquals(0, d[0]);
+        assertFalse(result.get("mutationDispatched").getAsBoolean());
+    }
+
+    @Test
+    void aStaleStepExpectWritesNothingAndReportsTheLiveSteps() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        RpcException stale = assertRpcError("target_changed", () -> e.set(ref, "[1]", "{\"value\":[0,0.25]}", d));
+        assertEquals(HostFixture.json("{\"value\":[0,0.5,-0.5,0.25,0,0,0,1]}"), stale.observed);
+        assertEquals(0, d[0]);
+        assertEquals(0, data(e).data[0]);
+        assertRpcError("target_changed", () -> e.set(ref, "[1]", "{\"value\":[0,0,0,0,0,0,0,0,0]}", d));
+    }
+
+    @Test
+    void stepValuesRefuseALongerListAndTheWrongFormAndAUnsafeContext() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        assertRpcError("out_of_bounds", () -> e.set(ref, "[0,0,0,0,0,0,0,0,0]", null, d));
+        assertRpcError("invalid_params", () -> e.set(ref, "0.5", null, d));
+        assertRpcError("invalid_params", () -> e.set(e.rate, "[0.5]", null, d));
+        data(e).writable = false;
+        assertRpcError("unsafe_state", () -> e.set(ref, "[1]", null, d));
+        assertEquals(0, d[0]);
+    }
+
+    @Test
+    void stepValuesThatDoNotReadBackAreUnknown() {
+        Env e = new Env();
+        JsonObject ref = addSteps(e);
+        int[] d = {0};
+        e.f.ignoreWrites = true;
+        RpcException lost = assertThrows(RpcException.class, () -> e.set(ref, "[1]", null, d));
+        assertEquals("readback_mismatch", lost.reason.wire());
+        assertTrue(lost.unknown, "a lost step array write is unknown");
+        assertEquals(1, d[0]);
     }
 
     // ------------------------------------------------------------------ edit bindings

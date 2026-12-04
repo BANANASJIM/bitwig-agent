@@ -839,6 +839,11 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
         return gateError == null && !metadataErrors.containsKey(metadata);
     }
 
+    /** The exact steps.array access, or null when its bindings are unavailable. */
+    NativeStepArrayAccess stepArrays() {
+        return stepArrays;
+    }
+
     @Override
     public boolean is(GridSnapshotReader.Kind kind, Object object) {
         if (kind == GridSnapshotReader.Kind.PANEL_BOOLEAN)

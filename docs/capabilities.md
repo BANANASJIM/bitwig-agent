@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 93 of 121 common tasks (77%).**
+**Verified on Bitwig 6.1.10 (Linux): 89 of 121 common tasks (74%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 93 |
-| ◔ Available, not yet verified | 0 |
+| ● Verified | 89 |
+| ◔ Available, not yet verified | 4 |
 | ◑ Partial | 28 |
 | ○ Not supported | 0 |
 
@@ -32,7 +32,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 15 | 4 | 8 | 0 | `●●●●●●●●●●●◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -141,12 +141,12 @@ Tasks marked † are less common and not counted above.
 | List a device chain, read device state, select a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Selecting a device is confirmed only on Linux Bitwig 6.1.4, 6.1.7 and 6.1.10; elsewhere a top-level device is selected without confirmation. | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Duplicate or copy a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set device parameters, including mix knobs | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set device parameters, including mix knobs | ◔ not yet | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Load a preset onto a new or existing device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Save a device as a preset † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`presets.save`](../PROTOCOL.md#domain-controls) |
-| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
+| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◔ not yet | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
 | Use Drum Machine pads mapped to notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Use the effect devices: dynamics, EQ, filters and more | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Use the effect devices: dynamics, EQ, filters and more | ◑ not yet — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Insert and edit Grid devices | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Read Layer and Selector chains | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Insert a device into an existing layer | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
@@ -156,17 +156,18 @@ Tasks marked † are less common and not counted above.
 | Mute, solo and mix a drum pad's chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 | Read a device's modulators | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Add and delete modulators, on Grid devices too | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
-| Set modulator parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Set modulator parameters | ◔ not yet | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and write a Steps modulator's step values † | ◔ not yet | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
 | Map a modulator to a Grid control or another modulator | ● 6.1.10 · 6.1.7 | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Map a modulator to a device parameter | ◑ 6.1.10 · 6.1.7 — The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Read and set Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Read and set Remote Controls pages | ◔ not yet | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
 | Create a Remote Controls page and assign its controls | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A Grid device inside a chain takes only its own parameters, not its modules' parameters. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Add track and project modulators and map them † | ◑ 6.1.10 · 6.1.7 — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
 | Track and project Remote Controls pages † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
 | Choose a device's sidechain source | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set plug-in parameters | ◑ 6.1.10 · 6.1.7 — Values from 0 to 1 only (the displayed value cannot be written), and only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere plug-in values are not available. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Configure a sliced Sampler | ◑ 6.1.10 — Parameters, slicing mode, key tracking, root key and slice trigger, and adding, moving and deleting slices by hand; per-slice settings cannot be changed. | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls), [`devices.sampler.set`](../PROTOCOL.md#domain-controls) |
+| Read and set plug-in parameters | ◑ not yet — Values from 0 to 1 only (the displayed value cannot be written), and only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere plug-in values are not available. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Configure a sliced Sampler | ◑ not yet — Parameters, slicing mode, key tracking, root key and slice trigger, and adding, moving and deleting slices by hand; per-slice settings cannot be changed. | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls), [`devices.sampler.set`](../PROTOCOL.md#domain-controls) |
 | Load a sample into an existing Sampler † | ● 6.1.10 | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
 | Edit a Sampler's multisample zones † | ◑ 6.1.10 — A zone's key and velocity ranges, root key, key tracking and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
 | Move a device in its chain † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
@@ -256,4 +257,4 @@ Tasks marked † are less common and not counted above.
 | Map Grid controls to Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages) |
 | Replace a Grid module and keep its cords † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
 | Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file cannot be read back, and applying a patch again keeps an existing module's file unless it is told to replace. | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Set a Grid device's Note Thru and Control Thru † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Set a Grid device's Note Thru and Control Thru † | ◔ not yet | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |

@@ -101,3 +101,35 @@ def test_a_modulator_control_is_written_with_parameters_set():
     for value in (0.25, 2, True, {"display": "2 Hz"}, {"label": "Bipolar"}):
         params, _ = validate_call("parameters.set", {"target": target, "value": value, "expect": {"value": 0.5}})
         assert params["value"] == value
+
+
+def test_a_steps_modulator_takes_a_step_list_with_a_list_expect():
+    target = {"kind": "parameter", "owner": MODULATOR, "id": "DATA"}
+    params, _ = validate_call(
+        "parameters.set", {"target": target, "value": [0.5, -1, 0], "expect": {"value": [0, 0.25]}}
+    )
+    assert params["value"] == [0.5, -1, 0]
+    validate_call("parameters.set", {"target": target, "value": [0.5] * 256})
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        {"value": []},
+        {"value": [0.5] * 257},
+        {"value": [129]},
+        {"value": [True]},
+        {"value": [0.5], "expect": {"value": 0.5}},
+        {"value": 0.5, "expect": {"value": [0.5]}},
+    ],
+)
+def test_a_step_list_is_bounded_and_pairs_only_with_a_list_expect(call):
+    target = {"kind": "parameter", "owner": MODULATOR, "id": "DATA"}
+    with pytest.raises(ValidationError):
+        validate_call("parameters.set", {"target": target, **call})
+
+
+def test_a_step_list_is_only_for_a_modulator_control():
+    device_target = {"kind": "parameter", "owner": DEVICE, "id": "CONTENTS/GAIN"}
+    with pytest.raises(ValidationError, match="only for a modulator"):
+        validate_call("parameters.set", {"target": device_target, "value": [0.5]})
