@@ -91,10 +91,6 @@ class Channel:
     solo: bool | None
     sends: tuple[Send, ...] = ()
 
-    @property
-    def name(self) -> str:
-        return str(self.ref.get("name", self.ref["id"]))
-
 
 @dataclass(frozen=True)
 class Song:
