@@ -438,10 +438,16 @@ def _score(terms: set[str], name: str, desc: str, keywords: str, category: str |
     return score
 
 
-def search(docs: Docs, modules: dict[str, Any], query: str, limit: int) -> list[dict[str, Any]]:
+def query_terms(query: str) -> set[str]:
+    """The words of a search query; checked before the docs are loaded, so a bad query reads the same without Bitwig."""
     terms = _tokens(query)
     if not terms:
         raise InputError("query needs at least one word")
+    return terms
+
+
+def search(docs: Docs, modules: dict[str, Any], query: str, limit: int) -> list[dict[str, Any]]:
+    terms = query_terms(query)
     ranked = []
     for name, info in modules.items():
         rid = docs.resource_id(name)
@@ -469,6 +475,8 @@ def mapping_report(root: str | os.PathLike[str] | None = None, lang: str = "en")
 
 def describe(args: dict[str, Any]) -> dict[str, Any]:
     """Tool entry point; `args` is the validated GridDescribeArgs dump."""
+    if "query" in args:
+        query_terms(args["query"])
     docs = get_docs(args.get("installationRoot"), args.get("lang", "en"))
     modules = bundled_schema()["modules"]
     if "type" in args:

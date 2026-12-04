@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.grid.docs import DocsUnavailable, _tokens, cached_docs, group_by_prefix, load_localized
+from bitwig_agent.grid.docs import DocsUnavailable, _tokens, cached_docs, group_by_prefix, load_localized, query_terms
 from bitwig_agent.protocol.base import InputError
 
 GENERAL = "modulator_general"
@@ -115,9 +115,7 @@ def get_docs(root: str | os.PathLike[str] | None = None, lang: str = "en") -> Mo
 
 
 def search(docs: ModulatorDocs, query: str) -> list[dict[str, Any]]:
-    terms = _tokens(query)
-    if not terms:
-        raise InputError("query needs at least one word")
+    terms = query_terms(query)
     ranked = []
     for name in docs.names:
         row = docs.entry(name)
@@ -151,6 +149,8 @@ def resolve(docs: ModulatorDocs, value: str) -> str:
 
 
 def catalog(args: dict[str, Any]) -> dict[str, Any]:
+    if "query" in args:
+        query_terms(args["query"])
     docs = get_docs(args.get("installationRoot"), args.get("lang", "en"))
     rows = search(docs, args["query"]) if "query" in args else [docs.entry(n) for n in docs.names]
     for row in rows:

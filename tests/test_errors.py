@@ -173,8 +173,8 @@ def test_the_outcomes_guide_separates_a_refused_write_from_an_aggregate_not_appl
 
 
 @pytest.mark.parametrize("method", ["grid.describe", "modulators.describe"])
-async def test_a_describe_query_without_a_word_is_invalid_params(method):
-    envelope = await invoke(method, {"query": "!!"})
+async def test_a_describe_query_without_a_word_is_invalid_params_with_or_without_bitwig_installed(method, tmp_path):
+    envelope = await invoke(method, {"query": "!!", "installationRoot": str(tmp_path / "missing")})
     assert isinstance(envelope, Error)
     assert (envelope.error["code"], envelope.error["message"]) == ("invalid_params", "query needs at least one word")
 
