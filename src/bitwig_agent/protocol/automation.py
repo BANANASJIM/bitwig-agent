@@ -170,7 +170,7 @@ AUTOMATION_LANES_LIST_DESCRIPTION = (
     "lanes [{target (the parameter ref automation.points.get takes unchanged: the track's volume or pan, a send's level, "
     "a MIDI lane, or a direct parameter of a root device on the track, or null), name (Bitwig's parameter name when "
     "readable, else null), count (points on the lane's arranger timeline), pointsHash (as automation.points.get returns "
-    "it), automationClips (arranger automation clips on the lane), reason (only when target is null)}]. A lane whose "
+    "it; null with pointsHashReason for a boolean lane or one over the read bound), automationClips (arranger automation clips on the lane), reason (only when target is null)}]. A lane whose "
     "parameter this version does not map (a device inside a chain, a Remote Controls page, a modulator or a Grid module) "
     "is listed with target null and a reason, never dropped; sends outside the observed send window and devices outside "
     "the observed device window are not mapped either. Native read (version-gated); no selection."
