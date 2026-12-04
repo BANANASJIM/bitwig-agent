@@ -45,6 +45,10 @@ class Song:
     meter: tuple[int, int]
     markers: list[tuple[str, float]] = dataclasses.field(default_factory=list)
     """Every marker meta event as (text, beat), in file order."""
+    tempo_changes: list[tuple[float, float]] = dataclasses.field(default_factory=list)
+    """Every tempo event as (beat, bpm), in time order."""
+    meters: list[tuple[float, tuple[int, int]]] = dataclasses.field(default_factory=list)
+    """Every time signature event as (beat, (numerator, denominator)), in time order; meter is the first."""
 
     def pick(self, index: int | None) -> Track:
         """The track index names, or the one track with notes."""
@@ -111,7 +115,16 @@ def read(path: str) -> Song:
         spans += [(start, tick, ch, pitch, vel) for (ch, pitch), open_ in held.items() for start, vel in open_]
         tracks.append(track(index, name, spans, song.ticks_per_beat))
     meter = min(meters)[1] if meters else DEFAULT_METER
-    return Song(tracks, [bpm for _, bpm in sorted(tempos, key=lambda event: event[0])], meter, markers)
+    timed = sorted(tempos, key=lambda event: event[0])
+    beat = song.ticks_per_beat
+    return Song(
+        tracks,
+        [bpm for _, bpm in timed],
+        meter,
+        markers,
+        [(tick / beat, bpm) for tick, bpm in timed],
+        [(tick / beat, sig) for tick, sig in sorted(meters, key=lambda event: event[0])],
+    )
 
 
 def track(index: int, name: str | None, spans: list[tuple[int, int, int, int, int]], ticks: int) -> Track:

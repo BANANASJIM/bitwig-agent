@@ -28,7 +28,7 @@ from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.pitch import MODES
 from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness
+from bitwig_agent.audio import loudness, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -45,7 +45,6 @@ QUIET_RMS = 0.001
 LEAP_SEMITONES = 5
 STEP_SEMITONES = 2
 SEMITONE_CENTS = 100
-MIN_ENERGY = 1e-12
 
 
 def _peak(x: Signal) -> float:
@@ -453,9 +452,8 @@ def stereo_correlation(channels: list[Signal]) -> float | None:
     """Pearson correlation of the two channels; None for mono or a silent channel."""
     if len(channels) < 2:  # noqa: PLR2004 - left and right
         return None
-    a, b = channels[0] - channels[0].mean(), channels[1] - channels[1].mean()
-    saa, sbb = float(a @ a), float(b @ b)
-    return round(float(a @ b) / math.sqrt(saa * sbb), 3) if saa > MIN_ENERGY and sbb > MIN_ENERGY else None
+    corr = stereo.pearson(channels[0], channels[1])
+    return None if corr is None else round(corr, 3)
 
 
 # ---- spectrogram ----------------------------------------------------------------------------------------
@@ -687,9 +685,10 @@ _register(
     "bands",
     "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
     bands_metric,
-    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "stereoCorrelation": "Pearson r", "t": "s"},
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
+REGISTRY.register(stereo.METRIC)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
@@ -710,7 +709,9 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         "sampleRate": source.rate,
         "channels": len(source.channels),
         "durationSeconds": round(source.frames / source.rate, 3),
-        "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
+        "analyzedChannel": "all"
+        if args["mode"] == "stereo" or (args["mode"] == "loudness" and "channel" not in args)
+        else channel,
     }
     whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
 

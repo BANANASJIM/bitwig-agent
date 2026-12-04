@@ -8,7 +8,7 @@ import pytest
 from fakes import track_ref, write_midi
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric
-from bitwig_agent.analysis.sections import ConstantTempo, Section
+from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis import acquire, analyze
@@ -40,7 +40,7 @@ class Case:
 
 
 def model(tracks, end=16.0, bpm=120.0, markers=()):
-    return Song(tuple(tracks), tuple(markers), 4.0, None if bpm is None else ConstantTempo(bpm), end)
+    return Song(tuple(tracks), tuple(markers), ConstantMeter(4.0), None if bpm is None else ConstantTempo(bpm), end)
 
 
 def song(tracks, sections=None, end=None, bpm=120.0):
@@ -191,7 +191,7 @@ def test_the_host_arrangement_becomes_the_model_without_muted_tracks_or_writes()
     ]
     assert model.tracks[1].notes == (Note(4, 0.25, 36, 100, chance=0.5),)
     assert model.tracks[0].notes[0].velocity_spread == 0.1
-    assert (model.beats_per_bar, model.tempo, model.end) == (3, ConstantTempo(150), 12)
+    assert (model.meter, model.tempo, model.end) == (ConstantMeter(3), ConstantTempo(150), 12)
     assert marker_sections(model) == [SongSection("(start)", 0, 4), SongSection("verse", 4, 12)]
     assert model.source == {
         "kind": "project",
@@ -226,12 +226,38 @@ def test_a_midi_file_gives_tracks_markers_drums_and_tempo(tmp_path):
     )
     midi = mido.MidiFile(path)
     midi.tracks[0].insert(0, mido.MetaMessage("marker", text="drop", time=0))
+    midi.tracks[0].append(mido.MetaMessage("time_signature", numerator=3, denominator=4, time=0))  # at the 1920 tempo
     midi.save(path)
     model = acquire.from_midi(path)
     assert [(t.name, t.drums) for t in model.tracks] == [("Lead", False), ("track 2", True)]
     assert marker_sections(model) == [SongSection("drop", 0, 8)]
-    assert isinstance(model.tempo, ConstantTempo)
-    assert (round(model.tempo.bpm, 3), model.source["tempoChanges"]) == (140, 2)
+    assert isinstance(model.tempo, PiecewiseTempo)
+    assert [(b, round(bpm, 3)) for b, bpm in model.tempo.changes] == [(0, 140), (4, 70)]
+    assert model.seconds(8) == pytest.approx(4 * 60 / 140 + 4 * 60 / 70, rel=1e-4)
+    assert model.source["tempoChanges"] == 2
+    assert model.source["meterChangesIgnored"] == {"beats": [4.0], "note": "bars follow 4/4 throughout"}
+    shifted = analyze.analyze(model, {"offsetBeats": 4, "metrics": ["phrases"]})["song"]
+    assert shifted["endSeconds"] == pytest.approx(4 * 60 / 70, abs=0.01)
+    assert (shifted["bpm"], len(shifted["tempoChanges"]), shifted["beatsPerBar"]) == (None, 2, 4)
+
+
+@pytest.mark.parametrize(
+    ("tempos", "changes", "beat4_seconds"),
+    [
+        ([(1920, 60)], [(0, 120), (4, 60)], 2.0),
+        ([(1920, 60), (3840, 120)], [(0, 120), (4, 60), (8, 120)], 2.0),
+        ([], None, 2.0),
+    ],
+)
+def test_the_midi_default_tempo_holds_until_the_first_tempo_event(tmp_path, tempos, changes, beat4_seconds):
+    path = write_midi(tmp_path / "t.mid", [{"name": "Lead", "events": note_events(0, 480, 72)}], tempos=tempos)
+    model = acquire.from_midi(path)
+    if changes is None:
+        assert model.tempo == ConstantTempo(120)
+    else:
+        assert isinstance(model.tempo, PiecewiseTempo)
+        assert [(b, round(bpm, 3)) for b, bpm in model.tempo.changes] == changes
+    assert model.seconds(4) == pytest.approx(beat4_seconds, rel=1e-4)
 
 
 def test_a_midi_file_without_notes_is_refused(tmp_path):
@@ -424,6 +450,8 @@ def test_view_applies_offset_tracks_sections_and_span():
     assert analyze.view(base, {"endBeat": 8})[0].end == 8
     with pytest.raises(BridgeError, match="needs a tempo"):
         analyze.view(replace(base, tempo=None), {"startSeconds": 1})
+    with pytest.raises(BridgeError, match="offsetBeats needs the project tempo"):
+        analyze.view(replace(base, tempo=None), {"offsetBeats": 4})
 
 
 @pytest.mark.parametrize(
@@ -494,6 +522,29 @@ def test_spans_and_sections_past_the_song_are_clamped_and_say_so():
         {"name": "a", "startBeat": 0, "endBeat": 8, "startClamped": True},
         {"name": "b", "startBeat": 8, "endBeat": 16, "endClamped": True},
     ]
+
+
+def test_origin_beat_numbers_song_bars_from_it():
+    result = analyze.analyze(
+        model([KEYS], markers=[("intro", 4)]), {"originBeat": 4, "metrics": ["density", "phrases"]}
+    )
+    assert (result["song"]["originBeat"], result["song"]["bars"]) == (4, 4)
+    assert [b["bar"] for b in result["metrics"]["density"]["bars"]] == [0, 1, 2, 3]
+    assert [(s["name"], s["startBar"]) for s in result["metrics"]["phrases"]["sections"]] == [
+        ("(start)", 0),
+        ("intro", 1),
+    ]
+
+
+def test_a_new_origin_recomputes_the_song_extent_on_its_grid():
+    late = Track("l", "Lead", "instrument", notes((7, 1, 60, 90)))
+    result = analyze.analyze(model([late], end=8), {"originBeat": 2, "metrics": ["density", "peak"]})
+    assert (result["song"]["endBeat"], result["song"]["bars"]) == (10, 2.5)
+    assert [(b["bar"], b["startBeat"], b["onsets"]) for b in result["metrics"]["density"]["bars"]] == [
+        (1, 2, 0),
+        (2, 6, 1),
+    ]
+    assert result["metrics"]["peak"]["firstMaxOnsetsPerBeat"]["bar"] == 2
 
 
 def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
