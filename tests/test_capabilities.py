@@ -47,6 +47,7 @@ def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer
         "grid.probe",
         "jobs.get",
         "project.analyze",
+        "song.view",
     ]
 
 
