@@ -62,6 +62,7 @@ class TreeHost:
     def __init__(self, folder: Path, answer=None):
         self.folder = folder
         self.answer = answer
+        self.levels = dict(LEVELS)
         self.calls: list[str] = []
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
@@ -121,7 +122,7 @@ class TreeHost:
         files = []
         for i, source in enumerate(params["sources"]):
             key = "master" if source == "master" else source["id"]
-            signal = tone(seconds, LEVELS[key])
+            signal = tone(seconds, self.levels[key])
             if key == HAT["id"]:  # a random element: every render differs
                 signal = signal + np.random.default_rng(count).normal(0, 0.003, signal.shape)
             path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
@@ -353,6 +354,125 @@ def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_two_rend
     assert by_id(result)["track:Hat"]["noise"] == noisy
     assert Path(host.exports[0]["directory"]).name == "warmup"
     assert not Path(host.exports[0]["directory"]).exists()
+
+
+def test_calibrate_gives_each_measured_field_its_noise_threshold_in_the_tree_file(tmp_path):
+    _, result = run(tmp_path, calibrate=True)
+    rows = {n["id"]: n for n in json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]}
+    field = "loudness.integratedLufs"
+    steady, noisy = rows["track:Kick"]["thresholds"], rows["track:Hat"]["thresholds"]
+    assert set(steady) == set(rows["track:Kick"]["values"]) & set(noisy)
+    assert steady[field] == 0.01  # an exact repeat leaves the metric's resolution
+    assert noisy[field] > steady[field]  # a random render repeats less
+    assert "thresholds" not in by_id(result)["track:Hat"]  # the paged rows leave the per-field data out
+
+
+def since(tmp_path, host, before, **args):
+    """A run compared with `before`, the host's levels changed as given in args["levels"]."""
+    host.levels.update(args.pop("levels", {}))
+    return run(tmp_path, host, since=before["runId"], **args)[1]
+
+
+def test_a_since_run_judges_each_nodes_fields_by_the_noise_of_the_calibrated_run_it_compares_with(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True)[1]
+    second = since(tmp_path, host, first, levels={KICK["id"]: -23.0})
+    assert second["cost"]["jobs"] == 1  # the earlier side is not rendered again
+    compared = second["compare"]
+    assert compared["since"] == first["runId"]
+    assert compared["noise"] == "since"
+    assert compared["viewHash"]["equal"] is True
+    assert compared["nodes"] == {"compared": 5, "onlyBefore": [], "onlyAfter": []}
+    kick = [c for c in compared["changes"] if c["node"] == "track:Kick" and c["field"] == "loudness.integratedLufs"]
+    assert [(c["verdict"], c["units"], round(c["change"])) for c in kick] == [("moved", "LUFS", -3)]
+    assert kick[0]["overNoise"] > 100  # an exact repeat: only the resolution is noise
+    assert all(c["node"] != "track:Bass" for c in compared["changes"])  # untouched and exact: unchanged
+    rows = by_id(second)
+    assert rows["track:Bass"]["compare"]["changed"] == 0
+    assert rows["track:Kick"]["compare"]["changed"] >= 1
+    summary = compared["summary"]
+    assert set(summary) == {"closed", "improved", "worsened", "moved", "unchanged", "within_noise", "unknown_noise"}
+    assert summary["moved"] >= 1
+    assert summary["unchanged"] > 0
+    assert summary["unknown_noise"] == 0
+
+
+def test_a_random_node_is_judged_against_its_own_noise_and_a_fresh_calibration_replaces_the_earlier_noise(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True)[1]
+    again = since(tmp_path, host, first, calibrate=True)
+    assert again["compare"]["noise"] == "calibrate"
+    assert again["cost"]["jobs"] == 3
+    hat = [c for c in again["compare"]["changes"] if c["node"] == "track:Hat"]
+    assert all(abs(c["change"]) > c["noise"] for c in hat)  # whatever is listed moved past the Hat's own threshold
+    quiet = by_id(again)["track:Hat"]["compare"]["quiet"]
+    assert quiet["within_noise"] > 0  # the random render moved fields that its A/A floor covers
+
+
+def test_without_any_noise_a_moved_field_is_unknown_noise_and_nothing_is_called_a_change(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host)[1]
+    second = since(tmp_path, host, first, levels={KICK["id"]: -23.0})
+    compared = second["compare"]
+    assert compared["noise"] == "none"
+    assert compared["changes"] == []
+    assert compared["summary"]["unknown_noise"] > 0
+
+
+def test_a_change_toward_the_range_is_improved_or_closed_and_away_from_it_worsened(tmp_path):
+    host = TreeHost(tmp_path)
+    ref = reference_file(tmp_path)  # cat:kick -40..-30 LUFS; the Kick is at -20
+    first = run(tmp_path, host, calibrate=True, reference=ref)[1]
+    near = since(tmp_path, host, first, reference=ref, levels={KICK["id"]: -26.0})
+    kick = next(f for f in near["findings"] if f["node"] == "track:Kick")
+    assert kick["delta"]["verdict"] == "improved"
+    closed = since(tmp_path, host, first, reference=ref, levels={KICK["id"]: -34.0})
+    assert closed["findings"] == [] or all(f["node"] != "track:Kick" for f in closed["findings"])
+    verdicts = {c["field"]: c["verdict"] for c in closed["compare"]["changes"] if c["node"] == "track:Kick"}
+    assert verdicts["loudness.integratedLufs"] == "closed"
+    worse = since(tmp_path, host, first, reference=ref, levels={KICK["id"]: -12.0})
+    assert next(f for f in worse["findings"] if f["node"] == "track:Kick")["delta"]["verdict"] == "worsened"
+    assert worse["compare"]["summary"]["worsened"] >= 1
+
+
+def test_a_since_run_takes_the_span_modes_and_tap_of_the_run_it_compares_with_and_refuses_another(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True, modes=["loudness"], tap="pre_fader")[1]
+    params, _ = validate_call("project.analyzeTree", {"since": first["runId"], "cacheDir": str(tmp_path / "cache")})
+    second = asyncio.run(execute.analyze_tree(host, params, 5000))
+    assert second["span"] == first["span"]
+    assert host.exports[-1]["tap"] == "pre_fader"
+    assert host.exports[-1]["end"] == 12.0
+    saved = json.loads(Path(second["tree"]["path"]).read_text(encoding="utf-8"))
+    assert (saved["modes"], saved["tap"], saved["since"]) == (["loudness"], "pre_fader", first["runId"])
+    for other in ({"modes": ["loudness", "spectrum"]}, {"end": 16}, {"start": 4}, {"tap": "post_fader"}):
+        with pytest.raises(BridgeError, match="not comparable"):
+            run(tmp_path, host, since=first["runId"], **other)
+    with pytest.raises(BridgeError, match="No stored run"):
+        run(tmp_path, host, since="20261204T000000000000Z-deadbeef")
+    assert len(host.exports) == 4  # the refusals rendered nothing
+
+
+def test_nodes_only_one_run_has_are_listed_and_the_changes_page_from_the_stored_run(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host, calibrate=True)[1]
+    second = since(tmp_path, host, first, tracks=[HAT], limit=1)
+    assert second["compare"]["nodes"] == {"compared": 3, "onlyBefore": ["track:Kick", "track:Bass"], "onlyAfter": []}
+    full = since(tmp_path, host, first, levels={KICK["id"]: -23.0, BASS["id"]: -21.0}, limit=1)
+    assert len(full["compare"]["changes"]) == 1
+    assert full["compare"]["truncated"]["nextOffset"] == 1
+    total = full["compare"]["truncated"]["total"]
+    stored = TreeHost(tmp_path)
+    params, _ = validate_call(
+        "project.analyzeTree",
+        {"run": full["runId"], "offset": total - 1, "limit": 5, "cacheDir": str(tmp_path / "cache")},
+    )
+    page = asyncio.run(execute.analyze_tree(stored, params, 5000))
+    assert stored.calls == []
+    assert len(page["compare"]["changes"]) == 1
+    assert page["compare"]["truncated"] == {"shown": 1, "total": total}
+    with pytest.raises(ValueError, match="start a new analysis"):
+        validate_call("project.analyzeTree", {"run": full["runId"], "since": first["runId"]})
 
 
 def test_a_render_that_does_not_complete_is_an_unknown_result_and_is_never_retried(tmp_path):

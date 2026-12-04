@@ -5,8 +5,12 @@ Order of one run: reads (tracks, clips, notes, devices, tempo; nothing written),
 (`classify`), the plan (`plan`), one export.audio of the mix, every group and every track over the span plus a tail
 margin (only the span is analysed, so a tail ends after the section), the measurements through audio.analyze (the one
 measurement path, `audio_compare`) and the findings (`findings`). With calibrate the job renders once to warm up the
-engine (the first render after project.open differs from every later one) and discards it, then twice more: the
-second render is the noise floor of each source. Files and `tree.json` live in the run folder (`cache`).
+engine (the first render after project.open differs from every later one) and discards it, then twice more: the two
+renders (A/A) give each source its null residual and each measured field its noise threshold,
+max(2 |A1 - A2|, resolution). With `since` the run compares each node's envelopes with those of an earlier run, field
+by field, against that run's thresholds (or its own when it calibrates). Nothing is rendered twice for the earlier
+side, but nothing of an earlier render is reused for this one: the fingerprint cannot see device parameters, so a
+stem's render cannot be proved unchanged. Files and `tree.json` live in the run folder (`cache`).
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ FILE_TYPE = "flac"
 BIT_DEPTH = 24
 TREE = "tree.json"
 RESULT = "result.json"
+HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that the paged rows leave out
 
 
 class Host:
@@ -112,20 +117,16 @@ async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
     return {n.id: Path(by_source["master" if n.ref is None else n.ref["id"]]) for n in job.nodes}
 
 
-async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[dict[str, Path], dict[str, Any]]:
-    """The stems and, with calibrate, the noise of each: a warm-up render first (discarded), then the stems twice."""
+async def render_all(
+    host: Host, job: Job, run: Path, calibrate: bool
+) -> tuple[dict[str, Path], dict[str, Path] | None]:
+    """The stems and, with calibrate, a repeat render of them: a warm-up render first (discarded), then the stems
+    twice. The repeat's folder is the caller's to remove once it is measured."""
     if calibrate:
         await render(host, job, run / "warmup")
         shutil.rmtree(run / "warmup")  # the first render after project.open is its own regime
     files = await render(host, job, run / "render")
-    if not calibrate:
-        return files, {}
-    from bitwig_agent.analysis_tree import noise as floors  # noqa: PLC0415 - numpy is the optional audio extra
-
-    again = await render(host, job, run / "repeat")
-    floor = {n.id: floors.null_residual(str(files[n.id]), str(again[n.id])) for n in job.nodes}
-    shutil.rmtree(run / "repeat")
-    return files, floor
+    return files, await render(host, job, run / "repeat") if calibrate else None
 
 
 async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
@@ -155,12 +156,101 @@ async def measure(
     return out, hits
 
 
-def tree_rows(
-    nodes: Sequence[Node],
-    envelopes: dict[str, dict[str, Any]],
-    done: dict[str, Any],
+def calibration(
     files: dict[str, Path],
-    noise: dict[str, Any],
+    again: dict[str, Path],
+    measured: dict[str, compare.Measured],
+    repeated: dict[str, compare.Measured],
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, float]]]:
+    """What two renders of the same state say of each node: its null residual {exact, nullDb, residualDb} and its
+    noise threshold per measured field."""
+    from bitwig_agent.analysis_tree import noise as floors  # noqa: PLC0415 - numpy is the optional audio extra
+
+    return (
+        {n: floors.null_residual(str(files[n]), str(again[n])) for n in files},
+        {n: compare.noise_floors(measured[n], repeated[n]) for n in files},
+    )
+
+
+def load_since(args: dict[str, Any]) -> dict[str, Any]:
+    """tree.json of the run `since` names, and the arguments it fixes (span, modes, tap) filled in where the call
+    gave none; a call that gives another is refused: two spans are not comparable."""
+    found = cache.find_run(cache.root(args.get("cacheDir")), args["since"])
+    if found is None:
+        raise bridge_error(
+            "invalid_params", f"No stored run {args['since']}; its folder was pruned or cacheDir differs."
+        )
+    tree: dict[str, Any] = json.loads((found / TREE).read_text(encoding="utf-8"))
+    return tree
+
+
+def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
+    """args with the span, tail, modes and tap of the earlier run where absent; a different span, modes or tap is
+    refused."""
+    fixed = {
+        "start": before["span"]["start"],
+        "end": before["span"]["end"],
+        "modes": before["modes"],
+        "tap": before["tap"],
+    }
+    for key, value in fixed.items():
+        if key in args and (sorted(args[key]) if key == "modes" else args[key]) != (
+            sorted(value) if key == "modes" else value
+        ):
+            raise bridge_error(
+                "invalid_params", f"since: run {args['since']} measured {key} {value}; {args[key]} is not comparable."
+            )
+    return {"tailBeats": before["span"]["tailBeats"], **fixed, **args}
+
+
+def since_runs(
+    earlier: dict[str, Any] | None, measured: dict[str, compare.Measured], thresholds: dict[str, dict[str, float]]
+) -> dict[str, compare.Runs]:
+    """For each node of both runs: its earlier measurements and the noise floors its change is judged by: this run's
+    own calibration, else the earlier run's."""
+    if earlier is None:
+        return {}
+    rows = {r["id"]: r for r in earlier["nodes"]}
+    return {
+        n: compare.Runs(compare.measurements(rows[n]["metrics"]), floors=thresholds.get(n, rows[n].get("thresholds")))
+        for n in measured
+        if n in rows
+    }
+
+
+def comparison(
+    earlier: dict[str, Any], view_hash: str, here: Sequence[str], sinces: dict[str, compare.Runs], calibrated: bool
+) -> dict[str, Any]:
+    """Where the noise came from, whether the project data song.view reads changed, and which nodes both runs have."""
+    there = [r["id"] for r in earlier["nodes"]]
+    return {
+        "since": earlier["runId"],
+        "viewHash": {"before": earlier["viewHash"], "after": view_hash, "equal": earlier["viewHash"] == view_hash},
+        "noise": "calibrate"
+        if calibrated
+        else "since"
+        if any(r.floors is not None for r in sinces.values())
+        else "none",
+        "nodes": {
+            "compared": len(sinces),
+            "onlyBefore": [n for n in there if n not in here],
+            "onlyAfter": [n for n in here if n not in there],
+        },
+    }
+
+
+@dataclass(frozen=True)
+class Stems:
+    """What a run rendered and measured: the file and envelopes of each node and, with calibrate, its noise."""
+
+    files: dict[str, Path]
+    envelopes: dict[str, dict[str, Any]]
+    noise: dict[str, dict[str, Any]]
+    thresholds: dict[str, dict[str, float]]
+
+
+def tree_rows(
+    nodes: Sequence[Node], stems: Stems, done: dict[str, Any], moved: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
     children: dict[str, list[str]] = {}
     for n in nodes:
@@ -176,10 +266,10 @@ def tree_rows(
             "parent": n.parent,
             "children": children.get(n.id, []),
             "level": n.level,
-            "file": str(files[n.id]),
+            "file": str(stems.files[n.id]),
             "findings": len(done[n.id]["findings"]),
-            "metrics": envelopes[n.id],
-            "values": compare.measurements(envelopes[n.id]).values.get(None, {}),
+            "metrics": stems.envelopes[n.id],
+            "values": compare.measurements(stems.envelopes[n.id]).values.get(None, {}),
         }
         if n.role is not None:
             row["role"] = {
@@ -190,8 +280,11 @@ def tree_rows(
             }
         if n.category is not None:
             row["category"] = {"category": n.category.category, "confidence": n.category.confidence}
-        if n.id in noise:
-            row["noise"] = noise[n.id]
+        if n.id in stems.noise:
+            row["noise"] = stems.noise[n.id]
+            row["thresholds"] = stems.thresholds[n.id]
+        if "quiet" in done[n.id]:
+            row["compare"] = {"quiet": done[n.id]["quiet"], "changed": len(moved[n.id])}
         rows.append(row)
     return rows
 
@@ -210,8 +303,17 @@ def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
     result = json.loads((run / RESULT).read_text(encoding="utf-8"))
     rows = json.loads((run / TREE).read_text(encoding="utf-8"))["nodes"]
     shown, cut = findings.page(result.pop("ranked"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
+    if "compare" in result:
+        changes, changes_cut = findings.page(
+            result["compare"].pop("changes"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
+        )
+        result["compare"] = {
+            **result["compare"],
+            "changes": changes,
+            **({"truncated": changes_cut} if changes_cut else {}),
+        }
     listed, listed_cut = findings.page(
-        [{k: v for k, v in r.items() if k not in ("values", "metrics")} for r in rows],
+        [{k: v for k, v in r.items() if k not in HEAVY} for r in rows],
         args.get("nodeOffset", 0),
         args.get("nodeLimit", 20),
     )
@@ -242,6 +344,9 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         return stored_run(args)
     started = time.monotonic()
     pipewire.load_analysis()  # the audio extra, before anything is rendered
+    earlier = load_since(args) if "since" in args else None
+    if earlier is not None:
+        args = inherit(args, earlier)
     host = Host(client)
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
@@ -260,15 +365,28 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     fingerprint = cache.fingerprint(song, start, end, tail, args.get("tap"), modes, measuring)
     run_id, run = cache.new_run(project, fingerprint)
     job = Job(planned.nodes, (start, end + tail), args.get("tap", "post_fader"), timeout_ms)
-    files, noise = await render_all(host, job, run, bool(args.get("calibrate")))
+    files, again = await render_all(host, job, run, bool(args.get("calibrate")))
 
     envelopes, hits = await measure(files, modes, measuring, project)
     measured = {k: compare.measurements(v) for k, v in envelopes.items()}
+    noise: dict[str, dict[str, Any]] = {}
+    thresholds: dict[str, dict[str, float]] = {}
+    if again is not None:
+        repeats, more = await measure(again, modes, measuring, project)
+        hits += more
+        noise, thresholds = calibration(
+            files, again, measured, {k: compare.measurements(v) for k, v in repeats.items()}
+        )
+        shutil.rmtree(run / "repeat")
     label = reference.source.label if reference is not None else "none"
-    done = {n.id: findings.node_result(n, measured[n.id], reference, label) for n in planned.nodes}
+    sinces = since_runs(earlier, measured, thresholds)
+    done = {n.id: findings.node_result(n, measured[n.id], reference, label, sinces.get(n.id)) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
-    rows = tree_rows(planned.nodes, envelopes, done, files, noise)
+    moved = {n: findings.changed_fields(n, done[n], measured[n].units) for n in sinces}
+    changes = findings.rank_changes([row for rows in moved.values() for row in rows])
+    rows = tree_rows(planned.nodes, Stems(files, envelopes, noise, thresholds), done, moved)
     span = {"start": start, "end": end, "tailBeats": tail}
+    tap = args.get("tap", "post_fader")
     (run / TREE).write_text(
         json.dumps(
             {
@@ -277,6 +395,8 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 "viewHash": view_hash,
                 "span": span,
                 "modes": modes,
+                "tap": tap,
+                "since": args.get("since"),
                 "reference": label,
                 "nodes": rows,
             }
@@ -313,6 +433,17 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 "unknown": list(song.source.get("unknown", ())),
                 "skipped": list(planned.skipped),
                 **({"noise": noise} if noise else {}),
+                **(
+                    {}
+                    if earlier is None
+                    else {
+                        "compare": {
+                            **comparison(earlier, view_hash, [n.id for n in planned.nodes], sinces, bool(noise)),
+                            "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
+                            "changes": changes,
+                        }
+                    }
+                ),
             }
         ),
         encoding="utf-8",

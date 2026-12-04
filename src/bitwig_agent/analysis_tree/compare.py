@@ -273,31 +273,50 @@ def split_ranges(ranges: Mapping[str, Stat], modes: Sequence[str]) -> tuple[dict
     return mine, sorted(set(ranges) - set(mine))
 
 
+def noise_floors(first: Measured, second: Measured) -> dict[str, float]:
+    """The noise threshold of each whole-span field two renders of the same state both measured."""
+    other = second.values.get(None, {})
+    return {
+        name: noise_threshold(value, other[name], first.resolution.get(name, 0.0))
+        for name, value in first.values.get(None, {}).items()
+        if name in other
+    }
+
+
 def changes(
-    before: Measured, after: Measured, again: Measured | None, ranges: Mapping[str, Stat]
+    before: Measured,
+    after: Measured,
+    again: Measured | None,
+    ranges: Mapping[str, Stat],
+    floors: Mapping[str, float] | None = None,
 ) -> dict[tuple[str | None, str], dict[str, Any]]:
-    """The delta of every field both runs measured; its noise comes from the repeat render of the first, and its
-    resolution from the metric."""
+    """The delta of every field both runs measured; its noise comes from floors (the thresholds of an earlier A/A
+    calibration, by field) or else from the repeat render of the first, and its resolution from the metric."""
     out = {}
     for section in after.scopes():
         for name, value in after.values[section].items():
             base = before.values.get(section, {}).get(name)
             if base is None:
                 continue
-            repeat = None if again is None else again.values.get(section, {}).get(name)
             resolution = before.resolution.get(name, 0.0)
-            noise = None if repeat is None else noise_threshold(base, repeat, resolution)
+            if floors is not None:
+                noise = floors.get(name)
+            else:
+                repeat = None if again is None else again.values.get(section, {}).get(name)
+                noise = None if repeat is None else noise_threshold(base, repeat, resolution)
             out[(section, name)] = delta(base, value, stat=ranges.get(name), noise=noise, resolution=resolution)
     return out
 
 
 @dataclass(frozen=True)
 class Runs:
-    """The renders of one comparison: before (a), after (b, the change) and again (a repeat render of before)."""
+    """The renders of one comparison: before (a), after (b, the change) and again (a repeat render of before), or
+    floors in place of again: the noise thresholds already measured for the fields."""
 
     before: Measured
     after: Measured | None = None
     again: Measured | None = None
+    floors: Mapping[str, float] | None = None
 
 
 def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
@@ -306,7 +325,7 @@ def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = 
     before, after = runs.before, runs.after
     current = before if after is None else after
     rows = [(section, row) for section in current.scopes() for row in against(current.values[section], ranges)]
-    moved = {} if after is None else changes(before, after, runs.again, ranges)
+    moved = {} if after is None else changes(before, after, runs.again, ranges, runs.floors)
     outside = {(section, row.field) for section, row in rows if row.verdict != "in"}
     found = [
         finding(row, where, section, moved.get((section, row.field))) for section, row in rows if row.verdict != "in"
