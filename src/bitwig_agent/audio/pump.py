@@ -17,6 +17,7 @@ from scipy.ndimage import uniform_filter1d
 
 from bitwig_agent.analysis.metrics import Metric
 from bitwig_agent.audio import bandsplit
+from bitwig_agent.audio.beatgrid import grid_samples
 from bitwig_agent.audio.source import Signal
 from bitwig_agent.audio.spans import Clip
 
@@ -57,11 +58,8 @@ METHOD = (
 
 def _beat_samples(clip: Clip, step_beats: float, window: int, origin: int, available: int) -> NDArray[np.intp]:
     """Sample index (relative to origin) of every beat of the step grid whose window and pre-beat span lie in the signal."""
-    tempo, rate = clip.tempo, clip.rate
-    assert tempo is not None  # the schema requires bpm for pump
-    first = math.ceil(tempo.beat(clip.start / rate) / step_beats - 1e-9)
-    last = math.floor(tempo.beat(clip.end / rate) / step_beats + 1e-9)
-    samples = [round(tempo.seconds(k * step_beats) * rate) - origin for k in range(first, last + 1)]
+    rate = clip.rate
+    samples = [s - origin for s in grid_samples(clip, step_beats)]
     pre = round(PRE_FAR_SECONDS * rate)
     return np.array([s for s in samples if s - pre >= 0 and s + window <= available], dtype=np.intp)
 
