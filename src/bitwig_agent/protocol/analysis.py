@@ -61,9 +61,11 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "(range, step/leap, contour, climax of each pitched track's top line; melodyTracks narrows), velocity (mean, "
     "stdev, extremes, randomized share per track and section), mixer (every track's fader, pan, mute, solo and "
     "sends with refs from tracks.get, dB as displayed, pathDb through enclosing groups, enabled sends per effect "
-    "track, pan placement of the tracks sounding in each section; project only), devices (per track its output, root "
-    "devices, modulator mappings and sidechain sources with refs, group children, tracks per output; project only), "
-    "roles (register and polyphony per track with notes; no labels). Each metric names its method under provenance. "
+    "track, pan placement of the tracks sounding in each section; project only; one tracks.get per track), devices "
+    "(per track its output, root devices, modulator mappings and sidechain sources with refs, group children, tracks "
+    "per output; project only; per track tracks.routing.get and devices.list, per root device modulators.list and "
+    "devices.sidechain.get), roles (register and polyphony per track and section; no labels). Each metric names its "
+    "method under provenance. "
     "Values are measurements without targets or genre defaults; compare them against a reference or your intent."
 )
 

@@ -729,8 +729,10 @@ async def test_the_mixer_reads_every_strip_with_its_refs_from_the_host():
         "preFader": False,
         "effectTrack": track_ref("fx", "Verb"),
     }
-    assert mixer["muted"] == ["Muted"]
-    assert [row["track"]["name"] for row in mixer["sends"]["Verb"]] == ["Keys", "Drums", "Vox", "Muted"]
+    assert mixer["muted"] == [track_ref("m", "Muted")]
+    (verb,) = mixer["sends"]
+    assert verb["effectTrack"] == track_ref("fx", "Verb")
+    assert [row["track"]["name"] for row in verb["from"]] == ["Keys", "Drums", "Vox", "Muted"]
 
 
 def strip(tid, name, kind, volume, **opts):
@@ -747,12 +749,16 @@ def strip(tid, name, kind, volume, **opts):
     )
 
 
+VERB = track_ref("fx", "Verb")
+
+
 def test_mixer_gain_path_unity_silence_sends_and_placement_per_section():
     group = strip("g", "Music", "Group", "-2.0 dB")
     channels = (
         strip("k", "Keys", "Instrument", "-3.0 dB", pan=0.25, parent=track_ref("g", "Music")),
+        strip("n", "Near", "Instrument", "0.2 dB", pan=0.502),
         strip(
-            "b", "Bass", "Instrument", "0.0 dB", sends=[Send(Control(None, 0, "-Inf dB"), "Verb", True, False, None)]
+            "b", "Bass", "Instrument", "0.0 dB", sends=[Send(Control(None, 0, "-Inf dB"), "Verb", True, False, VERB)]
         ),
         group,
         strip(
@@ -764,23 +770,43 @@ def test_mixer_gain_path_unity_silence_sends_and_placement_per_section():
             mute=True,
             solo=True,
             sends=[
-                Send(Control(None, 0.5, "-6.0 dB"), "Verb", True, True, None),
-                Send(Control(None, 0.5, "-6.0 dB"), "Dly", False, False, None),
+                Send(Control({"id": "s0"}, 0.5, "-6.0 dB"), "Verb", True, True, VERB),
+                Send(Control(None, 0.5, "-6.0 dB"), "Dly", False, False, track_ref("dly", "Dly")),
+                Send(Control({"id": "s2"}, 0.5, "-9.0 dB"), "Verb", True, False, track_ref("v2", "Verb")),
             ],
         ),
         strip("m", "Master", "Master", "1.5 dB"),
     )
-    case = song([KEYS, BASS, FX], TWO)
+    near = Track("n", "Near", "instrument", notes((8, 1, 60, 90)))
+    case = song([KEYS, BASS, FX, near], TWO)
     case = Case(replace(case.song, channels=channels), case.sections)
     out = run("mixer", case)
     rows = {r["track"]["name"]: r for r in out["channels"]}
     assert (rows["Keys"]["pathDb"], rows["Bass"]["pathDb"], rows["FX"]["pathDb"]) == (-5.0, 0.0, None)
-    assert out["faderDb"] == {"min": -3.0, "max": 0.0, "spread": 3.0}
-    assert (out["atUnity"], out["silentFaders"], out["muted"], out["soloed"]) == (["Bass"], ["FX"], ["FX"], ["FX"])
-    assert out["sends"] == {"Verb": [{"track": track_ref("f", "FX"), "db": -6.0, "preFader": True}]}
+    assert out["faderDb"] == {"min": -3.0, "max": 0.2, "spread": 3.2}
+    fx = track_ref("f", "FX")
+    assert (out["atUnity"], out["silentFaders"], out["muted"], out["soloed"]) == (
+        [track_ref("b", "Bass")],
+        [fx],
+        [fx],
+        [fx],
+    )
+    assert out["sends"] == [
+        {"effectTrack": VERB, "from": [{"track": fx, "send": {"id": "s0"}, "db": -6.0, "preFader": True}]},
+        {
+            "effectTrack": track_ref("v2", "Verb"),
+            "from": [{"track": fx, "send": {"id": "s2"}, "db": -9.0, "preFader": False}],
+        },
+    ]
     a, b = out["sections"]
-    assert (a["pan"], a["left"], a["meanAbsPan"]) == ({"Keys": -0.5}, 1, 0.5)
-    assert (b["pan"], b["left"], b["centre"], b["right"]) == ({"Keys": -0.5, "Bass": 0.0, "FX": 0.5}, 1, 1, 1)
+    assert (a["pan"], a["left"], a["meanAbsPan"]) == ([{"track": track_ref("k", "Keys"), "position": -0.5}], 1, 0.5)
+    assert [(row["track"]["name"], row["position"]) for row in b["pan"]] == [
+        ("Keys", -0.5),
+        ("Bass", 0.0),
+        ("FX", 0.5),
+        ("Near", 0.004),
+    ]
+    assert (b["left"], b["centre"], b["right"]) == (1, 2, 1)
     assert (
         run("mixer", Case(replace(case.song, channels=(strip("x", "X", "Instrument", "odd"),)), case.sections))[
             "faderDb"
@@ -817,8 +843,10 @@ async def test_devices_and_routing_with_refs_and_unread_reads_from_the_host():
     assert (eq["sidechains"], eq["unread"][0]["reason"]) == (None, "native_unavailable")
     vox = result["tracks"][2]
     assert (vox["output"], vox["unread"][0]["method"], vox["devices"]) == (None, "tracks.routing.get", [])
-    assert result["groups"] == {"Bus": ["Keys"]}
-    assert result["feeds"] == {"Bus": ["Keys", "Drums", "Muted"]}
+    assert result["groups"] == [{"group": track_ref("g", "Bus"), "children": [track_ref("k", "Keys")]}]
+    (feed,) = result["feeds"]
+    assert (feed["output"]["track"], feed["name"]) == (track_ref("g", "Bus"), "Bus")
+    assert [t["name"] for t in feed["tracks"]] == ["Keys", "Drums", "Muted"]
     assert result["deviceNames"] == {"Polysynth": 1, "Drum Machine": 1, "EQ+": 1}
     assert [s["track"]["name"] for s in result["sidechainSources"]] == ["Keys"]
     assert result["sidechainSources"][0]["source"] == {"kind": "post_fader", "track": track_ref("d", "Drums")}
@@ -830,38 +858,23 @@ def test_devices_and_mixer_of_a_midi_file_are_null_with_a_reason():
     assert run("devices", song([KEYS]))["reason"] == devices_module.NO_DEVICES
 
 
-def test_roles_give_register_and_polyphony_without_labels():
+def test_roles_give_register_and_polyphony_per_track_and_section_without_labels():
     kick = Track("d", "Drums", "instrument", tuple(Note(b, 0.25, 36, 100) for b in range(4)), drums=True)
-    out = run("roles", song([KEYS, BASS, kick, FX]))
-    assert out["tracks"] == [
-        {
-            "track": "Keys",
-            "drums": False,
-            "notes": 12,
-            "low": "C4",
-            "median": "E4",
-            "high": "G4",
-            "medianPitch": 64,
-            "polyphony": 3,
-        },
-        {
-            "track": "Bass",
-            "drums": False,
-            "notes": 1,
-            "low": "C2",
-            "median": "C2",
-            "high": "C2",
-            "medianPitch": 36,
-            "polyphony": 1,
-        },
-        {
-            "track": "Drums",
-            "drums": True,
-            "notes": 4,
-            "low": "C2",
-            "median": "C2",
-            "high": "C2",
-            "medianPitch": 36,
-            "polyphony": 1,
-        },
-    ]
+    pad = Track("p", "Pad", "instrument", notes((8, 4, 60, 80), (9, 4, 64, 80), (10, 1, 67, 80)))
+    out = run("roles", song([KEYS, BASS, kick, pad, FX], TWO))
+    rows = {row["track"]["name"]: row for row in out["tracks"]}
+    assert rows["Keys"] == {
+        "track": {"kind": "track", "id": "k", "name": "Keys"},
+        "drums": False,
+        "notes": 12,
+        "low": "C4",
+        "median": "E4",
+        "high": "G4",
+        "medianPitch": 64,
+        "polyphony": 3,
+    }
+    assert (rows["Drums"]["drums"], rows["Bass"]["polyphony"]) == (True, 1)
+    assert rows["Pad"]["polyphony"] == 2  # onsets at 8, 9, 10 hear 1, 2 and 3 notes
+    a, b = out["sections"]
+    assert [row["track"]["name"] for row in a["tracks"]] == ["Keys", "Drums"]
+    assert [(row["track"]["name"], row["notes"]) for row in b["tracks"]] == [("Keys", 6), ("Bass", 1), ("Pad", 3)]

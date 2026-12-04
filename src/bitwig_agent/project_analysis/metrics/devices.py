@@ -72,15 +72,16 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     song = whole.data
     if song.chains is None:
         return {"tracks": None, "reason": NO_DEVICES}
-    groups: dict[str, list[str]] = {}
-    feeds: dict[str, list[str]] = {}
+    groups: dict[str, dict[str, Any]] = {}
+    feeds: dict[str, dict[str, Any]] = {}
     for chain in song.chains:
-        name = chain.ref.get("name", chain.ref["id"])
         if chain.parent:
-            groups.setdefault(chain.parent.get("name", chain.parent["id"]), []).append(name)
-        target = (chain.output or {}).get("name")
-        if target is not None:
-            feeds.setdefault(target, []).append(name)
+            groups.setdefault(chain.parent["id"], {"group": chain.parent, "children": []})["children"].append(chain.ref)
+        if chain.output is not None:
+            entry = chain.output.get("entry") or {}
+            key = (entry.get("track") or {}).get("id") or chain.output.get("name")
+            row = feeds.setdefault(key, {"output": entry, "name": chain.output.get("name"), "tracks": []})
+            row["tracks"].append(chain.ref)
     devices = [d for c in song.chains for d in c.devices]
     sidechains = [
         {
@@ -111,8 +112,8 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     ]
     return {
         "tracks": [track_row(c) for c in song.chains],
-        "groups": groups,
-        "feeds": feeds,
+        "groups": list(groups.values()),
+        "feeds": list(feeds.values()),
         "deviceNames": dict(Counter(d.name for d in devices).most_common()),
         "sidechainSources": sidechains,
         "modulation": modulated,
@@ -126,7 +127,7 @@ METRIC = Metric(
     "Per track in the window: tracks.routing.get output (the track it feeds), devices.list root devices, and per "
     "device modulators.list (each modulator's mappings: target ref, depth, enabled) and devices.sidechain.get "
     "(components with their source). groups lists each group's children (tracks.list parent), feeds the tracks per "
-    "output, sidechainSources every component with a source set, modulation every modulator with a mapping. A read "
+    "output (both by ref), sidechainSources every component with a source set, modulation every modulator with a mapping. A read "
     "that fails leaves its element null and is listed under unread; devices inside chains are not read.",
     compute,
     scope="whole",
