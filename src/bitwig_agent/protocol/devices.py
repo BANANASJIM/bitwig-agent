@@ -29,6 +29,11 @@ REMOTE_PAGE_INDEX_MAX = 4095
 
 class DevicesListArgs(StatusArgs):
     target: DeviceParent = Field(description="The track whose root devices, or the chain whose devices, to list.")
+    presetNames: bool = omitted(
+        description="Add presetName to each row: the preset the device was loaded from, null when none. Read "
+        "natively (Bitwig versions in status supportedBitwig), one read per device in one pass on the document thread; "
+        "the root rows then wait for that pass."
+    )
 
 
 class ChainsListArgs(StatusArgs):

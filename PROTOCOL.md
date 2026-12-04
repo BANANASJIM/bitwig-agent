@@ -123,7 +123,7 @@ Parameter objects accept exactly the listed keys; extra keys and explicit nulls 
 |---|---|
 | `status` | `{}` or `{"detail":"full"}` |
 | `tracks.list` | `{}`; rows `{ref, index, type, isGroup, groupExpanded, parent, depth, parentResolved, volume:{value,display}, pan:{value,display}, mute, solo, arm, sends:[{name,display,enabled}]}` plus `tree:{complete,…}` and `window`; `ref` is the track ref every track-addressed method takes, `parent` the group's track ref or null; mix values are null while unobserved (`tracks.get` has their refs and completeness) |
-| `devices.list` | `{"target": track ref or chain ref}` |
+| `devices.list` | `{"target": track ref or chain ref, "presetNames"?: true}`; `presetNames` adds each row's `presetName` (the preset the device was loaded from, `null` when none), read natively (version-gated): one read per device in one document-thread pass, which the root rows then wait for; without the native binding the call is `native_unavailable` |
 | `parameters.list` | `{"target": device ref}` |
 | `parameters.set` | `{"target": parameter ref, "value": 0.5, "expect": {"value": 0.4}?}`; `value` is the bare value a read returned, `{"display":"800 Hz"}` (also `"-4.00"`, `"2 oct"`) or, for a modulator control, `{"label":"Bipolar"}` |
 
