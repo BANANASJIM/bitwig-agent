@@ -1315,8 +1315,13 @@ public final class ModulatorEditorTest {
                 "unsupported_unit",
                 () -> e.set(Refs.parameter(e.random, "MODE", "Mode"), "{\"display\":\"Tape\"}", null, d));
         assertTrue(
-                other.getMessage().contains("{label}") && other.getMessage().contains("[Free, Sync, Sync]"),
+                other.getMessage().contains("{label}")
+                        && other.getMessage().contains("[Free, Sync] (a label several options share is ambiguous"),
                 other.getMessage());
+        RpcException sync = assertRpcError(
+                "unsupported_unit",
+                () -> e.set(Refs.parameter(e.random, "MODE", "Mode"), "{\"display\":\"Sync\"}", null, d));
+        assertTrue(sync.getMessage().contains("labels several options"), sync.getMessage());
         RpcException on = assertRpcError(
                 "unsupported_unit", () -> e.set(Refs.parameter(e.random, "ON", "On"), "{\"display\":\"on\"}", null, d));
         assertTrue(on.getMessage().contains("true or false"), on.getMessage());

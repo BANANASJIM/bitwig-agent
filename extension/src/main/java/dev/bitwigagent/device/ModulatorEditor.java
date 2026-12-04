@@ -837,13 +837,20 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         if (options == null || !options.isJsonArray())
             return "Only a float control is written by display; write this " + kind + " control's value ("
                     + (kind.equals("boolean") ? "true or false" : "a whole number") + ").";
-        List<String> labels = new ArrayList<>();
-        for (JsonElement option : options.getAsJsonArray())
-            labels.add(option.getAsJsonObject().get("label").getAsString());
+        Set<String> labels = new LinkedHashSet<>();
+        int count = 0, matches = 0;
+        for (JsonElement option : options.getAsJsonArray()) {
+            String each = option.getAsJsonObject().get("label").getAsString();
+            labels.add(each);
+            count++;
+            if (each.equals(text)) matches++;
+        }
         JsonObject label = new JsonObject();
         label.addProperty("label", text);
+        String shared = labels.size() < count ? " (a label several options share is ambiguous: write its value)" : "";
+        if (matches > 1) return "\"" + text + "\" labels several options of this control: write the value you read.";
         return "A modulator option control is written by {label}, not {display}: "
-                + (labels.contains(text) ? "write " + label : "one of " + labels) + ".";
+                + (matches == 1 ? "write " + label : "one of " + labels + shared) + ".";
     }
 
     /** The integer token of the one option with this label; a label that is none or several is refused. */
