@@ -13,7 +13,8 @@
   shot              screenshot the test Bitwig window into the current run
   proof [RUN]       summarise a run's evidence (default: the newest)
   verdict CAPABILITY pass|fail [--judgement=tester]
-                    record your verdict on a capability for the current run (judgement: agent by default)
+                    record your verdict on a capability for the current run (judgement: agent by default);
+                    CAPABILITY is an id such as project.save (docs/capabilities.md), not a method name
   record RUN        write the run's verification record to docs/verification/ (proof passing, clean build)
 
 Machine paths come from BWA_NATIVE_CONFIG, else native-hosts.local.toml of this checkout, else
