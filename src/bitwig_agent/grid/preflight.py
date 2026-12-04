@@ -12,10 +12,7 @@ Refusal = dict[str, str]
 
 
 async def _transport_blocks(channel: Channel, structural: bool) -> list[Refusal]:
-    try:
-        state = await channel.client.call("transport.get", {}, channel.timeout_ms)
-    except Exception:  # noqa: BLE001 - preflight is advisory
-        return []
+    state = await channel.client.call("transport.get", {}, channel.timeout_ms)
     busy = blocking(state, structural)
     if not busy:
         return []

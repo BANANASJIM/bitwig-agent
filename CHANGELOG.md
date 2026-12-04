@@ -75,6 +75,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `grid.apply dryRun` no longer reports no transport refusal when the transport read fails: the failure is returned as the error it is.
+- Supported Bitwig versions: 6.1.10 and 6.1.7 are maintained, 6.1.4 is best-effort (ships, not tested or extended); the README and PROTOCOL.md now say so.
 - `audio.compare` no longer passes the `spectrum` ranges of a digitally silent render: `audio.analyze mode=spectrum` reported the silent high band at the -240 dBFS floor (finite `hfP50Db`/`hfP99Db`, `hfP99MinusP50Db` 0, `hfSpikes` 0), so a silent file was `in` range. A high band with no signal (its envelope never above -120 dBFS) now reports those fields as `null` with a `silenceNote`, as `loudness` does, and the compare finds them `unknown`.
 - `audio.compare` and `audio.exportReference` compared fields that are not measurements (`durationSeconds`, `dynamics.beatsPerBar`, `dynamics.downbeats`, `loudness.gating.*`, hit counts). Only the fields a metric declares in its `resolution` are compared now, instead of a list of exclusions kept in `compare`; `level.silenceRatio` and `spectrum.hfSpikes` declare theirs.
 - The CLI reads `--bars=60` as the string `"60"` for `song.view` and `song.diff`: a JSON number or boolean for a field whose union takes a string and no number is that string, so the bar no longer needs `--bars='"60"'`.
