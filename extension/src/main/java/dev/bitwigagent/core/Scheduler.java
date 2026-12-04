@@ -46,6 +46,12 @@ public final class Scheduler implements AutoCloseable {
                 delayMs);
     }
 
+    /** Runs {@code task} on the controller thread without the request's deadline check, for settling what a request
+     *  already holds when one of its steps finishes late. */
+    public void post(Runnable task) {
+        host.scheduleTask(task, 0);
+    }
+
     /**
      * Runs {@code work} through {@code executor} (onto a native thread), then {@code then} with its value back on the
      * controller thread; a failure in either fails {@code operation}.

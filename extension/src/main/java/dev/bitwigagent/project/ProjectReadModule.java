@@ -30,6 +30,9 @@ public final class ProjectReadModule implements HostModule {
     /** The reads the rest is planned from: when one fails there is nothing more to read, and its error is the answer. */
     private static final Set<String> BACKBONE = Set.of("tracks.list", "arranger.list");
 
+    /** Characters of results one response carries; the transport refuses 16 MiB, and UTF-8 may be wider than chars. */
+    static final int BUDGET = 8 << 20;
+
     private static final String DEADLINE_MESSAGE = "Not read before the deadline; read again with a smaller limit.";
 
     /** A host read method answering on a child of {@code parent}. */
@@ -119,7 +122,7 @@ public final class ProjectReadModule implements HostModule {
         private final JsonArray entries = new JsonArray();
         private final Lane routing = new Lane(), automation = new Lane();
         private final Set<String> devicesRead = new HashSet<>();
-        private int pending;
+        private int pending, used;
         private boolean planned;
         private JsonObject truncated;
 
@@ -132,6 +135,8 @@ public final class ProjectReadModule implements HostModule {
         }
 
         void start() {
+            long wait = Math.max(0, scheduler.deadlineUntil(op) - scheduler.now());
+            scheduler.schedule(op, this::expire, (wait + 999_999) / 1_000_000);
             read(
                     "tracks.list",
                     new JsonObject(),
@@ -215,10 +220,12 @@ public final class ProjectReadModule implements HostModule {
             for (JsonObject slot : slots) entries.add(slot);
             pending++;
             Consumer<List<JsonObject>> done = results -> {
+                if (op.result.isDone()) return;
                 Set<String> sounding = new LinkedHashSet<>();
                 for (int i = 0; i < slots.size(); i++) {
-                    for (var field : results.get(i).entrySet()) slots.get(i).add(field.getKey(), field.getValue());
                     JsonObject result = results.get(i).getAsJsonObject("result");
+                    if (result != null) fit(slots.get(i), result);
+                    else slots.get(i).add("error", results.get(i).get("error"));
                     if (result != null && result.getAsJsonArray("notes").size() > 0)
                         sounding.add(targets.get(i)
                                 .getAsJsonObject("track")
@@ -247,6 +254,7 @@ public final class ProjectReadModule implements HostModule {
         }
 
         private void read(String method, JsonObject params, Lane lane, Consumer<JsonObject> then) {
+            if (op.result.isDone()) return;
             JsonObject entry = entry(method, params);
             entries.add(entry);
             pending++;
@@ -262,7 +270,7 @@ public final class ProjectReadModule implements HostModule {
             }
             reads.read(op, method, params).whenComplete((result, error) -> {
                 if (error == null) guarded(() -> settle(entry, result, null, lane, then));
-                else scheduler.schedule(op, () -> settle(entry, null, error, lane, then), 0);
+                else scheduler.post(() -> settle(entry, null, error, lane, then));
             });
         }
 
@@ -276,12 +284,41 @@ public final class ProjectReadModule implements HostModule {
 
         private void settle(
                 JsonObject entry, JsonObject result, Throwable error, Lane lane, Consumer<JsonObject> then) {
-            if (error == null) entry.add("result", result);
+            if (op.result.isDone()) return;
+            if (error == null) fit(entry, result);
             else entry.add("error", failed(error).get("error"));
             if (lane != null) lane.done();
             if (error != null && BACKBONE.contains(entry.get("method").getAsString())) planned = true;
             if (error == null && then != null) then.accept(result);
             pending--;
+            finish();
+        }
+
+        /** The result as the entry's, or, when the response would pass its budget, an error that names the direct read. */
+        private void fit(JsonObject entry, JsonObject result) {
+            int size = result.toString().length();
+            if (used + size <= BUDGET) {
+                used += size;
+                entry.add("result", result);
+                return;
+            }
+            RpcException tooLarge = Errors.notApplied(
+                    Reason.LIMIT_REACHED,
+                    "The response is at its size limit; this result was left out.",
+                    "Read " + entry.get("method").getAsString() + " directly"
+                            + (entry.has("target") ? " with target " + entry.get("target") : "") + ".");
+            entry.add("error", Errors.error(tooLarge));
+        }
+
+        /** At the deadline: whatever is still unread becomes a deadline entry and the reads so far are the answer. */
+        private void expire() {
+            for (JsonElement e : entries) {
+                JsonObject entry = e.getAsJsonObject();
+                if (!entry.has("result") && !entry.has("error"))
+                    entry.add("error", Errors.error(Errors.notApplied(Reason.DEADLINE, DEADLINE_MESSAGE)));
+            }
+            planned = true;
+            pending = 0;
             finish();
         }
 

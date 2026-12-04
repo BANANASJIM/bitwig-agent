@@ -783,13 +783,14 @@ public final class NoteModuleTest {
     }
 
     @Test
-    void aJobThatOutlastsTheDeadlineFailsItsRequestAsADeadline() {
+    void aJobThatOutlastsTheDeadlineStillAnswersEveryClipWithTheDeadline() {
         LauncherFake f = LauncherFake.withNativeNotes();
         f.arranger.add(8, 4, "Verse");
         f.arranger.readMs = 5000;
         HostOperation parent = new HostOperation(f.tasks.after(2000));
-        f.noteModule.readArranger(parent, List.of(Refs.arrangerClip(f.track(), 8, "Verse")), read -> fail("answered"));
-        for (int i = 0; i < 100 && !parent.result.isDone(); i++) f.next();
-        assertRpcError("deadline", parent);
+        List<JsonObject> read = readArranger(f, parent, Refs.arrangerClip(f.track(), 8, "Verse"));
+        assertEquals(
+                "deadline", read.get(0).getAsJsonObject("error").get("reason").getAsString());
+        assertFalse(parent.result.isDone(), "the request itself is not failed");
     }
 }

@@ -385,6 +385,9 @@ async def _track(
 HOST_READS = frozenset({"mixer", "devices", "automation"})  # the inputs project.read reads more for
 
 
+BACKBONE = ("tracks.list", "arranger.list")
+
+
 def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
     return method, json.dumps(params.get("target"), sort_keys=True)
 
@@ -393,7 +396,8 @@ class Replay:
     """The entries of project.read, each answering the read it records: its result, or its error raised as the call's;
     `served` counts the reads answered, by method."""
 
-    def __init__(self, entries: Iterable[dict[str, Any]]):
+    def __init__(self, entries: Iterable[dict[str, Any]], client: Any = None):
+        self._client = client
         self._entries: dict[tuple[str, str], dict[str, Any]] = {}
         self.served: Counter[str] = Counter()
         for entry in entries:
@@ -403,9 +407,12 @@ class Replay:
         self.served[method] += 1
         entry = self._entries[_key(method, params)]
         if "error" in entry:
+            if entry["error"]["reason"] == "limit_reached":  # left out of the page for its size: read it by itself
+                result: dict[str, Any] = await self._client.call(method, params, timeout_ms)
+                return result
             raise BridgeError(entry["error"])
-        result: dict[str, Any] = entry["result"]
-        return result
+        read: dict[str, Any] = entry["result"]
+        return read
 
 
 async def read_project(client: Any, include_muted: bool, inputs: frozenset[str]) -> Replay:
@@ -417,9 +424,12 @@ async def read_project(client: Any, include_muted: bool, inputs: frozenset[str])
         if include_muted:
             params["includeMuted"] = True
         page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
+        for entry in page["reads"]:
+            if entry["method"] in BACKBONE and "error" in entry:
+                raise BridgeError(entry["error"])  # a page without its tracks or clips cannot be read from
         entries += page["reads"]
         if "truncated" not in page:
-            return Replay(entries)
+            return Replay(entries, client)
         offset = page["truncated"]["nextOffset"]
 
 

@@ -1221,3 +1221,40 @@ def test_an_error_entry_is_raised_as_the_error_of_the_call_it_stands_for():
     with pytest.raises(BridgeError) as raised:
         asyncio.run(replay.call("tracks.routing.get", {"target": {"id": "t"}}, 5000))
     assert raised.value.error == refusal
+
+
+def test_a_later_page_without_its_backbone_is_the_error_it_answered():
+    busy = bridge_error("busy", "Another native arranger operation is pending.", "wait").error
+    pages = [
+        {
+            "reads": [{"method": "tracks.list", "result": {}}, {"method": "arranger.list", "result": {}}],
+            "truncated": {"shown": 1, "total": 2, "nextOffset": 1},
+        },
+        {"reads": [{"method": "tracks.list", "result": {}}, {"method": "arranger.list", "error": busy}]},
+    ]
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            return pages.pop(0)
+
+    with pytest.raises(BridgeError) as raised:
+        asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert raised.value.error == busy
+
+
+def test_a_result_left_out_for_the_size_of_the_response_is_read_by_itself():
+    left_out = bridge_error("limit_reached", "too large", "read it").error
+    asked = []
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            asked.append((method, params))
+            return (
+                {"reads": [{"method": "notes.get", "target": {"id": "c"}, "error": left_out}]}
+                if method == "project.read"
+                else {"notes": []}
+            )
+
+    replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert asyncio.run(replay.call("notes.get", {"target": {"id": "c"}}, 5000)) == {"notes": []}
+    assert asked[-1] == ("notes.get", {"target": {"id": "c"}})

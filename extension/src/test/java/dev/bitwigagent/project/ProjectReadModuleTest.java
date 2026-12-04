@@ -54,6 +54,7 @@ public final class ProjectReadModuleTest {
     private JsonArray rows = new JsonArray(), clips = new JsonArray();
     private final List<List<JsonObject>> noteBatches = new ArrayList<>();
     private RuntimeException notesRefused;
+    private String hang;
 
     public ProjectReadModuleTest() {
         FakeHost host = new FakeHost("host");
@@ -82,6 +83,7 @@ public final class ProjectReadModuleTest {
         String family = family(method);
         int now = running.merge(family, 1, Integer::sum);
         widest.merge(family, now, Math::max);
+        if (key.equals(hang)) return future;
         tasks.add(() -> {
             running.merge(family, -1, Integer::sum);
             JsonObject answer = answers.get(key);
@@ -282,5 +284,35 @@ public final class ProjectReadModuleTest {
         JsonObject out = op.result.join();
         JsonObject late = out.getAsJsonArray("reads").get(1).getAsJsonObject();
         assertEquals("deadline", late.getAsJsonObject("error").get("reason").getAsString());
+    }
+
+    @Test
+    void aReadStillRunningAtTheDeadlineIsADeadlineEntryAndTheRestIsReturned() {
+        world(row("lead", false));
+        answers.put("tracks.get lead", json("{\"hang\":true}"));
+        hang = "tracks.get lead";
+        HostOperation op = new HostOperation(tasks.after(1000));
+        JsonObject p = json("{\"limit\":50,\"include\":[\"mixer\"]}");
+        scheduler.schedule(op, () -> module.dispatch(op, "project.read", p), 0);
+        while (!tasks.isEmpty() && !op.result.isDone()) tasks.take().run();
+        JsonObject out = op.result.join();
+        assertTrue(out.getAsJsonArray("reads").get(0).getAsJsonObject().has("result"), "what was read is kept");
+        JsonObject hung = out.getAsJsonArray("reads").get(4).getAsJsonObject();
+        assertEquals("tracks.get", hung.get("method").getAsString());
+        assertEquals("deadline", hung.getAsJsonObject("error").get("reason").getAsString());
+    }
+
+    @Test
+    void resultsPastTheResponseBudgetAreErrorEntriesNamingTheDirectRead() {
+        world(row("lead", false));
+        JsonObject big = new JsonObject();
+        big.addProperty("text", "x".repeat(ProjectReadModule.BUDGET));
+        answers.put("tracks.get lead", big);
+        JsonObject out = run("{\"include\":[\"mixer\"]}");
+        JsonObject left = out.getAsJsonArray("reads").get(4).getAsJsonObject();
+        assertEquals(
+                "limit_reached", left.getAsJsonObject("error").get("reason").getAsString());
+        assertTrue(left.getAsJsonObject("error").get("next").getAsString().contains("tracks.get"));
+        assertTrue(out.getAsJsonArray("reads").get(0).getAsJsonObject().has("result"), "smaller reads stay");
     }
 }
