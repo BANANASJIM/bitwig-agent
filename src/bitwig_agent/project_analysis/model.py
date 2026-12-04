@@ -18,6 +18,18 @@ TrackKind = Literal["instrument", "audio", "other"]
 
 
 @dataclass(frozen=True)
+class Origin:
+    """Where a placed note comes from: the arranger clip's ref as arranger.list read it, the note's beat inside the
+    clip content (what notes.set addresses), the loop pass it plays in (0 = the first pass from the play start), and
+    whether the clip is an alias. Bitwig lists no pattern identity, so alias is None (unknown), never False."""
+
+    clip: dict[str, Any]
+    content_beat: float
+    loop_pass: int = 0
+    alias: bool | None = None
+
+
+@dataclass(frozen=True)
 class Note:
     start: float
     duration: float
@@ -26,6 +38,7 @@ class Note:
     channel: int = 0
     chance: float | None = None  # probability the note plays (Bitwig rolls it per pass); None = always
     velocity_spread: float | None = None  # random velocity range 0..1 around velocity; None = none
+    origin: Origin | None = field(default=None, compare=False)  # None for a note read from a MIDI file
 
     @property
     def end(self) -> float:
@@ -38,6 +51,7 @@ class Region:
 
     start: float
     end: float
+    ref: dict[str, Any] | None = field(default=None, compare=False)  # the arranger clip ref; None for a MIDI file
 
 
 @dataclass(frozen=True)
@@ -48,6 +62,8 @@ class Track:
     notes: tuple[Note, ...] = ()
     regions: tuple[Region, ...] = ()
     drums: bool = False  # notes are drum hits, not pitches (a Drum Machine on the track, or MIDI channel 10)
+    ref: dict[str, Any] | None = field(default=None, compare=False)  # the track ref tracks.list read
+    mute: bool = False  # kept only when the acquisition was asked to include muted tracks
 
     @property
     def pitched(self) -> bool:
@@ -61,6 +77,38 @@ class Track:
 
 
 @dataclass(frozen=True)
+class Control:
+    """One mixer control as tracks.get reads it: its parameter or send ref, normalized value and the host's text."""
+
+    ref: dict[str, Any] | None
+    value: float | None
+    display: str | None
+
+
+@dataclass(frozen=True)
+class Send:
+    control: Control
+    name: str
+    enabled: bool | None
+    pre_fader: bool | None
+    effect_track: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One track's mixer strip (every track in the window, groups, effect tracks and the master included)."""
+
+    ref: dict[str, Any]
+    type: str
+    parent: dict[str, Any] | None
+    volume: Control
+    pan: Control
+    mute: bool | None
+    solo: bool | None
+    sends: tuple[Send, ...] = ()
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -69,6 +117,9 @@ class Song:
     end: float  # the end of the last note or region, rounded up to a whole bar
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
+    channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
+    marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
+    track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 
     def bars(self) -> list[Bar]:
         """The whole bars inside [start, end) on the meter's grid."""
