@@ -499,6 +499,24 @@ public final class MixModule implements HostModule {
         return new SendAt(ref);
     }
 
+    /** The refs of the sends in the observed send window of the track a ref names, as tracks.get lists them. */
+    public List<JsonObject> sendRefs(JsonObject trackRef) {
+        int slot = trackRefs.resolve(trackRef, false);
+        State state = states[slot];
+        JsonElement offset = state.meta("sendOffset");
+        if (offset.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, "Send window is not observed yet.");
+        List<JsonObject> out = new ArrayList<>();
+        for (int i = 0; i < HostLimits.SENDS; i++) {
+            String prefix = "send" + i + ".";
+            JsonElement exists = state.meta(prefix + "exists"), name = state.meta(prefix + "name");
+            if (exists.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, "Send is not observed yet.");
+            if (!exists.getAsBoolean()) continue;
+            if (name.isJsonNull()) throw Errors.notApplied(Reason.NOT_READY, "Send name is not observed yet.");
+            out.add(Refs.send(trackRefs.ref(slot), offset.getAsInt() + i, name.getAsString()));
+        }
+        return out;
+    }
+
     /** One send, addressed by its ref; levels are verified by observed readback. */
     private void sendSet(HostOperation op, JsonObject p) {
         JsonObject ref = p.getAsJsonObject("target");

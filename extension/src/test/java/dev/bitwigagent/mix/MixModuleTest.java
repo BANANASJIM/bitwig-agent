@@ -14,6 +14,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.DeviceSources;
 import java.util.List;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -106,6 +107,16 @@ public final class MixModuleTest {
                     Predicate<AutomationLane.Observed> create,
                     Runnable check,
                     Runnable beforeWrite) {
+                throw new AssertionError();
+            }
+
+            @Override
+            public AutomationModule.Lanes lanes(
+                    Object proxy,
+                    String trackId,
+                    List<AutomationModule.Target> candidates,
+                    List<DeviceSources.Source> devices,
+                    Runnable check) {
                 throw new AssertionError();
             }
 
@@ -249,6 +260,15 @@ public final class MixModuleTest {
             JsonObject result = op.result.join();
             assertEquals("already_matched", result.get("outcome").getAsString(), field + ": " + result);
         }
+    }
+
+    @Test
+    void aTrackListsTheRefsOfItsObservedSends() {
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        JsonObject track = HostFixture.track(HostFixture.A);
+        assertEquals(List.of(Refs.send(track, 0, "Reverb")), module.sendRefs(track));
+        assertTrue(module.sendRefs(HostFixture.track(HostFixture.B)).isEmpty(), "a track without sends lists none");
     }
 
     @Test
