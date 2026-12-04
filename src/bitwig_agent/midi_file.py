@@ -43,6 +43,8 @@ class Song:
     tempos: list[float]
     """Every tempo event in BPM, in time order; empty without one."""
     meter: tuple[int, int]
+    markers: list[tuple[str, float]] = dataclasses.field(default_factory=list)
+    """Every marker meta event as (text, beat), in file order."""
 
     def pick(self, index: int | None) -> Track:
         """The track index names, or the one track with notes."""
@@ -84,6 +86,7 @@ def read(path: str) -> Song:
         raise bridge_error("invalid_file", f"Not a readable Standard MIDI File: {exc}") from exc
     tempos: list[tuple[int, float]] = []
     meters: list[tuple[int, tuple[int, int]]] = []
+    markers: list[tuple[str, float]] = []
     tracks = []
     for index, events in enumerate(song.tracks):
         tick = 0
@@ -96,6 +99,8 @@ def read(path: str) -> Song:
                 tempos.append((tick, mido.tempo2bpm(message.tempo)))
             elif message.type == "time_signature":
                 meters.append((tick, (message.numerator, message.denominator)))
+            elif message.type == "marker":
+                markers.append((message.text, tick / song.ticks_per_beat))
             elif message.type == "track_name" and name is None:
                 name = message.name
             elif message.type == "note_on" and message.velocity > 0:
@@ -106,7 +111,7 @@ def read(path: str) -> Song:
         spans += [(start, tick, ch, pitch, vel) for (ch, pitch), open_ in held.items() for start, vel in open_]
         tracks.append(track(index, name, spans, song.ticks_per_beat))
     meter = min(meters)[1] if meters else DEFAULT_METER
-    return Song(tracks, [bpm for _, bpm in sorted(tempos, key=lambda event: event[0])], meter)
+    return Song(tracks, [bpm for _, bpm in sorted(tempos, key=lambda event: event[0])], meter, markers)
 
 
 def track(index: int, name: str | None, spans: list[tuple[int, int, int, int, int]], ticks: int) -> Track:

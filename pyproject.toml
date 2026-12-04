@@ -37,6 +37,8 @@ Changelog = "https://github.com/BANANASJIM/bitwig-agent/blob/main/CHANGELOG.md"
 [project.optional-dependencies]
 # audio.analyze (and the level report of audio.capture / grid.probe)
 audio = ["numpy>=2,<3", "scipy>=1.15,<2", "soundfile>=0.13,<1"]
+# project.analyze harmony (key and Roman numerals); BSD-3-Clause
+analysis = ["music21>=10.5,<11"]
 
 [tool.hatch.build.targets.sdist]
 # Downstream recipes contain the released sdist's checksum, not source inputs.
@@ -110,6 +112,7 @@ hypothesis = ">=6.100,<7"  # property tests
 pytest-cov = "==7.1.0"
 ruff = "==0.17.6"
 pyloudnorm = "==0.2.0"  # test-only loudness reference
+music21 = "==10.5.2"  # the [analysis] extra; BSD-3-Clause
 
 [tool.pixi.feature.native-music.dependencies]
 numpy = ">=2,<3"
