@@ -11,7 +11,7 @@ import numpy as np
 from bitwig_agent.analysis.metrics import Metric
 from bitwig_agent.audio import loudness
 from bitwig_agent.audio.beatgrid import grid_samples
-from bitwig_agent.audio.source import Signal, WavError
+from bitwig_agent.audio.source import Signal
 from bitwig_agent.audio.spans import Clip
 
 DEFAULT_NEAR_PEAK_DB = 1.0
@@ -19,6 +19,7 @@ DEFAULT_BEATS_PER_BAR = 4.0
 PUNCH_POST_SECONDS = 0.030  # the peak is taken over this long from the downbeat
 PUNCH_PRE_SECONDS = (0.060, 0.010)  # the reference RMS is taken from 60 ms to 10 ms before it
 SILENT_POWER = 1e-12
+MIN_LOUDNESS_SECONDS = loudness.SUB_BLOCK_SECONDS * loudness.MOMENTARY_SUB  # one 400 ms block
 
 UNITS = {
     "crestFactorDb": "dB",
@@ -41,10 +42,6 @@ METHOD = (
     f"{PUNCH_POST_SECONDS * 1000:g} ms of each downbeat over the RMS {PUNCH_PRE_SECONDS[0] * 1000:g}-"
     f"{PUNCH_PRE_SECONDS[1] * 1000:g} ms before it"
 )
-
-
-def _db(value: float) -> float | None:
-    return round(20 * math.log10(value), 2) if value > 0 else None
 
 
 def _peak(channels: list[Signal]) -> float:
@@ -87,22 +84,34 @@ def downbeat_punch(clip: Clip, channels: list[Signal], beats_per_bar: float) -> 
     return out
 
 
+def _loudness(channels: list[Signal], rate: int) -> tuple[dict[str, Any], str | None]:
+    """The BS.1770 figures of the channels and why any are missing: a span must hold one 400 ms block and at most
+    loudness.MAX_SECONDS, and the short-term maximum needs 3 s."""
+    seconds = len(channels[0]) / rate
+    if seconds < MIN_LOUDNESS_SECONDS:
+        return {}, f"loudness needs at least {MIN_LOUDNESS_SECONDS:g} s (one block); this span has {seconds:.3f} s"
+    if seconds > loudness.MAX_SECONDS:
+        return {}, f"loudness is limited to {loudness.MAX_SECONDS} s per span; this span has {seconds:.0f} s"
+    measured = loudness.analyze(channels, rate)
+    short_needs = loudness.SHORT_TERM_SUB * loudness.SUB_BLOCK_SECONDS
+    return measured, None if measured[
+        "shortTermMaxLufs"
+    ] is not None else f"shortTermMaxLufs and psrLu need at least {short_needs:g} s"
+
+
 def dynamics_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     """Crest factor, PLR, PSR and near-peak ratio of every channel (or of the one `channel` names), and with bpm the
     downbeat punch."""
     rate = clip.rate
     named = "channel" in args
     channels = [clip.body] if named else clip.channels
-    try:
-        measured = loudness.analyze(channels, rate)
-    except ValueError as exc:
-        raise WavError(str(exc)) from exc
+    measured, note = _loudness(channels, rate)
     peak, power = _peak(channels), _power(channels)
-    tp, integrated, short = measured["truePeakDbtp"], measured["integratedLufs"], measured["shortTermMaxLufs"]
+    tp, integrated, short = (measured.get(k) for k in ("truePeakDbtp", "integratedLufs", "shortTermMaxLufs"))
     out: dict[str, Any] = {
-        "crestFactorDb": _db(peak / math.sqrt(power)) if power >= SILENT_POWER else None,
-        "peakDbfs": _db(peak),
-        "rmsDbfs": _db(math.sqrt(power)) if power >= SILENT_POWER else None,
+        "crestFactorDb": loudness.db(peak / math.sqrt(power)) if power >= SILENT_POWER else None,
+        "peakDbfs": loudness.db(peak),
+        "rmsDbfs": loudness.db(math.sqrt(power)) if power >= SILENT_POWER else None,
         "integratedLufs": integrated,
         "shortTermMaxLufs": short,
         "truePeakDbtp": tp,
@@ -111,6 +120,8 @@ def dynamics_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
         "nearPeakDb": float(args.get("nearPeakDb", DEFAULT_NEAR_PEAK_DB)),
         "nearPeakRatio": None,
     }
+    if note:
+        out["loudnessNote"] = note
     if peak > 0:
         out["nearPeakRatio"] = round(near_peak_ratio(channels, peak, out["nearPeakDb"]), 5)
     if clip.tempo is not None:

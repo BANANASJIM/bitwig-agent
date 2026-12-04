@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 from test_audio_sections import BPM, RATE, V3, run, tone, write
 
+from bitwig_agent.audio import loudness
 from bitwig_agent.protocol import validate_call
 
 
@@ -79,6 +80,22 @@ def test_silence_and_short_spans_leave_what_cannot_be_measured_empty(tmp_path):
     short = run(write(tmp_path / "t.wav", x, x), mode="dynamics")
     assert (short["shortTermMaxLufs"], short["psrLu"]) == (None, None)  # under 3 s
     assert short["plrLu"] is not None
+    assert "shortTermMaxLufs and psrLu need at least 3 s" in short["loudnessNote"]
+
+
+def test_a_span_outside_the_loudness_limits_still_reports_crest_peak_and_near_peak(tmp_path, monkeypatch):
+    x = tone(4, -6)
+    path = write(tmp_path / "l.wav", x, x)
+    tiny = run(path, mode="dynamics", startSeconds=1, endSeconds=1.2)
+    assert tiny["crestFactorDb"] == pytest.approx(3.01, abs=0.05)
+    assert tiny["nearPeakRatio"] > 0
+    assert all(tiny[k] is None for k in ("integratedLufs", "truePeakDbtp", "plrLu", "psrLu"))
+    assert "at least 0.4 s" in tiny["loudnessNote"]
+    monkeypatch.setattr(loudness, "MAX_SECONDS", 2)
+    long = run(path, mode="dynamics")
+    assert long["crestFactorDb"] == pytest.approx(3.01 + 0.0, abs=0.05)
+    assert long["plrLu"] is None
+    assert "limited to 2 s per span" in long["loudnessNote"]
 
 
 def burst_track(every_beats, lead=0.0):
