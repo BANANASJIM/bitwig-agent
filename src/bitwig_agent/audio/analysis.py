@@ -45,7 +45,6 @@ QUIET_RMS = 0.001
 LEAP_SEMITONES = 5
 STEP_SEMITONES = 2
 SEMITONE_CENTS = 100
-MIN_ENERGY = 1e-12
 
 
 def _peak(x: Signal) -> float:
@@ -453,9 +452,8 @@ def stereo_correlation(channels: list[Signal]) -> float | None:
     """Pearson correlation of the two channels; None for mono or a silent channel."""
     if len(channels) < 2:  # noqa: PLR2004 - left and right
         return None
-    a, b = channels[0] - channels[0].mean(), channels[1] - channels[1].mean()
-    saa, sbb = float(a @ a), float(b @ b)
-    return round(float(a @ b) / math.sqrt(saa * sbb), 3) if saa > MIN_ENERGY and sbb > MIN_ENERGY else None
+    corr = stereo.pearson(channels[0], channels[1])
+    return None if corr is None else round(corr, 3)
 
 
 # ---- spectrogram ----------------------------------------------------------------------------------------
