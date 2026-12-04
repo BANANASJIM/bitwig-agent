@@ -94,6 +94,8 @@ def _loudness(channels: list[Signal], rate: int) -> tuple[dict[str, Any], str | 
         return {}, f"loudness is limited to {loudness.MAX_SECONDS} s per span; this span has {seconds:.0f} s"
     measured = loudness.analyze(channels, rate)
     short_needs = loudness.SHORT_TERM_SUB * loudness.SUB_BLOCK_SECONDS
+    if measured.get("silenceNote"):
+        return measured, measured["silenceNote"]
     return measured, None if measured[
         "shortTermMaxLufs"
     ] is not None else f"shortTermMaxLufs and psrLu need at least {short_needs:g} s"
