@@ -177,3 +177,10 @@ def test_drop_pump_matches_the_dogfood_measurement():
         dip, recovery = V3_PUMP[row["band"]]
         assert row["medianDipDb"] == pytest.approx(dip, abs=0.6), row["band"]
         assert row["medianRecoveryMs"] == pytest.approx(recovery, abs=12), row["band"]
+
+
+def test_bands_above_nyquist_are_listed_as_skipped(tmp_path):
+    x = ducked(200, seconds=4)
+    out = run(write(tmp_path / "k.wav", x, x, rate=16000), mode="pump", bpm=BPM, bands=[[100, 400], [9000, 12000]])
+    assert [row["band"] for row in out["bands"]] == ["100-400"]
+    assert out["skippedBands"] == ["9000-12000"]
