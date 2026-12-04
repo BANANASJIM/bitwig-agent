@@ -244,8 +244,8 @@ class StrictModel(BaseModel):
         return self
 
 
-def long_timeout(default: int = DEFAULT_TIMEOUT_MS) -> Any:
-    return Field(default=default, ge=MIN_TIMEOUT_MS, le=LONG_TIMEOUT_MS)
+def long_timeout(default: int = DEFAULT_TIMEOUT_MS, ceiling: int = LONG_TIMEOUT_MS) -> Any:
+    return Field(default=default, ge=MIN_TIMEOUT_MS, le=ceiling)
 
 
 class StatusArgs(StrictModel):

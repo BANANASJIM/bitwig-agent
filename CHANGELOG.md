@@ -22,6 +22,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- `export.audio` and `tracks.bounce` take a `timeoutMs` up to 600000 ms (was 60000): a full song renders offline in over a minute (73 s in a native run, 6.1.10), so every full render came back `unknown`/`deadline` and needed `jobs.get`. The default stays 30000; a render that outlives its `timeoutMs` is still `unknown`/`deadline` with a job. An MCP client's own request timeout may be shorter than a long `timeoutMs`.
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
 
