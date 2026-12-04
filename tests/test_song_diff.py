@@ -680,6 +680,7 @@ def test_an_edit_to_a_clip_whose_content_equals_another_clips_is_withheld_as_a_p
     )
     assert found["suggestion"] is None
     assert "scope unresolved" in found["suggestionNote"]
+    assert "makeUnique" in found["suggestionNote"]
     assert [r["name"] for r in found["aliasCandidates"]] == ["beat copy"]
     other = only(run(exact("Lead", 5, [{**lead_bar5(), "velocity": 90}])), "L2.Lead.5[0].velocity")
     assert other["suggestion"] is not None  # unequal content is never an alias
@@ -728,3 +729,47 @@ def test_the_onset_pairing_finds_a_complete_matching_where_the_nearest_first_cho
     assert run({**doc, "tolerance": {"onsetBeats": 0.03125}}, host)["findings"] == []
     channels = exact("Lead", 5, [{"beat": 0, "pitch": 69, "duration": 1, "channel": 1}])
     assert ids(run(channels, host)) == ["L2.Lead.5.extra[0]", "L2.Lead.5.extra[1]", "L2.Lead.5.missing[0]"]
+
+
+def test_a_muted_note_at_the_same_beat_and_pitch_also_stops_the_range_delete():
+    host = Host()
+    host.notes["Lead pre"] = [
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 16},
+        {"beat": 0, "pitch": 69, "velocity": 90, "duration": 16, "channel": 1, "muted": True},
+    ]
+    found = only(run(exact("Lead", 5, []), host), "L2.Lead.5.extra[0]")
+    assert found["suggestion"] is None
+    assert "muted" in found["suggestionNote"]
+    alone = only(run(exact("Lead", 5, []), Host()), "L2.Lead.5.extra[0]")
+    assert alone["suggestion"] is not None
+
+
+def test_a_mix_of_explicit_and_omitted_channels_still_finds_the_complete_matching():
+    host = Host()
+    host.notes["Lead pre"] = [
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 1},
+        {"beat": 0.06, "pitch": 69, "velocity": 100, "duration": 1},
+    ]
+    doc = exact(
+        "Lead", 5, [{"beat": 0.05, "pitch": 69, "duration": 1, "channel": 0}, {"beat": 0, "pitch": 69, "duration": 1}]
+    )
+    assert run({**doc, "tolerance": {"onsetBeats": 0.05}}, host)["findings"] == []
+    split = exact(
+        "Lead", 5, [{"beat": 0, "pitch": 69, "duration": 1, "channel": 1}, {"beat": 0, "pitch": 69, "duration": 1}]
+    )
+    host.notes["Lead pre"] = [
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 1},
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 1, "channel": 1},
+    ]
+    assert (
+        run(split, host)["findings"] == []
+    )  # the explicit channel 1 takes the channel-1 note, the other takes channel 0
+
+
+def test_a_duration_that_would_cross_the_end_of_the_loop_pass_is_withheld():
+    host = looped_host()
+    found = only(run(exact("Drums", 1, [{"beat": 0, "pitch": 36, "duration": 7}]), host), "L2.Drums.1[0].duration")
+    assert found["suggestion"] is None
+    assert "crosses_pass_end" in found["suggestionNote"]
+    ok = only(run(exact("Drums", 1, [{"beat": 0, "pitch": 36, "duration": 2}]), host), "L2.Drums.1[0].duration")
+    assert ok["suggestion"] is not None

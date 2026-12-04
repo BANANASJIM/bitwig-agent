@@ -70,15 +70,13 @@ class Index:
             return "notes"
         return "truncated" if self.cut is not None and bar >= self.cut else None
 
-    def shares_slot(self, note: dict[str, Any]) -> bool:
-        """Whether another channel has a note at this note's clip beat and pitch."""
-        key = clip_key(note["clip"])
-        return any(
-            k == key
-            and n["pitch"] == note["pitch"]
-            and n["channel"] != note["channel"]
-            and within(n["contentBeat"], note["contentBeat"], 0)
-            for k, _, n in self.all
+    def shares_slot(self, track: str, note: dict[str, Any]) -> bool:
+        """Whether the clip holds another note (any channel, muted ones included) at this note's beat and pitch: a
+        range delete of the slot would take it too."""
+        region = self.place.region(track, note["clip"])
+        return region is not None and (
+            sum(1 for beat, pitch in region.slots if pitch == note["pitch"] and within(beat, note["contentBeat"], 0))
+            > 1
         )
 
 
@@ -139,8 +137,9 @@ def offer_edit(ix: Index, found: dict[str, Any], calls: list[dict[str, Any]], ed
     if twins:
         return withhold(
             found,
-            f"scope unresolved: {len(twins)} other clip(s) hold identical content and may be aliases, "
-            "so the edit may change them too",
+            f"scope unresolved: {len(twins)} other clip(s) hold identical content (aliasCandidates) and may be linked "
+            "to this one, so the edit may change them too. If they are not meant to be linked, make this clip "
+            'unique (clips.transform {targets: [<this clip ref>], op: "makeUnique"}) and diff again',
             aliasCandidates=twins,
         )
     bars = sorted({b for r, content in regions for b in ix.place.bars(r, content)})
@@ -159,31 +158,40 @@ def new_note(want: dict[str, Any], beat: float, matched: dict[str, Any] | None =
 def pair_notes(
     c: Context, want: list[dict[str, Any]], actual: list[dict[str, Any]]
 ) -> tuple[dict[int, int], list[int]]:
-    """The largest matching of expected notes to actual ones of the same pitch (and channel, when given) whose onsets
-    differ by at most the tolerance: ({expected index: actual index}, the expected indexes left without one). On a line
-    a sweep in onset order, each expected note taking the earliest actual one it can reach, is optimal."""
+    """The largest matching of expected notes to actual ones of the same pitch whose onsets differ by at most the
+    tolerance and whose channels agree (an expected note without a channel takes any), the closest onset first:
+    ({expected index: actual index}, the expected indexes left without one). Per pitch, augmenting paths."""
     tolerance = c.tol("onsetBeats") + EPS
     matched: dict[int, int] = {}
-    taken: set[int] = set()
+    for pitch in sorted({e["pitch"] for e in want}):
+        wants = [i for i, e in enumerate(want) if e["pitch"] == pitch]
+        pool = [j for j, a in enumerate(actual) if a["pitch"] == pitch]
+        reach = {
+            i: sorted(
+                (
+                    j
+                    for j in pool
+                    if abs(actual[j]["beat"] - want[i]["beat"]) <= tolerance
+                    and want[i].get("channel", actual[j]["channel"]) == actual[j]["channel"]
+                ),
+                key=lambda j: (abs(actual[j]["beat"] - want[i]["beat"]), j),
+            )
+            for i in wants
+        }
+        owner: dict[int, int] = {}
 
-    def sweep(wants: list[int], pool: list[int]) -> None:
-        pool = sorted((j for j in pool if j not in taken), key=lambda j: actual[j]["beat"])
-        k = 0
+        def augment(i: int, seen: set[int], reach: dict[int, list[int]] = reach, owner: dict[int, int] = owner) -> bool:
+            for j in reach[i]:
+                if j not in seen:
+                    seen.add(j)
+                    if j not in owner or augment(owner[j], seen):
+                        owner[j] = i
+                        return True
+            return False
+
         for i in sorted(wants, key=lambda i: want[i]["beat"]):
-            while k < len(pool) and actual[pool[k]]["beat"] < want[i]["beat"] - tolerance:
-                k += 1
-            if k < len(pool) and actual[pool[k]]["beat"] <= want[i]["beat"] + tolerance:
-                matched[i] = pool[k]
-                taken.add(pool[k])
-                k += 1
-
-    every = range(len(actual))
-    for pitch, channel in sorted({(e["pitch"], e["channel"]) for e in want if "channel" in e}):
-        wants = [i for i, e in enumerate(want) if e["pitch"] == pitch and e.get("channel") == channel]
-        sweep(wants, [j for j in every if actual[j]["pitch"] == pitch and actual[j]["channel"] == channel])
-    for pitch in sorted({e["pitch"] for e in want if "channel" not in e}):
-        wants = [i for i, e in enumerate(want) if e["pitch"] == pitch and "channel" not in e]
-        sweep(wants, [j for j in every if actual[j]["pitch"] == pitch])
+            augment(i, set())
+        matched |= {i: j for j, i in owner.items()}
     return matched, [i for i in range(len(want)) if i not in matched]
 
 
@@ -224,8 +232,11 @@ def extra_note(c: Context, ix: Index, at: tuple[str, int, str, int], note: dict[
         actual=brief(note),
         refs=refs,
     )
-    if ix.shares_slot(note):
-        withhold(found, "another channel has a note at this onset and pitch, which deleting this one would rewrite")
+    if ix.shares_slot(track, note):
+        withhold(
+            found,
+            "the clip holds another note (another channel, or muted) at this beat and pitch, which deleting this one would take too",
+        )
     else:
         offer_edit(ix, found, [delete_call(note)], [(ix.place.region(track, note["clip"]), note["contentBeat"])])
     c.add(found)
@@ -250,7 +261,15 @@ def compare_note(
             refs=clip_ref(note),
         )
         call = suggest.call("notes.set", target=note["clip"], notes=[patch(note, **{name: want[name]})])
-        offer_edit(ix, found, [call], [(ix.place.region(track, note["clip"]), note["contentBeat"])])
+        region = ix.place.region(track, note["clip"])
+        room = ix.place.room(region, note) if region is not None and name == "duration" else None
+        if room is not None and want[name] > room + EPS:
+            withhold(
+                found,
+                f"crosses_pass_end: the clip's pass ends {room:g} beats after this note, so it cannot last longer",
+            )
+        else:
+            offer_edit(ix, found, [call], [(region, note["contentBeat"])])
         c.add(found)
 
 

@@ -359,6 +359,7 @@ async def _track(
     name = row.get("name") or ref.get("name") or track_id
     notes: list[Note] = []
     contents: dict[str, str] = {}
+    slots: dict[str, tuple[tuple[float, int], ...]] = {}
     for clip in clips:
         if clip.get("kind") != "instrument":
             continue
@@ -378,6 +379,9 @@ async def _track(
         if read.get("complete") is False:
             tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
         notes += placed(clip, read.get("notes", []))
+        slots[json.dumps(clip["ref"], sort_keys=True)] = tuple(
+            (float(n["beat"]), int(n["pitch"])) for n in read.get("notes", [])
+        )
         contents[json.dumps(clip["ref"], sort_keys=True)] = hashlib.sha256(
             json.dumps(sorted(json.dumps(n, sort_keys=True) for n in read.get("notes", []))).encode()
         ).hexdigest()
@@ -395,6 +399,7 @@ async def _track(
             float(c["start"]) + float(c["length"]),
             c["ref"],
             tuple(segments(c)) if c.get("kind") == "instrument" else (),
+            slots.get(json.dumps(c["ref"], sort_keys=True), ()),
             contents.get(json.dumps(c["ref"], sort_keys=True)),
         )
         for c in clips

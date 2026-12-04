@@ -54,6 +54,8 @@ class Region:
     ref: dict[str, Any] | None = field(default=None, compare=False)  # the arranger clip ref; None for a MIDI file
     segments: tuple[tuple[float, float, float], ...] = field(default=(), compare=False)
     """An instrument clip's passes (timeline offset from the clip start, content start, content end); index = pass."""
+    slots: tuple[tuple[float, int], ...] = field(default=(), compare=False)
+    """The (beat, pitch) of every note the clip holds, muted ones included (acquisition drops muted notes)."""
     content: str | None = field(default=None, compare=False)
     """A hash of every note the clip holds as notes.get read them; None where the clip was not read. Clips with equal
     content may be aliases (Bitwig lists no pattern identity): unequal content is never an alias."""

@@ -45,6 +45,10 @@ class Placement:
                 return (region, beat - start + content_start) if beat + duration <= end + EPS else "crosses_pass_end"
         return NO_CLIP  # pragma: no cover - the passes cover the whole clip
 
+    def room(self, region: Region, note: dict[str, Any]) -> float:
+        """The beats from the note's content beat to the end of the pass it plays in (a note is cut there)."""
+        return float(region.segments[note["pass"]][2] - note["contentBeat"])
+
     def bars(self, region: Region, content: float) -> list[int]:
         """The song bars where the clip's content beat sounds (every loop pass that plays it)."""
         out = set()
