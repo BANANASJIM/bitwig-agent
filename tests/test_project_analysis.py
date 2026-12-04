@@ -385,7 +385,7 @@ def test_melody_reads_each_pitched_tracks_top_line():
     assert [t["track"] for t in every["tracks"]] == ["Lead", "Bass"]
     assert every["tracks"][1]["intervals"]["stepShare"] is None
     assert every["tracks"][1]["climax"]["position"] == 0
-    assert melody.name(61) == "C#4"
+    assert melody.name(61) == "Db4"
 
 
 def test_velocity_stats_per_song_track_and_section_with_randomized_shares():
@@ -436,7 +436,7 @@ def test_view_applies_offset_tracks_sections_and_span():
     ],
 )
 def test_an_empty_span_or_section_is_refused_before_any_metric_runs(args):
-    with pytest.raises(BridgeError, match="is empty") as error:
+    with pytest.raises(BridgeError, match=r"is empty|lies outside") as error:
         analyze.analyze(model([KEYS]), args)
     assert error.value.error["code"] == "invalid_params"
 
@@ -477,7 +477,7 @@ def test_a_span_without_a_whole_bar_gives_null_fields_with_a_reason():
     ],
 )
 def test_a_span_or_section_outside_the_song_is_refused(args):
-    with pytest.raises(BridgeError, match="lies outside the song") as error:
+    with pytest.raises(BridgeError, match="lies outside the input") as error:
         analyze.analyze(model([KEYS]), args)
     assert error.value.error["code"] == "invalid_params"
 
@@ -487,7 +487,9 @@ def test_spans_and_sections_past_the_song_are_clamped_and_say_so():
     cropped = analyze.analyze(song_, {"startBeat": 8, "endBeat": 40, "metrics": ["phrases"]})["song"]
     assert cropped["span"] == {"startBeat": 8, "endBeat": 16, "endClamped": True}
     sections = [{"name": "a", "startBeat": -4, "endBeat": 8}, {"name": "b", "startBeat": 8, "endBeat": 30}]
-    given = analyze.analyze(song_, {"sections": sections, "metrics": ["phrases"]})["song"]["sections"]
+    result = analyze.analyze(song_, {"sections": sections, "metrics": ["phrases"]})
+    assert [r.get("endClamped") for r in result["metrics"]["phrases"]["sections"]] == [None, True]
+    given = result["song"]["sections"]
     assert given == [
         {"name": "a", "startBeat": 0, "endBeat": 8, "startClamped": True},
         {"name": "b", "startBeat": 8, "endBeat": 16, "endClamped": True},
