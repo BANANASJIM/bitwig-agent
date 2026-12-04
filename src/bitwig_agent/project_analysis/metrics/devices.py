@@ -88,6 +88,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
             "device": d.ref,
             "sidechain": comp.get("ref"),
             "label": comp.get("label"),
+            "source": comp.get("source"),
             "sourceName": comp.get("sourceName"),
         }
         for c in song.chains

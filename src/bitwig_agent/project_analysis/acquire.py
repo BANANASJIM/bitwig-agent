@@ -93,7 +93,7 @@ async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> 
         sends = tuple(
             Send(
                 Control(s.get("ref"), (s.get("value") or {}).get("value"), (s.get("value") or {}).get("display")),
-                s.get("name", ""),
+                s["ref"]["name"],  # tracks.get names a send in its ref
                 s.get("enabled"),
                 s.get("preFader"),
                 s.get("effectTrack"),
