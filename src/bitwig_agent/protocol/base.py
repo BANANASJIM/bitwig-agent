@@ -12,7 +12,6 @@ from pydantic.config import JsonDict
 from bitwig_agent.protocol.annotations import Annotations
 from bitwig_agent.protocol.limits import (
     DEFAULT_TIMEOUT_MS,
-    DEVICE_WINDOW,
     LONG_TIMEOUT_MS,
     MAX_TIMEOUT_MS,
     MIN_TIMEOUT_MS,
@@ -252,17 +251,7 @@ class StatusArgs(StrictModel):
     timeoutMs: int = Field(default=DEFAULT_TIMEOUT_MS, ge=MIN_TIMEOUT_MS, le=MAX_TIMEOUT_MS)
 
 
-class DeviceArgs(StatusArgs):
-    trackId: Uuid
-
-
-class ParameterArgs(DeviceArgs):
-    deviceIndex: int = Field(ge=0, le=DEVICE_WINDOW - 1)
-    expectedDeviceName: Nonempty
-
-
 TRACK = "12345678-1234-1234-1234-123456789abc"
-TARGET = {"trackId": TRACK, "deviceIndex": 0, "expectedDeviceName": "Poly Grid"}
 
 
 PROJECT_READY = ("projectReady",)

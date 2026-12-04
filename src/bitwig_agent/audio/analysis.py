@@ -678,7 +678,7 @@ _register(
     "peak and RMS of the samples, whole span and per window",
     level_metric,
     {"peak": "FS", "rms": "FS", "peakDb": "dBFS", "rmsDb": "dBFS", "deltaDb": "dB", "t": "s"},
-    resolution={"peak": 0.0001, "rms": 0.0001, "peakDb": 0.01, "rmsDb": 0.01},
+    resolution={"peak": 0.0001, "rms": 0.0001, "peakDb": 0.01, "rmsDb": 0.01, "silenceRatio": 0.001},
 )
 _register(
     "onsets",

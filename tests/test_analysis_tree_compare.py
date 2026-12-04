@@ -147,17 +147,24 @@ def test_emit_builds_ranges_over_the_runs_that_measured_each_field():
         reference.emit([{"mix": {"a": None}}], label="empty")
 
 
-def test_flatten_keeps_the_finite_numbers_of_an_envelope_by_path():
+def test_flatten_keeps_the_finite_numbers_the_resolution_table_declares_by_path():
     envelope = {
         "sampleRate": 48000,
         "integratedLufs": -9.5,
-        "limits": {"note": "text", "channels": 2, "x": {"y": 1}},
+        "durationSeconds": 5.0,
+        "gating": {"blocks": 12, "x": {"y": 1}},
         "flag": True,
         "bad": float("inf"),
         "windows": [{"rms": 1}],
         "startSeconds": 0.0,
     }
-    assert compare.flatten(envelope, "loudness") == {"loudness.integratedLufs": -9.5, "loudness.limits.x.y": 1.0}
+    declared = {"resolution": {"integratedLufs": 0.01, "bad": 0.01, "flag": 1, "x": 1}}
+    # the nearest enclosing declared name counts (gating.x.y takes x); echoes and counts have no entry
+    assert compare.flatten(envelope, "loudness", declared) == {
+        "loudness.integratedLufs": -9.5,
+        "loudness.gating.x.y": 1.0,
+    }
+    assert compare.flatten(envelope, "loudness") == {}
 
 
 def test_flatten_addresses_the_items_of_a_band_list_by_name_and_skips_edges_and_configuration():
@@ -169,7 +176,7 @@ def test_flatten_addresses_the_items_of_a_band_list_by_name_and_skips_edges_and_
         ],
         "other": [{"band": "x", "v": 1}],
     }
-    assert compare.flatten(envelope, "pump") == {
+    assert compare.flatten(envelope, "pump", {"resolution": {"medianDipDb": 0.01, "v": 1}}) == {
         "pump.bands[0-120].medianDipDb": -11.5,
         "pump.bands[120-500].medianDipDb": -8.0,
     }
@@ -349,6 +356,9 @@ def test_the_numbers_come_out_of_real_envelopes_with_their_units_and_resolution(
     assert any(n.startswith("stereo.bands[") and n.endswith("].sideFraction") for n in values)
     assert "loudness.sampleRate" not in values
     assert not any(n.endswith(("loHz", "hiHz", "stepBeats")) for n in values)
+    undeclared = ("durationSeconds", "beatsPerBar", "downbeats", "gating.", "blocks")  # echoes and counts, not audio
+    assert not any(u in n for n in values for u in undeclared)
+    assert all(measured.resolution.get(n) is not None for n in values)
     assert (measured.units[band], measured.resolution[band]) == ("dB re reference level", 0.01)
     assert measured.units["loudness.integratedLufs"] == "LUFS"
     assert measured.resolution["loudness.integratedLufs"] == 0.01
@@ -468,7 +478,8 @@ async def test_audio_compare_judges_a_change_against_the_repeat_render_noise(ren
     assert sum(same["quiet"].values()) > 0
     closer = await run({"a": renders["loud"], "b": renders["quiet"], "targets": targets})
     assert (closer["pass"], closer["findings"], closer["deltas"]) == (True, [], [])
-    assert (closer["quiet"]["unknown_noise"], closer["quiet"]["within_noise"]) == (6, 0)
+    # durationSeconds is not a measurement, so it is not among the compared fields
+    assert (closer["quiet"]["unknown_noise"], closer["quiet"]["within_noise"]) == (5, 0)
 
 
 @pytest.mark.anyio
@@ -563,6 +574,50 @@ def test_the_centres_stated_once_serve_every_section(tmp_path):
     measured = compare.measurements({"spectrum": result})
     assert measured.scopes() == ["one", "two"]
     assert any(n.startswith("spectrum.ltasDb[1000]") for n in measured.values["two"])
+
+
+@pytest.mark.anyio
+async def test_a_silent_render_is_unknown_in_the_spectrum_and_hit_ranges_and_never_passes(tmp_path):
+    z = np.zeros(8 * RATE)
+    silent = str(write(tmp_path / "silent.wav", z, z))
+    targets = {
+        "spectrum.hfP99Db": {"min": -60, "max": -20},
+        "spectrum.hfP99MinusP50Db": {"min": 0, "max": 30},
+        "spectrum.hfSpikes": {"min": 0, "max": 5},
+        "hits.pads[36].features.peakDb": {"min": -20, "max": 0},
+    }
+    out = await run({"modes": ["spectrum", "hits"], "bpm": BPM, "hits": HITS, "a": silent, "targets": targets})
+    assert out["pass"] is False
+    assert out["summary"] == {"in": 0, "low": 0, "high": 0, "unknown": 4}
+    assert {f["kind"] for f in out["findings"]} == {"unknown"}
+
+
+@pytest.mark.anyio
+async def test_the_meter_reaches_the_downbeats_the_compare_measures(tmp_path):
+    x = tone(8, -30)
+    for beat in range(0, 16, 3):  # an accent on the downbeat of every 3/4 bar
+        begin = beat * RATE // 2
+        x[begin : begin + RATE // 20] += tone(0.05, -6)
+    path = str(write(tmp_path / "waltz.wav", x, x))
+    target = {"dynamics.downbeatPunchMedianDb": {"min": 100, "max": 200}}
+    base = {"modes": ["dynamics", "spectrum", "pump"], "bpm": BPM, "a": path, "targets": target}
+    values = {}
+    for bar in (4, 3):
+        meter = {} if bar == 4 else {"beatsPerBar": bar}
+        out = await run({**base, **meter})  # pump is not given the meter: audio.analyze would refuse it there
+        values[bar] = next(f["value"] for f in out["findings"] if f["field"] == "dynamics.downbeatPunchMedianDb")
+    assert values[3] > values[4] + 10
+
+
+def test_beats_per_bar_is_a_property_of_the_song_that_needs_a_grid_and_a_mode_that_reads_it():
+    base = {"a": "/tmp/a.wav", "reference": "/tmp/ref.json", "modes": ["dynamics"], "bpm": 120, "beatsPerBar": 3}
+    assert validate_call("audio.compare", base)[0] == base
+    export = {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "modes": ["spectrum"], "bpm": 120, "beatsPerBar": 7}
+    assert validate_call("audio.exportReference", export)[0] == export
+    no_grid = {k: v for k, v in base.items() if k != "bpm"}
+    for bad in (no_grid, {**base, "modes": ["pump", "stereo"]}):
+        with pytest.raises(ValueError, match="beatsPerBar needs bpm or tempoChanges and a mode"):
+            validate_call("audio.compare", bad)
 
 
 @pytest.mark.anyio
