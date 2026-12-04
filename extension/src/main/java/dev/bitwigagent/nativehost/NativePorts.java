@@ -23,6 +23,7 @@ import dev.bitwigagent.grid.GridRemotePageWriter;
 import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
+import dev.bitwigagent.launcher.ClipGain;
 import dev.bitwigagent.launcher.ClipImport;
 import dev.bitwigagent.launcher.ClipPitch;
 import dev.bitwigagent.launcher.ClipSlicer;
@@ -114,6 +115,8 @@ public final class NativePorts {
             port("Exact clip fade bindings unavailable: ", NativeClipFadeAccess::new);
     private final PortHandle<ClipPitch.Access> clipPitch =
             port("Exact audio pitch bindings unavailable: ", NativeClipPitchAccess::new);
+    private final PortHandle<ClipGain.Access> clipGain =
+            port("Exact audio gain bindings unavailable: ", NativeClipGainAccess::new);
     private final PortHandle<ClipImport.Access> clipImports =
             port("Exact audio import bindings unavailable: ", NativeClipImportAccess::new);
     private final PortHandle<Dialogs.Access> dialogs =
@@ -261,6 +264,10 @@ public final class NativePorts {
         return clipPitch;
     }
 
+    public PortHandle<ClipGain.Access> clipGain() {
+        return clipGain;
+    }
+
     public PortHandle<ClipImport.Access> clipImports() {
         return clipImports;
     }
@@ -298,6 +305,7 @@ public final class NativePorts {
                 clipTempo,
                 clipFades,
                 clipPitch,
+                clipGain,
                 clipImports,
                 dialogs);
     }

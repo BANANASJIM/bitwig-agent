@@ -2,6 +2,8 @@ package dev.bitwigagent.arranger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.bitwigagent.launcher.Note;
+import dev.bitwigagent.launcher.NoteFeatures;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 
@@ -19,7 +21,7 @@ public final class ArrangerNotesTest {
 
         static final class Row {
             final int channel, key;
-            final List<double[]> notes = new ArrayList<>();
+            final List<Note> notes = new ArrayList<>();
 
             Row(int c, int k) {
                 channel = c;
@@ -27,11 +29,12 @@ public final class ArrangerNotesTest {
             }
         }
 
-        public Object newNote(double beat, double duration, double velocity) {
-            return new double[] {beat, duration, velocity};
+        public void add(Object clip, Note note) {
+            addRaw(note, note.channel, note.pitch);
         }
 
-        public void addNote(Object clip, Object note, int first, int second) {
+        /** Native {@code note.clip.add(note, channel, key, selection)}. */
+        void addRaw(Note note, int first, int second) {
             // Release builds run with Java assertions off, so a swapped call silently makes a row with channel 60.
             if (assertions && (first < 0 || first > 15))
                 throw new AssertionError("channel " + first + " outside 0..15");
@@ -39,7 +42,7 @@ public final class ArrangerNotesTest {
                 throw new AssertionError("key " + second + " outside 0..127");
             rows.computeIfAbsent(List.of(first, second), k -> new Row(first, second))
                     .notes
-                    .add((double[]) note);
+                    .add(note);
         }
 
         public List<?> rows(Object clip) {
@@ -58,26 +61,19 @@ public final class ArrangerNotesTest {
             return ((Row) row).notes;
         }
 
-        public double start(Object note) {
-            return ((double[]) note)[0];
-        }
-
-        public double length(Object note) {
-            return ((double[]) note)[1];
-        }
-
-        public double velocity01(Object note) {
-            return ((double[]) note)[2];
+        public Note read(int channel, int key, Object note) {
+            Note n = (Note) note;
+            return Note.read(channel, key, n.beatValue(), n.durationValue(), n.velocity / 127.0, n.features);
         }
     }
 
-    /** Notes {beat, pitch, velocity, duration, channel} on one channel. */
-    private static List<double[]> chord(int channel) {
+    /** A chord on one channel. */
+    private static List<Note> chord(int channel) {
         return List.of(
-                new double[] {0, 60, 100, 1, channel},
-                new double[] {1, 64, 100, 1, channel},
-                new double[] {2, 67, 90, 1, channel},
-                new double[] {3, 72, 127, .5, channel});
+                Note.canonical(channel, 60, 0, 1, 100),
+                Note.canonical(channel, 64, 1, 1, 100),
+                Note.canonical(channel, 67, 2, 1, 90),
+                Note.canonical(channel, 72, 3, .5, 127));
     }
 
     @Test
@@ -100,10 +96,28 @@ public final class ArrangerNotesTest {
     }
 
     @Test
+    void readbackComparesOperatorsAndExpressions() {
+        NoteFeatures.Builder b = new NoteFeatures.Builder();
+        b.chance = 0.5;
+        b.expression(NoteFeatures.Expression.TIMBRE, 0.3);
+        List<Note> notes = List.of(Note.canonical(0, 60, 0, 1, 100).with(b.build()));
+        Native kept = new Native(true);
+        ArrangerNotes.write(kept, "clip", notes);
+        assertTrue(ArrangerNotes.verify(kept, "clip", notes).complete, "the note reads back with its features");
+        Native lost = new Native(true);
+        ArrangerNotes.write(lost, "clip", List.of(Note.canonical(0, 60, 0, 1, 100)));
+        ArrangerNotes.Readback readback = ArrangerNotes.verify(lost, "clip", notes);
+        assertTrue(
+                !readback.complete
+                        && readback.json.getAsJsonArray("unverifiedNotes").size() == 1,
+                "a note that lost its operators does not verify");
+    }
+
+    @Test
     void readbackCatchesSwappedRows() {
         // The 0fcbad3 call order (pitch, channel): rows end up with channel 60 and key 0.
         Native host = new Native(false);
-        for (double[] n : chord(0)) host.addNote("clip", host.newNote(n[0], n[3], n[2] / 127.0), (int) n[1], 0);
+        for (Note n : chord(0)) host.addRaw(n, n.pitch, 0);
         ArrangerNotes.Readback readback = ArrangerNotes.verify(host, "clip", chord(0));
         assertTrue(
                 readback.invalidRows == 4
@@ -128,7 +142,7 @@ public final class ArrangerNotesTest {
                 "notes on another channel do not verify");
         Native extra = new Native(true);
         ArrangerNotes.write(extra, "clip", chord(0));
-        extra.addNote("clip", extra.newNote(3.5, .5, .5), 0, 40);
+        extra.add("clip", Note.canonical(0, 40, 3.5, .5, 64));
         assertTrue(
                 !ArrangerNotes.verify(extra, "clip", chord(0)).complete, "an extra note in the clip fails the count");
     }
