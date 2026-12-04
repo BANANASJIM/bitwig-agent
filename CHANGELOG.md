@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
+
 ### Added
 
 - `project.analyze` computes objective metrics from the project's notes and clips instead of audio, or from a MIDI file offline with `midiPath`: layer density per bar and section with the layers each section adds or removes (`density`), section lengths in bars and their power-of-two multiple (`phrases`), the first bar and section of maximum density (`peak`), key per song and section with a chord and Roman numeral per bar (`harmony`), range, step/leap motion, contour and climax of each pitched track's top line (`melody`) and velocity variation with the share of randomized notes (`velocity`). Sections are the cue markers or `sections=[...]`; it only reads (`tracks.list`, `arranger.list`, `notes.get`, `devices.list`). Each metric names its method; values carry no targets or genre defaults. `harmony` needs the new optional `analysis` extra (`pip install 'bitwig-agent[analysis]'`, music21, BSD-3-Clause) and is skipped without it.
@@ -21,10 +25,11 @@ The Python package and the Java extension are released as a matched pair: update
 - `clips.gain` takes an arranger audio clip: each audio event's gain curve gets the change Bitwig's Gain commands make, by the whole `deltaDb` in one Undo step, with no selection or focus, and is read back natively (`gainDb {before, after}`). It was refused for arranger clips.
 - `audio.analyze` takes a span and sections in every mode: `startBeat`/`endBeat` (with `bpm`, and `offsetBeats` for the beat at the file's first sample, such as a lead-in) or `startSeconds`/`endSeconds` analyze one stretch; `sections: [{name, startBeat, endBeat}]` returns one result per section in `sections[]`, with the bounds analyzed in seconds and the fields every section shares stated once. Loudness takes `bars: true` (with `bpm`, `beatsPerBar` default 4) for the integrated LUFS of every full bar, keyed by bar number (bar 1 at beat 0). Every result names its `provenance` (metric, inputs, method) and the `units` of its main fields.
 - `audio.analyze` takes `channel`: `mid` (L+R)/2, `left`, `right` or `side` (L-R)/2. Loudness still reads every channel with the BS.1770 weights unless a channel is named.
+- Maintainers cut a release with one command: `pixi run release X.Y.Z` dates the changelog, bumps the versions, builds the assets, writes `SHA256SUMS` and the AUR recipe's hashes from those bytes, tags, and prints the push and draft-release commands (`--dry-run` changes nothing). A new release-tag workflow rejects a pushed tag whose recipe does not match a fresh sdist build, carries the previous release's hashes, or whose `.SRCINFO` differs from `makepkg --printsrcinfo` ([release procedure](docs/packaging.md#release-procedure)).
 
 ### Changed
 
-- `audio.analyze` modes other than loudness analyze the mid signal (L+R)/2 by default instead of channel 0 (`analyzedChannel` reads `"mid"`; pass `channel: "left"` for the old behaviour). `audio.capture` still reports the left channel's peak and RMS. `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
+- `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
 

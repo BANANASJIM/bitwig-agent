@@ -99,6 +99,7 @@ def test_bars_give_the_loudness_of_every_full_bar_on_the_beat_grid(tmp_path):
     out = run(path, mode="loudness", bpm=BPM, bars=True, offsetBeats=8)  # the file starts on bar 3
     assert [(b["bar"], b["startBeat"], b["endBeat"]) for b in out["bars"]] == [(3, 8, 12), (4, 12, 16), (5, 16, 20)]
     assert [b["integratedLufs"] for b in out["bars"]] == pytest.approx([-30, -20, -10], abs=0.05)
+    assert any("restarts at the bar start" in line for line in out["limits"])
     three = run(path, mode="loudness", bpm=BPM, bars=True, beatsPerBar=3, offsetBeats=8)["bars"]
     assert [(b["bar"], b["startBeat"]) for b in three] == [(4, 9), (5, 12), (6, 15), (7, 18)]  # bar 1 at beat 0
 

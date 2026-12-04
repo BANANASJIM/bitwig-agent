@@ -34,6 +34,10 @@ def test_sections_come_from_sections_or_one_top_level_span():
     assert named == [Section("drop", Bound(0, "Beat"), Bound(32, "Beat"))]
     assert named[0].label == "section 'drop'"
     assert Section().fields() == {}
+    with pytest.raises(ValueError, match="startBeat or startSeconds, not both"):
+        sections_from_args({"sections": [{"name": "a", "startBeat": 0, "startSeconds": 1, "endBeat": 4}]})
+    with pytest.raises(ValueError, match="endBeat or endSeconds, not both"):
+        sections_from_args({"endBeat": 4, "endSeconds": 2})
 
 
 def test_the_registry_holds_each_metric_once():
