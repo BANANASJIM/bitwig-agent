@@ -10,6 +10,7 @@ from pydantic import ValidationError
 import bitwig_agent
 import build
 from bitwig_agent.frontends.cli import command_line
+from bitwig_agent.protocol.capabilities import CAPABILITIES, TAXONOMY
 from bitwig_agent.protocol.verification import (
     HEADLINE_PLATFORM,
     Check,
@@ -75,8 +76,20 @@ def unexercised(run: Path, capability: str) -> list[str]:
     return [method for method in tagged(capability) if not called(method, argvs)]
 
 
+def require_capability(capability: str) -> None:
+    """A verdict is on a capability id; a method name is refused with the capabilities it is tagged with."""
+    if capability in {known.id for known in TAXONOMY}:
+        return
+    tags = CAPABILITIES.get(capability)
+    hint = (
+        f"a method; give one of its capabilities: {', '.join(tags)}" if tags else "the ids are in docs/capabilities.md"
+    )
+    raise SystemExit(f"refusing: unknown capability {capability} ({hint})")
+
+
 def verdict(run: Path, capability: str, result: str, judgement: str) -> Check:
     """Append the verdict on capability for the run, with its methods' contract hashes at the extension's commit."""
+    require_capability(capability)
     checkout_at(clean_commit(run))
     missing = unexercised(run, capability) if result == "pass" else []
     if missing:
