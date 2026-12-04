@@ -183,7 +183,7 @@ def render(standings: list[Standing], host: str, anchors: dict[str, list[str]]) 
         "and the methods have not changed since.",
         f"- **{LABELS['available']}**: the methods exist but have not been tried on a real Bitwig yet.",
         f"- **{LABELS['partial']}**: part of the task is available; the row says what is missing and whether the "
-        "available part is verified.",
+        "available part is verified; [recipes](recipes.md) names the other paths to the goal of a partial task.",
         f"- **{LABELS['none']}**: no method does it yet.",
         "",
         "Tasks marked † are less common and not counted above.",

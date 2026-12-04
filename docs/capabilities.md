@@ -15,7 +15,7 @@ Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide
 
 - **Verified**: tested end to end on a real Bitwig 6.1.10 on Linux, and the methods have not changed since.
 - **Available, not yet verified**: the methods exist but have not been tried on a real Bitwig yet.
-- **Partial**: part of the task is available; the row says what is missing and whether the available part is verified.
+- **Partial**: part of the task is available; the row says what is missing and whether the available part is verified; [recipes](recipes.md) names the other paths to the goal of a partial task.
 - **Not supported**: no method does it yet.
 
 Tasks marked † are less common and not counted above.
