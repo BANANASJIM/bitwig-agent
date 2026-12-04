@@ -32,6 +32,70 @@ class ConstantTempo:
 
 
 @dataclass(frozen=True)
+class PiecewiseTempo:
+    """Tempo changes [(beat, bpm)] in beat order, each holding until the next (the first also before it);
+    offset_beats is the beat at second 0, as for ConstantTempo."""
+
+    changes: tuple[tuple[float, float], ...]
+    offset_beats: float = 0.0
+
+    def _elapsed(self, beat: float) -> float:
+        """Seconds from beat 0 to beat (negative before it)."""
+        first_beat, first_bpm = self.changes[0]
+        if beat <= first_beat:
+            return beat * 60 / first_bpm
+        total = first_beat * 60 / first_bpm
+        bounds = [b for b, _ in self.changes[1:]] + [math.inf]
+        for (start, bpm), stop in zip(self.changes, bounds, strict=True):
+            total += (min(beat, stop) - start) * 60 / bpm
+            if beat <= stop:
+                break
+        return total
+
+    def seconds(self, beat: float) -> float:
+        return self._elapsed(beat) - self._elapsed(self.offset_beats)
+
+    def beat(self, seconds: float) -> float:
+        target = seconds + self._elapsed(self.offset_beats)
+        first_beat, first_bpm = self.changes[0]
+        if target <= self._elapsed(first_beat):
+            return target * first_bpm / 60
+        bounds = [b for b, _ in self.changes[1:]] + [math.inf]
+        for (start, bpm), stop in zip(self.changes, bounds, strict=True):
+            if target <= self._elapsed(stop):
+                return start + (target - self._elapsed(start)) * bpm / 60
+        raise AssertionError("unreachable: the last segment is open-ended")  # pragma: no cover
+
+
+class Meter(Protocol):
+    """Where bars fall: the bar grid every per-bar row uses (one meter today; a meter map can implement it later)."""
+
+    def bars(self, start: float, end: float) -> list[Bar]: ...
+
+    def bar_of(self, beat: float) -> float: ...
+
+    def beat_of(self, bar: float) -> float: ...
+
+
+@dataclass(frozen=True)
+class ConstantMeter:
+    """One time signature throughout; bar 1 starts at origin_beat (4 for a one-bar 4/4 lead-in, which is bar 0)."""
+
+    beats_per_bar: float = 4.0
+    origin_beat: float = 0.0
+
+    def bars(self, start: float, end: float) -> list[Bar]:
+        return bars(start, end, self.beats_per_bar, self.origin_beat)
+
+    def bar_of(self, beat: float) -> float:
+        """The bar position of a beat, 1 at origin_beat; fractional inside a bar."""
+        return 1 + (beat - self.origin_beat) / self.beats_per_bar
+
+    def beat_of(self, bar: float) -> float:
+        return self.origin_beat + (bar - 1) * self.beats_per_bar
+
+
+@dataclass(frozen=True)
 class Bound:
     value: float
     unit: Unit
@@ -58,6 +122,7 @@ class Section:
     name: str | None = None
     start: Bound | None = None
     end: Bound | None = None
+    clamped: tuple[str, ...] = ()  # the sides ("start", "end") resolve moved onto the input's extent
 
     @property
     def label(self) -> str:
@@ -70,12 +135,38 @@ class Section:
         for side, bound in (("start", self.start), ("end", self.end)):
             if bound is not None:
                 out[f"{side}{bound.unit}"] = bound.value
-        return out
+        return {**out, **self.flags()}
+
+    def values(self, unit: Unit) -> tuple[float, float]:
+        """The two bound values of a section resolve put in unit."""
+        if self.start is None or self.end is None or {self.start.unit, self.end.unit} != {unit}:
+            raise ValueError(f"{self.label} is not resolved to {unit.lower()}s")
+        return self.start.value, self.end.value
+
+    def flags(self) -> dict[str, bool]:
+        """startClamped/endClamped for each side resolve clamped."""
+        return {f"{side}Clamped": True for side in self.clamped}
+
+    def resolve(self, start: float, end: float, unit: Unit, tempo: TempoMap | None) -> Section:
+        """The section with both bounds in unit on an input that spans [start, end): a missing bound is the
+        input's, a bound past either end is clamped onto it (recorded in clamped, echoed as startClamped or
+        endClamped). ValueError when the section is empty or lies outside the input, or a bound needs a tempo
+        there is none of. The one clamping rule every analysis tool uses."""
+        convert = Bound.seconds if unit == "Seconds" else Bound.beat
+        units = "seconds" if unit == "Seconds" else "beats"
+        low = start if self.start is None else convert(self.start, tempo)
+        high = end if self.end is None else convert(self.end, tempo)
+        if low >= end or high <= start:
+            raise ValueError(f"{self.label} ({low:g}-{high:g}) lies outside the input ({start:g}-{end:g} {units})")
+        if high <= low:
+            raise ValueError(f"{self.label} is empty: it ends at {high:g}, not after its start {low:g} ({units})")
+        clamped = tuple(side for side, out in (("start", low < start), ("end", high > end)) if out)
+        return Section(self.name, Bound(max(low, start), unit), Bound(min(high, end), unit), clamped)
 
 
 @dataclass(frozen=True)
 class Bar:
-    """Bar number (bar 1 starts at beat 0) and its beats."""
+    """Bar number (bar 1 starts at the meter's origin, beat 0 by default) and its beats."""
 
     number: int
     start: float
@@ -89,13 +180,14 @@ class Bar:
 BAR_EPSILON = 1e-3  # beats: a bound one sample off a bar line still counts as on it
 
 
-def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0) -> list[Bar]:
-    """The full bars between two beats, on the grid of bar 1 at beat 0 (one meter throughout)."""
-    first = math.ceil(start_beat / beats_per_bar - BAR_EPSILON / beats_per_bar)
+def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0, origin_beat: float = 0.0) -> list[Bar]:
+    """The full bars between two beats, on the grid of bar 1 at origin_beat (one meter throughout; bars before the
+    origin are numbered 0, -1, ...)."""
+    first = math.ceil((start_beat - origin_beat) / beats_per_bar - BAR_EPSILON / beats_per_bar)
     out = []
     k = first
-    while (k + 1) * beats_per_bar <= end_beat + BAR_EPSILON:
-        out.append(Bar(k + 1, k * beats_per_bar, (k + 1) * beats_per_bar))
+    while origin_beat + (k + 1) * beats_per_bar <= end_beat + BAR_EPSILON:
+        out.append(Bar(k + 1, origin_beat + k * beats_per_bar, origin_beat + (k + 1) * beats_per_bar))
         k += 1
     return out
 

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 
 from bitwig_agent.protocol.base import Nonempty, ToolSpec, long_timeout, omitted, validate_local_path
-from bitwig_agent.protocol.sections import SpanArgs
+from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, SpanArgs
 
 PROJECT_METRICS = ("density", "phrases", "peak", "harmony", "melody", "velocity")
 """The metrics project.analyze runs (bitwig_agent.project_analysis.metrics registers each as project.<name>)."""
@@ -15,6 +15,11 @@ TrackName = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class ProjectAnalyzeArgs(SpanArgs):
+    sections: SECTIONS_FIELD = omitted(
+        description="Sections [{name, startBeat|startSeconds, endBeat|endSeconds}] in place of the cue markers; every "
+        "metric reports each in its sections[] (name, startBeat, endBeat, startClamped/endClamped where the song "
+        "clamped it)."
+    )
     timeoutMs: int = long_timeout()
     midiPath: Nonempty = omitted(
         description="Analyze this absolute .mid/.midi file offline instead of the open project (no Bitwig needed); "
@@ -25,6 +30,10 @@ class ProjectAnalyzeArgs(SpanArgs):
     )
     tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = omitted(
         description="Only these tracks, by exact name; default every track with notes or clips."
+    )
+    originBeat: Beat = omitted(
+        description="The project beat where song bar 1 starts (default 0; 4 for a one-bar 4/4 lead-in, which is "
+        "then bar 0). Every bar number follows it; beats and offsetBeats do not move."
     )
     melodyTracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = omitted(
         description="melody: only these tracks; default every pitched track."
@@ -44,7 +53,7 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "notes.get of each arranger instrument clip, devices.list; nothing is written or selected), or an absolute MIDI "
     "file with midiPath (offline). Launcher clips and muted tracks are left out; one tempo and meter are assumed. "
     "Sections are the cue markers (material before the first is '(start)'; none: one '(song)' section), or "
-    "sections=[{name, startBeat, endBeat}]; startBeat/endBeat crop the song; offsetBeats is the beat at second 0 for "
+    "sections=[{name, startBeat, endBeat}]; startBeat/endBeat crop the song; originBeat is where song bar 1 starts; offsetBeats is the beat at second 0 for "
     "every seconds value. metrics (default all): density (active tracks and onsets per beat per bar and section, "
     "layers added/removed at each section boundary), phrases (section length in bars, largest power-of-two "
     "multiple), peak (first bar/section of maximum density: a time-to-peak proxy), harmony (music21 key per song and "

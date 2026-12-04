@@ -23,9 +23,12 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_poly
 
+from bitwig_agent.analysis import pitch
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
+from bitwig_agent.analysis.pitch import MODES
+from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness
+from bitwig_agent.audio import loudness, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -42,7 +45,6 @@ QUIET_RMS = 0.001
 LEAP_SEMITONES = 5
 STEP_SEMITONES = 2
 SEMITONE_CENTS = 100
-MIN_ENERGY = 1e-12
 
 
 def _peak(x: Signal) -> float:
@@ -197,9 +199,6 @@ def find_onsets(x: Signal, rate: int, threshold: float, skip: float, method: str
     return flux_onsets(x, rate, threshold, skip)
 
 
-NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
-
-
 def _melody_summary(notes: list[tuple[float, float]], rounded: list[int]) -> dict[str, Any]:
     ivs = [b - a for a, b in pairwise(rounded)]
     leaps = [i for i, v in enumerate(ivs) if abs(v) >= LEAP_SEMITONES]
@@ -282,27 +281,14 @@ CHROMA_STOP_DB = 80.0
 CHROMA_FLOOR = 1e-6  # in-range power 60 dB below the window's total mean square (all frequencies) is no pitched content
 CHROMA_MAX_SAMPLES = 65536  # longest single chroma FFT (about 16 s at CHROMA_RATE); longer windows are split
 CHROMA_MIN_SAMPLES = 4000  # a leftover shorter than this (1 s) is dropped
-MODES = {
-    "ionian": (0, 2, 4, 5, 7, 9, 11),
-    "dorian": (0, 2, 3, 5, 7, 9, 10),
-    "phrygian": (0, 1, 3, 5, 7, 8, 10),
-    "lydian": (0, 2, 4, 6, 7, 9, 11),
-    "mixolydian": (0, 2, 4, 5, 7, 9, 10),
-    "aeolian": (0, 2, 3, 5, 7, 8, 10),
-    "locrian": (0, 1, 3, 5, 6, 8, 10),
-    "harmonic_minor": (0, 2, 3, 5, 7, 8, 11),
-}
-_TONICS = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 
 def parse_key(key: str) -> tuple[int, str]:
     """'F:aeolian' / 'C#:dorian' / 'Bb:ionian' -> (tonic pitch class, mode)."""
-    tonic, _, mode = key.partition(":")
-    pc = _TONICS.get(tonic[:1].upper())
-    accidental = tonic[1:]
-    if pc is None or accidental not in ("", "#", "b") or mode.lower() not in MODES:
-        raise WavError(f"key must look like 'F:aeolian' (tonic A-G with optional #/b; mode one of {', '.join(MODES)})")
-    return (pc + {"": 0, "#": 1, "b": -1}[accidental]) % 12, mode.lower()
+    try:
+        return pitch.parse_key(key)
+    except ValueError as exc:
+        raise WavError(str(exc)) from exc
 
 
 def _frame_power(x: Signal, starts: Any) -> Signal:
@@ -466,9 +452,8 @@ def stereo_correlation(channels: list[Signal]) -> float | None:
     """Pearson correlation of the two channels; None for mono or a silent channel."""
     if len(channels) < 2:  # noqa: PLR2004 - left and right
         return None
-    a, b = channels[0] - channels[0].mean(), channels[1] - channels[1].mean()
-    saa, sbb = float(a @ a), float(b @ b)
-    return round(float(a @ b) / math.sqrt(saa * sbb), 3) if saa > MIN_ENERGY and sbb > MIN_ENERGY else None
+    corr = stereo.pearson(channels[0], channels[1])
+    return None if corr is None else round(corr, 3)
 
 
 # ---- spectrogram ----------------------------------------------------------------------------------------
@@ -700,9 +685,10 @@ _register(
     "bands",
     "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
     bands_metric,
-    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "stereoCorrelation": "Pearson r", "t": "s"},
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
+REGISTRY.register(stereo.METRIC)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
@@ -723,7 +709,9 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         "sampleRate": source.rate,
         "channels": len(source.channels),
         "durationSeconds": round(source.frames / source.rate, 3),
-        "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
+        "analyzedChannel": "all"
+        if args["mode"] == "stereo" or (args["mode"] == "loudness" and "channel" not in args)
+        else channel,
     }
     whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
 

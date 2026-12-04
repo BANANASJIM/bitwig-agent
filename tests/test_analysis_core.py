@@ -4,7 +4,16 @@ import pytest
 from pydantic import ValidationError
 
 from bitwig_agent.analysis.metrics import Metric, MissingExtra, Registry, envelope, evaluate
-from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
+from bitwig_agent.analysis.sections import (
+    Bar,
+    Bound,
+    ConstantMeter,
+    ConstantTempo,
+    PiecewiseTempo,
+    Section,
+    bars,
+    sections_from_args,
+)
 from bitwig_agent.protocol.sections import SpanArgs
 
 
@@ -153,3 +162,45 @@ def test_span_arguments_report_the_bounds_given_and_whether_beats_are_used():
     assert SpanArgs(startSeconds=1).uses_beats() is False
     assert SpanArgs(offsetBeats=-4).uses_beats() is True
     assert SpanArgs.model_validate({"sections": [{"name": "a", "startSeconds": 0, "endBeat": 2}]}).uses_beats() is True
+
+
+def test_resolve_is_the_one_clamping_rule_every_tool_uses():
+    tempo = ConstantTempo(120)
+    inside = Section("a", Bound(2, "Beat"), Bound(2.0, "Seconds")).resolve(0, 16, "Beat", tempo)
+    assert (inside.values("Beat"), inside.clamped, inside.fields()) == (
+        (2, 4),
+        (),
+        {"name": "a", "startBeat": 2, "endBeat": 4},
+    )
+    both = Section("b", Bound(-4, "Beat"), Bound(20, "Beat")).resolve(0, 16, "Beat", None)
+    assert both.fields() == {"name": "b", "startBeat": 0, "endBeat": 16, "startClamped": True, "endClamped": True}
+    assert Section().resolve(1, 3, "Seconds", None).values("Seconds") == (1, 3)
+    with pytest.raises(ValueError, match=r"the span \(16-20\) lies outside the input \(0-16 beats\)"):
+        Section(None, Bound(16, "Beat"), Bound(20, "Beat")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="is empty"):
+        Section(None, Bound(8, "Beat"), Bound(4, "Beat")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="needs a tempo"):
+        Section(None, Bound(1, "Seconds")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="not resolved to seconds"):
+        inside.values("Seconds")
+
+
+def test_a_piecewise_tempo_integrates_its_changes_both_ways():
+    tempo = PiecewiseTempo(((0, 120), (8, 60)))
+    assert [tempo.seconds(b) for b in (-2, 0, 4, 8, 10)] == [-1, 0, 2, 4, 6]
+    assert [tempo.beat(s) for s in (-1, 2, 4, 6)] == [-2, 4, 8, 10]
+    late = PiecewiseTempo(((4, 120), (8, 60)), offset_beats=4)  # first change after beat 0 holds before it too
+    assert (late.seconds(4), late.seconds(10), late.beat(4.0)) == (0, 4, 10)
+    assert late.beat(late.seconds(1)) == pytest.approx(1)
+
+
+def test_a_constant_meter_is_the_bar_grid_from_its_origin():
+    meter = ConstantMeter(3)
+    assert (meter.bar_of(6), meter.beat_of(3), [b.number for b in meter.bars(0, 9)]) == (3, 6, [1, 2, 3])
+    lead_in = ConstantMeter(4, origin_beat=4)
+    assert (lead_in.bar_of(4), lead_in.bar_of(2), lead_in.beat_of(3)) == (1, 0.5, 12)
+    assert [b.fields() for b in lead_in.bars(0, 12)] == [
+        {"bar": 0, "startBeat": 0, "endBeat": 4},
+        {"bar": 1, "startBeat": 4, "endBeat": 8},
+        {"bar": 2, "startBeat": 8, "endBeat": 12},
+    ]
