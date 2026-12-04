@@ -27,9 +27,19 @@ from bitwig_agent.analysis import pitch
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.pitch import MODES
 from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
-from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import bandsplit, dynamics, loudness, pump, spectrum, stereo
+from bitwig_agent.analysis.sections import (
+    Bar,
+    Bound,
+    ConstantTempo,
+    PiecewiseTempo,
+    Section,
+    TempoMap,
+    bars,
+    sections_from_args,
+)
+from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, spectrum, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
+from bitwig_agent.audio.source import rms as _rms
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
 FFT_SIZE = 4096
@@ -55,10 +65,6 @@ def _envelope(x: Signal, hop: int) -> Signal:
     """Peak of |x| over each full hop."""
     count = len(x) // hop
     return np.abs(x[: count * hop]).reshape(count, hop).max(axis=1)
-
-
-def _rms(seg: Signal) -> float:
-    return float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
 
 
 def window_bounds(frames: int, rate: int, seconds: float) -> list[tuple[int, int]]:
@@ -702,6 +708,7 @@ REGISTRY.register(stereo.METRIC)
 REGISTRY.register(pump.METRIC)
 REGISTRY.register(dynamics.METRIC)
 REGISTRY.register(spectrum.METRIC)
+REGISTRY.register(hits.METRIC)
 ALL_CHANNEL_MODES = ("loudness", "stereo", "dynamics")  # read every channel unless `channel` names one
 
 
@@ -715,7 +722,10 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
     if "reference" in args:
         other = load(args["reference"])
         reference = (other.rate, other.signal(channel))
-    tempo = ConstantTempo(args["bpm"], args.get("offsetBeats", 0.0)) if "bpm" in args else None
+    offset = args.get("offsetBeats", 0.0)
+    tempo: TempoMap | None = ConstantTempo(args["bpm"], offset) if "bpm" in args else None
+    if "tempoChanges" in args:
+        tempo = PiecewiseTempo(tuple((float(b), float(bpm)) for b, bpm in args["tempoChanges"]), offset)
     metric = REGISTRY[f"audio.{args['mode']}"]
     base: dict[str, Any] = {
         "path": args["path"],

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.core import arranger_timeline, notes_grid
+from bitwig_agent.song import text as song_text
 
 Renderer = Callable[[dict[str, Any]], str]
 
@@ -17,6 +18,10 @@ VIEWS: dict[tuple[str, str], tuple[Renderer, str]] = {
     ("arranger.list", "timeline"): (
         arranger_timeline.render,
         "a read-only tracks x bars timeline with a clip legend in beats, markers, tempo and off-grid clips",
+    ),
+    ("song.view", "text"): (
+        song_text.render,
+        "a read-only text view: song map, bar grid (section, chords, layers, onsets) and what could not be read",
     ),
 }
 

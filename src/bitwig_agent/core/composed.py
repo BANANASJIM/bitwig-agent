@@ -15,6 +15,7 @@ from bitwig_agent.grid.export import export as grid_export
 from bitwig_agent.grid.probe import probe as grid_probe
 from bitwig_agent.grid.render import render as grid_render
 from bitwig_agent.project_analysis import analyze as project_analysis
+from bitwig_agent.song import view as song_view
 
 
 async def batch_calls(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -58,6 +59,7 @@ HANDLERS = {
     "audio.capture": pipewire.capture,
     "audio.analyze": audio_analyze,
     "project.analyze": project_analysis.handle,
+    "song.view": song_view.handle,
     "diagnostics.get": diagnostics,
     "presets.search": presets_search,
 }
