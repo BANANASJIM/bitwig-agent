@@ -40,6 +40,8 @@ def meter_of(signature: str | None) -> ConstantMeter:
 
 TRANSPORT = {"kind": "parameter", "owner": {"kind": "transport"}}
 BPM = re.compile(r"\s*(\d+(?:\.\d+)?)")
+TEMPO_RANGE = (20.0, 666.0)  # the bpm the tempo lane's normalized 0..1 value spans (PROTOCOL: transport lanes)
+DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a value it disagrees with by more is not read
 
 
 async def _lane(client: Any, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -57,17 +59,47 @@ async def _lane(client: Any, lane: str, timeout_ms: int, unknown: list[dict[str,
     return list(read.get("points", []))
 
 
-def tempo_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) -> TempoMap | None:
+def _gap(reason: str, **detail: Any) -> dict[str, Any]:
+    return {"element": "tempoLane", "method": "automation.points.get", "reason": reason, **detail}
+
+
+def _tempo_points(
+    points: list[dict[str, Any]], current: float | None, unknown: list[dict[str, Any]]
+) -> list[tuple[float, float, str]] | None:
+    """(beat, bpm, interpolation) of each tempo point, or None (listed under unknown) when one cannot be trusted: the
+    bpm is the point's normalized value on the lane's 20-666 range, confirmed by the point's own display text within
+    its rounding, and an interpolation other than linear or hold is not read. A lane that starts after beat 0 gets the
+    current transport tempo at beat 0."""
+    low, high = TEMPO_RANGE
+    out: list[tuple[float, float, str]] = []
+    for point in points:
+        bpm = low + float(point["value"]) * (high - low)
+        shown = BPM.match(str(point.get("display", "")))
+        if not shown or abs(float(shown.group(1)) - bpm) > DISPLAY_ROUNDING:
+            unknown.append(
+                _gap("unreadable_bpm", beat=float(point["beat"]), value=point["value"], display=point.get("display"))
+            )
+            return None
+        if point.get("interpolation") not in ("linear", "hold"):
+            unknown.append(
+                _gap("unknown_interpolation", beat=float(point["beat"]), interpolation=point.get("interpolation"))
+            )
+            return None
+        out.append((float(point["beat"]), bpm, point["interpolation"]))
+    if out[0][0] > 0:
+        if current is None:
+            unknown.append(_gap("no_tempo_at_start", firstBeat=out[0][0]))
+            return None
+        out.insert(0, (0.0, current, "hold"))
+    return out
+
+
+def tempo_of(points: list[dict[str, Any]], current: float | None, unknown: list[dict[str, Any]]) -> TempoMap | None:
     """The tempo lane as a piecewise tempo map: each point's bpm holds to the next (a step is two points at one beat,
     the later one wins). A linear ramp between two bpm values is held at its start value and listed under unknown."""
-    bpms = [BPM.match(str(p.get("display", ""))) for p in points]
-    if not points or not all(bpms):
-        if points:
-            unknown.append({"element": "tempoLane", "method": "automation.points.get", "reason": "unreadable_display"})
+    values = _tempo_points(points, current, unknown) if points else None
+    if values is None:
         return None
-    values = [
-        (float(p["beat"]), float(m.group(1)), p.get("interpolation")) for p, m in zip(points, bpms, strict=True) if m
-    ]
     changes: list[tuple[float, float]] = []
     ramps = []
     for i, (beat, bpm, interpolation) in enumerate(values):
@@ -79,9 +111,7 @@ def tempo_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) -> Tem
         if not changes or changes[-1][1] != bpm:
             changes.append((beat, bpm))
     if ramps:
-        unknown.append(
-            {"element": "tempoLane", "method": "automation.points.get", "reason": "ramps_not_followed", "ramps": ramps}
-        )
+        unknown.append(_gap("ramps_not_followed", ramps=ramps))
     return PiecewiseTempo(tuple(changes)) if len(changes) > 1 else ConstantTempo(changes[0][1])
 
 
@@ -176,7 +206,9 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
         tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
     unknown: list[dict[str, Any]] = []
-    tempo_lane = tempo_of(await _lane(client, "tempo", timeout_ms, unknown), unknown)
+    current = arranger.get("tempo")
+    lane = await _lane(client, "tempo", timeout_ms, unknown)
+    tempo_lane = tempo_of(lane, None if current is None else float(current), unknown)
     signature = signature_of(await _lane(client, "timeSignature", timeout_ms, unknown), unknown) or arranger.get(
         "timeSignature"
     )
@@ -201,8 +233,7 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         source["unknown"] = unknown
     if partial:
         source["partialClips"] = partial
-    bpm = arranger.get("tempo")
-    tempo = tempo_lane or (None if bpm is None else ConstantTempo(float(bpm)))
+    tempo = tempo_lane or (None if current is None else ConstantTempo(float(current)))
     return Song(tuple(tracks), markers, meter, tempo, end, source)
 
 

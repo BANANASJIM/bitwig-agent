@@ -130,7 +130,14 @@ def arranger_clip(track, name, start, length, kind="instrument"):
     }
 
 
+def bpm_point(beat, bpm, interpolation="hold", display=None):
+    """A tempo lane point as native reads it: the value normalized over 20-666 bpm and the display text."""
+    shown = display if display is not None else f"{bpm:g} bpm"
+    return {"beat": beat, "value": (bpm - 20) / 646, "display": shown, "interpolation": interpolation}
+
+
 def point(beat, display, interpolation="hold"):
+    """A time-signature lane point: stepped, its display is the signature."""
     return {"beat": beat, "value": 0.5, "display": display, "interpolation": interpolation}
 
 
@@ -138,9 +145,7 @@ class Host:
     """The read methods project.analyze calls, over a small arrangement."""
 
     def __init__(self, complete=True, lanes=None):
-        self.lanes = (
-            lanes if lanes is not None else {"tempo": [point(0, "150 bpm")], "timeSignature": [point(0, "3/4")]}
-        )
+        self.lanes = lanes if lanes is not None else {"tempo": [bpm_point(0, 150)], "timeSignature": [point(0, "3/4")]}
         keys, drums, vox, muted = (
             track_ref("k", "Keys"),
             track_ref("d", "Drums"),
@@ -220,15 +225,55 @@ def read_lanes(**lanes):
 
 
 def test_the_tempo_lane_makes_a_piecewise_tempo_and_a_step_is_two_points_at_one_beat():
-    song = read_lanes(tempo=[point(0, "120 bpm"), point(8, "120 bpm"), point(16, "90 bpm"), point(16, "140.5 bpm")])
+    song = read_lanes(tempo=[bpm_point(0, 120), bpm_point(8, 120), bpm_point(16, 90), bpm_point(16, 140.5)])
     assert song.tempo == PiecewiseTempo(((0.0, 120.0), (16.0, 140.5)))
     assert "unknown" not in song.source
     assert song.source["complete"] is True
-    assert read_lanes(tempo=[point(0, "100 bpm")]).tempo == ConstantTempo(100)
+    assert read_lanes(tempo=[bpm_point(0, 100)]).tempo == ConstantTempo(100)
+
+
+def test_the_bpm_is_the_normalized_value_so_a_display_rounded_to_whole_bpm_loses_nothing():
+    song = read_lanes(tempo=[bpm_point(0, 128.4, display="128 bpm")])
+    assert isinstance(song.tempo, ConstantTempo)
+    assert song.tempo.bpm == pytest.approx(128.4)
+
+
+def test_a_tempo_the_display_does_not_confirm_is_unknown_and_the_arranger_tempo_stays():
+    song = read_lanes(tempo=[bpm_point(0, 130, display="128 bpm")])
+    assert song.tempo == ConstantTempo(150)
+    assert song.source["complete"] is False
+    assert song.source["unknown"] == [
+        {
+            "element": "tempoLane",
+            "method": "automation.points.get",
+            "reason": "unreadable_bpm",
+            "beat": 0.0,
+            "value": pytest.approx((130 - 20) / 646),
+            "display": "128 bpm",
+        }
+    ]
+    assert read_lanes(tempo=[bpm_point(0, 120, display="fast")]).source["unknown"][0]["reason"] == "unreadable_bpm"
+
+
+def test_an_interpolation_other_than_linear_or_hold_is_unknown_not_guessed():
+    song = read_lanes(tempo=[bpm_point(0, 100), bpm_point(8, 120, interpolation="bezier")])
+    assert song.tempo == ConstantTempo(150)
+    assert song.source["unknown"][0]["reason"] == "unknown_interpolation"
+    assert song.source["unknown"][0]["interpolation"] == "bezier"
+
+
+def test_a_lane_that_starts_after_beat_zero_holds_the_current_tempo_before_its_first_point():
+    song = read_lanes(tempo=[bpm_point(8, 120)])
+    assert song.tempo == PiecewiseTempo(((0.0, 150.0), (8.0, 120.0)))
+    gaps: list = []
+    assert acquire.tempo_of([bpm_point(8, 120)], None, gaps) is None
+    assert gaps == [
+        {"element": "tempoLane", "method": "automation.points.get", "reason": "no_tempo_at_start", "firstBeat": 8.0}
+    ]
 
 
 def test_a_tempo_ramp_is_held_at_its_start_value_and_listed():
-    song = read_lanes(tempo=[point(0, "100 bpm", "linear"), point(8, "120 bpm")])
+    song = read_lanes(tempo=[bpm_point(0, 100, "linear"), bpm_point(8, 120)])
     assert song.tempo == PiecewiseTempo(((0.0, 100.0), (8.0, 120.0)))
     assert song.source["unknown"] == [
         {
@@ -268,9 +313,6 @@ def test_an_unreadable_lane_is_unknown_with_the_reads_reason_never_assumed():
         },
         {"element": "timeSignatureLane", "method": "automation.points.get", "reason": "truncated"},
     ]
-    bad = read_lanes(tempo=[point(0, "fast")])
-    assert bad.source["unknown"][0]["reason"] == "unreadable_display"
-    assert bad.tempo == ConstantTempo(150)
 
 
 def test_a_cut_note_list_marks_the_source_incomplete():
