@@ -39,6 +39,7 @@ from bitwig_agent.analysis.sections import (
 )
 from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
+from bitwig_agent.audio.source import rms as _rms
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
 FFT_SIZE = 4096
@@ -64,10 +65,6 @@ def _envelope(x: Signal, hop: int) -> Signal:
     """Peak of |x| over each full hop."""
     count = len(x) // hop
     return np.abs(x[: count * hop]).reshape(count, hop).max(axis=1)
-
-
-def _rms(seg: Signal) -> float:
-    return float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
 
 
 def window_bounds(frames: int, rate: int, seconds: float) -> list[tuple[int, int]]:

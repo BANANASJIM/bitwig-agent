@@ -5,8 +5,9 @@ import math
 import numpy as np
 import pytest
 from pydantic import ValidationError
-from test_audio_sections import RATE, run, write
+from test_audio_sections import RATE, run, tone, write
 
+from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
 TAU = 0.04  # decay time constant of a test hit: -30 dB after 3.45 * TAU = 138 ms
@@ -223,3 +224,119 @@ def test_bands_set_the_share_edges(tmp_path):
 def test_hits_arguments_are_validated(args, text):
     with pytest.raises(ValidationError, match=text):
         validate_call("audio.analyze", {"path": "/tmp/x.wav", **args})
+
+
+@pytest.mark.parametrize("order", [(36, 38), (38, 36)])
+def test_simultaneous_notes_are_contaminated_in_either_key_order(tmp_path, order):
+    both = burst(-6, 80.0) + burst(-9, 5000.0, tau=0.02)
+    x = train(2.0, (0.1, burst(-6, tau=0.3, seconds=1.0)), (0.5, both), (1.2, burst(-6)))
+    hits = [{"seconds": 0.1, "key": 1}, *({"seconds": 0.5, "key": k} for k in order), {"seconds": 1.2, "key": 2}]
+    out = measure(tmp_path, x, hits)
+    first, *pair, last = out["hits"]
+    assert first["endedBy"] == "next"
+    assert first["windowMs"] == pytest.approx(400, abs=3)  # to the group's onset, not to a zero-length neighbour
+    assert [r["coincident"] for r in pair] == [2, 2]
+    assert not any(r["clean"] or "peakDb" in r for r in pair)
+    assert last["clean"]
+    pads = {p["key"]: p for p in out["pads"]}
+    for key in order:
+        assert pads[key]["method"] is None
+        assert pads[key]["coincident"] == 1
+    assert pads[2]["method"] == "clean"
+
+
+def test_hits_outside_the_file_are_reported_not_measured(tmp_path):
+    x = train(1.0, (0.5, burst(-6)))
+    last = len(x) / RATE
+    out = measure(
+        tmp_path, x, [{"seconds": 0.5}, {"seconds": last - 1 / RATE}, {"seconds": last}, {"seconds": last + 3}]
+    )
+    assert [r.get("reason") for r in out["hits"]] == [None, None, "after the file end", "after the file end"]
+    assert out["hits"][0]["clean"]
+    assert not out["hits"][1]["clean"]  # at the very end: no window to measure
+    assert out["hitCount"] == 4
+    assert out["detectedCount"] == 1
+
+
+def test_a_note_before_the_file_start_through_the_beat_offset_is_reported(tmp_path):
+    x = train(2.0, (0.5, burst(-6)))
+    out = measure(tmp_path, x, [{"beat": -1.5}, {"beat": 0.0}], bpm=120, offsetBeats=-1)
+    early, played = out["hits"]
+    assert (early["t"], early["reason"]) == (
+        -0.25,
+        "before the file start",
+    )  # beat -1.5 is 0.25 s before beat -1 at 0 s
+    assert played["t"] == 0.5
+    assert played["detected"]
+
+
+def test_hits_outside_the_file_belong_to_the_edge_sections(tmp_path):
+    x = train(2.0, (0.5, burst(-6)))
+    out = measure(
+        tmp_path,
+        x,
+        [{"seconds": 0.5}, {"seconds": 5.0}],
+        sections=[{"name": "a", "startSeconds": 0, "endSeconds": 1}, {"name": "b", "startSeconds": 1, "endSeconds": 2}],
+    )
+    a, b = out["sections"]
+    assert (a["hitCount"], b["hitCount"]) == (1, 1)
+    assert b["hits"][0]["reason"] == "after the file end"
+
+
+def test_refine_zero_keeps_the_note_time_and_refinement_stays_in_range(tmp_path):
+    x = train(1.0, (0.3, burst(-6, tau=0.02)))
+    fixed = measure(tmp_path, x, [{"seconds": 0.2995}], refineMs=0)["hits"][0]
+    assert fixed["offsetMs"] == 0
+    near = measure(tmp_path, x, [{"seconds": 0.28}], refineMs=5)["hits"][0]
+    assert abs(near["offsetMs"]) <= 5
+
+
+def dips(seconds_at, length, tau=0.03):
+    """A 997 Hz tone ducked by 80 % at every time of seconds_at, recovering with time constant tau."""
+    t = np.arange(int(length * RATE)) / RATE
+    gain = np.ones_like(t)
+    for s in seconds_at:
+        after = t >= s
+        gain[after] = np.minimum(gain[after], 1 - 0.8 * np.exp(-(t[after] - s) / tau))
+    return 0.5 * np.sin(2 * math.pi * 997 * t) * gain
+
+
+def test_pump_windows_follow_a_tempo_change_inside_the_file(tmp_path):
+    # 120 bpm (0.5 s beats) to beat 8 (4 s), then 240 bpm (0.25 s beats)
+    beats = [0.5 * i for i in range(8)] + [4.0 + 0.25 * i for i in range(16)]
+    path = write(tmp_path / "p.wav", dips(beats, 8.0))
+    changes = {"tempoChanges": [[0, 120], [8, 240]], "mode": "pump", "bands": [[500, 2000]]}
+    before = run(path, **changes, startBeat=0, endBeat=7)
+    after = run(path, **changes, startBeat=9, endBeat=22)
+    assert before["windowMs"] == 500.0
+    assert after["windowMs"] == 250.0
+    assert after["bands"][0]["beats"] > 5
+    assert after["bands"][0]["medianDipDb"] < -6
+
+
+def test_pump_refuses_a_span_that_crosses_a_tempo_change(tmp_path):
+    path = write(tmp_path / "p.wav", dips([0.5 * i for i in range(12)], 6.0))
+    with pytest.raises(BridgeError, match="crosses a tempo change"):
+        run(path, mode="pump", tempoChanges=[[0, 120], [4, 240]], bands=[[500, 2000]])
+
+
+def test_loudness_bars_and_downbeat_punch_follow_a_tempo_change(tmp_path):
+    # bar 1 = beats 0-4 at 120 bpm = 2 s; bar 2 = beats 4-8 at 240 bpm = 1 s
+    x = np.concatenate([tone(2.0, -6), tone(1.0, -12), tone(2.0, -12)])
+    path = write(tmp_path / "t.wav", x, x)
+    out = run(path, mode="loudness", bars=True, tempoChanges=[[0, 120], [4, 240]])
+    one, two, *_ = out["bars"]
+    assert (one["endBeat"], two["startBeat"], two["endBeat"]) == (4, 4, 8)
+    assert one["integratedLufs"] - two["integratedLufs"] == pytest.approx(6, abs=0.5)
+    dynamics = run(path, mode="dynamics", beatsPerBar=4, tempoChanges=[[0, 120], [4, 240]])
+    assert dynamics["downbeats"] >= 1
+
+
+def test_modes_that_cannot_follow_tempo_changes_refuse_them():
+    base = {"path": "/tmp/x.wav", "tempoChanges": [[0, 120], [4, 60]]}
+    with pytest.raises(ValidationError, match="mono_pitch fits its 16th grid at one tempo"):
+        validate_call("audio.analyze", {**base, "mode": "mono_pitch"})
+    with pytest.raises(ValidationError, match="cannot follow tempoChanges"):
+        validate_call("audio.analyze", {**base, "mode": "level", "windowBeats": 1})
+    for mode in ("level", "bands", "stereo", "probe", "onsets"):
+        validate_call("audio.analyze", {**base, "mode": mode})

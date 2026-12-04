@@ -138,10 +138,10 @@ class AudioAnalyzeArgs(SpanArgs):
         description="bands: absolute .png path to write a log-frequency spectrogram to (an existing file is replaced)."
     )
     bars: OnlyTrue = omitted(
-        description="loudness: adds bars[{bar, startBeat, endBeat, integratedLufs}] for every full bar inside the span (bar 1 starts at beat 0; needs bpm)."
+        description="loudness: adds bars[{bar, startBeat, endBeat, integratedLufs}] for every full bar inside the span (bar 1 starts at beat 0; needs bpm or tempoChanges)."
     )
     beatsPerBar: Annotated[float, Field(ge=1, le=32)] = omitted(
-        description="bars, dynamics: beats per bar (default 4); dynamics reads the downbeats, the beats that are multiples of it (needs bpm)."
+        description="bars, dynamics: beats per bar (default 4); dynamics reads the downbeats, the beats that are multiples of it (needs bpm or tempoChanges)."
     )
     nearPeakDb: Annotated[float, Field(ge=0.1, le=12)] = omitted(
         description="dynamics: nearPeakRatio counts the samples within this many dB of the peak (default 1)."
@@ -155,7 +155,7 @@ class AudioAnalyzeArgs(SpanArgs):
     )
 
     stepBeats: Annotated[float, Field(ge=0.25, le=16)] = omitted(
-        description="pump: beats between the analysis windows, each starting on a multiple of it (default 1; needs bpm)."
+        description="pump: beats between the analysis windows, each starting on a multiple of it (default 1; needs bpm or tempoChanges, and a span or section inside one tempo)."
     )
     recoveryDb: Annotated[float, Field(ge=0.1, le=12)] = omitted(
         description="pump: the dip has recovered when the band's envelope is within this many dB of its pre-beat level (default 1)."
@@ -199,10 +199,15 @@ class AudioAnalyzeArgs(SpanArgs):
         if self.windowBeats is not None and (
             self.mode not in ("level", "bands") or self.bpm is None or self.windowSeconds is not None
         ):
-            raise ValueError("windowBeats applies to mode=level or bands, needs bpm and replaces windowSeconds")
+            raise ValueError(
+                "windowBeats applies to mode=level or bands, needs bpm (windows of one length cannot follow "
+                "tempoChanges: use windowSeconds or sections) and replaces windowSeconds"
+            )
         bar_modes = ("loudness", "dynamics") if not self.bars else ("loudness",)
-        if (self.bars or self.beatsPerBar is not None) and (self.mode not in bar_modes or self.bpm is None):
-            raise ValueError("bars and beatsPerBar apply to mode=loudness (beatsPerBar also dynamics) and need bpm")
+        if (self.bars or self.beatsPerBar is not None) and (self.mode not in bar_modes or not self.has_tempo()):
+            raise ValueError(
+                "bars and beatsPerBar apply to mode=loudness (beatsPerBar also dynamics) and need bpm or tempoChanges"
+            )
         if self.nearPeakDb is not None and self.mode != "dynamics":
             raise ValueError("nearPeakDb applies to mode=dynamics only")
         self._validate_spans()
@@ -228,6 +233,8 @@ class AudioAnalyzeArgs(SpanArgs):
         if self.mode == "hits" and self.hits is None:
             raise ValueError("hits needs hits: the note starts to measure")
         if self.tempoChanges is not None:
+            if self.mode == "mono_pitch":
+                raise ValueError("mono_pitch fits its 16th grid at one tempo: give bpm, not tempoChanges")
             if self.bpm is not None:
                 raise ValueError("give bpm or tempoChanges, not both")
             beats = [c[0] for c in self.tempoChanges]
@@ -239,7 +246,7 @@ class AudioAnalyzeArgs(SpanArgs):
         if self.mode != "pump" and any(v is not None for v in options):
             raise ValueError("stepBeats, recoveryDb, dipWindowMs and referenceLevel apply to mode=pump only")
         if self.mode == "pump" and not self.has_tempo():
-            raise ValueError("pump needs bpm to find the beats")
+            raise ValueError("pump needs bpm or tempoChanges to find the beats")
 
     def _validate_spans(self) -> None:
         top = self.given_bounds()
