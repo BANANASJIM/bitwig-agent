@@ -10,6 +10,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.grid.GridSnapshotReader;
+import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.NativeReadContext;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -88,6 +89,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     private final LazyBinding<NativeArrangerAccess> arranger =
             new LazyBinding<>("Arranger clip bindings unavailable: ");
     private final LazyBinding<Sends> sends = new LazyBinding<>("Send level bindings unavailable: ");
+    private final LazyBinding<Listing> listing = new LazyBinding<>("Automation lane listing bindings unavailable: ");
     private final Class<?> parameterType, rangeType, pointType, projectType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
@@ -369,6 +371,23 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return sends.get(Sends::new);
     }
 
+    /**
+     * The track's lanes in Bitwig's order ({@code automation.laneSet.lanes}) and each lane's target parameter
+     * ({@code automation.lane.parameter}, declared by the lane's base class), bound on first use.
+     */
+    private final class Listing {
+        final Method list, parameter;
+
+        Listing() throws ReflectiveOperationException {
+            list = a.exactMethod("automation.laneSet.lanes", List.class, false);
+            parameter = a.exactMethod("automation.lane.parameter", parameterType, false);
+        }
+    }
+
+    Listing listing() {
+        return listing.get(Listing::new);
+    }
+
     NativeArrangerAccess arranger() {
         return arranger.get(() -> new NativeArrangerAccess(a));
     }
@@ -600,16 +619,10 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             switch (spec.kind) {
                 case TRANSPORT:
                     return transportParameter();
-                case MIDI:
-                    return midi().find(owner, spec.midi());
                 case GRID:
                     return grid.parameter;
-                case DEVICE:
-                    return parameters.device(spec.ref, spec.device, check)[1];
-                case SEND:
-                    return sends().level(spec.send, owner);
                 default:
-                    return parameters.mixer(owner, spec.parameterId());
+                    return parameterOf(spec, owner, check);
             }
         }
 
@@ -653,7 +666,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     if (arranged().span(clip).equals(spec.automationClip)) return a.invoke(arranged().points, clip);
                 return null;
             }
-            if (spec.clip == null) return a.invoke(points, a.invoke(laneTimeline, found));
+            if (spec.clip == null) return arrangerPoints(found);
             Clips c = clips();
             Object automationClip =
                     a.invoke(c.slotClip, a.invoke(c.laneSlot, a.invoke(c.laneSlots, found), spec.clip.scene));
@@ -704,13 +717,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
 
         List<Object> natives() {
-            if (timeline == null) return List.of();
-            List<Object> out = new ArrayList<>((List<?>) a.invoke(events, timeline));
-            if (out.size() > AutomationLane.MAX_LANE)
-                throw Errors.notApplied(
-                        Reason.OUT_OF_BOUNDS,
-                        "Automation lane holds more than " + AutomationLane.MAX_LANE + " points.");
-            return out;
+            return timeline == null ? List.of() : nativePoints(timeline);
         }
 
         /**
@@ -746,26 +753,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         automationClips());
             Object r = valueRange();
             Values values = new Values(r);
-            List<AutomationLane.Point> out = new ArrayList<>();
-            for (Object point : natives) {
-                if (!pointType.isInstance(point))
-                    throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Automation lane holds a non-point event.");
-                double beat = (Double) a.invoke(time, point);
-                if (values.kind == AutomationLane.Values.CODED) {
-                    out.add(AutomationLane.Point.coded(beat, values.codeValue(point), point));
-                    continue;
-                }
-                Object mode = a.invoke(interpolation, point);
-                if (mode != hold && mode != linear)
-                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Unknown automation interpolation.");
-                out.add(new AutomationLane.Point(
-                        beat,
-                        (Double) a.invoke(normalized, r, point),
-                        mode == linear,
-                        (Double) a.invoke(curve, point),
-                        values.normalizedSpread(point),
-                        point));
-            }
+            List<AutomationLane.Point> out = pointsOf(natives, values);
             Map<String, AutomationLane.Parsed> parsed = new HashMap<>();
             for (String shown : displays) parsed.computeIfAbsent(shown, values::parse);
             return new AutomationLane.Observed(
@@ -802,6 +790,62 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
     }
 
+    /** The lane content: its arranger automation clips are its events and its points the lane's own timeline. */
+    private Object arrangerPoints(Object lane) {
+        Object timeline = a.invoke(points, a.invoke(laneTimeline, lane));
+        if (timeline == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Automation lane has no point timeline.");
+        return timeline;
+    }
+
+    /** The native points of a timeline, refused when the lane holds more than the bound. */
+    private List<Object> nativePoints(Object timeline) {
+        List<Object> out = new ArrayList<>((List<?>) a.invoke(events, timeline));
+        if (out.size() > AutomationLane.MAX_LANE)
+            throw Errors.notApplied(
+                    Reason.OUT_OF_BOUNDS, "Automation lane holds more than " + AutomationLane.MAX_LANE + " points.");
+        return out;
+    }
+
+    /** The points of a lane's native points, read through its value range as automation.points.get reads them. */
+    private List<AutomationLane.Point> pointsOf(List<Object> natives, Values values) {
+        List<AutomationLane.Point> out = new ArrayList<>();
+        for (Object point : natives) {
+            if (!pointType.isInstance(point))
+                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "Automation lane holds a non-point event.");
+            double beat = (Double) a.invoke(time, point);
+            if (values.kind == AutomationLane.Values.CODED) {
+                out.add(AutomationLane.Point.coded(beat, values.codeValue(point), point));
+                continue;
+            }
+            Object mode = a.invoke(interpolation, point);
+            if (mode != hold && mode != linear)
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Unknown automation interpolation.");
+            out.add(new AutomationLane.Point(
+                    beat,
+                    (Double) a.invoke(normalized, values.range, point),
+                    mode == linear,
+                    (Double) a.invoke(curve, point),
+                    values.normalizedSpread(point),
+                    point));
+        }
+        return out;
+    }
+
+    /** The native parameter of a track's volume, pan, send level, MIDI lane or device parameter target. */
+    private Object parameterOf(AutomationModule.Target spec, Object channel, Runnable check) {
+        switch (spec.kind) {
+            case MIDI:
+                return midi().find(channel, spec.midi());
+            case DEVICE:
+                return parameters.device(spec.ref, spec.device, check)[1];
+            case SEND:
+                return sends().level(spec.send, channel);
+            default:
+                return parameters.mixer(channel, spec.parameterId());
+        }
+    }
+
     /** The project behind the controller Project proxy. */
     private Object project(Transport t, Object projectProxy) {
         if (!t.proxyType.isInstance(projectProxy))
@@ -823,19 +867,17 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         final Steps steps;
 
         Values(Object range) {
-            this.range = range;
-            if (rangeType.isInstance(range)) {
-                kind = AutomationLane.Values.CONTINUOUS;
-                steps = null;
-                return;
-            }
-            steps = steps();
-            if (steps.options.isInstance(range)) kind = AutomationLane.Values.OPTIONS;
-            else if (steps.coded.isInstance(range)) kind = AutomationLane.Values.CODED;
-            else
+            this(range, kindOf(range));
+        }
+
+        private Values(Object range, AutomationLane.Values kind) {
+            if (kind == null)
                 throw Errors.notApplied(
                         Reason.UNSUPPORTED_SCOPE,
                         "Only decimal, option and time signature automation lanes are supported.");
+            this.range = range;
+            this.kind = kind;
+            steps = kind == AutomationLane.Values.CONTINUOUS ? null : steps();
         }
 
         String display(double normalized) {
@@ -934,6 +976,14 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         }
     }
 
+    /** The kind of a value range, or null for one automation.points.get does not read (a boolean parameter's). */
+    private AutomationLane.Values kindOf(Object range) {
+        if (rangeType.isInstance(range)) return AutomationLane.Values.CONTINUOUS;
+        Steps s = steps();
+        if (s.options.isInstance(range)) return AutomationLane.Values.OPTIONS;
+        return s.coded.isInstance(range) ? AutomationLane.Values.CODED : null;
+    }
+
     private NativeGridAdapter gridAdapter() {
         if (gridAdapter == null) gridAdapter = new NativeGridAdapter(a);
         return gridAdapter;
@@ -1021,6 +1071,84 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     /** A launcher clip's length: where its playback stops. */
     private double clipLength(Object clip) {
         return timing().read(clip).playStop;
+    }
+
+    @Override
+    public AutomationModule.Lanes lanes(
+            Object trackProxy,
+            String trackId,
+            List<AutomationModule.Target> candidates,
+            List<DeviceSources.Source> devices,
+            Runnable check) {
+        a.documentThread();
+        check.run();
+        Object owner = channel(trackProxy, trackId), laneSet = a.invoke(lanes, owner);
+        if (laneSet == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Track has no automation lane set.");
+        Object[] models = {laneSet, owner};
+        String[] labels = {"lanesDeleted", "trackDeleted", "projectDeleted"};
+        NativeReadContext.Capture capture =
+                context.capture(resolver.owner(owner, projectType), models, labels, check, false);
+        Map<Object, Integer> known = new IdentityHashMap<>();
+        for (int i = 0; i < candidates.size(); i++) {
+            Object parameter = parameterOf(candidates.get(i), owner, check);
+            if (parameter != null) known.putIfAbsent(parameter, i); // the first candidate of a parameter names its lane
+        }
+        Listing l = listing();
+        Map<Object, Object[]> direct = null;
+        List<AutomationModule.Listed> out = new ArrayList<>();
+        for (Object lane : (List<?>) a.invoke(l.list, laneSet)) {
+            Object parameter = a.invoke(l.parameter, lane);
+            Integer candidate = known.get(parameter);
+            Object[] device = null;
+            if (candidate == null) {
+                if (direct == null) direct = directParameters(devices, check);
+                device = direct.get(parameter);
+            }
+            out.add(listed(lane, parameter, candidate == null ? -1 : candidate, device));
+        }
+        check.run();
+        a.requireModelThread(owner);
+        context.guard(capture, models, labels, check);
+        if (resolver.channel(resolver.target(trackProxy)) != owner || a.invoke(lanes, owner) != laneSet)
+            throw Errors.notApplied(Reason.TARGET_CHANGED, "Automation lanes changed during the native operation.");
+        JsonObject provenance = new JsonObject();
+        a.provenance(provenance);
+        return new AutomationModule.Lanes(out, provenance);
+    }
+
+    /** Each direct parameter of the root devices, by native parameter, with its device and id. */
+    private Map<Object, Object[]> directParameters(List<DeviceSources.Source> devices, Runnable check) {
+        NativeChainAccess chains = parameters.chains();
+        Map<Object, Object[]> out = new IdentityHashMap<>();
+        for (DeviceSources.Source device : devices) {
+            Object root = chains.root(device, check);
+            for (String id : chains.parameterIds(root)) {
+                Object parameter = chains.parameter(root, id);
+                if (parameter != null) out.put(parameter, new Object[] {device, id});
+            }
+        }
+        return out;
+    }
+
+    /** One lane as listed: its match, its parameter's own name, and its points read as automation.points.get reads them. */
+    private AutomationModule.Listed listed(Object lane, Object parameter, int candidate, Object[] device) {
+        String name = parameters.chains().parameterName(parameter);
+        Object timeline = arrangerPoints(lane);
+        List<?> natives = (List<?>) a.invoke(events, timeline);
+        Object scale = natives.isEmpty() ? null : a.invoke(range, timeline);
+        boolean readable = scale == null || kindOf(scale) != null;
+        List<AutomationLane.Point> points = null;
+        if (AutomationModule.Listed.readsPoints(natives.size(), readable))
+            points = scale == null ? List.of() : pointsOf(new ArrayList<>(natives), new Values(scale));
+        return new AutomationModule.Listed(
+                candidate,
+                device == null ? null : (DeviceSources.Source) device[0],
+                device == null ? null : (String) device[1],
+                name == null || name.isEmpty() ? null : name,
+                natives.size(),
+                points,
+                readable,
+                arranged().clips(a.invoke(laneTimeline, lane)).size());
     }
 
     @Override

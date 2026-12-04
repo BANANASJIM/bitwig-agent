@@ -52,9 +52,22 @@ public final class TrackReshapeModuleTest {
             return info;
         }
 
+        /** The native parents of the other groups after the edit, by group id. */
+        java.util.Map<String, String> otherParents = java.util.Map.of();
+
         @Override
-        public JsonObject ungroup(Object proxy, String groupId, Runnable check, Runnable beforeWrite) {
-            return run("ungroup:" + groupId, check, beforeWrite);
+        public JsonObject ungroup(
+                Object proxy,
+                String groupId,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                Runnable check,
+                Runnable beforeWrite) {
+            JsonObject info = run("ungroup:" + groupId, check, beforeWrite);
+            JsonObject parents = new JsonObject();
+            otherParents.forEach(parents::addProperty);
+            info.add("groupParents", parents);
+            return info;
         }
 
         private JsonObject run(String call, Runnable check, Runnable beforeWrite) {
@@ -324,5 +337,62 @@ public final class TrackReshapeModuleTest {
         assertTrue(hidden.getMessage().contains("expand the group"), hidden.getMessage());
         f.drain();
         assertTrue(commands.calls.isEmpty());
+    }
+
+    private static void group(HostFixture f, int slot, String id, int position) {
+        f.addTrack(slot, id, "Group");
+        f.tracks[slot].child("isGroup").data = true;
+        f.tracks[slot].child("isGroupExpanded").data = true;
+        f.tracks[slot].child("position").emit(position);
+    }
+
+    @Test
+    void ungroupingAWrapperTakesTheParentOfItsGroupChildrenFromTheNativeModel() {
+        String low = "00000000-0000-0000-0000-000000000004",
+                wrapper = "00000000-0000-0000-0000-00000000000c",
+                music = "00000000-0000-0000-0000-000000000005",
+                keys = "00000000-0000-0000-0000-00000000000a",
+                vox = "00000000-0000-0000-0000-00000000000b",
+                elsewhere = "00000000-0000-0000-0000-0000000000ee";
+        // Low[B], Wrapper[Music[Keys]], top-level Vox: Music follows Low's child, so only the native read places it.
+        HostFixture f = new HostFixture();
+        group(f, 0, low, 0);
+        parent(f, 0, elsewhere);
+        parent(f, 1, low);
+        group(f, 2, wrapper, 2);
+        parent(f, 2, elsewhere);
+        group(f, 3, music, 3);
+        parent(f, 3, elsewhere);
+        f.addTrack(4, keys, "Audio");
+        parent(f, 4, music);
+        f.addTrack(5, vox, "Audio");
+        parent(f, 5, ROOT);
+        f.addTrack(6, "00000000-0000-0000-0000-000000000008", "Master");
+        parent(f, 6, null);
+        f.services.window.rememberGroupParents(
+                java.util.Map.of(wrapper, dev.bitwigagent.host.TrackWindow.ROOT_PARENT, music, wrapper));
+        FakeCommands commands = new FakeCommands();
+        commands.otherParents = java.util.Map.of(music, dev.bitwigagent.host.TrackWindow.ROOT_PARENT);
+        commands.effect = () -> {
+            group(f, 2, music, 2);
+            parent(f, 2, elsewhere);
+            f.addTrack(3, keys, "Audio");
+            parent(f, 3, music);
+            f.addTrack(4, vox, "Audio");
+            parent(f, 4, ROOT);
+            f.addTrack(5, "00000000-0000-0000-0000-000000000008", "Master");
+            parent(f, 5, null);
+            f.removeTrack(6, 6);
+        };
+        JsonObject p = new JsonObject();
+        p.add("target", Refs.track(wrapper, (String) f.tracks[2].child("name").data));
+        JsonObject result = finish(f, f.submit(module(f, commands), "tracks.ungroup", p));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(
+                dev.bitwigagent.host.TrackWindow.ROOT_PARENT,
+                f.services.window.groupParent(music),
+                "the ungrouped children's group now sits at the root");
+        assertFalse(result.has("groupParents"), "the read is not part of the result");
+        assertFalse(result.getAsJsonObject("native").has("groupParents"));
     }
 }

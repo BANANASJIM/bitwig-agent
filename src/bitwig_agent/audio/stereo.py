@@ -25,6 +25,14 @@ UNITS = {
     "monoLufs": "LUFS",
     "monoFoldLu": "LU",
 }
+RESOLUTION = {
+    "correlation": 0.001,
+    "sideFraction": 0.0001,
+    "sideToMidDb": 0.01,
+    "stereoLufs": 0.01,
+    "monoLufs": 0.01,
+    "monoFoldLu": 0.01,
+}
 METHOD = (
     "Pearson correlation of L and R, side (L-R)/2 against mid (L+R)/2 power, per zero-phase Butterworth band "
     f"(order {bandsplit.ORDER} per edge); mono fold = ITU-R BS.1770-4 integrated loudness of the mid signal on both "
@@ -86,4 +94,4 @@ def stereo_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-METRIC = Metric("audio.stereo", ("audio",), METHOD, stereo_metric, UNITS, requires="audio")
+METRIC = Metric("audio.stereo", ("audio",), METHOD, stereo_metric, UNITS, requires="audio", resolution=RESOLUTION)

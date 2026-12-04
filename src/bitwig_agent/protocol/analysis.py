@@ -7,7 +7,18 @@ from pydantic import Field, field_validator
 from bitwig_agent.protocol.base import Nonempty, ToolSpec, long_timeout, omitted, validate_local_path
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, SpanArgs
 
-PROJECT_METRICS = ("density", "phrases", "peak", "harmony", "melody", "velocity", "mixer")
+PROJECT_METRICS = (
+    "density",
+    "phrases",
+    "peak",
+    "harmony",
+    "melody",
+    "velocity",
+    "mixer",
+    "devices",
+    "roles",
+    "automation",
+)
 """The metrics project.analyze runs (bitwig_agent.project_analysis.metrics registers each as project.<name>)."""
 MAX_NAMED_TRACKS = 64
 
@@ -50,7 +61,7 @@ class ProjectAnalyzeArgs(SpanArgs):
 
 PROJECT_ANALYZE_DESCRIPTION = (
     "Objective metrics from project data, not audio: the arrangement's notes and clips (tracks.list, arranger.list, "
-    "notes.get of each arranger instrument clip, devices.list, tracks.get for mixer, the transport tempo and "
+    "notes.get of each arranger instrument clip, devices.list, tracks.get for mixer, tracks.routing.get, modulators.list and devices.sidechain.get for devices, automation.lanes.list and automation.points.get for automation, the transport tempo and "
     "time-signature lanes; nothing is written or selected), or an absolute MIDI file with midiPath (offline). "
     "Launcher clips and muted tracks are left out. The transport's tempo lane gives the tempo and its first time "
     "signature the one meter; tempo ramps (held at their start), meter changes and unreadable lanes are listed under "
@@ -65,7 +76,12 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "velocity (mean, stdev, extremes, randomized share per track and section), mixer (every track's fader, pan, "
     "mute, solo and sends with refs from tracks.get, dB as displayed, pathDb through enclosing groups, enabled "
     "sends per effect track, pan placement of the tracks sounding in each section; project only; one tracks.get "
-    "per track). Each metric names its method under provenance. "
+    "per track), devices (per track its output, root devices, modulator mappings and sidechain sources with refs, "
+    "group children, tracks per output; project only; per track tracks.routing.get and devices.list, per root "
+    "device modulators.list and devices.sidechain.get), roles (register and polyphony per track and section; no "
+    "labels), automation (every arranger lane with its parameter ref from automation.lanes.list; per section and "
+    "lane its range, travel, direction and ramp into the section's end; project only; one automation.lanes.list per "
+    "track and one automation.points.get per mapped lane). Each metric names its method under provenance. "
     "Values are measurements without targets or genre defaults; compare them against a reference or your intent."
 )
 

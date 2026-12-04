@@ -387,6 +387,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "scenes.delete": ("launcher.scenes",),
     "arranger.list": ("arranger-clips.list",),
     "arranger.time": ("arrange.time-menu",),
+    "automation.lanes.list": ("automation.read",),
     "automation.points.get": (
         "automation.read",
         "automation.midi-lanes",
@@ -407,6 +408,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "audio.route": NO_CAPABILITY,
     "audio.capture": NO_CAPABILITY,
     "audio.analyze": NO_CAPABILITY,
+    "audio.compare": NO_CAPABILITY,
+    "audio.exportReference": NO_CAPABILITY,
     "project.analyze": NO_CAPABILITY,
     "song.view": NO_CAPABILITY,
     "actions.list": ("concepts.actions",),

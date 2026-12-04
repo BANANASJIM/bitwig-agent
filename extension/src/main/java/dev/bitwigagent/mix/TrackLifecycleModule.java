@@ -42,9 +42,19 @@ public final class TrackLifecycleModule implements HostModule {
     public interface GroupAccess {
         void execute(Runnable work);
 
-        /** Groups the tracks; a non-null name is applied in the same native transaction as the grouping. */
+        /**
+         * Groups the tracks; a non-null name is applied in the same native transaction as the grouping. The result's
+         * {@code groupParents} holds the native parent of the new group and of every group in {@code groupIds}
+         * (resolved before the edit, since it moves other groups too), by group id.
+         */
         JsonObject group(
-                List<Object> trackProxies, List<String> trackIds, String name, Runnable check, Runnable beforeWrite);
+                List<Object> trackProxies,
+                List<String> trackIds,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                String name,
+                Runnable check,
+                Runnable beforeWrite);
     }
 
     private final Scheduler scheduler;
@@ -148,13 +158,15 @@ public final class TrackLifecycleModule implements HostModule {
                             + "); the insertion position cannot be attributed safely and nothing changed.");
         String file = p.has("file") ? p.get("file").getAsString() : null;
         String type = file != null ? "instrument" : p.get("type").getAsString();
-        int position = position(p.get("position"), type.equals("effect"), before.tree);
-        InsertionPoint point = file != null ? between(position, before.tree, file) : null;
+        Place place = place(p.get("position"), type.equals("effect"), before.tree);
+        int position = place.index;
+        InsertionPoint point = file != null ? between(place, before.tree, file) : null;
         inserting = op;
         scheduler.check(op);
         op.markDispatched();
         holds.place(INSERTION, "A prior tracks.insert factory remains unattributed.");
-        if (point != null) point.insertFile(file);
+        if (file != null) point.insertFile(file);
+        else if (place.parent != null) createInGroup(place, type, before.tree);
         else
             switch (type) {
                 case "audio":
@@ -166,44 +178,101 @@ public final class TrackLifecycleModule implements HostModule {
                 default:
                     application.createEffectTrack(position);
             }
-        awaitInsertion(op, p, before, position, type);
+        awaitInsertion(op, p, before, place, type);
     }
 
     /**
-     * Where a file dropped between the tracks lands at the main-list index {@code position} (-1 appends): before the
-     * top-level main track there, or after the last one. With no main track there is nothing to drop it next to.
+     * Makes the track inside the group the way the public API can: navigate into each group down to it, create at the
+     * index among its tracks, navigate out as many levels. The navigation is the arranger's current group, not the
+     * project, and its starting level cannot be read: it is taken to be the root, so a user who started inside a group
+     * ends at the root.
      */
-    private InsertionPoint between(int position, TrackTree tree, String file) {
+    private void createInGroup(Place place, String type, TrackTree tree) {
+        Deque<TrackTree.Node> path = new ArrayDeque<>();
+        for (TrackTree.Node group = tree.byId.get(place.parent); group != null; group = tree.byId.get(group.parentId))
+            path.addFirst(group);
+        for (TrackTree.Node group : path) application.navigateIntoTrackGroup(window.at(group.slot));
+        if (type.equals("audio")) application.createAudioTrack(place.index);
+        else application.createInstrumentTrack(place.index);
+        for (int level = 0; level < path.size(); level++) application.navigateToParentTrackGroup();
+    }
+
+    /**
+     * Where a file dropped between the tracks lands: next to the anchor inside a group, else at the main-list index
+     * {@code place.index} (-1 appends), before the top-level main track there or after the last one. With no main
+     * track there is nothing to drop it next to.
+     */
+    private InsertionPoint between(Place place, TrackTree tree, String file) {
         Params.readableFile(Path.of(file), "tracks.insert file");
+        if (place.point != null) return place.point.get();
         List<TrackTree.Node> main = tree.topLevel(false);
         if (main.isEmpty())
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "A file is dropped next to an existing main track and the project has none: insert one with "
                             + "tracks.insert {type: instrument, name}, then devices.insert the file onto it.");
-        if (position == -1 || position >= main.size())
+        if (place.index == -1 || place.index >= main.size())
             return window.at(main.get(main.size() - 1).slot).afterTrackInsertionPoint();
-        return window.at(main.get(position).slot).beforeTrackInsertionPoint();
+        return window.at(main.get(place.index).slot).beforeTrackInsertionPoint();
     }
 
-    /** The index among the top-level tracks of the list the new track goes to; -1 appends. */
-    private int position(JsonElement position, boolean effect, TrackTree tree) {
-        if (position == null || position.isJsonPrimitive() && "end".equals(position.getAsString())) return -1;
-        return Positions.index(position, tree.topLevelCount(effect), anchor -> {
-            TrackTree.Node node = tree.byId.get(anchor.get("id").getAsString());
-            trackRefs.resolve(anchor, false);
-            if (node != null && node.master())
-                throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The master track cannot be an anchor.");
-            if (node == null || !node.topLevel)
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE, "An anchor must be a top-level track, not a track inside a group.");
-            if ("Effect".equals(node.type) != effect)
-                throw Errors.notApplied(
-                        Reason.KIND_MISMATCH,
-                        "The anchor must be in the same list as the new track: "
-                                + (effect ? "an effect track" : "a main track") + ".");
-            return tree.topLevelOrdinal(node);
-        });
+    /** Where a new track goes: the root's list ({@code parent} null) or the group {@code parent}, at {@code index}. */
+    private static final class Place {
+        final String parent;
+        final int index;
+        final java.util.function.Supplier<InsertionPoint> point;
+
+        Place(String parent, int index, java.util.function.Supplier<InsertionPoint> point) {
+            this.parent = parent;
+            this.index = index;
+            this.point = point;
+        }
+    }
+
+    /**
+     * The index among the top-level tracks of the list the new track goes to (-1 appends), or, for an anchor inside a
+     * group, the index among that group's tracks with the anchor's own insertion point.
+     */
+    private Place place(JsonElement position, boolean effect, TrackTree tree) {
+        Place[] inside = {null};
+        int index = position == null || position.isJsonPrimitive() && "end".equals(position.getAsString())
+                ? -1
+                : Positions.index(position, tree.topLevelCount(effect), anchor -> {
+                    TrackTree.Node node = tree.byId.get(anchor.get("id").getAsString());
+                    trackRefs.resolve(anchor, false);
+                    if (node != null && node.master())
+                        throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The master track cannot be an anchor.");
+                    if (node != null && !node.topLevel) {
+                        inside[0] = inGroup(position.getAsJsonObject().has("before"), node, effect, tree);
+                        return 0;
+                    }
+                    if (node == null)
+                        throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The anchor is not a track in the window.");
+                    if ("Effect".equals(node.type) != effect)
+                        throw Errors.notApplied(
+                                Reason.KIND_MISMATCH,
+                                "The anchor must be in the same list as the new track: "
+                                        + (effect ? "an effect track" : "a main track") + ".");
+                    return tree.topLevelOrdinal(node);
+                });
+        return inside[0] != null ? inside[0] : new Place(null, index, null);
+    }
+
+    /** A place beside {@code anchor}, a track inside a group: the group's main list, listed in the window. */
+    private Place inGroup(boolean before, TrackTree.Node anchor, boolean effect, TrackTree tree) {
+        if (effect || "Effect".equals(anchor.type))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "Effect tracks are inserted at top level; an anchor inside a group takes audio, instrument and "
+                            + "file tracks only. Nothing changed.");
+        List<TrackTree.Node> siblings = tree.children(anchor.parentId);
+        int at = siblings.indexOf(anchor);
+        return new Place(
+                anchor.parentId,
+                before ? at : at + 1,
+                () -> before
+                        ? window.at(anchor.slot).beforeTrackInsertionPoint()
+                        : window.at(anchor.slot).afterTrackInsertionPoint());
     }
 
     private void group(HostOperation op, JsonObject p) {
@@ -259,6 +328,12 @@ public final class TrackLifecycleModule implements HostModule {
             proxies.add(window.bank().getItemAt(node.slot));
             ordered.add(node.id);
         }
+        List<Object> groupProxies = new ArrayList<>();
+        List<String> groupIds = new ArrayList<>();
+        for (TrackTree.Node group : before.tree.groups(null)) {
+            groupProxies.add(window.bank().getItemAt(group.slot));
+            groupIds.add(group.id);
+        }
         GroupAccess access = groupAccess.get(op);
         String name = p.has("name") ? p.get("name").getAsString() : null;
         // The native operation selects the new group: hold the selection lease like other selection-moving calls.
@@ -270,11 +345,12 @@ public final class TrackLifecycleModule implements HostModule {
         };
         access.execute(() -> {
             try {
-                JsonObject nativeInfo = access.group(proxies, ordered, name, check, () -> {
+                JsonObject nativeInfo = access.group(proxies, ordered, groupProxies, groupIds, name, check, () -> {
                     check.run();
                     op.markDispatched();
                     holds.place(GROUP, "A prior tracks.group operation remains unattributed.");
                 });
+                window.rememberGroupParents(TrackTree.reportedParents(nativeInfo));
                 long until = Math.min(scheduler.deadlineUntil(op), scheduler.now() + GROUP_OBSERVE_NANOS);
                 scheduler.schedule(op, () -> awaitGroup(op, p, before, ordered, parent, nativeInfo, until), 0);
             } catch (RuntimeException | Error error) {
@@ -450,8 +526,9 @@ public final class TrackLifecycleModule implements HostModule {
 
     private void awaitDeletion(
             HostOperation op, Set<String> removed, JsonObject deleted, JsonArray children, Creation before) {
-        scheduler.poll(op, scheduler.observeUntil(op), () -> deletedFrom(capture(), before, removed), gone -> {
-            Creation after = capture();
+        // Ids only: a delete shifts every slot below, and each rebinds its metadata (type, index) a flush later.
+        scheduler.poll(op, scheduler.observeUntil(op), () -> deletedFrom(captureIds(), before, removed), gone -> {
+            Creation after = captureIds();
             JsonObject result = Results.outcome(gone ? Outcome.APPLIED : Outcome.UNKNOWN, Verification.API_READBACK);
             if (!gone) result.addProperty("reason", Reason.NOT_OBSERVED.wire());
             result.add("deleted", deleted);
@@ -542,14 +619,14 @@ public final class TrackLifecycleModule implements HostModule {
         return null;
     }
 
-    private void awaitInsertion(HostOperation op, JsonObject p, Creation before, int requested, String type) {
+    private void awaitInsertion(HostOperation op, JsonObject p, Creation before, Place place, String type) {
         String[] candidate = {null};
         // The whole request deadline: in a large project with the engine running, Bitwig adds the track only after
         // about 1.5 s (6.1.10), well past one observation window. Attribution still concludes on two equal polls.
         scheduler.conclude(
                 op,
                 scheduler.deadlineUntil(op),
-                () -> insertionStep(op, p, before, requested, type, candidate),
+                () -> insertionStep(op, p, before, place, type, candidate),
                 () -> unknownInsertion(op, p, Reason.NOT_OBSERVED, "unique_added_track_not_observed"));
     }
 
@@ -558,7 +635,7 @@ public final class TrackLifecycleModule implements HostModule {
      * A track made from a file must also carry the file's name, the evidence that the file made it.
      */
     private Runnable insertionStep(
-            HostOperation op, JsonObject p, Creation before, int requested, String type, String[] candidate) {
+            HostOperation op, JsonObject p, Creation before, Place place, String type, String[] candidate) {
         Creation after = capture();
         if (after.offset != before.offset || !after.ids.containsAll(before.ids))
             return () -> unknownInsertion(op, p, Reason.TARGET_CHANGED, "track_window_or_existing_targets_changed");
@@ -573,10 +650,17 @@ public final class TrackLifecycleModule implements HostModule {
             if (!before.groups && after.groups)
                 return () -> unknownInsertion(op, p, Reason.SIDE_EFFECT, "group_appeared_during_insertion");
             // Application inserts into the root group's main or effect list: in a grouped project the index counts
-            // only top-level tracks, so attribution needs the observed parent of the new track.
+            // only top-level tracks, so attribution needs the observed parent of the new track. Inside a group the
+            // index counts that group's tracks.
             int oldSize;
             Integer observed;
-            if (before.groups) {
+            if (place.parent != null) {
+                TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
+                oldSize = before.tree.children(place.parent).size();
+                observed = node != null && place.parent.equals(node.parentId)
+                        ? after.tree.children(place.parent).indexOf(node)
+                        : null;
+            } else if (before.groups) {
                 TrackTree.Node node = after.tree.complete ? after.tree.byId.get(id) : null;
                 oldSize = before.tree.topLevelCount(effect);
                 observed = node != null && node.topLevel ? after.tree.topLevelOrdinal(node) : null;
@@ -584,13 +668,12 @@ public final class TrackLifecycleModule implements HostModule {
                 oldSize = effect ? before.effects : before.main;
                 observed = ordinal(track, effect);
             }
-            int expected = requested == -1 ? oldSize : Math.min(requested, oldSize);
+            int expected = place.index == -1 ? oldSize : Math.min(place.index, oldSize);
             boolean named = !p.has("file")
                     || Params.stem(p.get("file").getAsString())
                             .equals(track.name().get());
             if (track.trackType().get().equalsIgnoreCase(type) && named && observed != null && observed == expected) {
-                if (id.equals(candidate[0]))
-                    return () -> insertionAttributed(op, p, before, id, track, type, requested);
+                if (id.equals(candidate[0])) return () -> insertionAttributed(op, p, before, id, track, type, place);
                 candidate[0] = id;
             } else candidate[0] = null;
         } else candidate[0] = null;
@@ -598,14 +681,19 @@ public final class TrackLifecycleModule implements HostModule {
     }
 
     private void insertionAttributed(
-            HostOperation op, JsonObject p, Creation before, String id, Track track, String type, int requested) {
+            HostOperation op, JsonObject p, Creation before, String id, Track track, String type, Place place) {
         holds.release(INSERTION);
         JsonObject info = new JsonObject();
         info.addProperty("identityScope", "observed_addition_not_factory_return_identity");
-        info.addProperty("requestedPosition", requested);
+        info.addProperty("requestedPosition", place.index);
         info.addProperty("observedPosition", track.position().get());
         info.addProperty("type", type);
-        info.addProperty("parentScope", before.groups ? "top_level_of_grouped_project" : "flat_project");
+        info.addProperty(
+                "parentScope",
+                place.parent != null
+                        ? "inside_group"
+                        : before.groups ? "top_level_of_grouped_project" : "flat_project");
+        if (place.parent != null) info.add("parent", trackRefs.ref(window.trackSlot(place.parent)));
         if (!p.has("file")) {
             mix.rename(op, id, p.get("name").getAsString(), info, "insertion");
             return;
@@ -627,7 +715,8 @@ public final class TrackLifecycleModule implements HostModule {
         return ordinal;
     }
 
-    private Creation capture() {
+    /** The window's offset, count and unique track ids, with no per-slot metadata. */
+    private Creation captureIds() {
         Creation out = new Creation();
         out.offset = window.offset();
         out.total = window.total();
@@ -637,9 +726,19 @@ public final class TrackLifecycleModule implements HostModule {
             if (!track.exists().get()) continue;
             String id = track.channelId().get();
             unique &= id != null && !id.isEmpty() && out.ids.add(id);
+        }
+        out.complete = unique && out.offset == 0 && out.total <= HostLimits.TRACKS && out.ids.size() == out.total;
+        return out;
+    }
+
+    private Creation capture() {
+        Creation out = captureIds();
+        boolean observed = true;
+        for (int slot = 0; slot < HostLimits.TRACKS; slot++) {
+            if (!window.at(slot).exists().get()) continue;
             JsonElement observedType = mix.meta(slot, "type");
             if (observedType.isJsonNull() || mix.meta(slot, "index").isJsonNull()) {
-                unique = false;
+                observed = false;
                 continue;
             }
             String type = observedType.getAsString();
@@ -647,7 +746,7 @@ public final class TrackLifecycleModule implements HostModule {
             if (type.equals("Effect")) out.effects++;
             else if (!type.equals("Master")) out.main++;
         }
-        out.complete = unique && out.offset == 0 && out.total <= HostLimits.TRACKS && out.ids.size() == out.total;
+        out.complete &= observed;
         out.tree = TrackTree.capture(window);
         out.groups |= out.tree.groups;
         return out;

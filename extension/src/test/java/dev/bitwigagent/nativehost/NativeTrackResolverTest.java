@@ -105,6 +105,7 @@ public final class NativeTrackResolverTest {
                 "arranger automation clips and their creation bind on first use");
         assertNotNull(automation.arranger(), "arranger clips an automation scope names bind on first use");
         assertNotNull(automation.sends(), "send levels bind on first use");
+        assertNotNull(automation.listing(), "the track's lane list binds on first use");
         assertNotNull(
                 ((NativeArrangerAccess) ports.arranger().get(op)).follow(),
                 "the automation clips that follow an arranger clip bind on first use");

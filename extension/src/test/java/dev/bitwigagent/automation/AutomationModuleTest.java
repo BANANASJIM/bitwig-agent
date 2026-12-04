@@ -766,6 +766,167 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void aTrackListsItsLanesWithTheRefsPointsGetTakes() {
+        Fixture f = new Fixture(false);
+        f.observeDevice("Poly Grid");
+        f.host.tracks[0].child("createDeviceBank").item(0).child("isPlugin").emit(false);
+        JsonObject sendRef = Refs.send(TRACK, 0, "FX 1");
+        Object proxy = new Object();
+        f.host.services.sendRefs = track -> List.of(sendRef);
+        f.host.services.sends = ref -> new AutomationModule.Send() {
+            @Override
+            public int trackSlot() {
+                return 0;
+            }
+
+            @Override
+            public Object proxy() {
+                return proxy;
+            }
+
+            @Override
+            public dev.bitwigagent.host.RequestSnapshot snapshot() {
+                return new dev.bitwigagent.host.RequestSnapshot();
+            }
+        };
+        Object volume = new Object(),
+                pan = new Object(),
+                level = new Object(),
+                cc = new Object(),
+                frequency = new Object(),
+                chained = new Object(),
+                mute = new Object();
+        List<AutomationFake.Native> points = AutomationFake.natives(
+                List.of(new AutomationLane.Point(0, 0.25, true, 0), new AutomationLane.Point(4, 0.75, false, 0.5)));
+        JsonObject cc74 = Refs.parameter(TRACK, "midi/1/cc/74", null);
+        f.lane.midiLanes.add("midi/1/cc/74");
+        f.lane.candidateParameters.put(Refs.parameter(TRACK, "volume", null), volume);
+        f.lane.candidateParameters.put(Refs.parameter(TRACK, "pan", null), pan);
+        f.lane.candidateParameters.put(Refs.parameter(sendRef, "level", null), level);
+        f.lane.candidateParameters.put(cc74, cc);
+        f.lane.deviceParameters.put(frequency, "CONTENTS/PID1");
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(pan, "Pan", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(volume, "Volume", points, 2, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(level, "FX 1", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(cc, null, points.subList(0, 1), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(frequency, "Frequency", List.of(), 1, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(chained, "Cutoff", points, 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(mute, "Mute", points, 0, false));
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        HostOperation op = f.host.start(f.host.services.automation(f.lane), "automation.lanes.list", p);
+        f.drain();
+        JsonObject result = op.result.join();
+        JsonArray lanes = result.getAsJsonArray("lanes");
+        assertEquals(TRACK, result.get("ref"));
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals("6.1.10", result.get("nativeVersion").getAsString());
+        assertEquals(7, lanes.size(), "every lane is listed, in the order Bitwig holds them");
+        assertEquals(
+                Refs.parameter(TRACK, "pan", null),
+                lanes.get(0).getAsJsonObject().get("target"));
+        assertEquals(
+                Refs.parameter(TRACK, "volume", null),
+                lanes.get(1).getAsJsonObject().get("target"));
+        assertEquals(
+                Refs.parameter(sendRef, "level", null),
+                lanes.get(2).getAsJsonObject().get("target"));
+        assertEquals(cc74, lanes.get(3).getAsJsonObject().get("target"));
+        assertEquals(
+                Refs.parameter(Refs.device(TRACK, 0, "Poly Grid"), "CONTENTS/PID1", "Frequency"),
+                lanes.get(4).getAsJsonObject().get("target"));
+        for (int i = 0; i < 5; i++) assertFalse(lanes.get(i).getAsJsonObject().has("reason"));
+        JsonObject volumeLane = lanes.get(1).getAsJsonObject();
+        f.lane.lane = points;
+        f.lane.exists = true;
+        JsonObject read = f.call("automation.points.get", get("volume"));
+        assertEquals(
+                read.getAsJsonObject("lane").get("pointsHash"),
+                volumeLane.get("pointsHash"),
+                "the hash is the one automation.points.get returns");
+        assertEquals(2, volumeLane.get("count").getAsInt());
+        assertEquals(2, volumeLane.get("automationClips").getAsInt());
+        assertEquals("Volume", volumeLane.get("name").getAsString());
+        assertTrue(lanes.get(3).getAsJsonObject().get("name").isJsonNull(), "an unreadable name is null");
+        assertEquals(EMPTY, lanes.get(0).getAsJsonObject().get("pointsHash").getAsString());
+        JsonObject unmatched = lanes.get(5).getAsJsonObject();
+        assertTrue(
+                unmatched.get("target").isJsonNull()
+                        && unmatched.get("reason").getAsString().contains("not mapped")
+                        && unmatched.get("name").getAsString().equals("Cutoff")
+                        && unmatched.get("count").getAsInt() == 2,
+                "a lane of an unmapped parameter is listed with a null target and why");
+        assertTrue(
+                lanes.get(6).getAsJsonObject().get("pointsHash").isJsonNull()
+                        && lanes.get(6)
+                                .getAsJsonObject()
+                                .get("pointsHashReason")
+                                .getAsString()
+                                .contains("boolean"),
+                "a boolean lane's values are not read, so it has no hash, and says why");
+        assertFalse(volumeLane.has("pointsHashReason"));
+        assertEquals(
+                List.of("volume", "pan", "level", "midi/1/cc/74"),
+                f.lane.lastCandidates.stream().map(c -> c.parameterId()).collect(java.util.stream.Collectors.toList()),
+                "the candidates are volume, pan, the send window's levels and the MIDI lanes");
+        assertEquals(1, f.lane.lastDevices.size());
+        assertEquals(proxy, f.lane.lastCandidates.get(2).send);
+    }
+
+    @Test
+    void listingLanesWithoutNativeAccessIsAnErrorNotAnEmptyList() {
+        Fixture f = new Fixture(false);
+        f.lane.lanesFault = dev.bitwigagent.core.Errors.notApplied(
+                dev.bitwigagent.core.Reason.NATIVE_UNAVAILABLE, "Automation lane listing bindings unavailable: x");
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        HostOperation op = f.start("automation.lanes.list", p);
+        f.drain();
+        assertRpcError("native_unavailable", op);
+        JsonObject other = new JsonObject();
+        other.add("target", Refs.track("99999999-9999-9999-9999-999999999999", "Gone"));
+        assertRpcError("target_not_found", f.start("automation.lanes.list", other));
+    }
+
+    @Test
+    void aSendOutsideTheObservedWindowIsNotACandidate() {
+        Fixture f = new Fixture(false);
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        JsonObject result = f.call("automation.lanes.list", p);
+        assertEquals(0, result.getAsJsonArray("lanes").size());
+        assertEquals(
+                List.of("volume", "pan"),
+                f.lane.lastCandidates.stream().map(c -> c.parameterId()).collect(java.util.stream.Collectors.toList()));
+    }
+
+    @Test
+    void listingLanesIsRefusedWhenTheTrackChangesUnderIt() {
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        Fixture queued = new Fixture(false);
+        HostOperation op = queued.start("automation.lanes.list", p);
+        queued.host.tracks[0].child("channelId").emit("22222222-2222-2222-2222-222222222222");
+        queued.drain();
+        assertRpcError("target_changed", op);
+        assertTrue(queued.host.services.holds.list().isEmpty(), "a refused listing holds nothing");
+        Fixture gone = new Fixture(false);
+        gone.lane.duringLanes = () -> gone.host.tracks[0].child("exists").data = false;
+        HostOperation after = gone.start("automation.lanes.list", p);
+        gone.drain();
+        assertRpcError("target_changed", after);
+        Fixture closed = new Fixture(false);
+        AutomationFake refusing = new AutomationFake(work -> {
+            throw new IllegalStateException("document closed");
+        });
+        AutomationModule module = closed.host.services.automation(refusing);
+        HostOperation unscheduled = closed.host.start(module, "automation.lanes.list", p);
+        closed.drain();
+        assertTrue(unscheduled.result.isCompletedExceptionally(), "a listing that cannot be scheduled fails");
+        assertTrue(closed.host.services.holds.list().isEmpty(), "a listing that cannot be scheduled holds nothing");
+    }
+
+    @Test
     void gridTargetNeedsAnObservedDevice() {
         Fixture f = new Fixture(false);
         HostOperation op = f.start("automation.points.get", gridGet("CUTOFF"));
@@ -980,5 +1141,49 @@ public final class AutomationModuleTest {
             drain();
             return op.result.join();
         }
+    }
+
+    @Test
+    void aLaneOverTheReadBoundIsListedWithoutAHashAndTheFirstCandidateOfAParameterNamesItsLane() {
+        Fixture f = new Fixture(false);
+        JsonObject first = Refs.send(TRACK, 0, "FX 1"), second = Refs.send(TRACK, 1, "FX 2");
+        f.host.services.sendRefs = track -> List.of(first, second);
+        f.host.services.sends = ref -> new AutomationModule.Send() {
+            @Override
+            public int trackSlot() {
+                return 0;
+            }
+
+            @Override
+            public Object proxy() {
+                return ref;
+            }
+
+            @Override
+            public dev.bitwigagent.host.RequestSnapshot snapshot() {
+                return new dev.bitwigagent.host.RequestSnapshot();
+            }
+        };
+        Object shared = new Object(), big = new Object();
+        f.lane.candidateParameters.put(Refs.parameter(first, "level", null), shared);
+        f.lane.candidateParameters.put(Refs.parameter(second, "level", null), shared);
+        f.lane.candidateParameters.put(Refs.parameter(TRACK, "volume", null), big);
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(shared, "FX", List.of(), 0, true));
+        AutomationFake.TrackLane over = new AutomationFake.TrackLane(big, "Volume", List.of(), 0, true);
+        over.events = AutomationLane.MAX_LANE + 1;
+        f.lane.trackLanes.add(over);
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        HostOperation op = f.host.start(f.host.services.automation(f.lane), "automation.lanes.list", p);
+        f.drain();
+        JsonArray lanes = op.result.join().getAsJsonArray("lanes");
+        assertEquals(
+                Refs.parameter(first, "level", null),
+                lanes.get(0).getAsJsonObject().get("target"));
+        JsonObject row = lanes.get(1).getAsJsonObject();
+        assertEquals(Refs.parameter(TRACK, "volume", null), row.get("target"), "a long lane is still mapped");
+        assertEquals(AutomationLane.MAX_LANE + 1, row.get("count").getAsInt());
+        assertTrue(row.get("pointsHash").isJsonNull());
+        assertTrue(row.get("pointsHashReason").getAsString().contains("more than " + AutomationLane.MAX_LANE));
     }
 }

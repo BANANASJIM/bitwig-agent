@@ -55,6 +55,7 @@ EXEMPT = {
     "grid.probe": "an unknown result only for a restore whose leftover cables it reads back and lists",
     "audio.capture": "an unknown result only for a solo restore that failed, read back and listed to restore",
     "audio.route": "pw-link writes with no steps or next of their own",
+    "audio.exportReference": "one file written and read back: applied, or an error; never an unknown result",
 }
 
 
