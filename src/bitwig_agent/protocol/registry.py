@@ -4,6 +4,7 @@ from typing import Any
 
 from bitwig_agent.protocol import (
     actions,
+    analysis,
     arranger,
     audio,
     automation,
@@ -33,6 +34,7 @@ from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, check_capa
 
 _DOMAINS = (
     project,
+    analysis,
     diagnostics,
     recovery,
     tracks,
