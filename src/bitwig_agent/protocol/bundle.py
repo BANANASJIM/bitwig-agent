@@ -7,6 +7,7 @@ from bitwig_agent.protocol.clips import NEXT_ACTION_NAMES, bundle_clip_ops
 from bitwig_agent.protocol.limits import bundle_limits
 from bitwig_agent.protocol.refs import bundle_refs
 from bitwig_agent.protocol.registry import TOOLS
+from bitwig_agent.protocol.song import intent_schema
 
 
 def export_bundle() -> dict[str, Any]:
@@ -16,6 +17,7 @@ def export_bundle() -> dict[str, Any]:
         "refs": bundle_refs(),
         "clipOps": bundle_clip_ops(),
         "nextActions": list(NEXT_ACTION_NAMES),
+        "songIntent": intent_schema(),
         "methods": {
             name: {
                 "host": spec.host,
