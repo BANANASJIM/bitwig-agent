@@ -153,3 +153,24 @@ def test_span_arguments_report_the_bounds_given_and_whether_beats_are_used():
     assert SpanArgs(startSeconds=1).uses_beats() is False
     assert SpanArgs(offsetBeats=-4).uses_beats() is True
     assert SpanArgs.model_validate({"sections": [{"name": "a", "startSeconds": 0, "endBeat": 2}]}).uses_beats() is True
+
+
+def test_resolve_is_the_one_clamping_rule_every_tool_uses():
+    tempo = ConstantTempo(120)
+    inside = Section("a", Bound(2, "Beat"), Bound(2.0, "Seconds")).resolve(0, 16, "Beat", tempo)
+    assert (inside.values("Beat"), inside.clamped, inside.fields()) == (
+        (2, 4),
+        (),
+        {"name": "a", "startBeat": 2, "endBeat": 4},
+    )
+    both = Section("b", Bound(-4, "Beat"), Bound(20, "Beat")).resolve(0, 16, "Beat", None)
+    assert both.fields() == {"name": "b", "startBeat": 0, "endBeat": 16, "startClamped": True, "endClamped": True}
+    assert Section().resolve(1, 3, "Seconds", None).values("Seconds") == (1, 3)
+    with pytest.raises(ValueError, match=r"the span \(16-20\) lies outside the input \(0-16 beats\)"):
+        Section(None, Bound(16, "Beat"), Bound(20, "Beat")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="is empty"):
+        Section(None, Bound(8, "Beat"), Bound(4, "Beat")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="needs a tempo"):
+        Section(None, Bound(1, "Seconds")).resolve(0, 16, "Beat", None)
+    with pytest.raises(ValueError, match="not resolved to seconds"):
+        inside.values("Seconds")

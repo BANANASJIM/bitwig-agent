@@ -21,6 +21,7 @@ class Clip:
     end: int
     tempo: TempoMap | None = None
     reference: tuple[int, Signal] | None = None  # (rate, samples) of the reference file over the same seconds
+    clamped: tuple[str, ...] = ()  # the sides of the section the file's extent clamped
 
     @property
     def rate(self) -> int:
@@ -46,33 +47,32 @@ class Clip:
 def cut(
     source: Source, signal: Signal, section: Section, tempo: TempoMap | None, reference: tuple[int, Signal] | None
 ) -> Clip:
-    """The clip of section; an end past the file is clamped (span_fields reports endClamped). reference is another
-    file's (rate, analyzed channel), cut to the same seconds."""
+    """The clip of section, resolved onto the file by the core's one clamping rule (Section.resolve: a section past
+    either end is clamped and says so, one outside the file or empty is refused). reference is another file's (rate,
+    analyzed channel), cut to the same seconds."""
     rate = source.rate
-    start_seconds = 0.0 if section.start is None else section.start.seconds(tempo)
+    try:
+        resolved = section.resolve(0.0, source.frames / rate, "Seconds", tempo)
+    except ValueError as exc:
+        raise WavError(str(exc)) from exc
+    start_seconds, end_seconds = resolved.values("Seconds")
     start = int(start_seconds * rate)
-    end = source.frames if section.end is None else min(source.frames, int(section.end.seconds(tempo) * rate))
-    if start < 0:
-        raise WavError(f"{section.label} starts before the file (offsetBeats is the beat at the first sample)")
-    if start >= source.frames:
-        raise WavError(f"{section.label} starts beyond the end of the file")
+    end = min(source.frames, int(end_seconds * rate))
     if end <= start:
-        raise WavError(f"{section.label} ends before it starts")
+        raise WavError(f"{section.label} is shorter than one sample")
     ref = None
     if reference is not None:
         ref_rate, ref_signal = reference
         begin = int(start_seconds * ref_rate)
         ref = (ref_rate, ref_signal[begin : begin + int((end - start) / rate * ref_rate)])
-    return Clip(source, signal, start_seconds, start, end, tempo, ref)
+    return Clip(source, signal, start_seconds, start, end, tempo, ref, resolved.clamped)
 
 
 def span_fields(section: Section, clip: Clip) -> dict[str, Any]:
-    """The section as requested plus the seconds actually analyzed."""
-    out = {
+    """The section as requested, the seconds actually analyzed and the sides the file clamped."""
+    return {
         **section.fields(),
         "startSeconds": round(clip.start / clip.rate, 3),
         "endSeconds": round(clip.end / clip.rate, 3),
+        **{f"{side}Clamped": True for side in clip.clamped},
     }
-    if section.end is not None and clip.end < int(section.end.seconds(clip.tempo) * clip.rate):
-        out["endClamped"] = True
-    return out
