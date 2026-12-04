@@ -67,17 +67,16 @@ def plan(
     song: Song,
     roles: Mapping[str, Role],
     categories: Mapping[str, Classified],
-    start: float,
-    end: float,
+    span: tuple[float, float],
     only: frozenset[str] | None = None,
 ) -> Plan:
-    """The nodes in track-window order after the mix. only limits the track stems to those track ids (groups
-    and the mix are always planned when they play)."""
+    """The nodes in track-window order after the mix, for what plays in span (start, end in beats). only limits the
+    track stems to those track ids (groups and the mix are always planned when they play)."""
     members = {m.id: m for m in classify.members(song)}
     refs = {c.ref["id"]: c.ref for c in song.chains or ()}
     ids = unique((i, f"{'group' if m.group else 'track'}:{m.name}") for i, m in members.items())
     muted = {r["ref"]["id"] for r in song.track_rows if r.get("mute")}
-    sounds = {t.id for t in song.tracks if t.sounding(start, end)}
+    sounds = {t.id for t in song.tracks if t.sounding(*span)}
     for i in list(sounds):  # a group plays when a track inside it does
         at = members[i].parent if i in members else None
         while at is not None and at not in sounds:

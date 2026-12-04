@@ -15,6 +15,7 @@ import json
 import shutil
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ from bitwig_agent.analysis_tree.audio_compare import _measure
 from bitwig_agent.analysis_tree.compare import Measured
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
+from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
@@ -74,24 +76,48 @@ def load_reference(args: dict[str, Any]) -> Reference | None:
         raise bridge_error("invalid_params", f"reference: {exc}") from exc
 
 
-async def render(
-    host: Host, nodes: Sequence[Node], folder: Path, span: tuple[float, float], args: dict[str, Any], timeout_ms: int
-) -> dict[str, Path]:
+@dataclass(frozen=True)
+class Job:
+    """One render job of the tree: its nodes, the rendered span in beats (tail included), the tap and the wait."""
+
+    nodes: Sequence[Node]
+    span: tuple[float, float]
+    tap: str
+    timeout_ms: int
+
+
+async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
     """One export.audio job of every node's source; the file of each node id, read back by the export."""
     folder.mkdir()
     params = {
-        "sources": [n.source for n in nodes],
+        "sources": [n.source for n in job.nodes],
         "directory": str(folder),
         "baseName": "stem",
-        "start": span[0],
-        "end": span[1],
+        "start": job.span[0],
+        "end": job.span[1],
         "fileType": FILE_TYPE,
         "bitDepth": BIT_DEPTH,
-        "tap": args.get("tap", "post_fader"),
+        "tap": job.tap,
     }
-    done = pipewire.require_success("export.audio", await host.call("export.audio", params, timeout_ms))
+    done = pipewire.require_success("export.audio", await host.call("export.audio", params, job.timeout_ms))
     by_source = {("master" if isinstance(f["source"], str) else f["source"]["id"]): f["file"] for f in done["files"]}
-    return {n.id: Path(by_source["master" if n.ref is None else n.ref["id"]]) for n in nodes}
+    return {n.id: Path(by_source["master" if n.ref is None else n.ref["id"]]) for n in job.nodes}
+
+
+async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[dict[str, Path], dict[str, Any]]:
+    """The stems and, with calibrate, the noise of each: a warm-up render first (discarded), then the stems twice."""
+    if calibrate:
+        await render(host, job, run / "warmup")
+        shutil.rmtree(run / "warmup")  # the first render after project.open is its own regime
+    files = await render(host, job, run / "render")
+    if not calibrate:
+        return files, {}
+    from bitwig_agent.analysis_tree import noise as floors  # noqa: PLC0415 - numpy is the optional audio extra
+
+    again = await render(host, job, run / "repeat")
+    floor = {n.id: floors.null_residual(str(files[n.id]), str(again[n.id])) for n in job.nodes}
+    shutil.rmtree(run / "repeat")
+    return files, floor
 
 
 async def measure(
@@ -150,6 +176,24 @@ def tree_rows(
     return rows
 
 
+def classified(song: Song, args: dict[str, Any]) -> tuple[dict[str, classify.Role], dict[str, Classified]]:
+    members = classify.members(song)
+    overrides = args.get("overrides", ())
+    roles = classify.classify(members, {o["track"]["id"]: o["role"] for o in overrides if "role" in o})
+    return roles, classify.drum_categories(
+        members, roles, {o["track"]["id"]: o["category"] for o in overrides if "category" in o}
+    )
+
+
+def paged_nodes(rows: list[dict[str, Any]], args: dict[str, Any], path: Path) -> dict[str, Any]:
+    shown, cut = findings.page(
+        [{k: v for k, v in r.items() if k != "values"} for r in rows],
+        args.get("nodeOffset", 0),
+        args.get("nodeLimit", 20),
+    )
+    return {"path": str(path), "total": len(rows), "nodes": shown, **({"truncated": cut} if cut else {})}
+
+
 async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     started = time.monotonic()
     pipewire.load_analysis()  # the audio extra, before anything is rendered
@@ -157,54 +201,35 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))
-    start = float(args.get("start", song.start))
-    end = float(args.get("end", song.end))
-    bar = song.meter.beat_of(2) - song.meter.beat_of(1)
-    tail = float(args.get("tailBeats", bar))
-    members = classify.members(song)
-    role_of = {o["track"]["id"]: o["role"] for o in args.get("overrides", ()) if "role" in o}
-    category_of = {o["track"]["id"]: o["category"] for o in args.get("overrides", ()) if "category" in o}
-    roles = classify.classify(members, role_of)
-    categories = classify.drum_categories(members, roles, category_of)
+    start, end = float(args.get("start", song.start)), float(args.get("end", song.end))
+    tail = float(args.get("tailBeats", song.meter.beat_of(2) - song.meter.beat_of(1)))
+    roles, categories = classified(song, args)
     only = frozenset(t["id"] for t in args["tracks"]) if "tracks" in args else None
-    planned = plan.plan(song, roles, categories, start, end, only)
+    planned = plan.plan(song, roles, categories, (start, end), only)
 
     measuring = {**tempo_args(song), "offsetBeats": start, "endBeat": end}
-    status = await host.call("status", {}, timeout_ms)
-    project = cache.project_dir(cache.root(args.get("cacheDir")), status.get("projectName") or "project")
+    name = (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
+    project = cache.project_dir(cache.root(args.get("cacheDir")), name)
     project.mkdir(parents=True, exist_ok=True)
     fingerprint = cache.fingerprint(song, start, end, tail, args.get("tap"), modes, measuring)
     run_id, run = cache.new_run(project, fingerprint)
-
-    span = (start, end + tail)
-    calibrate = bool(args.get("calibrate"))
-    if calibrate:
-        warm = await render(host, planned.nodes, run / "warmup", span, args, timeout_ms)
-        shutil.rmtree(run / "warmup")  # discarded: the first render after project.open is its own regime
-        del warm
-    files = await render(host, planned.nodes, run / "render", span, args, timeout_ms)
-    noise: dict[str, Any] = {}
-    if calibrate:
-        from bitwig_agent.analysis_tree import noise as floors  # noqa: PLC0415 - numpy is the optional audio extra
-
-        again = await render(host, planned.nodes, run / "repeat", span, args, timeout_ms)
-        noise = {n.id: floors.null_residual(str(files[n.id]), str(again[n.id])) for n in planned.nodes}
-        shutil.rmtree(run / "repeat")
+    job = Job(planned.nodes, (start, end + tail), args.get("tap", "post_fader"), timeout_ms)
+    files, noise = await render_all(host, job, run, bool(args.get("calibrate")))
 
     measured, hits = await measure(files, modes, measuring, project)
     label = reference.source.label if reference is not None else "none"
     done = {n.id: findings.node_result(n, measured[n.id], reference, label) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
     shown, cut = findings.page(ranked, args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
-
     rows = tree_rows(planned.nodes, measured, done, files, noise)
+    span = {"start": start, "end": end, "tailBeats": tail}
     tree_path = run / "tree.json"
     tree_path.write_text(
         json.dumps(
             {
                 "runId": run_id,
                 "fingerprint": fingerprint,
-                "span": {"start": start, "end": end, "tailBeats": tail},
+                "span": span,
                 "modes": modes,
                 "reference": label,
                 "units": next(iter(measured.values())).units,
@@ -213,25 +238,18 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         ),
         encoding="utf-8",
     )
-    listed, listed_cut = findings.page(
-        [{k: v for k, v in r.items() if k != "values"} for r in rows],
-        args.get("nodeOffset", 0),
-        args.get("nodeLimit", 20),
-    )
     cache.prune(project, run)
-    seconds = song.tempo.seconds(span[1]) - song.tempo.seconds(span[0]) if song.tempo else 0.0
-    unknown = list(song.source.get("unknown", ()))
-    result: dict[str, Any] = {
+    assert song.tempo is not None  # tempo_args refused a project without one
+    seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
+    return {
         "outcome": "applied",
         "verification": "file_readback",
         "runId": run_id,
         "fingerprint": fingerprint,
-        "span": {"start": start, "end": end, "tailBeats": tail},
+        "span": span,
         "summary": {
             "nodes": len(planned.nodes),
-            "compared": sum(
-                1 for n in planned.nodes if done[n.id]["summary"] != dict.fromkeys(done[n.id]["summary"], 0)
-            ),
+            "compared": sum(1 for n in planned.nodes if sum(done[n.id]["summary"].values())),
             "fields": findings.summary(done),
             "skipped": len(planned.skipped),
         },
@@ -244,14 +262,9 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
             "writes": 0,
         },
         "findings": shown,
-        "unknown": unknown,
+        **({"truncated": cut} if cut else {}),
+        "unknown": list(song.source.get("unknown", ())),
         "skipped": list(planned.skipped),
-        "tree": {"path": str(tree_path), "total": len(rows), "nodes": listed},
+        "tree": paged_nodes(rows, args, tree_path),
+        **({"noise": noise} if noise else {}),
     }
-    if cut:
-        result["truncated"] = cut
-    if listed_cut:
-        result["tree"]["truncated"] = listed_cut
-    if noise:
-        result["noise"] = {k: v for k, v in noise.items()}
-    return result

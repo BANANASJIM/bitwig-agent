@@ -31,8 +31,8 @@ def project_dir(parent: Path, project: str) -> Path:
 
 
 def new_run(project: Path, fingerprint: str) -> tuple[str, Path]:
-    """A fresh run folder named by time and fingerprint."""
-    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{fingerprint[:8]}"
+    """A fresh run folder named by time (to the microsecond) and fingerprint."""
+    run_id = f"{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}-{fingerprint[:8]}"
     path = project / run_id
     path.mkdir(parents=True)
     return run_id, path

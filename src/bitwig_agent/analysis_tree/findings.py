@@ -16,8 +16,8 @@ EVERYTHING = 1_000_000
 
 def node_result(node: Node, measured: Measured, reference: Reference | None, label: str) -> dict[str, Any]:
     """One node's comparison: the evaluate() result with every finding, each carrying the node's level, method and
-    parent. A node without a level or a range for it is only measured (findings empty, summary zeros)."""
-    ranges = reference.level(node.level) if reference is not None and node.level else {}
+    parent. A node whose level the reference lacks is only measured (findings empty, summary zeros)."""
+    ranges = reference.levels.get(node.level, {}) if reference is not None and node.level else {}
     where = compare.Where(node.id, label, measured.units, {"track": node.ref} if node.ref else {"source": "master"})
     done = compare.evaluate(compare.Runs(measured), ranges, where, EVERYTHING)
     confidence = node.role.confidence if node.role is not None else "high"
