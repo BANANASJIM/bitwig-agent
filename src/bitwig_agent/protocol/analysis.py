@@ -14,7 +14,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS
+from bitwig_agent.protocol.limits import ANALYZE_TREE_TIMEOUT_MS
 from bitwig_agent.protocol.refs import TrackRef
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, SpanArgs
 
@@ -92,7 +92,7 @@ RUN_ID = r"^\d{8}T\d{12}Z-[0-9a-f]{8}$"
 
 
 class ProjectAnalyzeTreeArgs(StrictModel):
-    timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS)
+    timeoutMs: int = long_timeout(ANALYZE_TREE_TIMEOUT_MS, ANALYZE_TREE_TIMEOUT_MS)
     start: Beat = omitted(description="Span start in beats (default: the start of the song).")
     end: Beat = omitted(description="Span end in beats (default: the end of the last clip, rounded up to a bar).")
     tailBeats: Annotated[float, Field(ge=0, le=256)] = omitted(

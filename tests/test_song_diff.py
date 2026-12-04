@@ -11,7 +11,7 @@ from song_support import diff_run as run
 
 from bitwig_agent.core.invoke import Result, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.song import chords, diff, diff_handler, view
 from bitwig_agent.song.findings import Scope, narrowest
 
@@ -711,3 +711,15 @@ def test_no_marker_is_suggested_onto_a_beat_held_by_a_marker_that_is_no_section(
         run({"intent": 1, "sections": [{"name": "intro", "bars": "0"}]}, EndMarkerHost()), "L0.section.intro@0"
     )
     assert (found["kind"], found["suggestion"]) == ("missing", None)
+
+
+def test_suggestion_lookups_wait_no_longer_than_their_own_ceiling():
+    waits = {}
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            waits[method] = timeout_ms
+            return {"devices": [], "parameters": []}
+
+    asyncio.run(diff_handler.look_up(Client(), {"catalog:Polysynth", 'parameters:{"kind":"device"}'}, 60000))
+    assert waits == {m: TOOLS[m].max_timeout_ms for m in ("devices.catalog", "parameters.list")}

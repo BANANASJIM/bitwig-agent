@@ -318,6 +318,10 @@ class ToolSpec:
                 return int(constraint.le)
         return MAX_TIMEOUT_MS
 
+    def bound(self, timeout_ms: int) -> int:
+        """The wait a child read of a longer call may use: the call's, up to this method's own ceiling."""
+        return min(timeout_ms, self.max_timeout_ms)
+
     def describe(self) -> dict[str, Any]:
         return {
             "description": self.description,

@@ -12,7 +12,7 @@ from song_support import BACK, IDS, Host, ids, locked, only, seen, valid
 from song_support import diff_run as run
 
 from bitwig_agent.errors import bridge_error
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.song import diff_handler, mix, view
 from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song.text import render
@@ -163,6 +163,20 @@ class MixHost(Host):
 def mixed(host=None, **args):
     host = host or MixHost()
     return host, asyncio.run(view.handle(host, {"level": 3, "originBeat": 4, **args}, 5000))
+
+
+def test_a_long_timeout_reaches_each_child_read_only_up_to_its_own_ceiling():
+    asked = set()
+
+    class Strict(MixHost):
+        async def read(self, method, params, timeout_ms=5000):
+            asked.add(method)
+            assert timeout_ms <= TOOLS[method].max_timeout_ms, method
+            return await super().read(method, params, timeout_ms)
+
+    out = asyncio.run(view.handle(Strict(), {"level": 3, "originBeat": 4}, 60000))
+    assert {"project.key.get", "devices.get"} <= asked
+    assert out["mix"]
 
 
 def mix_of(out, name):

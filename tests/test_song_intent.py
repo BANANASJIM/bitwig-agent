@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from song_support import SongHost
 from song_support import view_run as run
 
-from bitwig_agent.core import text_views, views
+from bitwig_agent.core import shaping, text_views, views
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.bundle import export_bundle
 from bitwig_agent.protocol.song import INTENT_EXAMPLE, Intent, intent_schema
@@ -184,3 +184,22 @@ def test_an_export_cut_at_maxnotes_carries_the_cut_and_every_bar_in_it_is_whole(
     parsed = Intent.model_validate(doc).truncated
     assert parsed is not None
     assert parsed.nextBars == cut["truncated"]["nextBars"]
+
+
+def test_tracks_sharing_a_name_are_left_out_and_named_with_their_ids_in_a_warning():
+    _, out = run()
+    twin = {**out["tracks"][1], "ref": {**out["tracks"][1]["ref"], "id": "twin-id"}}
+    out["tracks"].append(twin)
+    doc = intent.export(out)
+    assert "Pad" not in doc["tracks"]
+    assert "Bass" in doc["tracks"]
+    Intent.model_validate(doc)
+    shaped = shaping.apply("song.view", out, shaping.Shape("intent"))
+    (warning,) = shaped.warnings
+    assert warning["warning"] == "tracks_omitted"
+    assert f"'Pad': {out['tracks'][1]['ref']['id']}, twin-id" in warning["message"]
+
+
+def test_the_intent_of_distinct_track_names_has_no_warning():
+    _, out = run()
+    assert shaping.apply("song.view", out, shaping.Shape("intent")).warnings == ()

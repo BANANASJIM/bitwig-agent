@@ -16,6 +16,7 @@ from typing import Any
 
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis.model import Device, Lane, Song, TrackChain
+from bitwig_agent.protocol import TOOLS
 
 DIRECTIONS = {"up": "rise", "down": "fall", "flat": "flat"}
 """The metric's words for how a lane moves, as the intent writes them."""
@@ -32,9 +33,9 @@ async def read_enabled(client: Any, song: Song, timeout_ms: int, reads: Counter[
         for device in chain.devices:
             reads["devices.get"] += 1
             try:
-                out[ref_key(device.ref)] = (await client.call("devices.get", {"target": device.ref}, timeout_ms))[
-                    "enabled"
-                ]
+                out[ref_key(device.ref)] = (
+                    await client.call("devices.get", {"target": device.ref}, TOOLS["devices.get"].bound(timeout_ms))
+                )["enabled"]
             except BridgeError as exc:
                 out[ref_key(device.ref)] = {"unknown": exc.error["reason"]}
     return out

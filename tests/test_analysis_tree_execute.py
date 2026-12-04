@@ -203,13 +203,13 @@ def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_c
     assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
 
 
-def test_the_render_waits_as_long_as_asked_and_a_read_keeps_its_own_ceiling(tmp_path):
+def test_a_render_waits_up_to_its_own_ceiling_and_a_read_keeps_its_own_ceiling(tmp_path):
     host = TreeHost(tmp_path)
     params, _ = validate_call(
-        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 600000}
+        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 3600000}
     )
-    asyncio.run(execute.analyze_tree(host, params, 600000))
-    assert host.waits["export.audio"] == 600000
+    asyncio.run(execute.analyze_tree(host, params, 3600000))
+    assert host.waits["export.audio"] == TOOLS["export.audio"].max_timeout_ms == 600000
     reads = {m: w for m, w in host.waits.items() if m != "export.audio"}
     assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
 
@@ -398,6 +398,8 @@ def test_a_since_run_judges_each_nodes_fields_by_the_noise_of_the_calibrated_run
     assert compared["noise"] == "since"
     assert compared["viewHash"]["equal"] is True
     assert compared["nodes"] == {"compared": 5, "onlyBefore": [], "onlyAfter": []}
+    assert second["summary"]["compared"] == 5  # no ranges here: every node was compared with the earlier run
+    assert second["summary"]["fields"] == {"in": 0, "low": 0, "high": 0, "unknown": 0}
     kick = [c for c in compared["changes"] if c["node"] == "track:Kick" and c["field"] == "loudness.integratedLufs"]
     assert [(c["verdict"], c["units"], round(c["change"])) for c in kick] == [("moved", "LUFS", -3)]
     assert kick[0]["overNoise"] > 100  # an exact repeat: only the resolution is noise
