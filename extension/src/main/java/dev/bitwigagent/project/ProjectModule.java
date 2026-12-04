@@ -189,10 +189,14 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             open(op, Path.of(params.get("path").getAsString()));
             return;
         }
+        if (params.has(COLLECT)) {
+            saveInPlace(op, collect(params));
+            return;
+        }
         // Bitwig leaves isModified false after some edits (a track's arm, native run 6.1.10), which its Save action
         // still writes: with nothing marked modified, the pipeline's callback and the file confirm the save.
-        if (params.has(COLLECT) || Boolean.FALSE.equals(projectState.modified())) {
-            saveInPlace(op, params.has(COLLECT) ? collect(params) : Collect.NONE);
+        if (Boolean.FALSE.equals(projectState.modified())) {
+            saveUnmarked(op);
             return;
         }
         Action save = application.getAction(SAVE_ACTION);
@@ -457,7 +461,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 bridge -> ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath));
     }
 
-    /** The open project's own file through the Save Project pipeline, collecting samples unless Collect.NONE. */
+    /** The open project's own file through the Save Project pipeline, collecting samples. */
     private void saveInPlace(HostOperation op, Collect collect) {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(
@@ -465,8 +469,46 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 SAVE,
                 "the open project's file",
                 collect,
-                bridge -> ProjectSaveAsPlan.current(
-                        bridge.projectFile(project), bridge.projectsRoot(), home, collect != Collect.NONE));
+                bridge -> ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home, true));
+    }
+
+    /**
+     * Nothing marked modified: the own file through the pipeline, collecting nothing. An untitled project has no file
+     * to write, and without the pipeline on this Bitwig nothing can confirm a write: both stay already_matched.
+     */
+    private void saveUnmarked(HostOperation op) {
+        try {
+            access.get(op);
+        } catch (RpcException unavailable) {
+            if (unavailable.reason != Reason.NATIVE_UNAVAILABLE && unavailable.reason != Reason.HOST_MISMATCH)
+                throw unavailable;
+            op.result.complete(
+                    unwritten("its Save Project pipeline is unavailable here (" + unavailable.getMessage() + ")"));
+            return;
+        }
+        Path home = Path.of(System.getProperty("user.home"));
+        startSave(op, SAVE, "the open project's file", Collect.NONE, bridge -> {
+            Path file = bridge.projectFile(project);
+            if (file == null) return null; // untitled: no file, nothing saved before either
+            try {
+                return ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false);
+            } catch (RpcException refused) {
+                op.result.complete(
+                        unwritten("the pipeline cannot save this file in place (" + refused.getMessage() + ")"));
+                return null;
+            }
+        });
+    }
+
+    /** already_matched with nothing written, warning that unmarked changes may be unsaved and why. */
+    private static JsonObject unwritten(String why) {
+        JsonObject done = Results.alreadyMatched();
+        done.addProperty("projectModified", false);
+        Results.addWarning(
+                done,
+                "Nothing was written: Bitwig reports no unsaved changes, but it does not mark some changes (a track's"
+                        + " arm) as modified, and " + why + ", so those may not be saved.");
+        return done;
     }
 
     private void startSave(
@@ -487,6 +529,13 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 try {
                     scheduler.check(op);
                     next.plan = planner.apply(bridge);
+                    if (next.plan == null) { // nothing to write: the planner completed op, or it stays already_matched
+                        abandon(next, previous);
+                        JsonObject done = Results.alreadyMatched();
+                        done.addProperty("projectModified", false);
+                        op.result.complete(done);
+                        return;
+                    }
                     bridge.save(
                             project,
                             next.plan.dispatchPath,

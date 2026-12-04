@@ -419,13 +419,22 @@ public final class ProjectModuleTest {
                         && !result.has("copied"),
                 "confirmed by the callback and the rewritten file, with no collect fields");
         Sim untitled = new Sim();
-        RpcException error = assertRpcError("invalid_target", untitled.call("project.save", 5000));
+        JsonObject nothing = assertOutcome("already_matched", untitled.call("project.save", 5000));
         assertTrue(
-                error.getMessage().contains("untitled")
-                        && error.next.equals("Save it with project.saveAs {path}.")
-                        && untitled.dispatches == 0
-                        && untitled.holds().isEmpty(),
-                "an untitled project has no file to write: project.saveAs, nothing dispatched or held");
+                untitled.dispatches == 0 && untitled.holds().isEmpty() && !nothing.has("warnings"),
+                "an untitled project has no file to write: already_matched, nothing dispatched or held");
+        Sim backup = new Sim();
+        Path folder = backup.openProject("Song");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song")).resolve("Song [1].bwproject"),
+                new byte[] {1});
+        JsonObject warned = assertOutcome("already_matched", backup.call("project.save", 5000));
+        assertTrue(
+                warned.get("warnings").toString().contains("may not be saved")
+                        && warned.get("warnings").toString().contains("auto-backups")
+                        && backup.dispatches == 0
+                        && backup.holds().isEmpty(),
+                "a file the pipeline cannot save in place stays already_matched with a warning");
     }
 
     @Test

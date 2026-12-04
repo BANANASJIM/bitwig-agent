@@ -121,12 +121,12 @@ public final class ProjectSaveAsPlan {
      * folder would be moved into a new "Name" folder by the save job, so it is refused too.
      */
     static ProjectSaveAsPlan current(Path file, Path projectsRoot, Path home, boolean collect) {
-        String saveAs = collect
-                ? "Save it with project.saveAs {path} first, then call project.save {collect} again."
-                : "Save it with project.saveAs {path}.";
+        String saveAs = "Save it with project.saveAs {path} first, then call project.save {collect} again.";
         if (file == null)
             throw Errors.notApplied(
-                    Reason.INVALID_TARGET, "The project is untitled: Bitwig would open its Save dialog.", saveAs);
+                    Reason.INVALID_TARGET,
+                    "The project is untitled: Bitwig would open its Save dialog to collect.",
+                    saveAs);
         Path root = projectsRoot == null ? null : projectsRoot.toAbsolutePath().normalize();
         Path folder = projectFolder(file.getParent(), root, home);
         if (folder == null)
