@@ -45,6 +45,7 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.ClipCommands;
 import dev.bitwigagent.launcher.ClipFades;
+import dev.bitwigagent.launcher.ClipGain;
 import dev.bitwigagent.launcher.ClipImport;
 import dev.bitwigagent.launcher.ClipModule;
 import dev.bitwigagent.launcher.ClipPitch;
@@ -412,7 +413,7 @@ public final class TestServices {
         return clips(settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, null, null);
     }
 
-    /** {@code fades} or {@code pitch} null: those bindings are tried on the test host, which fails closed. */
+    /** {@code fades} or {@code pitch} null: those bindings, and gain's, are tried on the test host, which fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -426,10 +427,22 @@ public final class TestServices {
             ClipFades.Access fades,
             ClipPitch.Access pitch) {
         return clips(
-                settings, arranger, notes, commands, edits, copies, launcherCopies, slices, tempo, fades, pitch, null);
+                settings,
+                arranger,
+                notes,
+                commands,
+                edits,
+                copies,
+                launcherCopies,
+                slices,
+                tempo,
+                fades,
+                pitch,
+                null,
+                null);
     }
 
-    /** {@code imports} null too: clips.import binds the production port, which the test host fails closed. */
+    /** {@code gain} or {@code imports} null: those bindings are the production ports, which the test host fails closed. */
     public ClipModule clips(
             LauncherSettingsModule.Access settings,
             ArrangerModule.Access arranger,
@@ -442,6 +455,7 @@ public final class TestServices {
             ClipTempo.Access tempo,
             ClipFades.Access fades,
             ClipPitch.Access pitch,
+            ClipGain.Access gain,
             PortHandle<ClipImport.Access> imports) {
         ArrangerModule lanes = arranger(arranger);
         ArrangerCopies arrangerCopies = new ArrangerCopies(
@@ -479,6 +493,7 @@ public final class TestServices {
                 new ClipTempo(launcherState(), lanes, port(tempo, natives.clipTempo()), transport),
                 new ClipFades(launcherState(), lanes, port(fades, natives.clipFades())),
                 new ClipPitch(launcherState(), lanes, port(pitch, natives.clipPitch())),
+                new ClipGain(launcherState(), lanes, port(gain, natives.clipGain())),
                 imports != null ? imports : natives.clipImports());
     }
 

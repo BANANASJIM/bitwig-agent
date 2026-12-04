@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "date": "2026-12-03",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "c529de36",
+    "build": "c529de36+267894514e2e"
+  },
+  "checks": [
+    {
+      "capability": "project.save-as",
+      "methods": {
+        "project.saveAs": "sha256:df665302f8e8acdf8a02266737d700987bf47d9bbf7a25471ce93a3b3f8fc7de"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:ee504e7a41577561"
+}
