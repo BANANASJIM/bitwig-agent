@@ -37,6 +37,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `pixi run native-verdict` given a method name (`transport.get`, `clips.import`) failed with two pydantic errors, one of them `too_short` on an empty `methods`, so it looked broken for every name but the few that are also capability ids (`project.open`). It now refuses at once in one line, naming the capabilities the method is tagged with (`concepts.transport, concepts.groove`), or pointing to `docs/capabilities.md` for an unknown id.
 - `pixi run release --push`: when the draft release does not have exactly the expected assets, it prints the same already-pushed and withdraw hint as a failed push. `docs/packaging.md` says `--prerelease` is added only for a `0.y.z` release.
 - The Arch package workflow installs the recipe's own `depends`, `makedepends` and `checkdepends` from `packaging/aur/.SRCINFO` instead of a hard-coded list, which had missed the `python-mido` and `python-wcwidth` runtime dependencies added in 0.6.0 (the v0.6.0 release run failed at `makepkg`). A manual dispatch takes an optional `tag` to build an existing release's recipe with the current workflow.
 - `export.audio` no longer warns that a group track renders silent when only the tracks inside it hold arranger clips in the range: a group's own lane holds no clip, so the clips of the tracks inside it now count (the stem rendered as expected).
