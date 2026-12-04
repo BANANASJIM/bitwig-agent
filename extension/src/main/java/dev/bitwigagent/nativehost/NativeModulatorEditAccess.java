@@ -39,6 +39,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
             deviceType,
             sourceType,
             targetType,
+            componentType,
             mappingType,
             insertionType,
             listenerType;
@@ -100,6 +101,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         deviceType = bindings.type("device");
         sourceType = bindings.type("modulation.source");
         targetType = bindings.type("parameter");
+        componentType = bindings.type("routing.component");
         mappingType = bindings.type("modulation.mapping");
         Class<?> source = bindings.type("modulation.sourceBase"),
                 mapping = bindings.type("modulation.mappingBase"),
@@ -286,6 +288,11 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public boolean isTarget(Object child) {
         return targetType.isInstance(child);
+    }
+
+    @Override
+    public boolean isSidechain(Object child) {
+        return componentType.isInstance(child);
     }
 
     @Override

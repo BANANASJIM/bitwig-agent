@@ -61,6 +61,15 @@ public final class ModulatorEditorTest {
         }
     }
 
+    /** A sidechain source chooser among a modulator's children (Note Sidechain's SOURCE, Audio Sidechain's SIDECHAIN, observed on 6.1.10). */
+    static final class Sidechain {
+        final String id;
+
+        Sidechain(String id) {
+            this.id = id;
+        }
+    }
+
     static final class Source {
         final String id;
         final Object owner;
@@ -277,8 +286,15 @@ public final class ModulatorEditorTest {
         }
 
         @Override
+        public boolean isSidechain(Object c) {
+            return c instanceof Sidechain;
+        }
+
+        @Override
         public String identifier(Object c) {
-            return c instanceof Source ? ((Source) c).id : c instanceof Param ? ((Param) c).id : null;
+            return c instanceof Source
+                    ? ((Source) c).id
+                    : c instanceof Param ? ((Param) c).id : c instanceof Sidechain ? ((Sidechain) c).id : null;
         }
 
         @Override
@@ -769,6 +785,18 @@ public final class ModulatorEditorTest {
         List<String> unsupported = new ArrayList<>();
         result.getAsJsonArray("unsupported").forEach(item -> unsupported.add(item.getAsString()));
         assertEquals(List.of("0:contents_unmaterialized", "1:TEXT:Param"), unsupported);
+    }
+
+    @Test
+    void readListsASidechainSourceAsCompleteNotUnsupported() {
+        Env e = new Env();
+        e.f.mod(1).children.add(new Sidechain("SOURCE"));
+        JsonObject result = e.read();
+        assertTrue(result.get("complete").getAsBoolean(), result.toString());
+        assertEquals(0, result.getAsJsonArray("unsupported").size());
+        JsonObject row = result.getAsJsonArray("modulators").get(1).getAsJsonObject();
+        assertEquals("[\"SOURCE\"]", row.get("sidechains").toString());
+        assertFalse(result.getAsJsonArray("modulators").get(0).getAsJsonObject().has("sidechains"));
     }
 
     // ------------------------------------------------------------------ map

@@ -311,6 +311,47 @@ public final class ClipModuleTest {
     }
 
     @Test
+    void arrangerInsertWritesOperatorsAndExpressions() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        f.base.tracks[0].live("trackType", () -> "Instrument");
+        JsonObject p = params("to", params("track", f.track(), "start", 0), "length", 4, "name", "Ops");
+        p.add(
+                "notes",
+                NoteModuleTest.array(obj("{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1,\"chance\":0.5,"
+                        + "\"velocitySpread\":0.25,\"timbre\":0.3}")));
+        assertEquals("applied", f.call("clips.insert", p).get("outcome").getAsString());
+        NoteFeatures written = f.lane.notes.get(0).features;
+        assertEquals(Float.valueOf(0.5f), written.chance);
+        assertEquals(0.25f, written.velocitySpread);
+        assertEquals(0.3f, written.expression(NoteFeatures.Expression.TIMBRE), 1e-6);
+    }
+
+    @Test
+    void arrangerInsertRefusesFeaturesTheNoteBindingCannotWrite() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        f.base.tracks[0].live("trackType", () -> "Instrument");
+        f.nativeNotes.unread = List.of("chance");
+        JsonObject p = params("to", params("track", f.track(), "start", 0), "length", 4, "name", "Ops");
+        JsonArray featured =
+                NoteModuleTest.array(obj("{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1,\"chance\":0.5}"));
+        p.add("notes", featured);
+        HostOperation op = f.startAndDrain("clips.insert", p);
+        assertRpcError("native_unavailable", op);
+        assertFalse(op.dispatched());
+        assertEquals(0, f.lane.created, "nothing was created");
+        p.add("notes", NoteModuleTest.array(obj("{\"beat\":0,\"pitch\":60,\"velocity\":90,\"duration\":1}")));
+        assertEquals("applied", f.call("clips.insert", p).get("outcome").getAsString(), "plain notes are written");
+        LauncherFake unbound = new LauncherFake();
+        unbound.base.tracks[0].live("trackType", () -> "Instrument");
+        p.add("to", params("track", unbound.track(), "start", 0));
+        p.add("notes", featured);
+        HostOperation refused = unbound.startAndDrain("clips.insert", p);
+        assertRpcError("host_mismatch", refused);
+        assertFalse(refused.dispatched(), "without the note binding a featured note is refused");
+        assertEquals(0, unbound.lane.created);
+    }
+
+    @Test
     void insertWritesDurationsAsRequested() {
         LauncherFake f = new LauncherFake();
         JsonObject p = insertAt(f.slot(0), 4, "Free");
@@ -326,7 +367,11 @@ public final class ClipModuleTest {
         JsonObject arranger = params("to", params("track", f.track(), "start", 0), "length", 4, "name", "A");
         arranger.add("notes", notes);
         assertEquals("applied", f.call("clips.insert", arranger).get("outcome").getAsString());
-        assertEquals(.45, f.lane.notes.get(0)[3], 1e-6, "the arranger writes the requested duration (canonical)");
+        assertEquals(
+                .45,
+                f.lane.notes.get(0).durationValue(),
+                1e-6,
+                "the arranger writes the requested duration (canonical)");
     }
 
     @Test
