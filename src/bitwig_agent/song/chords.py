@@ -24,6 +24,8 @@ def parse(symbol: str) -> tuple[frozenset[int], int]:
 
     try:
         chord = harmony.ChordSymbol(FLAT.sub(r"\1\2-", symbol))
+        if chord.bass() is None:  # music21 makes a chord of no pitches from a figure it cannot identify
+            raise ValueError("no chord")
         return frozenset(chord.pitchClasses), int(chord.bass().pitchClass)
     except (Music21Exception, ValueError) as exc:
         raise ChordError(f"{symbol!r} is not a chord symbol music21 reads ({exc})") from exc

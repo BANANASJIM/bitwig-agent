@@ -3,7 +3,8 @@
 The skeleton uses the same shape the intent schema defines (`protocol/song.py`, decision 0010): what the view shows
 becomes what the intent expects, so "lock what is good" and regression checks start from the current state. It
 carries only what the view read at its level (L0 map; L1 layers and chords; L2 exact notes) and never anything
-unreadable: a layer, a track's notes or a chord that is `unknown` is left out, since absent means no expectation.
+unreadable: a layer, a track's notes or a chord that is `unknown`, or that has no chord symbol reading back to the same
+tones, is left out, since absent means no expectation.
 Tolerances are not emitted: the code holds no defaults.
 """
 
@@ -12,6 +13,9 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+
+from bitwig_agent.analysis.pitch import pitch_class
+from bitwig_agent.song import chords
 
 GRID_LEVEL, NOTES_LEVEL = 1, 2
 DEFAULT_CHANNEL = 0
@@ -65,13 +69,16 @@ def bar_intents(ranges: list[dict[str, Any]]) -> dict[str, Any]:
             sounding = [layer["track"] for layer in item["layers"] if not layer.get("mute")]
             out.setdefault(bar_key(item["from"], item["to"]), {})["layers"] = sounding
         for row in item["perBar"]:
-            if isinstance(row["chord"], dict) and "name" in row["chord"]:
-                out.setdefault(str(row["bar"]), {})["chord"] = chord_symbol(row["chord"])
+            symbol = chord_symbol(row["chord"]) if isinstance(row["chord"], dict) and "name" in row["chord"] else None
+            if symbol is not None:
+                out.setdefault(str(row["bar"]), {})["chord"] = symbol
     return out
 
 
-def chord_symbol(chord: dict[str, Any]) -> str:
-    """The chord symbol of a bar's tones and bass ("Dm", "Bb", "Dm/F"), in the flat spelling an agent writes.
+def chord_symbol(chord: dict[str, Any]) -> str | None:
+    """The chord symbol of a bar's tones and bass ("Dm", "Bb", "Dm/F"), in the flat spelling an agent writes, or None
+    when music21's name for it does not read back to the same tones and bass (an extended or unnamed chord): such a
+    bar is not locked, as absent means no expectation.
 
     A bar with a chord means the harmony metric ran, so music21 (its optional extra) is installed.
     """
@@ -80,7 +87,13 @@ def chord_symbol(chord: dict[str, Any]) -> str:
 
     bass = chord["bass"]
     voiced = [pitch.Pitch(f"{bass}2"), *(pitch.Pitch(f"{tone}3") for tone in chord["tones"] if tone != bass)]
-    return FLAT_ROOT.sub(r"\1b", harmony.chordSymbolFigureFromChord(m21chord.Chord(voiced)))
+    figure = FLAT_ROOT.sub(r"\1b", harmony.chordSymbolFigureFromChord(m21chord.Chord(voiced)))
+    try:
+        tones, read_bass = chords.parse(figure)
+    except chords.ChordError:
+        return None
+    sounding = {pitch_class(t) for t in chord["tones"]} | {pitch_class(bass)}
+    return figure if tones == sounding and read_bass == pitch_class(bass) else None
 
 
 def note_intents(tracks: list[dict[str, Any]], ambiguous: set[str]) -> dict[str, Any]:

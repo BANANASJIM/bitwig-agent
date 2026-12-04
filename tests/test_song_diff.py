@@ -10,7 +10,7 @@ from test_song_view import SongHost, looped_drums
 from bitwig_agent.core.invoke import Result, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import validate_call
-from bitwig_agent.song import chords, diff_handler, view
+from bitwig_agent.song import chords, diff, diff_handler, view
 from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song.findings import Scope, narrowest
 
@@ -161,10 +161,10 @@ def test_a_custom_scale_is_different_and_an_unreadable_key_is_unknown_without_a_
 
 
 def test_a_missing_section_suggests_markers_insert_at_its_bar_and_a_moved_one_replaces_the_marker():
-    result = run({"intent": 1, "timeline": {"originBeat": 4}, "sections": [{"name": "outro", "bars": "9-10"}]})
-    found = only(result, "L0.section.outro@9")
+    result = run({"intent": 1, "timeline": {"originBeat": 4}, "sections": [{"name": "outro", "bars": "8-10"}]})
+    found = only(result, "L0.section.outro@8")
     assert found["kind"] == "missing"
-    assert found["suggestion"]["calls"] == [{"method": "markers.insert", "params": {"beat": 36.0, "name": "outro"}}]
+    assert found["suggestion"]["calls"] == [{"method": "markers.insert", "params": {"beat": 32.0, "name": "outro"}}]
     valid(found)
     moved = only(run({"intent": 1, "sections": [{"name": "pre", "bars": "6-8"}]}), "L0.section.pre@6")
     assert (moved["kind"], moved["actual"]) == ("different", [5])
@@ -174,6 +174,11 @@ def test_a_missing_section_suggests_markers_insert_at_its_bar_and_a_moved_one_re
         run({"intent": 1, "sections": [{"name": "verse", "bars": "1-4"}, {"name": "pre", "bars": "5-8"}]})["findings"]
         == []
     )
+
+
+def test_a_section_after_the_end_of_the_song_is_unknown_because_the_view_lists_only_sections_inside_it():
+    found = only(run({"intent": 1, "sections": [{"name": "coda", "bars": "9-10"}]}), "L0.section.coda@9")
+    assert (found["kind"], found["reason"], found["suggestion"]) == ("unknown", "beyond_song_end", None)
 
 
 def test_tracks_are_checked_for_kind_and_drums_and_an_unreadable_drums_flag_is_unknown():
@@ -583,3 +588,14 @@ def test_a_bad_intent_is_refused_by_the_schema():
     assert not Scope(bars=(1, 2)).bar(3)
     assert Scope().track("x")
     assert not Scope(tracks=frozenset({"y"})).track("x")
+
+
+def test_the_bass_counts_as_sounding_when_the_harmony_row_does_not_list_it_among_the_tones():
+    _, out = seen(level=1)
+    for item in out["bars"]:
+        for row in item["perBar"]:
+            if row["bar"] == 1:
+                row["chord"] = {"name": "x", "bass": "D", "tones": ["C", "E", "A", "F"]}
+    doc = {"intent": 1, "bars": {"1": {"chord": "Dm9"}}}
+    assert diff.diff(doc, out)["findings"] == []
+    assert diff.diff({"intent": 1, "bars": {"1": {"chord": "Dm9/F"}}}, out)["findings"][0]["kind"] == "different"

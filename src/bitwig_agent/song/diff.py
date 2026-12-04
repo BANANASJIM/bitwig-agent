@@ -100,7 +100,11 @@ def section_findings(c: Context) -> None:
             continue
         beat = c.bar_start(first)
         insert = suggest.call("markers.insert", beat=beat, name=name)
-        if not same:
+        if (
+            beat >= c.view["song"]["endBeat"]
+        ):  # the view lists the sections inside the song: a marker after it is not seen
+            found = finding(id, 0, "unknown", **base, reason="beyond_song_end")
+        elif not same:
             found = finding(id, 0, "missing", **base)
             suggest.offer(found, [insert], "markers.list")
         else:
@@ -224,7 +228,7 @@ def layer_finding(
 def chord_finding(
     c: Context, bar: int, symbol: str, chord: dict[str, Any] | None, source: Any
 ) -> dict[str, Any] | None:
-    """The bar's chord against the symbol: its tones contained in the sounding tones and the same bass (lenient)."""
+    """The bar's chord against the symbol: its tones contained in the sounding tones (the bass too) and the same bass."""
     id, path = f"L1.{bar}.chord", f"bars.{bar}.chord"
     base = {"path": path, "bar": bar, "source": source, "provenance": {"metric": "project.harmony"}}
     if chord is not None and (why := unreadable(chord)) is not None:
@@ -233,7 +237,8 @@ def chord_finding(
     expected = {"symbol": symbol, "tones": [FLAT_NAMES[p] for p in sorted(pcs)], "bass": FLAT_NAMES[bass]}
     if chord is None:
         return finding(id, 1, "missing", **base, expected=expected)
-    if pcs <= {pitch_class(t) for t in chord["tones"]} and bass == pitch_class(chord["bass"]):
+    sounding = {pitch_class(t) for t in [*chord["tones"], chord["bass"]]}  # the bass may not be among the tones
+    if pcs <= sounding and bass == pitch_class(chord["bass"]):
         return None
     return finding(id, 1, "different", **base, expected=expected, actual=chord)
 

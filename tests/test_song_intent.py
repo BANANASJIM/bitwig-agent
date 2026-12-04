@@ -148,3 +148,19 @@ def test_a_track_name_shared_by_two_tracks_is_never_locked():
     assert "Lead" not in doc["notes"]
     assert "Pad" in doc["tracks"]
     assert "Pad" in doc["notes"]
+
+
+def test_a_chord_music21_cannot_name_back_to_the_same_tones_is_not_locked():
+    assert intent.chord_symbol({"tones": ["C", "E", "A"], "bass": "A"}) == "Am"
+    assert intent.chord_symbol({"tones": ["C", "A", "F"], "bass": "Gb"}) == "F/Gb"
+    assert intent.chord_symbol({"tones": ["A", "C"], "bass": "A"}) is None  # "Chord Symbol Cannot Be Identified"
+    assert intent.chord_symbol({"tones": ["D", "A", "E", "C", "Gb"], "bass": "Gb"}) is None  # reads back as other tones
+    rows = [
+        {
+            "from": 1,
+            "to": 1,
+            "layers": [],
+            "perBar": [{"bar": 1, "chord": {"name": "x", "bass": "A", "tones": ["A", "C"]}}],
+        }
+    ]
+    assert intent.bar_intents(rows) == {"1": {"layers": []}}
