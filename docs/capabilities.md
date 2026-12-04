@@ -175,7 +175,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ● 6.1.10 · 6.1.7 | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ● 6.1.10 | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Draw and replace arranger automation, linear and hold | ● 6.1.10 · 6.1.7 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Automate any device or Remote Controls parameter | ◑ 6.1.10 · 6.1.7 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |

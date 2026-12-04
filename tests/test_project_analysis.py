@@ -14,6 +14,7 @@ from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX, harmony, melody
 from bitwig_agent.project_analysis.metrics import density as density_module
+from bitwig_agent.project_analysis.metrics import devices as devices_module
 from bitwig_agent.project_analysis.metrics import mixer as mixer_module
 from bitwig_agent.project_analysis.metrics import peak as peak_module
 from bitwig_agent.project_analysis.model import (
@@ -182,7 +183,7 @@ class Host:
         )
         self.calls = []
         self.tracks = [
-            {"ref": keys, "name": "Keys", "mute": False},
+            {"ref": keys, "name": "Keys", "mute": False, "type": "Instrument", "parent": track_ref("g", "Bus")},
             {"ref": drums, "name": "Drums", "mute": False},
             {"ref": vox, "name": "Vox", "mute": False},
             {"ref": muted, "name": "Muted", "mute": True},
@@ -197,58 +198,112 @@ class Host:
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
-        if method == "tracks.list":
-            return {"tracks": self.tracks, "window": {"complete": True}}
-        if method == "arranger.list":
+        return getattr(self, method.replace(".", "_"))(params)
+
+    def tracks_list(self, params):
+        return {"tracks": self.tracks, "window": {"complete": True}}
+
+    def arranger_list(self, params):
+        return {
+            "clips": self.clips,
+            "markers": [
+                {"ref": {"kind": "marker", "index": 0, "name": "verse", "beat": 4}, "name": "verse", "beat": 4}
+            ],
+            "markersComplete": True,
+            "tempo": 150,
+            "timeSignature": "3/4",
+            "window": {"complete": True},
+        }
+
+    def notes_get(self, params):
+        name = params["target"]["name"]
+        rows = {
+            "k": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 2, "velocitySpread": 0.1}],
+            "d": [{"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25, "chance": 0.5}],
+            "m": [{"beat": 0, "pitch": 48, "velocity": 80, "duration": 1}],
+        }
+        return {"notes": rows[name], "complete": self.complete or name != "k"}
+
+    def automation_points_get(self, params):
+        lane = self.lanes[params["target"]["id"]]
+        if isinstance(lane, BridgeError):
+            raise lane
+        return {"points": [], "truncated": True} if lane == "cut" else {"points": lane, "truncated": False}
+
+    def devices_list(self, params):
+        names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"], "v": [], "m": []}[params["target"]["id"]]
+        tid = params["target"]["id"]
+        return {
+            "devices": [
+                {"ref": {"kind": "device", "track": tid, "index": i}, "name": n, "type": "x"}
+                for i, n in enumerate(names)
+            ]
+        }
+
+    def tracks_routing_get(self, params):
+        if params["target"]["id"] == "v":
+            raise bridge_error("native_unavailable", "no routing binding")
+        return {"output": {"entry": {"kind": "track_audio_input", "track": track_ref("g", "Bus")}, "name": "Bus"}}
+
+    def modulators_list(self, params):
+        ref = params["target"]
+        mapping = {"target": {"kind": "parameter", "id": "CUTOFF"}, "amount": 0.2, "depth": 0.4, "enabled": True}
+        if ref["index"] == 0 and ref["track"] == "k":
             return {
-                "clips": self.clips,
-                "markers": [
-                    {"ref": {"kind": "marker", "index": 0, "name": "verse", "beat": 4}, "name": "verse", "beat": 4}
-                ],
-                "markersComplete": True,
-                "tempo": 150,
-                "timeSignature": "3/4",
-                "window": {"complete": True},
-            }
-        if method == "notes.get":
-            name = params["target"]["name"]
-            rows = {
-                "k": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 2, "velocitySpread": 0.1}],
-                "d": [{"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25, "chance": 0.5}],
-                "m": [{"beat": 0, "pitch": 48, "velocity": 80, "duration": 1}],
-            }
-            return {"notes": rows[name], "complete": self.complete or name != "k"}
-        if method == "automation.points.get":
-            lane = self.lanes[params["target"]["id"]]
-            if isinstance(lane, BridgeError):
-                raise lane
-            return {"points": [], "truncated": True} if lane == "cut" else {"points": lane, "truncated": False}
-        if method == "devices.list":
-            names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"], "m": []}[params["target"]["id"]]
-            return {"devices": [{"name": n} for n in names]}
-        if method == "tracks.get":
-            tid = params["target"]["id"]
-            return {
-                "ref": params["target"],
-                "volume": {
-                    "value": 0.7,
-                    "display": "-3.0 dB",
-                    "ref": {"kind": "parameter", "owner": tid, "id": "volume"},
-                },
-                "pan": {"value": 0.25, "display": "-50.0 %", "ref": {"kind": "parameter", "owner": tid, "id": "pan"}},
-                "mute": tid == "m",
-                "solo": False,
-                "sends": [
+                "modulators": [
                     {
-                        "ref": {"kind": "send", "track": tid, "index": 0, "name": "Verb"},
-                        "value": {"value": 0.5, "display": "-12.0 dB"},
-                        "enabled": True,
-                        "preFader": False,
-                        "effectTrack": track_ref("fx", "Verb"),
-                    }
-                ],
+                        "ref": {"kind": "modulator", "id": "lfo"},
+                        "name": "LFO",
+                        "typeId": "lfo",
+                        "outputs": [{"mappings": [mapping]}],
+                    },
+                    {"ref": {"kind": "modulator", "id": "idle"}, "name": "Idle", "typeId": "x", "outputs": []},
+                ]
             }
-        raise AssertionError(method)
+        return {"modulators": []}
+
+    def devices_sidechain_get(self, params):
+        if params["target"]["track"] == "d" and params["target"]["index"] == 1:
+            raise bridge_error("native_unavailable", "no sidechain binding")
+        source = (
+            {"kind": "post_fader", "track": track_ref("d", "Drums")}
+            if params["target"]["track"] == "k"
+            else {"kind": "none"}
+        )
+        return {
+            "components": [
+                {
+                    "ref": {"kind": "sidechain", "id": 0},
+                    "label": "Sidechain",
+                    "kind": "audio",
+                    "source": source,
+                    "sourceName": "Drums",
+                }
+            ]
+        }
+
+    def tracks_get(self, params):
+        tid = params["target"]["id"]
+        return {
+            "ref": params["target"],
+            "volume": {
+                "value": 0.7,
+                "display": "-3.0 dB",
+                "ref": {"kind": "parameter", "owner": tid, "id": "volume"},
+            },
+            "pan": {"value": 0.25, "display": "-50.0 %", "ref": {"kind": "parameter", "owner": tid, "id": "pan"}},
+            "mute": tid == "m",
+            "solo": False,
+            "sends": [
+                {
+                    "ref": {"kind": "send", "track": tid, "index": 0, "name": "Verb"},
+                    "value": {"value": 0.5, "display": "-12.0 dB"},
+                    "enabled": True,
+                    "preFader": False,
+                    "effectTrack": track_ref("fx", "Verb"),
+                }
+            ],
+        }
 
 
 def test_the_host_arrangement_becomes_the_model_without_muted_tracks_or_writes():
@@ -940,3 +995,59 @@ def test_the_mixer_of_a_midi_file_is_null_with_a_reason():
         "channels": None,
         "reason": mixer_module.NO_MIXER,
     }
+
+
+@pytest.mark.anyio
+async def test_devices_and_routing_with_refs_and_unread_reads_from_the_host():
+    host = Host()
+    result = (await run_call({"metrics": ["devices"]}, host)).result["metrics"]["devices"]
+    assert "tracks.get" not in host.calls
+    keys = result["tracks"][0]
+    assert (keys["type"], keys["parent"], keys["output"]["name"]) == ("Instrument", track_ref("g", "Bus"), "Bus")
+    synth = keys["devices"][0]
+    assert synth["device"] == {"kind": "device", "track": "k", "index": 0}
+    assert synth["modulators"][0] == {
+        "modulator": {"kind": "modulator", "id": "lfo"},
+        "name": "LFO",
+        "typeId": "lfo",
+        "mappings": [{"target": {"kind": "parameter", "id": "CUTOFF"}, "depth": 0.4, "enabled": True}],
+    }
+    eq = result["tracks"][1]["devices"][1]
+    assert (eq["sidechains"], eq["unread"][0]["reason"]) == (None, "native_unavailable")
+    vox = result["tracks"][2]
+    assert (vox["output"], vox["unread"][0]["method"], vox["devices"]) == (None, "tracks.routing.get", [])
+    assert result["groups"] == [{"group": track_ref("g", "Bus"), "children": [track_ref("k", "Keys")]}]
+    (feed,) = result["feeds"]
+    assert (feed["output"]["track"], feed["name"]) == (track_ref("g", "Bus"), "Bus")
+    assert [t["name"] for t in feed["tracks"]] == ["Keys", "Drums", "Muted"]
+    assert result["deviceNames"] == {"Polysynth": 1, "Drum Machine": 1, "EQ+": 1}
+    assert [s["track"]["name"] for s in result["sidechainSources"]] == ["Keys"]
+    assert result["sidechainSources"][0]["source"] == {"kind": "post_fader", "track": track_ref("d", "Drums")}
+    assert [(m["name"], m["mappings"]) for m in result["modulation"]] == [("LFO", 1)]
+    assert result["unread"] == 2
+
+
+def test_devices_and_mixer_of_a_midi_file_are_null_with_a_reason():
+    assert run("devices", song([KEYS]))["reason"] == devices_module.NO_DEVICES
+
+
+def test_roles_give_register_and_polyphony_per_track_and_section_without_labels():
+    kick = Track("d", "Drums", "instrument", tuple(Note(b, 0.25, 36, 100) for b in range(4)), drums=True)
+    pad = Track("p", "Pad", "instrument", notes((8, 4, 60, 80), (9, 4, 64, 80), (10, 1, 67, 80)))
+    out = run("roles", song([KEYS, BASS, kick, pad, FX], TWO))
+    rows = {row["track"]["name"]: row for row in out["tracks"]}
+    assert rows["Keys"] == {
+        "track": {"kind": "track", "id": "k", "name": "Keys"},
+        "drums": False,
+        "notes": 12,
+        "low": "C4",
+        "median": "E4",
+        "high": "G4",
+        "medianPitch": 64,
+        "polyphony": 3,
+    }
+    assert (rows["Drums"]["drums"], rows["Bass"]["polyphony"]) == (True, 1)
+    assert rows["Pad"]["polyphony"] == 2  # onsets at 8, 9, 10 hear 1, 2 and 3 notes
+    a, b = out["sections"]
+    assert [row["track"]["name"] for row in a["tracks"]] == ["Keys", "Drums"]
+    assert [(row["track"]["name"], row["notes"]) for row in b["tracks"]] == [("Keys", 6), ("Bass", 1), ("Pad", 3)]
