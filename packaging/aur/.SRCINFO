@@ -30,7 +30,7 @@ pkgbase = bitwig-agent
 	noextract = BitwigAgent-0.6.0.bwextension
 	source = https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.6.0/bitwig_agent-0.6.0.tar.gz
 	source = BitwigAgent-0.6.0.bwextension::https://github.com/BANANASJIM/bitwig-agent/releases/download/v0.6.0/BitwigAgent.bwextension
-	sha256sums = 9f77f36ef2e4e4249c1ef221b85032d331226a3033c325b102e80b066b72c7bb
-	sha256sums = ade15ec18d25a6c6351624699ae27fa367f1aa7383a328943554e3ca6254869f
+	sha256sums = 4f4fe348f069b49e0333ca4e20a0093c549e993c2b1b85ffddfa4560652db0e6
+	sha256sums = 1c1ffb06bad83b8644ab2e10e94f0b4842a074ddfc204cef06551e47e3bfdb20
 
 pkgname = bitwig-agent
