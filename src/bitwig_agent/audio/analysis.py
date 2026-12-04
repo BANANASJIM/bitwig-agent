@@ -25,7 +25,7 @@ from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_pol
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness, stereo
+from bitwig_agent.audio import loudness, pump, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -704,6 +704,7 @@ _register(
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
 REGISTRY.register(stereo.METRIC)
+REGISTRY.register(pump.METRIC)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
