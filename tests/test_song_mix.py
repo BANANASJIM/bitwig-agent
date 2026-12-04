@@ -520,6 +520,32 @@ def test_a_sidechain_on_a_device_the_track_lacks_is_missing_and_unreadable_compo
     assert (unknown["kind"], unknown["reason"], unknown["suggestion"]) == ("unknown", "native_unavailable", None)
 
 
+def test_the_feeder_is_resolved_over_every_track_whatever_the_call_narrows_to():
+    twice = MixHost()
+    twice.rows.append({"ref": track_ref("00000000-0000-0000-0000-0000000000d2", "Drums"), "type": "Instrument"})
+    both = only(diff3(sidechain(), twice, tracks=["Pad"]), "L0.track.Drums")
+    assert both["kind"] == "ambiguous"
+    assert len(both["candidates"]) == 2
+    assert [f["id"] for f in diff3(sidechain(), twice, tracks=["Pad"])["findings"]] == ["L0.track.Drums"]
+    assert only(diff3(sidechain(source="Ghost"), tracks=["Pad"]), "L0.track.Ghost")["kind"] == "missing"
+
+
+def test_an_unreadable_candidate_that_may_be_the_fed_one_makes_the_sidechain_unknown():
+    host = MixHost()
+    host.chains["p"] = ["Compressor+", "Compressor+"]
+    host.sidechain = {}
+    host.fails_on[("devices.sidechain.get", "p", 1)] = bridge_error("native_unavailable", "x")
+    found = only(diff3(sidechain(), host), "L3.Pad.sidechain")
+    assert (found["kind"], found["reason"], found["suggestion"]) == ("unknown", "native_unavailable", None)
+
+
+def test_a_repeated_device_that_is_missing_is_missing_not_reordered():
+    host = MixHost()
+    host.chains["p"] = ["EQ+"]
+    found = only(diff3({"mix": {"Pad": {"devices": [{"name": "EQ+"}, {"name": "EQ+"}]}}}, host), "L3.Pad.devices[1]")
+    assert found["kind"] == "missing"
+
+
 def test_an_unknown_or_shared_source_track_is_reported_once_and_not_compared():
     result = diff3(sidechain(source="Ghost"))
     assert ids(result) == ["L0.track.Ghost"]
@@ -709,6 +735,25 @@ def test_a_diff_without_a_mix_reads_no_mixer():
     assert "devices.get" not in host.calls
 
 
+def apply_points(host, params):
+    """automation.points.set as the host does it: the points in range become the listed ones, the rest stay."""
+    start, end = params["range"]["start"], params["range"]["end"]
+    kept = [p for p in host.cutoff if not start <= p["beat"] <= end]
+    written = [point(p["beat"], p["value"], p.get("interpolation", "linear")) for p in params["points"]]
+    host.cutoff = sorted(kept + written, key=lambda p: p["beat"])
+
+
+def test_a_range_next_to_an_existing_point_is_met_once_the_suggestion_is_applied():
+    host = MixHost()  # the lane keeps its point at beat 36, the first of bar 9
+    intent = automation(direction="fall", range=[0.1, 0.4])
+    found = only(diff3(intent, host), KEY)
+    points = found["suggestion"]["calls"][0]["params"]["points"]
+    assert points[-1]["interpolation"] == "hold"  # the written segment ends inside the bars, not at the next point
+    apply_points(host, found["suggestion"]["calls"][0]["params"])
+    assert (36, 0.85) in [(p["beat"], p["value"]) for p in host.cutoff]
+    assert diff3(intent, host)["findings"] == []
+
+
 def test_a_whole_loop_the_intent_is_applied_as_suggested_and_the_rediff_is_clean():
     host = MixHost()
     _, doc = locked(3, MixHost())
@@ -724,7 +769,7 @@ def test_a_whole_loop_the_intent_is_applied_as_suggested_and_the_rediff_is_clean
             if call["method"] == "devices.sidechain.set":
                 host.sidechain["p"] = "b"
             else:
-                host.cutoff = [point(p["beat"], p["value"]) for p in params["points"]]
+                apply_points(host, params)
                 assert params["expect"]["pointsHash"]
     assert run(doc, host)["findings"] == []
 

@@ -83,14 +83,16 @@ def device_findings(c: Context, at: At, want: list[dict[str, Any]]) -> None:
     actual = [d["name"] for d in chain]
     matched: list[dict[str, Any] | None] = []
     after = 0
+    taken: set[int] = set()
     for i, name in enumerate(names):
         found = next((j for j in range(after, len(chain)) if chain[j]["name"] == name), None)
         matched.append(None if found is None else chain[found])
-        after = after if found is None else found + 1
         if found is not None:
+            after = found + 1
+            taken.add(found)
             continue
         base = {"path": f"{path}[{i}]", "expected": {"name": name, "position": i}, "actual": actual, "source": source}
-        if name in actual:  # there, but not after the device matched before it: the order differs
+        if any(chain[j]["name"] == name for j in range(len(chain)) if j not in taken):  # there, but before: the order
             found_out = finding(f"{id0}[{i}]", 3, "different", **base, refs={"track": row["ref"]})
             withhold(found_out, "the order differs: move the device with devices.move")
         else:
@@ -143,7 +145,7 @@ def sidechain_findings(c: Context, at: At, want: dict[str, Any]) -> None:
     if isinstance(chain, dict):
         c.add(finding(id0, 3, "unknown", **base, reason=chain["unknown"]))
         return
-    if want["from"] in c.skip:
+    if c.name_problem(want["from"]):  # over every track, whatever the call's `tracks` narrows to
         return
     feeder = c.track_rows(want["from"])[0]
     candidates = [d for d in chain if d["name"] == want["device"]]
@@ -153,8 +155,9 @@ def sidechain_findings(c: Context, at: At, want: dict[str, Any]) -> None:
     readable = [d for d in candidates if not isinstance(d["sidechains"], dict)]
     if any(feeds(comp, feeder["ref"]["id"]) for d in readable for comp in d["sidechains"]):
         return
-    if not readable:
-        c.add(finding(id0, 3, "unknown", **base, reason=candidates[0]["sidechains"]["unknown"]))
+    if len(readable) != len(candidates):  # an unreadable candidate may be the one that is fed
+        lost = next(d for d in candidates if isinstance(d["sidechains"], dict))
+        c.add(finding(id0, 3, "unknown", **base, reason=lost["sidechains"]["unknown"]))
         return
     actual = [
         {"device": d["index"], "sources": [source_name(comp) for comp in d["sidechains"] if is_set(comp)]}
@@ -373,7 +376,7 @@ def build_suggestion(
     expect = {"expect": {"pointsHash": lane["pointsHash"]}} if lane is not None and lane["pointsHash"] else {}
     points_args = [
         {"beat": start, "value": values[0], "interpolation": "linear"},
-        {"beat": end, "value": values[1]},
+        {"beat": end, "value": values[1], "interpolation": "hold"},  # the next point's ramp starts after the bars
     ]
     suggest.offer(
         found,

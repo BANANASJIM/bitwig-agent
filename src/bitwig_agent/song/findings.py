@@ -101,6 +101,22 @@ class Context:
         if found is not None:
             self.found.setdefault(found["id"], found)
 
+    def name_problem(self, name: str) -> bool:
+        """Report a name no track has (missing) or two tracks share (ambiguous), once, and skip it; whether it did."""
+        rows = self.track_rows(name)
+        if len(rows) == 1:
+            return False
+        self.skip.add(name)
+        id = f"L0.track.{name}"
+        base = {"path": f"tracks.{name}", "expected": {"name": name}}
+        if not rows:
+            source = self.intent.get("tracks", {}).get(name, {}).get("source")
+            self.add(finding(id, 0, "missing", **base, source=source))
+        else:
+            refs = [r["ref"] for r in rows]
+            self.add(finding(id, 0, "ambiguous", **base, candidates=refs, refs={"tracks": refs}))
+        return True
+
     def track_rows(self, name: str) -> list[dict[str, Any]]:
         return [t for t in self.view["tracks"] if t["name"] == name]
 

@@ -151,41 +151,13 @@ def used_names(c: Context) -> list[str]:
     if LEVEL_MIX in c.scope.levels:
         mix = c.intent.get("mix", {})
         names |= dict.fromkeys(mix)
-        names |= dict.fromkeys(m["sidechain"]["from"] for m in mix.values() if "sidechain" in m)
     return [n for n in names if c.scope.track(n)]
 
 
 def name_findings(c: Context) -> None:
     """A name no track has is missing and a name two tracks share is ambiguous, each once; neither is compared."""
     for name in used_names(c):
-        rows = c.track_rows(name)
-        if len(rows) == 1:
-            continue
-        c.skip.add(name)
-        id = f"L0.track.{name}"
-        if not rows:
-            c.add(
-                finding(
-                    id,
-                    0,
-                    "missing",
-                    path=f"tracks.{name}",
-                    expected={"name": name},
-                    source=c.intent.get("tracks", {}).get(name, {}).get("source"),
-                )
-            )
-        else:
-            c.add(
-                finding(
-                    id,
-                    0,
-                    "ambiguous",
-                    path=f"tracks.{name}",
-                    expected={"name": name},
-                    candidates=[r["ref"] for r in rows],
-                    refs={"tracks": [r["ref"] for r in rows]},
-                )
-            )
+        c.name_problem(name)
 
 
 # --- level 1: the bar grid -------------------------------------------------------------------------------------
