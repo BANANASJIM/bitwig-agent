@@ -355,7 +355,7 @@ def test_verify_tag_requires_the_recipe_to_download_the_sdist(project: Path) -> 
 
 
 def test_publish_pushes_then_drafts_on_the_pushed_tag_and_checks_the_draft(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
     out = project / "build/release/0.2.0"
     commands = cli.publish_commands(project, "0.2.0", SLUG, out, out / "notes.md")
@@ -377,6 +377,10 @@ def test_publish_pushes_then_drafts_on_the_pushed_tag_and_checks_the_draft(
     replies["view"] = f"false\t{assets}"
     with pytest.raises(ReleaseError, match="is not a draft"):
         cli.publish(project, "0.2.0", SLUG, commands)
+    assert (
+        "To withdraw them: git push origin --delete refs/tags/v0.2.0 refs/heads/release-0.2.0"
+        in capsys.readouterr().out
+    )
 
 
 def test_a_major_release_is_not_a_prerelease(project: Path) -> None:
