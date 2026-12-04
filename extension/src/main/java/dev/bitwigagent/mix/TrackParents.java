@@ -11,7 +11,8 @@ import java.util.*;
 /**
  * Reads the native parent of every group whose parent the public proxies cannot give (a group's own parent proxy names
  * only itself and pre-order alone cannot place it), before a request that needs the track tree starts. The answers
- * are kept in the track window, where {@link TrackTree} uses them only if pre-order allows that parent.
+ * are kept in the track window, where {@link TrackTree} uses them only if pre-order allows that parent; each request
+ * reads them again, so a group moved in Bitwig since is not placed from an old answer.
  */
 public final class TrackParents {
     /** Methods that read the tree, so start with the parents of the groups pre-order cannot place. */
@@ -41,11 +42,11 @@ public final class TrackParents {
     }
 
     /**
-     * Runs {@code then} once the parents of the unplaced groups are read, at once when there are none or this host
+     * Runs {@code then} once the parents of those groups are read, at once when there are none or this host
      * cannot read them (the tree then stays as the public proxies leave it).
      */
     public void refresh(HostOperation op, Runnable then) {
-        List<TrackTree.Node> open = TrackTree.capture(window).unplaced();
+        List<TrackTree.Node> open = TrackTree.capture(window).nativeOnly();
         if (open.isEmpty()) {
             then.run();
             return;

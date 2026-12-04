@@ -263,11 +263,17 @@ final class TrackTree {
         return out;
     }
 
-    /** Groups in a complete window whose parent is neither observed nor decided by order. */
-    List<Node> unplaced() {
+    /**
+     * Groups in a complete window whose parent only the native model gives: those still unplaced, and those placed from
+     * an earlier read, which the next request reads again.
+     */
+    List<Node> nativeOnly() {
         List<Node> out = new ArrayList<>();
         if (windowComplete)
-            for (Node node : nodes) if (!node.master() && node.group() && !node.parentResolved) out.add(node);
+            for (Node node : nodes)
+                if (!node.master()
+                        && node.group()
+                        && (!node.parentResolved || "native_parent".equals(node.parentSource))) out.add(node);
         return out;
     }
 

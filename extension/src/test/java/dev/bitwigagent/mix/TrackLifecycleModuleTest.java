@@ -1100,8 +1100,8 @@ public final class TrackLifecycleModuleTest {
         assertTrue(
                 !open.complete
                         && "group_parent_ambiguous".equals(open.reason)
-                        && open.unplaced().size() == 1
-                        && D.equals(open.unplaced().get(0).id),
+                        && open.nativeOnly().size() == 1
+                        && D.equals(open.nativeOnly().get(0).id),
                 "the proxies alone leave the group unplaced");
         f.services.window.rememberGroupParents(Map.of(D, TrackWindow.ROOT_PARENT));
         TrackTree top = TrackTree.capture(f.services.window);
@@ -1119,7 +1119,9 @@ public final class TrackLifecycleModuleTest {
         assertTrue(
                 inside.complete && G.equals(inside.byId.get(D).parentId) && inside.byId.get(KEYS).depth == 2,
                 "a group the native model put inside the previous track's group: " + inside.reason);
-        assertTrue(inside.unplaced().isEmpty());
+        assertTrue(
+                inside.nativeOnly().stream().allMatch(n -> D.equals(n.id)),
+                "only the native-placed group is read again");
     }
 
     @Test

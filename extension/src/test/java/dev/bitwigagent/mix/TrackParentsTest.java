@@ -82,9 +82,11 @@ public final class TrackParentsTest {
         assertTrue(refresh(f, parents));
         assertEquals(List.of(List.of(MUSIC)), access.asked);
         assertEquals(TrackWindow.ROOT_PARENT, f.services.window.groupParent(MUSIC));
-        assertTrue(TrackTree.capture(f.services.window).unplaced().isEmpty());
+        assertTrue(TrackTree.capture(f.services.window).nativeOnly().stream().allMatch(n -> n.parentResolved));
+        access.parents = Map.of(MUSIC, LOW);
         assertTrue(refresh(f, parents));
-        assertEquals(1, access.asked.size(), "a group already placed is not read again");
+        assertEquals(2, access.asked.size(), "a group placed from an earlier read is read again");
+        assertEquals(LOW, f.services.window.groupParent(MUSIC), "the newer answer replaces the old");
     }
 
     @Test
