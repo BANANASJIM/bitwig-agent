@@ -1570,8 +1570,16 @@ def test_a_failing_proof_is_refused(tmp_path, monkeypatch):
 
 def test_an_unknown_capability_is_refused(tmp_path, monkeypatch):
     run = recordable_run(tmp_path, monkeypatch)
-    with pytest.raises(SystemExit, match=re.escape("unknown capability project.nothing")):
+    with pytest.raises(SystemExit, match=re.escape("unknown capability project.nothing (the ids are in docs/")):
         record.verdict(run, "project.nothing", "pass", "agent")
+    assert not (run / record.VERDICTS).exists()
+
+
+def test_a_method_name_is_refused_with_its_capabilities(tmp_path, monkeypatch):
+    run = recordable_run(tmp_path, monkeypatch)
+    hint = "transport.get (a method; give one of its capabilities: concepts.transport, concepts.groove)"
+    with pytest.raises(SystemExit, match=re.escape(hint)):
+        record.verdict(run, "transport.get", "pass", "agent")
     assert not (run / record.VERDICTS).exists()
 
 

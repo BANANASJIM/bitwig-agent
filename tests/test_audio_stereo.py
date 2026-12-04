@@ -7,6 +7,7 @@ import pytest
 from pydantic import ValidationError
 from test_audio_sections import BPM, RATE, V3, run, tone, write
 
+from bitwig_agent.audio import bandsplit
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
@@ -126,3 +127,16 @@ def test_mono_fold_and_low_end_match_the_dogfood_measurement():
     assert drop_a["monoFoldLu"] == pytest.approx(-0.77, abs=0.05)
     assert drop_b["monoFoldLu"] == pytest.approx(-0.82, abs=0.05)
     assert drop_a["bands"][0]["correlation"] == pytest.approx(0.968, abs=0.02)
+
+
+def test_the_band_filter_starts_ahead_of_the_span_by_cycles_of_its_lowest_edge(tmp_path):
+    bands, _ = bandsplit.fit([[20, 120], [0, 300]], RATE)
+    assert bandsplit.lead_samples(bands, RATE) == RATE // 2  # 10 periods of 20 Hz
+    assert (
+        bandsplit.lead_samples(bandsplit.fit([[0, 120]], RATE)[0], RATE) == RATE // 12
+    )  # a low-pass counts by its top edge
+    x = tone(3, -12, 40)
+    path = write(tmp_path / "l.wav", x, x)  # a span 0.1 s in has less than the lead before it; one 1 s in has all of it
+    for start in (0.1, 1.0):
+        row = run(path, mode="stereo", startSeconds=start, endSeconds=start + 0.5, bands=[[20, 120]])["bands"][0]
+        assert (row["correlation"], row["sideFraction"]) == (1.0, 0.0)
