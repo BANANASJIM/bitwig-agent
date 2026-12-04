@@ -107,7 +107,8 @@ SPECS: dict[str, ToolSpec] = {
         views=("text", "intent"),
         summary="The open project as one bar-anchored, deterministic read-only view: song map (tempo, meter, "
         "declared and estimated key, sections, tracks) and the bar grid (section, layers with clip refs, chord, "
-        "onsets per bar) with source.unknown for anything unreadable and a viewHash. Paged by bars and tracks.",
+        "onsets per bar) and, at level 2, each track's notes bar by bar (maxNotes cuts at a bar line), with "
+        "source.unknown for anything unreadable and a viewHash. Paged by bars and tracks; format=text is the text view.",
     ),
 }
 

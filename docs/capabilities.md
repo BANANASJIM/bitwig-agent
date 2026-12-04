@@ -4,13 +4,13 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 93 of 121 common tasks (77%).**
+**Verified on Bitwig 6.1.10 (Linux): 92 of 122 common tasks (75%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 93 |
-| ◔ Available, not yet verified | 0 |
-| ◑ Partial | 28 |
+| ● Verified | 92 |
+| ◔ Available, not yet verified | 1 |
+| ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
 How to read the Status column. Numbers are Bitwig versions, all tested on Linux, with the methods unchanged since. The first number is 6.1.10.
@@ -27,7 +27,7 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -37,7 +37,7 @@ Tasks marked † are less common and not counted above.
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Notes and audio](#notes-and-audio) | 3 | 2 | 0 | 1 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Notes and audio](#notes-and-audio) | 3 | 1 | 1 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Projects and export](#projects-and-export) | 6 | 5 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [The Grid](#the-grid) | 13 | 12 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 
@@ -56,6 +56,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | List tracks and the track tree, read track state | ● 6.1.10 · 6.1.7 | [`tracks.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`tracks.get`](../PROTOCOL.md#domain-controls) |
 | Add an instrument, audio or effect track at a position | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
+| Insert a track into a group | ◑ not yet — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
 | Group tracks | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.group`](../PROTOCOL.md#track-tree-and-grouping) |
 | Duplicate a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.duplicate`](../PROTOCOL.md#domain-controls) |
 | Delete a track, including groups | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.delete`](../PROTOCOL.md#domain-controls) |
@@ -219,8 +220,8 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Bounce in place | ● 6.1.10 | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Bounce to a new track, keeping the source † | ● 6.1.10 | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce in place | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Bounce to a new track, keeping the source † | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Slice audio to a Drum Machine | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 | Slice audio to a sliced Sampler | ◑ 6.1.10 · 6.1.7 — Launcher and timeline audio clips with one audio event become a sliced Sampler track with a clip that plays the slices, sliced by transients, beats or equal divisions; clips with several audio events are not taken, and a warped clip's slices play at the sample's own speed (Bitwig's own command bounces the clip first). | [`clips.slice`](../PROTOCOL.md#domain-controls) |
 
@@ -234,7 +235,7 @@ Tasks marked † are less common and not counted above.
 | Open a saved project | ● 6.1.10 | [`project.open`](../PROTOCOL.md#domain-controls) |
 | Collect and Save: copy the samples a project uses into its folder † | ● 6.1.10 | [`project.save`](../PROTOCOL.md#domain-controls) |
 | Read and set the project key signature | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
-| Export audio: formats, sources, range, sample rate, real time | ◑ 6.1.10 — No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
+| Export audio: formats, sources, range, sample rate, real time | ◑ not yet — No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
 | Export the arrangement as a MIDI file † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`export.midi`](../PROTOCOL.md#domain-controls) |
 | Activate the audio engine † | ● 6.1.10 | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
 

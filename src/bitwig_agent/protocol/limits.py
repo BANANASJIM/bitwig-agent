@@ -19,9 +19,13 @@ MAX_TIMEOUT_MS = 10000
 # Ceiling for calls that verify against a full graph read per entry or wait for a native job.
 LONG_TIMEOUT_MS = 60000
 LONG_DEFAULT_TIMEOUT_MS = 30000
-# Ceiling for renders (export.audio, tracks.bounce): a full song renders offline in over a minute (73 s, native
-# run 6.1.10), and a real-time pass takes the song's own length.
+# Renders (export.audio, tracks.bounce): a full song renders offline in 55-73 s (native runs 6.1.10), and a real-time
+# pass takes the song's own length. MCP hides timeoutMs, so the default has to cover a full song.
+RENDER_DEFAULT_TIMEOUT_MS = 180000
 RENDER_TIMEOUT_MS = 600000
+# project.analyzeTree renders the mix and every stem, four times with calibrate (627 s in a native run, 2159 s on a
+# larger project); the default is the ceiling because a finished run returns at once.
+ANALYZE_TREE_TIMEOUT_MS = 3600000
 # How long the client waits past a request's deadline for the host's own answer.
 RESPONSE_GRACE_MS = 1000
 

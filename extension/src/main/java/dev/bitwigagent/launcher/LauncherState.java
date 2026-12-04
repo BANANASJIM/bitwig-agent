@@ -418,7 +418,7 @@ public final class LauncherState implements RenderModule.LauncherContent {
                     },
                     observed,
                     confirmed -> finishPlayback(
-                            op, target, slot, ref, confirmed ? Outcome.APPLIED : Outcome.SENT, observed, queued));
+                            op, target, ref, confirmed ? Outcome.APPLIED : Outcome.SENT, observed, queued));
             return;
         }
         scheduler.poll(
@@ -431,7 +431,6 @@ public final class LauncherState implements RenderModule.LauncherContent {
                 done -> finishPlayback(
                         op,
                         target,
-                        slot,
                         ref,
                         observed.getAsBoolean()
                                 ? Outcome.APPLIED
@@ -443,7 +442,6 @@ public final class LauncherState implements RenderModule.LauncherContent {
     private void finishPlayback(
             HostOperation op,
             Target target,
-            Slot slot,
             JsonObject ref,
             Outcome outcome,
             BooleanSupplier playing,

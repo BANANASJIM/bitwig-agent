@@ -19,32 +19,8 @@ from typing import Any, Literal
 from bitwig_agent.analysis_tree.reference import Stat
 
 Verdict = Literal["in", "low", "high", "unknown"]
-META = frozenset(
-    {
-        "sampleRate",
-        "channels",
-        "startSeconds",
-        "endSeconds",
-        "startBeat",
-        "endBeat",
-        "bpm",
-        "offsetBeats",
-        "loHz",
-        "hiHz",
-        "windowSeconds",
-        "windowMs",
-        "dipWindowMs",
-        "stepBeats",
-        "recoveryDb",
-        "nearPeakDb",
-        "spikeDb",
-        "params",
-        "units",
-        "resolution",
-        "provenance",
-    }
-)
-"""Envelope keys that describe the call, the file or a band's edges, not the audio: never compared."""
+ENVELOPE_KEYS = frozenset({"sections", "units", "resolution", "provenance"})
+"""The envelope's own tables and the section rows: read for what they say, never compared."""
 LIST_KEYS = {"stereo.bands": "band", "pump.bands": "band", "hits.pads": "key"}
 """The lists of items that are compared, by the field naming each item: path -> key. A list not here (windows, bars,
 spikes, the hits themselves) has no stable address between two renders and is not compared."""
@@ -61,24 +37,34 @@ def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _stated(table: Mapping[str, Any] | None, path: str) -> Any:
+    """What an envelope's units or resolution table says of a field: the entry of its own name, else of the nearest
+    enclosing name (`bandShares.0-120` takes `bandShares`)."""
+    stated = table or {}
+    names = ITEM.sub("", path).split(".")[1:]
+    return next((stated[n] for n in reversed(names) if n in stated), None)
+
+
 def flatten(node: Mapping[str, Any], prefix: str = "", context: Mapping[str, Any] | None = None) -> Values:
-    """Every finite number of an envelope by dotted path; the items of a LIST_KEYS list by the name they carry
-    (`pump.bands[0-120].medianDipDb`) and a SERIES by centre frequency (`spectrum.ltasDb[1000]`). Other lists
-    (windows, bars, sections) are not compared. `context` is the result a section row belongs to, where the centres
-    stated once live."""
+    """Every finite number of an envelope that the `resolution` table of `context` (the result) declares a
+    measurement, by dotted path under its mode: the entry of the field's own name or of the nearest enclosing name
+    counts, so the echoes of the call, the file and a band's edges (which have none) are not compared. The items of
+    a LIST_KEYS list go by the name they carry (`pump.bands[0-120].medianDipDb`) and a SERIES by centre frequency
+    (`spectrum.ltasDb[1000]`). Other lists (windows, bars, sections) are not compared. `context` is also where the
+    centres stated once live."""
     out: Values = {}
+    resolution = (context or {}).get("resolution")
     for key, value in node.items():
-        if key in META:
-            continue
         path = f"{prefix}.{key}" if prefix else key
         if _number(value):
-            out[path] = float(value)
+            if _stated(resolution, path) is not None:
+                out[path] = float(value)
         elif isinstance(value, Mapping):
             out.update(flatten(value, path, context))
         elif isinstance(value, list) and ITEM.sub("", path) in LIST_KEYS:
             for item in value:
                 out.update(flatten(item, f"{path}[{item[LIST_KEYS[ITEM.sub('', path)]]}]", context))
-        elif key in SERIES and isinstance(value, list):
+        elif key in SERIES and isinstance(value, list) and _stated(resolution, path) is not None:
             centres = node.get(SERIES[key]) or (context or {})[SERIES[key]]
             out.update({f"{path}[{c:g}]": float(v) for c, v in zip(centres, value, strict=True) if _number(v)})
     return out
@@ -240,14 +226,6 @@ class Measured:
         return [s for s in self.values if s is not None] or [None]
 
 
-def _stated(table: Mapping[str, Any] | None, path: str) -> Any:
-    """What an envelope's units or resolution table says of a field: the entry of its own name, else of the nearest
-    enclosing name (`bandShares.0-120` takes `bandShares`)."""
-    stated = table or {}
-    names = ITEM.sub("", path).split(".")[1:]
-    return next((stated[n] for n in reversed(names) if n in stated), None)
-
-
 def measurements(results: Mapping[str, Mapping[str, Any]]) -> Measured:
     """The comparable numbers of each mode's audio.analyze result, per section, with the unit and resolution the
     envelope states for each field's own name (`bands[0-120].medianDipDb` takes those of `medianDipDb`)."""
@@ -255,7 +233,8 @@ def measurements(results: Mapping[str, Mapping[str, Any]]) -> Measured:
     units: dict[str, str] = {}
     resolution: dict[str, float] = {}
     for mode, result in results.items():
-        scopes = {None: flatten({k: v for k, v in result.items() if k != "sections"}, mode, result)}
+        whole = {k: v for k, v in result.items() if k not in ENVELOPE_KEYS}
+        scopes = {None: flatten(whole, mode, result)}
         scopes.update({row["name"]: flatten(row, mode, result) for row in result.get("sections", ())})
         for scope, found in scopes.items():
             values.setdefault(scope, {}).update(found)

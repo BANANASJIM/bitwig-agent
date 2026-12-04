@@ -204,6 +204,23 @@ def test_silence_and_unkeyed_hits_report_one_pad_without_a_method(tmp_path):
     assert out["pads"] == [{"key": None, "hits": 1, "detected": 0, "clean": 0, "method": None}]
 
 
+def test_hit_rows_are_capped_and_paged_while_pads_and_counts_cover_every_hit(tmp_path):
+    hits = [{"seconds": 0.1 + 0.25 * i, "key": 36 + i % 2} for i in range(6)]
+    x = train(2.0, *((h["seconds"], burst(-6, tau=0.02)) for h in hits))
+    full = measure(tmp_path, x, hits)
+    assert (len(full["hits"]), full["hitOffset"]) == (6, 0)
+    assert not {"truncated", "nextHitOffset"} & full.keys()
+    first = measure(tmp_path, x, hits, maxHits=4)
+    assert (len(first["hits"]), first["hitCount"], first["truncated"], first["nextHitOffset"]) == (4, 6, 2, 4)
+    second = measure(tmp_path, x, hits, maxHits=4, hitOffset=first["nextHitOffset"])
+    assert first["hits"] + second["hits"] == full["hits"]
+    assert not {"truncated", "nextHitOffset"} & second.keys()
+    pads_only = measure(tmp_path, x, hits, maxHits=0)
+    assert (pads_only["hits"], pads_only["truncated"]) == ([], 6)
+    assert pads_only["pads"] == full["pads"]
+    assert first["detectedCount"] == full["detectedCount"]
+
+
 def test_bands_set_the_share_edges(tmp_path):
     out = measure(tmp_path, train(1.0, (0.1, burst(-6, 1000.0))), [{"seconds": 0.1}], bands=[[0, 500], [500, 2000]])
     assert out["pads"][0]["features"]["bandShares"]["500-2000"] > 0.9
@@ -214,6 +231,8 @@ def test_bands_set_the_share_edges(tmp_path):
     [
         ({"mode": "hits"}, "needs hits"),
         ({"mode": "level", "hits": [{"seconds": 1}]}, "mode=hits only"),
+        ({"mode": "level", "maxHits": 5}, "mode=hits only"),
+        ({"mode": "level", "hitOffset": 5}, "mode=hits only"),
         ({"mode": "hits", "hits": [{"beat": 1}]}, "bpm or tempoChanges"),
         ({"mode": "hits", "hits": [{"seconds": 1, "beat": 1}], "bpm": 120}, "beat or seconds"),
         ({"mode": "hits", "hits": [{"seconds": 1}], "bpm": 120, "tempoChanges": [[0, 120]]}, "not both"),

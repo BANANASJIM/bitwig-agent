@@ -8,6 +8,7 @@ from typing import Any
 
 from bitwig_agent.analysis.paging import page
 from bitwig_agent.errors import BridgeError, bridge_error
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, view
 from bitwig_agent.song.chords import ChordError
@@ -45,7 +46,7 @@ async def look_up(client: Any, wanted: set[str], timeout_ms: int) -> dict[str, A
             else ("parameters.list", {"target": json.loads(what)}, "parameters")
         )
         try:
-            out[key] = (await client.call(method, params, timeout_ms))[field]
+            out[key] = (await client.call(method, params, TOOLS[method].bound(timeout_ms)))[field]
         except BridgeError as exc:
             out[key] = {"unknown": exc.error["reason"]}
     return out

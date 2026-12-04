@@ -17,7 +17,7 @@ from bitwig_agent.analysis_tree.reference import Reference, Stat
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import invalid_params_message, validate_call
-from bitwig_agent.protocol.audio import needs_grid
+from bitwig_agent.protocol.audio import METER_MODES, needs_grid
 
 COMPARE_KEYS = frozenset({"a", "b", "repeat", "modes", "reference", "level", "targets", "limit"})
 EXPORT_KEYS = frozenset({"paths", "outPath", "overwrite", "modes", "level"})
@@ -32,10 +32,12 @@ def analyze_params(args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, Any]) -> compare.Measured:
-    """Every mode through audio.analyze with the tempo and hits the call gave (hits only to mode hits)."""
+    """Every mode through audio.analyze with the tempo, meter and hits the call gave (hits only to mode hits,
+    beatsPerBar only to the modes that read bars)."""
     results = {}
     for mode in modes:
-        shared = {k: v for k, v in analyze_args.items() if mode == "hits" or k != "hits"}
+        own = {"hits": mode == "hits", "beatsPerBar": mode in METER_MODES}
+        shared = {k: v for k, v in analyze_args.items() if own.get(k, True)}
         results[mode] = await pipewire.analyze(analyze_params({**shared, "path": path, "mode": mode}))
     return compare.measurements(results)
 

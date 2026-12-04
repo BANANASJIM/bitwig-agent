@@ -1442,6 +1442,15 @@ def test_dry_run_would_fail_reports_transport_and_stays_read_only():
     assert "wouldFail" not in apply_grid(host, spec, dryRun=True)
 
 
+def test_dry_run_surfaces_a_failed_transport_read_instead_of_reporting_no_refusal():
+    host = FakeGrid()
+    host.fail["transport.get"] = bridge_error("not_ready", "transport unavailable")
+    spec = {"target": DEVICE, "modules": [{"name": "a", "type": "Add", "x": 0, "y": 0}]}
+    with pytest.raises(BridgeError) as err:
+        apply_grid(host, spec, dryRun=True)
+    assert err.value.error["reason"] == "not_ready"
+
+
 def test_parameter_only_apply_is_allowed_while_playing_and_refused_while_recording():
     host = FakeGrid()
     apply_grid(host, SPEC)

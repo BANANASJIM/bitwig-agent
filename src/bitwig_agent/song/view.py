@@ -21,6 +21,7 @@ from bitwig_agent.analysis.pitch import key_spec, parse_key
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import mix, notes
 
 GRID_LEVEL, NOTES_LEVEL, MIX_LEVEL = 1, 2, 3
@@ -53,7 +54,9 @@ async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
     enabled = await mix.read_enabled(client, song, timeout_ms, reads) if with_mix else {}
     reads["project.key.get"] += 1
     try:
-        declared: dict[str, Any] = declared_key(await client.call("project.key.get", {}, timeout_ms))
+        declared: dict[str, Any] = declared_key(
+            await client.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))
+        )
         gap = None
     except BridgeError as exc:
         declared, gap = {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)

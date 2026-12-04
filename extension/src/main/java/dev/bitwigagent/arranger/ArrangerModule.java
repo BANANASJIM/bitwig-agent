@@ -78,7 +78,6 @@ public final class ArrangerModule implements HostModule {
     private final PortHandle<Access> access;
     private final Holds holds;
     private final MarkerModule markers;
-    private final Transport transport;
     private final Project project;
     private final PortHandle<AutomationModule.Access> lanes;
     private final AtomicLongArray epochs = new AtomicLongArray(HostLimits.TRACKS);
@@ -106,7 +105,6 @@ public final class ArrangerModule implements HostModule {
         this.access = access;
         this.holds = holds;
         this.markers = markers;
-        this.transport = transport;
         this.project = project;
         this.lanes = lanes;
         transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> tempo = v);
