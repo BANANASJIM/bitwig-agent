@@ -25,20 +25,27 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.LauncherState;
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Automation points of any automatable parameter ref (version-gated): the arranger lane of a track parameter or of a
  * transport lane, with {@code scope.clip} a clip's own automation clip (the launcher automation clip under a launcher
  * clip, the arranger automation clip at an arranger clip's place), or with {@code scope.automationClip} an arranger
- * automation clip on the lane; {@code automation.clips.insert} creates either.
+ * automation clip on the lane; {@code automation.clips.insert} creates either. {@code automation.lanes.list} lists the
+ * arranger lanes of one track, each with the parameter ref {@code automation.points.get} takes.
  */
 public final class AutomationModule implements HostModule {
     static final String GET = "automation.points.get",
             SET = "automation.points.set",
-            INSERT = "automation.clips.insert";
-    static final Set<String> METHODS = Set.of(GET, SET, INSERT);
+            INSERT = "automation.clips.insert",
+            LANES = "automation.lanes.list";
+    static final Set<String> METHODS = Set.of(GET, SET, INSERT, LANES);
+    static final String UNMAPPED =
+            "parameter of a device inside a chain, a Remote Controls page, a modulator, a Grid module or a track control"
+                    + " other than volume, pan, a send level or a MIDI lane: not mapped in this version";
 
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
@@ -176,6 +183,58 @@ public final class AutomationModule implements HostModule {
 
         /** The ref ids of the track's MIDI automation lanes, in Bitwig's order (a group's are on its own channel). */
         List<String> midiLanes(Object trackProxy, String trackId, Runnable check);
+
+        /**
+         * The track's arranger lanes in Bitwig's order, each matched by identity to the native parameter of one of
+         * {@code candidates} or of a direct parameter of one of {@code devices} (root devices of the track).
+         */
+        Lanes lanes(
+                Object trackProxy,
+                String trackId,
+                List<Target> candidates,
+                List<DeviceSources.Source> devices,
+                Runnable check);
+    }
+
+    /** The lanes of a track as read, with the native version that answered. */
+    public static final class Lanes {
+        final List<Listed> lanes;
+        final JsonObject provenance;
+
+        public Lanes(List<Listed> lanes, JsonObject provenance) {
+            this.lanes = lanes;
+            this.provenance = provenance;
+        }
+    }
+
+    /**
+     * One lane: the candidate it is the lane of (an index, or -1), or the root device and direct parameter id it is
+     * the lane of (both null when it is no candidate's), the parameter's own name (null when unreadable), its points
+     * and its arranger automation clips. {@code pointsHash} is null when the lane's values are of a kind {@code
+     * automation.points.get} does not read.
+     */
+    public static final class Listed {
+        final int candidate;
+        final DeviceSources.Source device;
+        final String id, name, pointsHash;
+        final int count, clips;
+
+        public Listed(
+                int candidate,
+                DeviceSources.Source device,
+                String id,
+                String name,
+                int count,
+                String pointsHash,
+                int clips) {
+            this.candidate = candidate;
+            this.device = device;
+            this.id = id;
+            this.name = name;
+            this.count = count;
+            this.pointsHash = pointsHash;
+            this.clips = clips;
+        }
     }
 
     /** What an edit saw: the lane before, the plan's write, and the lane after it (the same lane when nothing was written). */
@@ -214,6 +273,7 @@ public final class AutomationModule implements HostModule {
     private final Holds holds;
     private final TrackEpochs epochs;
     private final Function<JsonObject, Send> sends;
+    private final Function<JsonObject, List<JsonObject>> sendRefs;
     private static final String PENDING = "automation.pending", QUARANTINE = "automation.quarantine";
 
     public AutomationModule(
@@ -225,7 +285,8 @@ public final class AutomationModule implements HostModule {
             TransportSafety transportSafety,
             PortHandle<Access> access,
             Holds holds,
-            Function<JsonObject, Send> sends) {
+            Function<JsonObject, Send> sends,
+            Function<JsonObject, List<JsonObject>> sendRefs) {
         this.scheduler = scheduler;
         this.window = window;
         this.project = project;
@@ -236,6 +297,7 @@ public final class AutomationModule implements HostModule {
         this.holds = holds;
         this.epochs = new TrackEpochs(window);
         this.sends = sends;
+        this.sendRefs = sendRefs;
     }
 
     @Override
@@ -469,7 +531,7 @@ public final class AutomationModule implements HostModule {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
-        boolean write = !method.equals(GET);
+        boolean write = !method.equals(GET) && !method.equals(LANES);
         if (holds.held(PENDING))
             throw Errors.notApplied(Reason.BUSY, "Another native automation operation is pending.");
         if (write && holds.held(QUARANTINE))
@@ -477,6 +539,10 @@ public final class AutomationModule implements HostModule {
                     QUARANTINE,
                     "An earlier automation write has an unknown outcome; automation writes are refused.",
                     "Inspect automation.points.get");
+        if (method.equals(LANES)) {
+            lanes(op, p.getAsJsonObject("target"));
+            return;
+        }
         JsonObject ref = p.getAsJsonObject("target");
         Target.Kind kind = kind(ref);
         JsonObject scope = p.has("scope") ? p.getAsJsonObject("scope") : new JsonObject();
@@ -503,19 +569,8 @@ public final class AutomationModule implements HostModule {
         String id = track.channelId().get();
         RequestSnapshot snapshot = send == null ? resolved.snapshot() : send.snapshot();
         Object sendProxy = send == null ? null : send.proxy();
-        long epoch = epochs.get(index);
-        Runnable check = () -> {
-            scheduler.check(op);
-            if (epochs.get(index) != epoch)
-                throw Errors.notApplied(
-                        Reason.TARGET_CHANGED, "Track bank changed while the automation operation was queued.");
-            snapshot.require(op);
-            if (write) transportSafety.recheck(op);
-        };
-        Runnable after = () -> {
-            if (!window.trackMatches(id, track))
-                throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
-        };
+        Runnable check = check(op, index, write, List.of(snapshot));
+        Runnable after = unchanged(id, track);
         if (clip == null) {
             run(
                     op,
@@ -561,6 +616,137 @@ public final class AutomationModule implements HostModule {
         });
     }
 
+    /** Before every native step: the request is live, the track bank is as queued and nothing {@code seen} changed. */
+    private Runnable check(HostOperation op, int index, boolean write, List<RequestSnapshot> seen) {
+        long epoch = epochs.get(index);
+        return () -> {
+            scheduler.check(op);
+            if (epochs.get(index) != epoch)
+                throw Errors.notApplied(
+                        Reason.TARGET_CHANGED, "Track bank changed while the automation operation was queued.");
+            for (RequestSnapshot snapshot : seen) snapshot.require(op);
+            if (write) transportSafety.recheck(op);
+        };
+    }
+
+    /** Once the result is back on the controller thread: the track is still the one the request named. */
+    private Runnable unchanged(String id, Track track) {
+        return () -> {
+            if (!window.trackMatches(id, track))
+                throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
+        };
+    }
+
+    private static Target parameter(Target.Kind kind, JsonObject owner, String id, Object send) {
+        return new Target(kind, null, Refs.parameter(owner, id, null), null, null, null, send);
+    }
+
+    /**
+     * The arranger lanes of the track a ref names: one native pass over its lane set, each lane matched to the
+     * parameter ref {@code automation.points.get} takes (volume, pan, a send level of the observed window, a MIDI lane,
+     * a direct parameter of a root device) or listed with a null target and why.
+     */
+    private void lanes(HostOperation op, JsonObject trackRef) {
+        ParameterResolver.TrackParameter at =
+                (ParameterResolver.TrackParameter) resolver.resolve(Refs.parameter(trackRef, "volume", null));
+        Track track = window.at(at.slot);
+        String id = track.channelId().get();
+        List<RequestSnapshot> seen = new ArrayList<>(List.of(at.snapshot()));
+        List<Target> fixed = new ArrayList<>(List.of(
+                parameter(Target.Kind.VOLUME, trackRef, "volume", null),
+                parameter(Target.Kind.PAN, trackRef, "pan", null)));
+        for (JsonObject sendRef : sendRefs.apply(trackRef)) {
+            Send send = sends.apply(sendRef);
+            seen.add(send.snapshot());
+            fixed.add(parameter(Target.Kind.SEND, sendRef, "level", send.proxy()));
+        }
+        List<DeviceSources.Source> devices = resolver.rootDevices(at.slot);
+        for (DeviceSources.Source device : devices) seen.add(RequestSnapshot.of(device));
+        Access bridge = access.get(op);
+        Runnable check = check(op, at.slot, false, seen);
+        task(
+                op,
+                "track " + id,
+                bridge,
+                check,
+                unchanged(id, track),
+                () -> {
+                    List<Target> candidates = new ArrayList<>(fixed);
+                    for (String lane : bridge.midiLanes(track, id, check))
+                        candidates.add(parameter(Target.Kind.MIDI, trackRef, lane, null));
+                    Lanes read = bridge.lanes(track, id, candidates, devices, check);
+                    JsonObject out = Results.readBy(new JsonObject(), Verification.NATIVE_READBACK);
+                    out.add("lanes", lanes(candidates, read.lanes));
+                    for (Map.Entry<String, JsonElement> field : read.provenance.entrySet())
+                        out.add(field.getKey(), field.getValue());
+                    return BoundedJson.serialize(
+                            out, 240000, Reason.OUT_OF_BOUNDS, "Automation lanes exceed the bounded transport size.");
+                },
+                out -> out.add("ref", trackRef));
+    }
+
+    /** The lane rows: the ref each lane maps to, or null with why. */
+    static JsonArray lanes(List<Target> candidates, List<Listed> read) {
+        JsonArray rows = new JsonArray();
+        for (Listed lane : read) {
+            JsonObject row = new JsonObject();
+            JsonElement target = JsonNull.INSTANCE;
+            if (lane.candidate >= 0) target = candidates.get(lane.candidate).ref;
+            else if (lane.device != null) target = Refs.parameter(lane.device.ref(), lane.id, lane.name);
+            row.add("target", target);
+            row.addProperty("name", lane.name);
+            row.addProperty("count", lane.count);
+            row.addProperty("pointsHash", lane.pointsHash);
+            row.addProperty("automationClips", lane.clips);
+            if (target.isJsonNull()) row.addProperty("reason", UNMAPPED);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /**
+     * Runs one native task for a read or write: {@code compute} runs on the document thread and returns the bounded
+     * result, {@code check} before every native step and {@code after} then {@code finish} once it is back on the
+     * controller thread.
+     */
+    private void task(
+            HostOperation op,
+            String what,
+            Access bridge,
+            Runnable check,
+            Runnable after,
+            Supplier<String> compute,
+            Consumer<JsonObject> finish) {
+        holds.inFlight(PENDING, "A native automation operation on " + what + " is running.");
+        try {
+            bridge.execute(() -> {
+                try {
+                    check.run();
+                    String serialized = compute.get();
+                    scheduler.schedule(
+                            op,
+                            () -> {
+                                check.run();
+                                after.run();
+                                holds.release(PENDING);
+                                JsonObject out =
+                                        JsonParser.parseString(serialized).getAsJsonObject();
+                                finish.accept(out);
+                                op.result.complete(out);
+                            },
+                            0);
+                } catch (RuntimeException | Error error) {
+                    holds.release(PENDING);
+                    op.fail(error);
+                }
+            });
+        } catch (RuntimeException | Error error) {
+            holds.release(PENDING);
+            throw error;
+        }
+        op.result.whenComplete((r, e) -> holds.release(PENDING));
+    }
+
     /**
      * Runs the read or write as one native task; {@code check} runs before every native step, {@code after} once the
      * result is back on the controller thread.
@@ -583,11 +769,16 @@ public final class AutomationModule implements HostModule {
             holds.place(QUARANTINE, "An automation write on " + what + " has an unknown outcome until read back.");
         };
         double[] range = range(p);
-        holds.inFlight(PENDING, "A native automation operation on " + what + " is running.");
-        try {
-            bridge.execute(() -> {
-                try {
-                    check.run();
+        task(
+                op,
+                what,
+                bridge,
+                check,
+                () -> {
+                    after.run();
+                    if (write) holds.release(QUARANTINE);
+                },
+                () -> {
                     Target target = scoped.arrangerClip == null
                             ? scoped
                             : scoped.at(bridge.place(proxy, id, scoped.arrangerClip, check));
@@ -616,34 +807,15 @@ public final class AutomationModule implements HostModule {
                         result = written(
                                 bridge.edit(proxy, id, target, plan.displays(), planned, check, beforeWrite), range);
                     } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
-                    String serialized = BoundedJson.serialize(
+                    return BoundedJson.serialize(
                             result,
                             240000,
                             Reason.OUT_OF_BOUNDS,
                             "Automation response exceeds the bounded transport size; pass a smaller range.");
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                check.run();
-                                after.run();
-                                if (write) holds.release(QUARANTINE);
-                                holds.release(PENDING);
-                                JsonObject out =
-                                        JsonParser.parseString(serialized).getAsJsonObject();
-                                out.add("ref", target.ref);
-                                if (p.has("scope")) out.add("scope", p.get("scope"));
-                                op.result.complete(out);
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    holds.release(PENDING);
-                    op.fail(error);
-                }
-            });
-        } catch (RuntimeException | Error error) {
-            holds.release(PENDING);
-            throw error;
-        }
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+                },
+                out -> {
+                    out.add("ref", scoped.ref);
+                    if (p.has("scope")) out.add("scope", p.get("scope"));
+                });
     }
 }
