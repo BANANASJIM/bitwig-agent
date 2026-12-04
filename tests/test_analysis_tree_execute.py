@@ -207,6 +207,19 @@ def test_the_render_waits_as_long_as_asked_and_a_read_keeps_its_own_ceiling(tmp_
     assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
 
 
+def test_a_cached_measurement_is_bound_to_the_file_of_this_run(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host)[1]
+    second = run(tmp_path, host)[1]
+    assert second["cost"]["cacheHits"] > 0
+    paths: dict[str, set[str]] = {}
+    for result in (first, second):
+        for row in json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]:
+            assert {e["path"] for e in row["metrics"].values()} == {row["file"]}
+            paths.setdefault(row["id"], set()).add(row["file"])
+    assert all(len(files) == 2 for files in paths.values())  # each run names its own render
+
+
 def test_the_tree_file_holds_every_node_with_its_values_and_the_file_it_was_measured_from(tmp_path):
     _, result = run(tmp_path, reference=reference_file(tmp_path))
     saved = json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))
@@ -442,7 +455,7 @@ def test_node_ids_are_unique_even_when_a_track_is_named_like_a_suffixed_one():
     assert len(set(ids.values())) == 4
 
 
-def test_tracks_named_lead_lead_and_lead_2_are_three_nodes_with_their_own_files_and_values(tmp_path):
+def test_tracks_named_lead_lead_and_lead_2_are_three_nodes_with_their_own_refs():
     song = inventory(
         ("a", "Lead", "Instrument", None, False),
         ("b", "Lead", "Instrument", None, False),
@@ -453,10 +466,13 @@ def test_tracks_named_lead_lead_and_lead_2_are_three_nodes_with_their_own_files_
     assert [n.ref["id"] for n in planned.nodes[1:] if n.ref] == ["a", "b", "c"]
 
 
-def test_a_track_routed_into_an_empty_role_group_brings_the_group_into_the_tree_under_it():
+def routed(in_folder, overrides=None):
+    """Sub (inside the unclassified Folder, or ungrouped) routed into the empty Bass group."""
+    bass, folder = track_ref("g", "Bass"), track_ref("f", "Folder")
     chains = (
-        TrackChain(track_ref("g", "Bass"), "Group", None, None, ()),
-        TrackChain(track_ref("s", "Sub"), "Instrument", None, {"entry": {"track": track_ref("g", "Bass")}}, ()),
+        TrackChain(bass, "Group", None, None, ()),
+        TrackChain(folder, "Group", None, None, ()),
+        TrackChain(track_ref("s", "Sub"), "Instrument", folder if in_folder else None, {"entry": {"track": bass}}, ()),
     )
     song = Song(
         (Track("s", "Sub", "instrument", (Note(0, 1, 36, 90),)),),
@@ -465,16 +481,26 @@ def test_a_track_routed_into_an_empty_role_group_brings_the_group_into_the_tree_
         None,
         8.0,
         chains=chains,
-        track_rows=({"ref": track_ref("g", "Bass"), "mute": False}, {"ref": track_ref("s", "Sub"), "mute": False}),
+        track_rows=tuple({"ref": c.ref, "mute": False} for c in chains),
     )
-    roles = classify.classify(classify.members(song))
-    assert roles["s"].source == "routing"
-    planned = plan.plan(song, roles, {}, (0, 8))
+    roles = classify.classify(classify.members(song), overrides)
+    return roles, plan.plan(song, roles, {}, (0, 8))
+
+
+@pytest.mark.parametrize(
+    ("in_folder", "overrides"),
+    [(False, None), (False, {"s": "bass"}), (True, None), (True, {"s": "bass"})],
+    ids=["ungrouped", "override", "folder", "folder and override"],
+)
+def test_a_track_routed_into_a_bus_belongs_to_it_whatever_its_role_evidence_or_folder(in_folder, overrides):
+    roles, planned = routed(in_folder, overrides)
+    assert roles["s"].source == ("override" if overrides else "routing")
     assert [(n.id, n.parent) for n in planned.nodes] == [
         ("mix", None),
         ("group:Bass", "mix"),
         ("track:Sub", "group:Bass"),
     ]
+    assert planned.skipped == ({"node": "group:Folder", "reason": "plays nothing in the span"},)
 
 
 def test_a_group_plays_when_a_track_inside_it_does_and_not_otherwise():

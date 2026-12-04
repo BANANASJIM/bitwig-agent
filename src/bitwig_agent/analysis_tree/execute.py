@@ -146,7 +146,9 @@ async def measure(
         key = cache.metric_key(cache.sha256(path), modes, measuring)
         found = cache.load_metric(project, key)
         hits += found is not None
-        if found is None:
+        if found is not None:
+            found = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}  # this run's file
+        else:
             found = await analyze_modes(str(path), modes, measuring)
             cache.store_metric(project, key, found)
         out[node_id] = found

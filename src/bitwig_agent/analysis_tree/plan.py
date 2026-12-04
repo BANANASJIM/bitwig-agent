@@ -83,8 +83,10 @@ def plan(
     muted = {r["ref"]["id"] for r in song.track_rows if r.get("mute")}
 
     def home(i: str) -> str | None:
-        """The group a member sits in: its parent, or the group whose input it is routed into."""
-        return members[i].parent or (roles[i].group if roles[i].source == "routing" else None)
+        """The group a member belongs to: the group its output feeds (a routed track is a member of that bus whatever
+        its role evidence or physical folder), else its physical parent."""
+        fed = members[i].feeds
+        return fed if fed in members and members[fed].group else members[i].parent
 
     sounds = {t.id for t in song.tracks if t.sounding(*span)}
     for i in list(sounds):  # a group plays when a track inside it (or routed into it) does
