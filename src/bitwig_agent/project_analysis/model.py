@@ -96,10 +96,8 @@ def beat_section(name: str | None, start: float, end: float) -> Section:
 
 
 def beats(section: Section) -> tuple[float, float]:
-    """The bounds of a section made by beat_section."""
-    if section.start is None or section.end is None or "Seconds" in (section.start.unit, section.end.unit):
-        raise ValueError(f"{section.label} is not resolved to beats")
-    return section.start.value, section.end.value
+    """The bounds of a section resolved to beats."""
+    return section.values("Beat")
 
 
 def marker_sections(song: Song) -> list[Section]:
