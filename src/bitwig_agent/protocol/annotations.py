@@ -35,6 +35,7 @@ VERBS: dict[str, Annotations] = {
             "graph",
             "analyze",
             "compare",
+            "diff",
             "view",
             "read",
             "diagnostics",

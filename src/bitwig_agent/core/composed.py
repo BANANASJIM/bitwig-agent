@@ -16,6 +16,7 @@ from bitwig_agent.grid.export import export as grid_export
 from bitwig_agent.grid.probe import probe as grid_probe
 from bitwig_agent.grid.render import render as grid_render
 from bitwig_agent.project_analysis import analyze as project_analysis
+from bitwig_agent.song import diff_handler as song_diff
 from bitwig_agent.song import view as song_view
 
 
@@ -64,6 +65,7 @@ HANDLERS = {
     "project.analyze": project_analysis.handle,
     "project.analyzeTree": execute.analyze_tree,
     "song.view": song_view.handle,
+    "song.diff": song_diff.handle,
     "diagnostics.get": diagnostics,
     "presets.search": presets_search,
 }

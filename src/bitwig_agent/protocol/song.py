@@ -28,6 +28,16 @@ class BarSpan(StrictModel):
         return self
 
 
+def check_bars(value: str | BarSpan) -> str | BarSpan:
+    if isinstance(value, str):
+        if not BAR_SPAN.fullmatch(value):
+            raise ValueError('bars is "A-B", "A" or {from, to}')
+        first, _, last = value.partition("-")
+        if last and int(last) < int(first):
+            raise ValueError("bars to must not be before from")
+    return value
+
+
 class SongViewArgs(StatusArgs):
     timeoutMs: int = long_timeout()
     level: Literal[0, 1, 2] = omitted(
@@ -55,13 +65,7 @@ class SongViewArgs(StatusArgs):
     @field_validator("bars")
     @classmethod
     def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
-        if isinstance(value, str):
-            if not BAR_SPAN.fullmatch(value):
-                raise ValueError('bars is "A-B", "A" or {from, to}')
-            first, _, last = value.partition("-")
-            if last and int(last) < int(first):
-                raise ValueError("bars to must not be before from")
-        return value
+        return check_bars(value)
 
 
 SONG_VIEW_DESCRIPTION = (
@@ -104,10 +108,10 @@ SPECS: dict[str, ToolSpec] = {
 # --- intent v1 (decision 0010): the document song.diff compares with the view and format=intent emits ---
 
 INTENT_VERSION = 1
-BAR_KEY = re.compile(r"-?\d{1,5}(-\d{1,5})?")
-PITCH_NAME = re.compile(r"[A-G](#|b)?-?\d")
-KEY_SPEC = re.compile(r"[A-G](#|b)?:[a-z_]+")
-SECTION_BARS = re.compile(r"-?\d{1,5}(-\d{1,5})?")
+BAR_KEY = re.compile(r"^-?\d{1,5}(-\d{1,5})?$")
+PITCH_NAME = re.compile(r"^[A-G](#|b)?-?\d$")
+KEY_SPEC = re.compile(r"^[A-G](#|b)?:[a-z_]+$")
+SECTION_BARS = BAR_KEY
 MAX_INTENT_ENTRIES = 4096
 
 Source = Annotated[str, Field(min_length=1, max_length=256)]
@@ -152,7 +156,7 @@ class IntentTimeline(StrictModel):
 
 class IntentSong(IntentModel):
     bpm: float | None = omitted(gt=0, le=999, description="Tempo, compared within 0.01.")
-    timeSignature: str | None = omitted(pattern=r"\d{1,2}/\d{1,2}", description='Such as "4/4".')
+    timeSignature: str | None = omitted(pattern=r"^\d{1,2}/\d{1,2}$", description='Such as "4/4".')
     key: str | None = omitted(pattern=KEY_SPEC.pattern, description='The declared key, "F:ionian".')
     bars: int | None = omitted(ge=0, le=MAX_BAR, description="Song length in whole bars.")
 
@@ -195,7 +199,7 @@ class IntentRule(IntentModel):
     scale: str | None = omitted(pattern=KEY_SPEC.pattern, description="Every pitch class in the mode.")
     range: IntRange | None = omitted(description="[lowest, highest] MIDI pitch.")
     onsetsPerBar: IntRange | None = omitted(description="[min, max] note onsets in each bar.")
-    grid: str | None = omitted(pattern=r"1/\d{1,3}", description='Every onset on this grid, such as "1/16".')
+    grid: str | None = omitted(pattern=r"^1/\d{1,3}$", description='Every onset on this grid, such as "1/16".')
     operators: Literal["none"] | None = omitted(description="none: no chance or velocitySpread on any note.")
 
     @field_validator("range", "onsetsPerBar")
@@ -266,6 +270,14 @@ class IntentTolerance(StrictModel):
     parameter: float | None = omitted(ge=0, le=1)
 
 
+class IntentTruncated(StrictModel):
+    """Set by song.view format=intent when the view was cut at a bar line (maxNotes): the lock is partial."""
+
+    shown: int = Field(ge=0, description="Notes locked.")
+    total: int = Field(ge=0, description="Notes in the view's span.")
+    nextBars: str = Field(max_length=16, description="The bars left out of notes.exact: no expectation there.")
+
+
 class Intent(StrictModel):
     """An intent document: every field but `intent` is optional, and an absent field is no expectation."""
 
@@ -283,6 +295,10 @@ class Intent(StrictModel):
         description="Needs a render: relative loudness between sections."
     )
     tolerance: IntentTolerance | None = omitted(description="Defaults for this document; the code holds none.")
+    truncated: IntentTruncated | None = omitted(
+        description="A partial lock: the export was cut at a bar line, so the bars in nextBars are not expected "
+        "(absent means no expectation; the diff ignores this field). Export again with bars/maxNotes to lock them."
+    )
 
 
 def intent_schema() -> dict[str, Any]:
@@ -302,4 +318,72 @@ INTENT_HELP = (
     + json.dumps(INTENT_EXAMPLE, separators=(",", ":"))
     + " JSON schema: "
     + json.dumps(intent_schema(), separators=(",", ":"), sort_keys=True)
+)
+
+
+# --- song.diff ---
+
+DEFAULT_FINDINGS = 100
+
+
+class SongDiffArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
+    intent: Intent = Field(description="The intent document (help song.intent); the CLI takes --intent @intent.json.")
+    levels: Annotated[list[Literal[0, 1, 2]], Field(min_length=1, max_length=3)] = omitted(
+        description="Which levels to compare (default [0, 1, 2]): 0 the song map, 1 the bar grid (layers, chords), "
+        "2 the notes. mix (level 3) and energy are not compared yet and are listed under summary.notCompared."
+    )
+    bars: str | BarSpan = omitted(
+        description='Only findings in these song bars: "33-48", "7" or {from, to} (bar 1 starts at originBeat).'
+    )
+    tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = omitted(
+        description="Only findings about these tracks (exact names)."
+    )
+    originBeat: Beat = omitted(
+        description="The project beat where song bar 1 starts; default the intent's timeline.originBeat, else 0."
+    )
+    limit: int = omitted(ge=1, le=1000, description=f"Findings per page (default {DEFAULT_FINDINGS}).")
+    offset: int = omitted(ge=0, le=1000000, description="Findings to skip; the result's truncated.nextOffset.")
+
+    @field_validator("bars")
+    @classmethod
+    def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
+        return check_bars(value)
+
+
+SONG_DIFF_DESCRIPTION = (
+    "Compare an intent document (help song.intent) with the open project as song.view reads it, for levels 0-2, "
+    "and return typed findings; read only, nothing is written, and a suggestion is never sent. One acquisition "
+    "feeds the comparison (the same reads as song.view, each once). Every comparator is one row of a table: "
+    "song.bpm (within 0.01), timeSignature and bars (exact), song.key against the declared key (project.key.get; "
+    "the estimated key is shown alongside, never a finding), sections (a cue marker with that name at the start "
+    "bar), tracks (kind, drums), bars.layers (the complete set of sounding tracks per bar), bars.chord (the "
+    "symbol's tones contained in the bar's chord tones and the same bass, from project.harmony), notes.exact (the "
+    "track's complete note list in a bar: a note matches on channel, pitch and an onset within tolerance.onsetBeats, "
+    "then duration and, when given, velocity within their tolerances; the rest is missing or extra) and notes.rules "
+    "(scale, range, onsetsPerBar, grid, operators). A document with no tolerance compares exactly: the code holds "
+    "no defaults. Findings: {id, level, kind, path, bar, expected, actual, tolerance, source, refs, suggestion}, "
+    "kind one of missing, extra, different, unknown (the actual could not be read: never a pass, never a failure, "
+    "never a suggestion, never retried) or ambiguous (two tracks share a name: refs of both, never a guess). A rule "
+    "finding names the rule and the offending notes. suggestion is {calls: [{method, params}], verify, affects, "
+    "cost} built only from refs read in this call and validated against the protocol model of each call (pass "
+    "calls to batch as written, or null where no single call fixes it: a missing track, a chord, a scale); affects "
+    "lists the bars a looped or aliased edit changes. A suggestion that cannot be made well-formed is null with "
+    "suggestionNote. The result: summary {total, byLevel, differences, unknown, viewHash, complete, notCompared?}, "
+    "findings (ordered by level, bar, id; paged by limit and offset with truncated {shown, total, nextOffset}) and "
+    "the view's source. After applying suggestions, run song.diff again: the loop is closed when it has no findings "
+    "left or the rest are intent questions."
+)
+
+SPECS["song.diff"] = ToolSpec(
+    SongDiffArgs,
+    SONG_DIFF_DESCRIPTION,
+    True,
+    examples=(
+        {"intent": {"intent": 1, "song": {"bpm": 150}}},
+        {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
+    ),
+    host=False,
+    summary="Compare an intent document with the open project (levels 0-2) as typed findings with refs and "
+    "validated suggested calls; read only.",
 )

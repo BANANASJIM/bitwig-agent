@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
 from bitwig_agent.analysis_tree import cache, classify, compare, findings, plan
 from bitwig_agent.analysis_tree import reference as refs
@@ -312,9 +313,9 @@ def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
     """A stored run (result.json and tree.json) as the call's result, its findings and nodes paged as asked."""
     result = json.loads((run / RESULT).read_text(encoding="utf-8"))
     rows = json.loads((run / TREE).read_text(encoding="utf-8"))["nodes"]
-    shown, cut = findings.page(result.pop("ranked"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
+    shown, cut = paging.page(result.pop("ranked"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
     if "compare" in result:
-        changes, changes_cut = findings.page(
+        changes, changes_cut = paging.page(
             result["compare"].pop("changes"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
         )
         result["compare"] = {
@@ -322,7 +323,7 @@ def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
             "changes": changes,
             **({"truncated": changes_cut} if changes_cut else {}),
         }
-    listed, listed_cut = findings.page(
+    listed, listed_cut = paging.page(
         [{k: v for k, v in r.items() if k not in HEAVY} for r in rows],
         args.get("nodeOffset", 0),
         args.get("nodeLimit", 20),

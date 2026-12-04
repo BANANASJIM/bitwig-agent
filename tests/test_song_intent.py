@@ -148,3 +148,38 @@ def test_a_track_name_shared_by_two_tracks_is_never_locked():
     assert "Lead" not in doc["notes"]
     assert "Pad" in doc["tracks"]
     assert "Pad" in doc["notes"]
+
+
+def test_a_chord_music21_cannot_name_back_to_the_same_tones_is_not_locked():
+    assert intent.chord_symbol({"tones": ["C", "E", "A"], "bass": "A"}) == "Am"
+    assert intent.chord_symbol({"tones": ["C", "A", "F"], "bass": "Gb"}) == "F/Gb"
+    assert intent.chord_symbol({"tones": ["A", "C"], "bass": "A"}) is None  # "Chord Symbol Cannot Be Identified"
+    assert intent.chord_symbol({"tones": ["D", "A", "E", "C", "Gb"], "bass": "Gb"}) is None  # reads back as other tones
+    rows = [
+        {
+            "from": 1,
+            "to": 1,
+            "layers": [],
+            "perBar": [{"bar": 1, "chord": {"name": "x", "bass": "A", "tones": ["A", "C"]}}],
+        }
+    ]
+    assert intent.bar_intents(rows) == {"1": {"layers": []}}
+
+
+def test_an_export_cut_at_maxnotes_carries_the_cut_and_every_bar_in_it_is_whole():
+    _, whole = run(level=2)
+    _, cut = run(level=2, maxNotes=8)
+    doc = intent.export(cut)
+    assert doc["truncated"] == cut["truncated"]
+    assert "truncated" not in intent.export(whole)
+    shown = {int(b) for v in doc["notes"].values() for b in v["exact"]}
+    first_left_out = int(cut["truncated"]["nextBars"].split("-")[0])
+    assert shown
+    assert max(shown) < first_left_out
+    full = {t["track"]: {b["bar"]: len(b["notes"]) for b in t["bars"]} for t in whole["notes"]}
+    for track, bars in doc["notes"].items():
+        for bar, notes in bars["exact"].items():
+            assert len(notes) == full[track][int(bar)]  # a bar is all of its notes or absent
+    parsed = Intent.model_validate(doc).truncated
+    assert parsed is not None
+    assert parsed.nextBars == cut["truncated"]["nextBars"]

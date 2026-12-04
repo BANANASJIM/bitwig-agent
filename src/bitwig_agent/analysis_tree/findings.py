@@ -41,15 +41,6 @@ def node_result(
     return done
 
 
-def page(items: Sequence[Any], offset: int, limit: int) -> tuple[list[Any], dict[str, int] | None]:
-    """The slice of items and, when it is not all of them, truncated {shown, total, nextOffset?} (design 12.1)."""
-    shown = list(items[offset : offset + limit])
-    if len(shown) == len(items):
-        return shown, None
-    more = offset + limit < len(items)
-    return shown, {"shown": len(shown), "total": len(items), **({"nextOffset": offset + limit} if more else {})}
-
-
 def summary(per_node: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
     """Counts over every compared field of the tree: in, low, high, unknown."""
     total = {"in": 0, "low": 0, "high": 0, "unknown": 0}
