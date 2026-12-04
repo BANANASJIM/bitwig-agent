@@ -37,6 +37,7 @@ TREE_MODES = ("loudness", "stereo", "pump", "dynamics", "level", "spectrum")
 TREE_ROLES = ("drums", "bass", "harmony", "lead", "vocals", "fx")
 DRUM_CATEGORIES = ("kick", "snare_clap", "hats", "cymbals", "toms", "perc")
 MAX_OVERRIDES = 256
+PAGING_FIELDS = frozenset({"run", "limit", "offset", "nodeLimit", "nodeOffset", "cacheDir", "timeoutMs"})
 
 TrackName = Annotated[str, Field(min_length=1, max_length=256)]
 
@@ -120,6 +121,9 @@ class ProjectAnalyzeTreeArgs(StrictModel):
     cacheDir: Nonempty = omitted(
         description="Absolute folder for renders and measurements (default $XDG_CACHE_HOME/bitwig-agent/analyze-tree)."
     )
+    run: Annotated[str, Field(pattern=r"^\d{8}T\d{12}Z-[0-9a-f]{8}$")] = omitted(
+        description="A runId from an earlier call: return its stored findings and tree nodes at limit/offset and nodeLimit/nodeOffset, without reading Bitwig or rendering again (only those, cacheDir and timeoutMs may accompany it)."
+    )
 
     @field_validator("reference")
     @classmethod
@@ -134,6 +138,8 @@ class ProjectAnalyzeTreeArgs(StrictModel):
 
     @model_validator(mode="after")
     def validate_tree(self) -> Self:
+        if self.run is not None and (extra := self.model_fields_set - PAGING_FIELDS):
+            raise ValueError(f"run pages a stored run; {sorted(extra)} start a new analysis")
         if self.start is not None and self.end is not None and self.end <= self.start:
             raise ValueError("end must be after start")
         modes = self.modes or ["loudness", "spectrum"]
@@ -154,12 +160,12 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "cat:<category> (a drum track named kick, snare, clap, hat, cymbal, tom, perc...) or track:<role>. "
     "Roles come from groups first (a group named Drums, Bass, Harmony/Keys, Lead, Vocals or FX, or overrides, gives its "
     "tracks that role at high confidence); a track outside a role group uses routing into one, a Drum Machine, a name "
-    "token, then its register and polyphony, at most medium confidence. Result: runId, fingerprint, span, summary, cost "
+    "token, then its register and polyphony, at most medium confidence. Result: runId, fingerprint, viewHash (song.view's, of the project as read), span, summary, cost "
     "{jobs, renderedSeconds, renderWallSeconds, wallSeconds, reads, cacheHits, writes}, findings ranked by range widths outside (limit/offset; "
     "truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution "
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "
-    "role, level, file and measured values. calibrate renders a discarded warm-up, the stems and the stems again and adds "
+    "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up, the stems and the stems again and adds "
     "noise per node. A render that does not complete is an unknown result: follow its job with jobs.get; it is never "
     "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused."
 )

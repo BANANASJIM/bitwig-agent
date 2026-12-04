@@ -54,12 +54,17 @@ def level_of(kind: Kind, role: Role, category: Classified | None) -> str | None:
 
 
 def unique(names: Iterable[tuple[str, str]]) -> dict[str, str]:
-    """Node id by track id: `<kind>:<name>`, a repeated one numbered from its second use."""
-    seen: dict[str, int] = {}
+    """Node id by track id: `<kind>:<name>`; a taken id (a repeated name, or a track literally named `Lead#2`) gets
+    `#2`, `#3`, ... until it is free, so ids are unique by construction."""
+    used: set[str] = set()
     out = {}
     for track_id, base in names:
-        seen[base] = seen.get(base, 0) + 1
-        out[track_id] = base if seen[base] == 1 else f"{base}#{seen[base]}"
+        candidate, n = base, 1
+        while candidate in used:
+            n += 1
+            candidate = f"{base}#{n}"
+        used.add(candidate)
+        out[track_id] = candidate
     return out
 
 
@@ -76,12 +81,17 @@ def plan(
     refs = {c.ref["id"]: c.ref for c in song.chains or ()}
     ids = unique((i, f"{'group' if m.group else 'track'}:{m.name}") for i, m in members.items())
     muted = {r["ref"]["id"] for r in song.track_rows if r.get("mute")}
+
+    def home(i: str) -> str | None:
+        """The group a member sits in: its parent, or the group whose input it is routed into."""
+        return members[i].parent or (roles[i].group if roles[i].source == "routing" else None)
+
     sounds = {t.id for t in song.tracks if t.sounding(*span)}
-    for i in list(sounds):  # a group plays when a track inside it does
-        at = members[i].parent if i in members else None
+    for i in list(sounds):  # a group plays when a track inside it (or routed into it) does
+        at = home(i) if i in members else None
         while at is not None and at not in sounds:
             sounds.add(at)
-            at = members[at].parent
+            at = home(at)
     skipped = [
         {"node": ids[i], "reason": "muted" if i in muted else "plays nothing in the span"}
         for i in members
@@ -90,9 +100,9 @@ def plan(
     kept = [i for i, m in members.items() if i in sounds and i not in muted and (m.group or only is None or i in only)]
 
     def parent(i: str) -> str:
-        at = members[i].parent
+        at = home(i)
         while at is not None and at not in kept:
-            at = members[at].parent
+            at = home(at)
         return MIX if at is None else ids[at]
 
     nodes = [Node(MIX, "mix", "mix", None, None, level=MIX)]

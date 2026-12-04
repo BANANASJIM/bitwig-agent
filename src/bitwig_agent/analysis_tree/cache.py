@@ -5,6 +5,7 @@ removing the oldest runs."""
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -12,12 +13,12 @@ import re
 import shutil
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.analysis_tree.compare import Measured
-
 CAP_BYTES = 4 << 30
+SCHEMA = 2  # the layout of what is stored
 METRICS = "metrics"
 
 
@@ -51,33 +52,38 @@ def fingerprint(*parts: Any) -> str:
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
 
-def encode(measured: Measured) -> dict[str, Any]:
-    return {
-        "values": {"" if scope is None else scope: values for scope, values in measured.values.items()},
-        "units": measured.units,
-        "resolution": measured.resolution,
-    }
-
-
-def decode(data: Mapping[str, Any]) -> Measured:
-    values = {scope or None: values for scope, values in data["values"].items()}
-    return Measured(values, dict(data["units"]), dict(data["resolution"]))
+@functools.cache
+def analyzer_version() -> str:
+    """Names the analyzer a measurement came from: the package version, the cache schema and the bytes of the audio
+    and analysis code, so a changed metric is never served from an older measurement."""
+    base = Path(__file__).resolve().parent.parent
+    digest = hashlib.sha256(f"{metadata.version('bitwig-agent')}/{SCHEMA}".encode())
+    for folder in ("audio", "analysis"):
+        for source in sorted((base / folder).glob("*.py")):
+            digest.update(source.read_bytes())
+    return digest.hexdigest()
 
 
 def metric_key(file_sha: str, modes: list[str], arguments: Mapping[str, Any]) -> str:
-    text = json.dumps([file_sha, modes, arguments], sort_keys=True)
+    text = json.dumps([analyzer_version(), file_sha, modes, arguments], sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def load_metric(project: Path, key: str) -> Measured | None:
+def load_metric(project: Path, key: str) -> dict[str, Any] | None:
+    """The audio.analyze envelopes of the measurement, by mode."""
     path = project / METRICS / f"{key}.json"
-    return decode(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else None
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def store_metric(project: Path, key: str, measured: Measured) -> None:
+def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
     folder = project / METRICS
     folder.mkdir(exist_ok=True)
-    (folder / f"{key}.json").write_text(json.dumps(encode(measured)), encoding="utf-8")
+    (folder / f"{key}.json").write_text(json.dumps(results), encoding="utf-8")
+
+
+def find_run(parent: Path, run_id: str) -> Path | None:
+    """The folder of a stored run in any project folder under parent."""
+    return next(parent.glob(f"*/{run_id}"), None)
 
 
 def size(path: Path) -> int:
