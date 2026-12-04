@@ -1091,7 +1091,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         Map<Object, Integer> known = new IdentityHashMap<>();
         for (int i = 0; i < candidates.size(); i++) {
             Object parameter = parameterOf(candidates.get(i), owner, check);
-            if (parameter != null) known.put(parameter, i);
+            if (parameter != null) known.putIfAbsent(parameter, i); // the first candidate of a parameter names its lane
         }
         Listing l = listing();
         Map<Object, Object[]> direct = null;
@@ -1133,19 +1133,21 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
     /** One lane as listed: its match, its parameter's own name, and its points read as automation.points.get reads them. */
     private AutomationModule.Listed listed(Object lane, Object parameter, int candidate, Object[] device) {
         String name = parameters.chains().parameterName(parameter);
-        List<Object> natives = nativePoints(arrangerPoints(lane));
-        String hash = AutomationLane.hash(List.of());
-        if (!natives.isEmpty()) {
-            Object scale = a.invoke(range, arrangerPoints(lane));
-            hash = kindOf(scale) == null ? null : AutomationLane.hash(pointsOf(natives, new Values(scale)));
-        }
+        Object timeline = arrangerPoints(lane);
+        List<?> natives = (List<?>) a.invoke(events, timeline);
+        Object scale = natives.isEmpty() ? null : a.invoke(range, timeline);
+        boolean readable = scale == null || kindOf(scale) != null;
+        List<AutomationLane.Point> points = null;
+        if (AutomationModule.Listed.readsPoints(natives.size(), readable))
+            points = scale == null ? List.of() : pointsOf(new ArrayList<>(natives), new Values(scale));
         return new AutomationModule.Listed(
                 candidate,
                 device == null ? null : (DeviceSources.Source) device[0],
                 device == null ? null : (String) device[1],
                 name == null || name.isEmpty() ? null : name,
                 natives.size(),
-                hash,
+                points,
+                readable,
                 arranged().clips(a.invoke(laneTimeline, lane)).size());
     }
 

@@ -44,8 +44,10 @@ public final class AutomationModule implements HostModule {
             LANES = "automation.lanes.list";
     static final Set<String> METHODS = Set.of(GET, SET, INSERT, LANES);
     static final String UNMAPPED =
-            "parameter of a device inside a chain, a Remote Controls page, a modulator, a Grid module or a track control"
-                    + " other than volume, pan, a send level or a MIDI lane: not mapped in this version";
+            "parameter of a device inside a chain, a Remote Controls page, a modulator, a Grid module, a send outside the"
+                    + " observed send window, a device outside the observed device window or a track control other than"
+                    + " volume, pan, a send level or a MIDI lane: not mapped in this version";
+    static final String UNREAD_BOOLEAN = "boolean values, which automation.points.get does not read";
 
     /**
      * Which parameter's lane: a track's volume, pan or MIDI parameter, a Grid module parameter, a device's direct
@@ -216,8 +218,12 @@ public final class AutomationModule implements HostModule {
     public static final class Listed {
         final int candidate;
         final DeviceSources.Source device;
-        final String id, name, pointsHash;
+        final String id, name;
         final int count, clips;
+        /** The lane's points as automation.points.get reads them; null when they were not read (see {@link #hash}). */
+        final List<AutomationLane.Point> points;
+        /** Whether the lane's values are of a kind automation.points.get reads (a boolean parameter's are not). */
+        final boolean readable;
 
         public Listed(
                 int candidate,
@@ -225,15 +231,30 @@ public final class AutomationModule implements HostModule {
                 String id,
                 String name,
                 int count,
-                String pointsHash,
+                List<AutomationLane.Point> points,
+                boolean readable,
                 int clips) {
             this.candidate = candidate;
             this.device = device;
             this.id = id;
             this.name = name;
             this.count = count;
-            this.pointsHash = pointsHash;
+            this.points = points;
+            this.readable = readable;
             this.clips = clips;
+        }
+
+        /** The adapter reads a lane's points only when it holds at most this many and their values are readable. */
+        public static boolean readsPoints(int count, boolean readable) {
+            return count <= AutomationLane.MAX_LANE && readable;
+        }
+
+        /** Why the lane has no pointsHash, or null when it has one. */
+        String unhashed() {
+            if (count > AutomationLane.MAX_LANE)
+                return "the lane holds more than " + AutomationLane.MAX_LANE
+                        + " points, the most automation.points.get reads";
+            return readable ? null : UNREAD_BOOLEAN;
         }
     }
 
@@ -696,7 +717,9 @@ public final class AutomationModule implements HostModule {
             row.add("target", target);
             row.addProperty("name", lane.name);
             row.addProperty("count", lane.count);
-            row.addProperty("pointsHash", lane.pointsHash);
+            String unhashed = lane.unhashed();
+            row.addProperty("pointsHash", unhashed == null ? AutomationLane.hash(lane.points) : null);
+            if (unhashed != null) row.addProperty("pointsHashReason", unhashed);
             row.addProperty("automationClips", lane.clips);
             if (target.isJsonNull()) row.addProperty("reason", UNMAPPED);
             rows.add(row);

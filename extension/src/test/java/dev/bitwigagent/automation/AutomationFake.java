@@ -301,12 +301,19 @@ final class AutomationFake implements AutomationModule.Access {
         /** Whether automation.points.get reads the lane's values (a boolean parameter's are not). */
         final boolean readable;
 
+        /** The native event count; more than the points listed for a lane over the read bound. */
+        int events = -1;
+
         TrackLane(Object parameter, String name, List<Native> points, int clips, boolean readable) {
             this.parameter = parameter;
             this.name = name;
             this.points = points;
             this.clips = clips;
             this.readable = readable;
+        }
+
+        int count() {
+            return events < 0 ? points.size() : events;
         }
     }
 
@@ -336,16 +343,19 @@ final class AutomationFake implements AutomationModule.Access {
         List<AutomationModule.Listed> out = new ArrayList<>();
         for (TrackLane lane : trackLanes) {
             int candidate = -1;
-            for (int i = 0; i < candidates.size(); i++)
-                if (candidateParameters.get(candidates.get(i).ref) == lane.parameter) candidate = i;
+            for (int i = 0; i < candidates.size() && candidate < 0; i++) // the first candidate of a parameter wins
+            if (candidateParameters.get(candidates.get(i).ref) == lane.parameter) candidate = i;
             String deviceId = deviceParameters.get(lane.parameter);
             out.add(new AutomationModule.Listed(
                     candidate,
                     deviceId == null || devices.isEmpty() ? null : devices.get(0),
                     deviceId,
                     lane.name,
-                    lane.points.size(),
-                    lane.readable ? AutomationLane.hash(observed(true, lane.points, List.of()).points) : null,
+                    lane.count(),
+                    AutomationModule.Listed.readsPoints(lane.count(), lane.readable)
+                            ? observed(true, lane.points, List.of()).points
+                            : null,
+                    lane.readable,
                     lane.clips));
         }
         return new AutomationModule.Lanes(out, nativeVersion());

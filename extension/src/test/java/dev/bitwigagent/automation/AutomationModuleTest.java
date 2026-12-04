@@ -857,8 +857,14 @@ public final class AutomationModuleTest {
                         && unmatched.get("count").getAsInt() == 2,
                 "a lane of an unmapped parameter is listed with a null target and why");
         assertTrue(
-                lanes.get(6).getAsJsonObject().get("pointsHash").isJsonNull(),
-                "a boolean lane's values are not read, so it has no hash");
+                lanes.get(6).getAsJsonObject().get("pointsHash").isJsonNull()
+                        && lanes.get(6)
+                                .getAsJsonObject()
+                                .get("pointsHashReason")
+                                .getAsString()
+                                .contains("boolean"),
+                "a boolean lane's values are not read, so it has no hash, and says why");
+        assertFalse(volumeLane.has("pointsHashReason"));
         assertEquals(
                 List.of("volume", "pan", "level", "midi/1/cc/74"),
                 f.lane.lastCandidates.stream().map(c -> c.parameterId()).collect(java.util.stream.Collectors.toList()),
@@ -1135,5 +1141,49 @@ public final class AutomationModuleTest {
             drain();
             return op.result.join();
         }
+    }
+
+    @Test
+    void aLaneOverTheReadBoundIsListedWithoutAHashAndTheFirstCandidateOfAParameterNamesItsLane() {
+        Fixture f = new Fixture(false);
+        JsonObject first = Refs.send(TRACK, 0, "FX 1"), second = Refs.send(TRACK, 1, "FX 2");
+        f.host.services.sendRefs = track -> List.of(first, second);
+        f.host.services.sends = ref -> new AutomationModule.Send() {
+            @Override
+            public int trackSlot() {
+                return 0;
+            }
+
+            @Override
+            public Object proxy() {
+                return ref;
+            }
+
+            @Override
+            public dev.bitwigagent.host.RequestSnapshot snapshot() {
+                return new dev.bitwigagent.host.RequestSnapshot();
+            }
+        };
+        Object shared = new Object(), big = new Object();
+        f.lane.candidateParameters.put(Refs.parameter(first, "level", null), shared);
+        f.lane.candidateParameters.put(Refs.parameter(second, "level", null), shared);
+        f.lane.candidateParameters.put(Refs.parameter(TRACK, "volume", null), big);
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(shared, "FX", List.of(), 0, true));
+        AutomationFake.TrackLane over = new AutomationFake.TrackLane(big, "Volume", List.of(), 0, true);
+        over.events = AutomationLane.MAX_LANE + 1;
+        f.lane.trackLanes.add(over);
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        HostOperation op = f.host.start(f.host.services.automation(f.lane), "automation.lanes.list", p);
+        f.drain();
+        JsonArray lanes = op.result.join().getAsJsonArray("lanes");
+        assertEquals(
+                Refs.parameter(first, "level", null),
+                lanes.get(0).getAsJsonObject().get("target"));
+        JsonObject row = lanes.get(1).getAsJsonObject();
+        assertEquals(Refs.parameter(TRACK, "volume", null), row.get("target"), "a long lane is still mapped");
+        assertEquals(AutomationLane.MAX_LANE + 1, row.get("count").getAsInt());
+        assertTrue(row.get("pointsHash").isJsonNull());
+        assertTrue(row.get("pointsHashReason").getAsString().contains("more than " + AutomationLane.MAX_LANE));
     }
 }
