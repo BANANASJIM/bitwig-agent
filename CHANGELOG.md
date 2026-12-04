@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Breaking changes
 
+- `project.analyze` harmony names the runner-up keys `candidates` (was `alternatives`, the name refusals use for other paths to a goal).
 - `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
 
 ### Added
@@ -32,6 +33,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- `project.analyze` takes `originBeat`, the project beat where song bar 1 starts (a lead-in is bar 0); every bar number follows it, through the analysis core's new bar-grid `Meter`.
+- `project.analyze` on a MIDI file follows every tempo event (seconds are integrated over a piecewise tempo map; `song.tempoChanges` lists them and `bpm` is null), and lists time-signature changes it does not follow under `song.source.meterChangesIgnored` (bars keep the first meter). `offsetBeats` applies under either tempo and is `invalid_params` when the project tempo was not observed. The project path still reads one tempo and meter.
 - `audio.analyze` and `project.analyze` share one rule for spans and sections: past either end of the input a span is clamped and says so (`startClamped`/`endClamped`, now also on every `project.analyze` metric's section rows), outside the input or empty it is `invalid_params`. An `audio.analyze` span that starts before the file (a lead-in beat with `offsetBeats`) is now clamped with `startClamped` instead of refused; the refusal messages are worded the same in both tools.
 - `project.analyze` spells pitch names with flats (`Db`, `Gb` where it wrote `C#`, `F#`), and its harmony key carries `spec` (such as `Eb:ionian`), the key format `audio.analyze key` takes; music21's `E-` spelling no longer reaches the result.
 - `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
@@ -40,6 +43,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `tracks.insert` and `tracks.duplicate` wait for the new track until the request's deadline (`timeoutMs`) instead of one 750 ms observation window. In a large project with the engine running, Bitwig adds the track only after about 1.5 s, so an insert with a position other than `end` came back `unknown`/`not_observed` with `nameApplied:false` and a `tracks.insert` hold while the track was there (native run 6.1.10, a 31-track project). The track is still attributed only when two polls in a row agree on it.
 - `pixi run native-verdict` given a method name (`transport.get`, `clips.import`) failed with two pydantic errors, one of them `too_short` on an empty `methods`, so it looked broken for every name but the few that are also capability ids (`project.open`). It now refuses at once in one line, naming the capabilities the method is tagged with (`concepts.transport, concepts.groove`), or pointing to `docs/capabilities.md` for an unknown id.
 - `pixi run release --push`: when the draft release does not have exactly the expected assets, it prints the same already-pushed and withdraw hint as a failed push. `docs/packaging.md` says `--prerelease` is added only for a `0.y.z` release.
 - The Arch package workflow installs the recipe's own `depends`, `makedepends` and `checkdepends` from `packaging/aur/.SRCINFO` instead of a hard-coded list, which had missed the `python-mido` and `python-wcwidth` runtime dependencies added in 0.6.0 (the v0.6.0 release run failed at `makepkg`). A manual dispatch takes an optional `tag` to build an existing release's recipe with the current workflow.

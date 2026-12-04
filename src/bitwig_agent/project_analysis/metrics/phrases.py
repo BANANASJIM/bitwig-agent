@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 
 LARGEST_UNIT = 32
 EPSILON = 1e-6
@@ -27,13 +27,13 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     song, parts = unpack(whole)
     sections = []
     for section, begin, end in parts:
-        bars = (end - begin) / song.beats_per_bar
+        bars = song.bar_of(end) - song.bar_of(begin)
         start = song.bar_of(begin)
         sections.append(
             {
-                **span(section),
-                "startBar": rounded(start),
-                "bars": rounded(bars),
+                **section.fields(),
+                "startBar": round(start, 3),
+                "bars": round(bars, 3),
                 "startsOnBarLine": abs(start - round(start)) < EPSILON,
                 "multipleOf": multiple_of(bars),
             }

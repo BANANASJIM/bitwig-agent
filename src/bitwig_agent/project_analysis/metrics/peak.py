@@ -7,7 +7,7 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 from bitwig_agent.project_analysis.metrics.density import bar_rows
 from bitwig_agent.project_analysis.model import Song
 
@@ -28,7 +28,7 @@ def first(
         "value": top,
         "bar": row["bar"],
         "beat": beat,
-        "seconds": None if seconds is None else rounded(seconds, 2),
+        "seconds": None if seconds is None else round(seconds, 2),
         "section": next((name for name, start, end in sections if start <= beat < end), None),
     }
 
@@ -51,8 +51,8 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         densest = {
             "name": name,
             "startBeat": start,
-            "startSeconds": None if seconds is None else rounded(seconds, 2),
-            "activeTracksMean": rounded(top),
+            "startSeconds": None if seconds is None else round(seconds, 2),
+            "activeTracksMean": round(top, 3),
         }
     return {
         "firstSoundBeat": min(sounding, default=None),
