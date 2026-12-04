@@ -48,6 +48,11 @@ def _streamed_wav(path: str) -> io.BytesIO | None:
     return None
 
 
+def rms(x: Signal) -> float:
+    """Root mean square of x; 0 for an empty signal."""
+    return float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
+
+
 @dataclass(frozen=True)
 class Source:
     """A decoded file: every channel as floats in -1..1."""
@@ -83,6 +88,8 @@ def load(path: str) -> Source:
         samples, rate = sf.read(stream, dtype="float64", always_2d=True)
     except sf.SoundFileError as exc:
         raise WavError(f"Cannot decode {path}: {exc}") from exc
+    if not np.isfinite(samples).all():
+        raise WavError(f"{path} holds NaN or infinite samples")
     if rate < MIN_SAMPLE_RATE:
         raise WavError("Unsupported sample rate")
     return Source(path, rate, [np.ascontiguousarray(samples[:, c]) for c in range(samples.shape[1])])
