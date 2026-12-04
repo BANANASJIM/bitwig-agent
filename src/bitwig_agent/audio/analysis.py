@@ -25,7 +25,7 @@ from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_pol
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness
+from bitwig_agent.audio import loudness, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -703,6 +703,7 @@ _register(
     {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
+REGISTRY.register(stereo.METRIC)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
@@ -723,7 +724,9 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         "sampleRate": source.rate,
         "channels": len(source.channels),
         "durationSeconds": round(source.frames / source.rate, 3),
-        "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
+        "analyzedChannel": "all"
+        if args["mode"] == "stereo" or (args["mode"] == "loudness" and "channel" not in args)
+        else channel,
     }
     whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
 
