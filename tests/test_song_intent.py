@@ -137,3 +137,14 @@ def test_help_prints_the_schema_and_the_bundle_exports_it():
 )
 def test_a_chord_is_written_as_a_symbol_in_the_flat_spelling(bass, tones, symbol):
     assert intent.chord_symbol({"bass": bass, "tones": tones}) == symbol
+
+
+def test_a_track_name_shared_by_two_tracks_is_never_locked():
+    _, out = run(level=2)
+    twin = deepcopy(next(t for t in out["tracks"] if t["name"] == "Lead"))
+    out["tracks"].append(twin)
+    doc = intent.export(out)
+    assert "Lead" not in doc["tracks"]
+    assert "Lead" not in doc["notes"]
+    assert "Pad" in doc["tracks"]
+    assert "Pad" in doc["notes"]

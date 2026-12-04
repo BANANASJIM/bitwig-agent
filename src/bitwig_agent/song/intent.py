@@ -24,6 +24,8 @@ def bar_key(first: int, last: int) -> str:
 
 def export(view: dict[str, Any]) -> dict[str, Any]:
     song = view["song"]
+    names = [t["name"] for t in view["tracks"]]
+    ambiguous = {n for n in names if names.count(n) > 1}  # matched by name, so a shared name is never locked
     declared = song["key"]["declared"]
     out: dict[str, Any] = {
         "intent": 1,
@@ -46,12 +48,13 @@ def export(view: dict[str, Any]) -> dict[str, Any]:
         "tracks": {
             t["name"]: {"kind": t["type"].lower(), **({"drums": t["drums"]} if "drums" in t else {})}
             for t in view["tracks"]
+            if t["name"] not in ambiguous
         },
     }
     if view["level"] >= GRID_LEVEL:
         out["bars"] = bar_intents(view["bars"])
     if view["level"] >= NOTES_LEVEL:
-        out["notes"] = note_intents(view["notes"])
+        out["notes"] = note_intents(view["notes"], ambiguous)
     return out
 
 
@@ -80,11 +83,11 @@ def chord_symbol(chord: dict[str, Any]) -> str:
     return FLAT_ROOT.sub(r"\1b", harmony.chordSymbolFigureFromChord(m21chord.Chord(voiced)))
 
 
-def note_intents(tracks: list[dict[str, Any]]) -> dict[str, Any]:
+def note_intents(tracks: list[dict[str, Any]], ambiguous: set[str]) -> dict[str, Any]:
     return {
         t["track"]: {"exact": {str(b["bar"]): [note_intent(n) for n in b["notes"]] for b in t["bars"]}}
         for t in tracks
-        if "unknown" not in t
+        if "unknown" not in t and t["track"] not in ambiguous
     }
 
 
