@@ -505,6 +505,18 @@ def test_spans_and_sections_past_the_song_are_clamped_and_say_so():
     ]
 
 
+def test_origin_beat_numbers_song_bars_from_it():
+    result = analyze.analyze(
+        model([KEYS], markers=[("intro", 4)]), {"originBeat": 4, "metrics": ["density", "phrases"]}
+    )
+    assert (result["song"]["originBeat"], result["song"]["bars"]) == (4, 4)
+    assert [b["bar"] for b in result["metrics"]["density"]["bars"]] == [0, 1, 2, 3]
+    assert [(s["name"], s["startBar"]) for s in result["metrics"]["phrases"]["sections"]] == [
+        ("(start)", 0),
+        ("intro", 1),
+    ]
+
+
 def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
     keys = Track("k", "Keys", "instrument", chords(I_IV_V_I * 2))
     result = analyze.analyze(model([keys], end=32), {"startBeat": 16, "metrics": ["harmony"]})

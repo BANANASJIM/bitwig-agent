@@ -38,6 +38,9 @@ def resolve(song: Song, section: Section) -> Section:
 def view(song: Song, args: dict[str, Any]) -> tuple[Song, list[Section], dict[str, bool]]:
     """The song as the call asks to see it (offsetBeats, the named tracks, a top-level span), its sections, and the
     clamp flags of a top-level span (given sections carry their own)."""
+    if "originBeat" in args:
+        assert isinstance(song.meter, ConstantMeter)  # every acquisition gives one meter today
+        song = replace(song, meter=replace(song.meter, origin_beat=float(args["originBeat"])))
     if "offsetBeats" in args:
         if not isinstance(song.tempo, ConstantTempo | PiecewiseTempo):
             raise bridge_error("invalid_params", "offsetBeats needs the project tempo, which was not observed.")
@@ -65,6 +68,7 @@ def summary(song: Song, sections: list[Section], span_flags: dict[str, bool]) ->
         "bpm": song.tempo.bpm if isinstance(song.tempo, ConstantTempo) else None,
         **({"tempoChanges": [list(c) for c in song.tempo.changes]} if isinstance(song.tempo, PiecewiseTempo) else {}),
         "beatsPerBar": song.meter.beats_per_bar if isinstance(song.meter, ConstantMeter) else None,
+        "originBeat": song.meter.origin_beat if isinstance(song.meter, ConstantMeter) else None,
         "startBeat": song.start,
         "endBeat": song.end,
         "bars": rounded(song.bar_of(song.end) - song.bar_of(song.start)),
