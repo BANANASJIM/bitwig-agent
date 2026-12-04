@@ -23,8 +23,8 @@ import java.util.function.Consumer;
  * modulator control. Value writes may play; structural writes need a stopped transport. One native operation per call.
  */
 public final class ModulatorEditModule implements HostModule {
-    public static final Set<String> METHODS =
-            Set.of("modulators.insert", "modulators.delete", "modulators.map", "modulators.unmap");
+    public static final Set<String> METHODS = Set.of(
+            "modulators.insert", "modulators.delete", "modulators.map", "modulators.unmap", "modulators.steps.set");
     static final int MAX_RESPONSE_CHARS = 240000;
     private final Scheduler scheduler;
     private final DeviceSources sources;
@@ -89,6 +89,10 @@ public final class ModulatorEditModule implements HostModule {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
+        if (method.equals("modulators.steps.set")) {
+            setSteps(op, p);
+            return;
+        }
         ModulatorEditor edits = editor(op);
         final Runnable safety = () -> transportSafety.recheck(op);
         final boolean mapping = method.equals("modulators.map") || method.equals("modulators.unmap");
@@ -189,6 +193,34 @@ public final class ModulatorEditModule implements HostModule {
             JsonObject ref,
             ValueInput input,
             JsonObject expect) {
+        write(
+                op,
+                target,
+                ref,
+                (edits, deviceRef, check, dispatch) ->
+                        edits.setValue(op, target, deviceRef, ref, input, expect, check, dispatch));
+    }
+
+    /** modulators.steps.set: the step array a parameter ref names, written like any other modulator control. */
+    private void setSteps(HostOperation op, JsonObject p) {
+        JsonObject ref = p.getAsJsonObject("target");
+        ParameterResolver.ModuleParameter target = new ParameterResolver.ModuleParameter(
+                ref, sources.owner(ref.getAsJsonObject("owner").getAsJsonObject("device")));
+        JsonArray values = p.getAsJsonArray("values");
+        JsonArray expect = p.has("expect") ? p.getAsJsonObject("expect").getAsJsonArray("values") : null;
+        write(
+                op,
+                target,
+                ref,
+                (edits, deviceRef, check, dispatch) ->
+                        edits.setSteps(op, target, deviceRef, ref, values, expect, check, dispatch));
+    }
+
+    private interface Write {
+        JsonObject run(ModulatorEditor edits, JsonObject deviceRef, Runnable check, Runnable dispatch);
+    }
+
+    private void write(HostOperation op, ParameterResolver.ModuleParameter target, JsonObject ref, Write write) {
         scheduler.check(op);
         op.inspect = Refs.read(ref);
         ModulatorEditor edits = editor(op);
@@ -208,7 +240,7 @@ public final class ModulatorEditModule implements HostModule {
                     check.run();
                     op.markDispatched();
                 };
-                JsonObject value = edits.setValue(op, target, deviceRef, ref, input, expect, check, dispatch);
+                JsonObject value = write.run(edits, deviceRef, check, dispatch);
                 deliver(op, ticket, safety, check, value);
             } catch (RuntimeException error) {
                 op.fail(failure(error));

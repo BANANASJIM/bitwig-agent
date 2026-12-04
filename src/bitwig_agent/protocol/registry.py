@@ -119,6 +119,7 @@ INSPECT: dict[str, str] = {
     "modulators.delete": "modulators.list",
     "modulators.map": "modulators.get",
     "modulators.unmap": "modulators.get",
+    "modulators.steps.set": "modulators.get",
     "launcher.stop": "launcher.list",
     "launcher.returnToArrangement": "launcher.list",
     "clips.insert": "launcher.list",

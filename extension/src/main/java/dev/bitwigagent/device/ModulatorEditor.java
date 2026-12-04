@@ -12,6 +12,7 @@ import dev.bitwigagent.core.ValueInput;
 import dev.bitwigagent.core.ValueMatch;
 import dev.bitwigagent.core.Verification;
 import dev.bitwigagent.grid.GridParameterWriter;
+import dev.bitwigagent.grid.GridStepArrayWriter;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
 import java.util.function.Consumer;
@@ -24,6 +25,9 @@ import java.util.function.Consumer;
 public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     /** What the raw float of a modulator control is compared with: the grid writer verifies exact equality. */
     static final double RAW_TOLERANCE = 0;
+
+    /** The Steps sliders are bipolar; the native array would also hold any other finite value the GUI cannot show. */
+    static final float STEP_LIMIT = 1f;
 
     public static final int MAX_MODULATORS = 64, MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = 1024;
     public static final List<String> TRANSFERS =
@@ -122,6 +126,10 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         Type resolveType(UUID typeId, String typeName);
 
         Runnable prepareSet(Object parameter, String kind, double raw);
+        /** The step array of a "steps" control as the model sees it (padded or cut to its length); a fresh copy. */
+        float[] steps(Object parameter);
+        /** Replaces a "steps" control's whole array; refused before dispatch when the write is not bound. */
+        Runnable prepareSetSteps(Object parameter, float[] values);
 
         /** Bitwig's map: creates a mapping with all three, but of an existing mapping changes only the amount. */
         Runnable prepareMap(Object source, Object target, double amount, boolean enabled, String transfer);
@@ -748,6 +756,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         String kind = a.kind(parameter);
         if (kind == null)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This modulator control family is not writable here.");
+        if (kind.equals("steps"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A step array is written with modulators.steps.set.");
         JsonObject before = a.value(parameter, check, new ArrayList<>());
         if (expect != null) {
             JsonElement now = before.get("value");
@@ -802,6 +812,111 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 changed,
                 "native_undo_aware_controller_operation_not_verified_grouping",
                 "observed_nonrecording_nonautomation_not_native_transport_atomicity");
+        return result;
+    }
+
+    /**
+     * Writes a Steps modulator's step array (modulators.steps.set): the same prefix semantics as grid.steps (the list is
+     * written from step 0, steps beyond it stay), an optional expect compared with the live prefix of its own length,
+     * and exact readback of the whole array.
+     */
+    JsonObject setSteps(
+            HostOperation op,
+            ParameterResolver.ModuleParameter target,
+            JsonObject deviceRef,
+            JsonObject ref,
+            JsonArray values,
+            JsonArray expect,
+            Runnable check,
+            Runnable dispatch) {
+        float[] wanted = floats(values);
+        for (int i = 0; i < wanted.length; i++)
+            if (!(wanted[i] >= -STEP_LIMIT && wanted[i] <= STEP_LIMIT))
+                throw Errors.notApplied(
+                        Reason.OUT_OF_BOUNDS,
+                        "Step values must be within -1..1, the range of the Steps sliders; values[" + i + "] is "
+                                + values.get(i).getAsString() + ".");
+        Scope s = new Scope(target.device, deviceRef, check);
+        ParameterResolver.NativeParameter bound = target.bind(this, a.natives(), check);
+        Object modulator = bound.owner, parameter = bound.parameter;
+        if (!"steps".equals(a.kind(parameter)))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The target is not a step array.");
+        float[] live = a.steps(parameter);
+        requireWritableSteps(expect, live, wanted.length);
+        a.requireParameterWritable(s.device, s.collection, modulator, parameter, check);
+        s.guard();
+        bound.require(op);
+        live = a.steps(parameter);
+        requireWritableSteps(expect, live, wanted.length);
+        a.requireParameterWritable(s.device, s.collection, modulator, parameter, check);
+        float[] next = live.clone();
+        System.arraycopy(wanted, 0, next, 0, wanted.length);
+        Runnable write = a.prepareSetSteps(parameter, next);
+        check.run();
+        boolean changed = !GridStepArrayWriter.same(live, next);
+        if (changed) {
+            dispatch.run();
+            write.run();
+        }
+        check.run();
+        s.guard();
+        bound.require(op);
+        if (!GridStepArrayWriter.same(a.steps(parameter), next))
+            throw Errors.of(
+                    changed ? Reason.READBACK_MISMATCH : Reason.TARGET_CHANGED,
+                    "Native step array readback differs from the requested values; read modulators.list before another"
+                            + " write.",
+                    changed);
+        JsonObject current = a.value(parameter, check, new ArrayList<>());
+        JsonObject result = new JsonObject();
+        result.add("ref", ref);
+        JsonObject unit = parameterEntry(modulatorRef(s, modulator), current).getAsJsonObject("value");
+        result.add("parameter", unit);
+        JsonObject fields = new JsonObject();
+        fields.add(
+                "value",
+                Results.field(
+                        values,
+                        values,
+                        changed ? Outcome.APPLIED : Outcome.ALREADY_MATCHED,
+                        null,
+                        Verification.NATIVE_READBACK));
+        result.add("fields", fields);
+        result.add("previousValues", jsonSteps(live, wanted.length));
+        written(
+                result,
+                changed,
+                "native_undo_aware_step_array_operation_not_verified_grouping",
+                "step_array_common_context_guards_observed_nonrecording_nonautomation_not_native_transport_atomicity");
+        return result;
+    }
+
+    /** The list must fit the array, and an expect must equal the live prefix of its own length. */
+    private static void requireWritableSteps(JsonArray expect, float[] live, int count) {
+        if (count > live.length)
+            throw Errors.notApplied(
+                    Reason.OUT_OF_BOUNDS, "The list has more steps than the modulator's array (" + live.length + ").");
+        if (expect == null) return;
+        float[] prefix = floats(expect);
+        if (prefix.length > live.length) stale("expect.value is longer than the modulator's step array.");
+        if (!GridStepArrayWriter.same(prefix, Arrays.copyOf(live, prefix.length))) {
+            JsonObject observed = new JsonObject();
+            observed.add("value", jsonSteps(live, live.length));
+            throw Errors.expectMismatch("The current steps differ from expect; nothing was written.", observed);
+        }
+    }
+
+    private static float[] floats(JsonArray values) {
+        float[] result = new float[values.size()];
+        for (int i = 0; i < result.length; i++)
+            result[i] = (float) values.get(i).getAsDouble();
+        return result;
+    }
+
+    private static JsonArray jsonSteps(float[] values, int count) {
+        JsonArray result = new JsonArray();
+        for (int i = 0; i < count; i++)
+            result.add(new JsonPrimitive(new java.math.BigDecimal(Float.toString(values[i]))));
         return result;
     }
 

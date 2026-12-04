@@ -90,7 +90,8 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         this.gridAccess = gridAccess;
         targets = new DeviceSources.Native(new NativeDeviceTargetAccess(bindings));
         grid = new GridSnapshotReader(gridAccess);
-        parameterContexts = new GridParameterContext(new NativeGridParameterContext(bindings, null, null, null, null));
+        parameterContexts = new GridParameterContext(
+                new NativeGridParameterContext(bindings, null, null, gridAccess.stepArrays(), null));
         topologyContexts = new GridTopologyContext(new NativeGridTopologyContext(bindings));
         rawWriter = new NativeGridParameterWriter(bindings);
         bindings.requireModelThreadAvailable();
@@ -318,6 +319,7 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     @Override
     public String kind(Object parameter) {
         GridSnapshotReader.Kind kind = grid.detachedKind(parameter);
+        if (kind == GridSnapshotReader.Kind.STEP_ARRAY) return "steps";
         return kind == null ? null : kind.name().toLowerCase(Locale.ROOT);
     }
 
@@ -475,6 +477,28 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
                                 ? ""
                                 : "; nearest: " + GridNames.nearest(byName.keySet(), wantedName, GridNames.SUGGESTIONS))
                         + ". Use modulators.describe.");
+    }
+
+    @Override
+    public float[] steps(Object parameter) {
+        return stepAccess().current(parameter);
+    }
+
+    @Override
+    public Runnable prepareSetSteps(Object parameter, float[] values) {
+        NativeStepArrayAccess steps = stepAccess();
+        steps.requireSupported(parameter);
+        if (steps.setterError() != null)
+            throw Errors.notApplied(
+                    Reason.NATIVE_UNAVAILABLE, "Step array write operation is not bound: " + steps.setterError());
+        return () -> steps.set(parameter, values);
+    }
+
+    private NativeStepArrayAccess stepAccess() {
+        NativeStepArrayAccess steps = gridAccess.stepArrays();
+        if (steps == null)
+            throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Step array bindings are unavailable on this host.");
+        return steps;
     }
 
     @Override

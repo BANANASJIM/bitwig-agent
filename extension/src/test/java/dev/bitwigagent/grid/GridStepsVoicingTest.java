@@ -207,6 +207,21 @@ public final class GridStepsVoicingTest {
                 "a child model the adapter does not classify internal stays unsupported");
     }
 
+    @Test
+    void aStepArrayOutsideAModuleIsReadWholeWithoutAStepCount() {
+        Fixture f = new Fixture();
+        Node steps = stepsNode(f, ramp(8), 8).put(OWNER_MODULE, null);
+        assertEquals(GridSnapshotReader.Kind.STEP_ARRAY, f.reader.detachedKind(steps));
+        java.util.List<String> unsupported = new java.util.ArrayList<>();
+        JsonObject row = f.reader.detachedParameter(steps, () -> {}, unsupported);
+        assertEquals("steps", row.get("kind").getAsString());
+        assertEquals(8, row.get("arrayLength").getAsInt());
+        assertEquals(8, row.getAsJsonArray("values").size());
+        assertTrue(row.get("valuesComplete").getAsBoolean());
+        assertTrue(row.get("stepCount").isJsonNull());
+        assertTrue(unsupported.isEmpty(), "no module, so no missing STEPS count to report");
+    }
+
     private static final class StepFixture implements GridStepArrayWriter.Access {
         final Fixture model = new Fixture();
         final Node steps, count;
