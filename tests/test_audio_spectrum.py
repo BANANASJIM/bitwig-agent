@@ -30,13 +30,16 @@ def pink(seconds, db=-20.0):
     return x / np.std(x) * 10 ** (db / 20)
 
 
-def hf_bursts(seconds, times, burst_db=-10.0, bed_db=-45.0, rate=RATE, band=(4000, 12000)):
+BURST_DB, BED_DB = -10.0, -45.0
+
+
+def hf_bursts(seconds, times, rate=RATE, band=(4000, 12000)):
     """A quiet noise bed in the band with 20 ms louder bursts starting at the given times."""
     sos = butter(4, band, "bp", fs=rate, output="sos")
-    x = sosfilt(sos, white(seconds, bed_db + 4, rate))
+    x = sosfilt(sos, white(seconds, BED_DB + 4, rate))
     for t in times:
         i = int(t * rate)
-        x[i : i + int(0.02 * rate)] += sosfilt(sos, white(0.02, burst_db + 4, rate))
+        x[i : i + int(0.02 * rate)] += sosfilt(sos, white(0.02, BURST_DB + 4, rate))
     return x
 
 
@@ -83,7 +86,7 @@ def test_bursts_over_a_quiet_bed_are_counted_and_placed_on_their_bar(tmp_path):
 
 def test_times_and_rate_follow_the_actual_hop_at_11025_hz(tmp_path):
     times = [10.0, 150.0, 290.0]  # a 10 ms hop is 110.25 samples there: an assumed hop would drift 0.7 s by the last
-    x = hf_bursts(300, times, rate=11025, band=(4000, 5400))
+    x = hf_bursts(300, times, 11025, (4000, 5400))
     out = run(write(tmp_path / "r.wav", x, x, rate=11025), mode="spectrum")
     assert out["hfSpikes"] == 3
     assert [s["t"] for s in out["spikes"]] == pytest.approx([t + 0.01 for t in times], abs=0.03)
