@@ -373,6 +373,46 @@ def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
     assert "excluded" not in model.source
 
 
+def test_every_track_clip_marker_and_note_keeps_its_ref_and_content_position():
+    model = asyncio.run(acquire.from_host(Host(), 5000))
+    keys = model.tracks[0]
+    assert keys.ref == track_ref("k", "Keys")
+    assert keys.regions[0].ref is not None
+    assert keys.regions[0].ref["name"] == "k"
+    assert model.marker_refs == ({"kind": "marker", "index": 0, "name": "verse", "beat": 4},)
+    origin = keys.notes[0].origin
+    assert origin is not None
+    assert (origin.clip["name"], origin.content_beat, origin.loop_pass, origin.alias) == ("k", 0.0, 0, None)
+
+
+def test_a_looped_note_names_the_content_beat_and_the_pass_it_plays_in():
+    clip = {"ref": {"name": "loop"}, "start": 8, "length": 7, "playStart": 1, "loopEnabled": True}
+    clip["loop"] = {"start": 0, "length": 3}
+    content = [
+        {"beat": 0, "pitch": 60, "velocity": 90, "duration": 1},
+        {"beat": 2, "pitch": 62, "velocity": 90, "duration": 1},
+    ]
+    notes = acquire.placed(clip, content)
+    assert all(n.origin for n in notes)
+    assert [(n.start, n.origin.content_beat, n.origin.loop_pass) for n in notes if n.origin] == [
+        (9, 2.0, 0),
+        (10, 0.0, 1),
+        (12, 2.0, 1),
+        (13, 0.0, 2),
+    ]
+
+
+def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
+    model = asyncio.run(acquire.from_host(Host(), 5000, include_muted=True))
+    assert [(t.name, t.mute) for t in model.tracks] == [
+        ("Keys", False),
+        ("Drums", False),
+        ("Vox", False),
+        ("Muted", True),
+    ]
+    assert "excluded" not in model.source
+
+
 def test_a_cut_note_list_marks_the_source_incomplete():
     model = asyncio.run(acquire.from_host(Host(complete=False), 5000))
     assert model.source["complete"] is False
