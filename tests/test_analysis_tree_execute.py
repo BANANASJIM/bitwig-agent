@@ -66,6 +66,7 @@ class TreeHost:
         self.calls: list[str] = []
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
+        self.hat_noise: dict[int, float] = {}  # export number -> noise of the Hat in it (default 0.003)
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
@@ -124,7 +125,7 @@ class TreeHost:
             key = "master" if source == "master" else source["id"]
             signal = tone(seconds, self.levels[key])
             if key == HAT["id"]:  # a random element: every render differs
-                signal = signal + np.random.default_rng(count).normal(0, 0.003, signal.shape)
+                signal = signal + np.random.default_rng(count).normal(0, self.hat_noise.get(count, 0.003), signal.shape)
             path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
             sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
             files.append({"source": source, "file": str(path)})
@@ -341,10 +342,10 @@ def test_overrides_and_a_track_list_decide_roles_categories_and_which_stems_rend
     assert nodes["track:Bass"]["role"]["source"] == "override"
 
 
-def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_two_renders(tmp_path):
+def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_three_renders(tmp_path):
     host, result = run(tmp_path, calibrate=True)
-    assert len(host.exports) == 3
-    assert result["cost"]["jobs"] == 3
+    assert len(host.exports) == 4
+    assert result["cost"]["jobs"] == 4
     run_folder = Path(result["tree"]["path"]).parent
     assert sorted(p.name for p in run_folder.iterdir() if p.is_dir()) == ["render"]
     noisy, steady = result["noise"]["track:Hat"], result["noise"]["track:Kick"]
@@ -354,6 +355,20 @@ def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_two_rend
     assert by_id(result)["track:Hat"]["noise"] == noisy
     assert Path(host.exports[0]["directory"]).name == "warmup"
     assert not Path(host.exports[0]["directory"]).exists()
+
+
+def test_the_third_render_counts_in_the_threshold_and_the_nodes_noise(tmp_path):
+    def hat(noise_of_third):
+        host = TreeHost(tmp_path / str(noise_of_third))
+        host.folder.mkdir()
+        host.hat_noise = {2: 0.001, 3: 0.001, 4: noise_of_third}  # exports: warm-up, render, repeat1, repeat2
+        result = run(host.folder, host, calibrate=True)[1]
+        rows = {n["id"]: n for n in json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]}
+        return result["noise"]["track:Hat"], rows["track:Hat"]["thresholds"]["loudness.integratedLufs"]
+
+    (calm_noise, calm), (loud_noise, loud) = hat(0.001), hat(0.05)
+    assert loud > 5 * calm  # a render taken but not measured would leave the threshold at the first pair's
+    assert loud_noise["nullDb"] > calm_noise["nullDb"] + 10
 
 
 def test_calibrate_gives_each_measured_field_its_noise_threshold_in_the_tree_file(tmp_path):
@@ -402,7 +417,7 @@ def test_a_random_node_is_judged_against_its_own_noise_and_a_fresh_calibration_r
     first = run(tmp_path, host, calibrate=True)[1]
     again = since(tmp_path, host, first, calibrate=True)
     assert again["compare"]["noise"] == "calibrate"
-    assert again["cost"]["jobs"] == 3
+    assert again["cost"]["jobs"] == 4
     hat = [c for c in again["compare"]["changes"] if c["node"] == "track:Hat"]
     assert all(abs(c["change"]) > c["noise"] for c in hat)  # whatever is listed moved past the Hat's own threshold
     quiet = by_id(again)["track:Hat"]["compare"]["quiet"]
@@ -450,7 +465,7 @@ def test_a_since_run_takes_the_span_modes_and_tap_of_the_run_it_compares_with_an
             run(tmp_path, host, since=first["runId"], **other)
     with pytest.raises(BridgeError, match="No stored run"):
         run(tmp_path, host, since="20261204T000000000000Z-deadbeef")
-    assert len(host.exports) == 4  # the refusals rendered nothing
+    assert len(host.exports) == 5  # the refusals rendered nothing
 
 
 def test_nodes_only_one_run_has_are_listed_and_the_changes_page_from_the_stored_run(tmp_path):
@@ -681,6 +696,11 @@ def test_two_renders_of_a_source_differ_by_their_null_residual(tmp_path):
     assert -35 < close["nullDb"] < -25
     assert close["residualDb"] < -40
     assert noise.null_residual(str(silent), str(b))["nullDb"] is None
+    far = tmp_path / "far.wav"
+    sf.write(far, np.stack([x + 0.05 * np.sin(np.arange(len(x)))] * 2, axis=1), RATE, subtype="FLOAT")
+    worst = noise.worst_null_residual([str(a), str(a), str(far), str(b)])
+    assert worst == noise.null_residual(str(a), str(far))  # the worst pair reports; a-a is not
+    assert noise.worst_null_residual([str(a), str(a), str(a)])["exact"] is True
 
 
 def test_a_zero_noise_ranks_first_on_an_exact_node_and_last_on_one_whose_pair_merely_agreed():

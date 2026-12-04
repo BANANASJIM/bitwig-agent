@@ -639,7 +639,13 @@ def measured(**fields):
 
 def test_noise_floors_are_twice_the_difference_of_two_renders_or_the_resolution_per_field():
     first, again = measured(x=-10.0, y=1.0, only_first=3.0), measured(x=-10.2, y=1.0, only_again=4.0)
-    assert compare.noise_floors(first, again) == {"x": 0.5, "y": 0.0}  # x: 0.4 is under the resolution 0.5
+    assert compare.noise_floors([first, again]) == {"x": 0.5, "y": 0.0}  # x: 0.4 is under the resolution 0.5
+
+
+def test_noise_floors_take_the_largest_difference_over_all_pairs_of_renders():
+    renders = [measured(x=-10.0, y=1.0), measured(x=-10.4, y=1.0), measured(x=-11.0, y=1.0)]
+    # x: the pairs differ by 0.4, 1.0 and 0.6, so the floor is 2.0 (the last pair does not set it alone)
+    assert compare.noise_floors(renders) == {"x": 2.0, "y": 0.0}
 
 
 def test_a_calibrations_floors_judge_the_change_in_place_of_a_repeat_render():

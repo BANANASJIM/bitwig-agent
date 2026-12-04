@@ -56,7 +56,7 @@ VERDICTS = ("closed", "improved", "worsened", "moved", *compare.QUIET)
 def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str], exact: bool) -> list[dict[str, Any]]:
     """The fields of one node that moved past their noise (the range findings carry theirs inline, the others are in
     `deltas`), each with its change, the noise, how many times over the noise it is, the unit and whether the node's
-    two renders were identical (`noiseExact`: a zero noise is then measured, else one pair that happened to agree)."""
+    three renders were identical (`noiseExact`: a zero noise is then measured, else all three pairs happened to agree)."""
     moved = [
         {"field": d["field"], **{k: d[k] for k in ("before", "after", "noise", "verdict")}} for d in done["deltas"]
     ]
