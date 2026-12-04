@@ -385,6 +385,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "scenes.delete": ("launcher.scenes",),
     "arranger.list": ("arranger-clips.list",),
     "arranger.time": ("arrange.time-menu",),
+    "automation.lanes.list": ("automation.read",),
     "automation.points.get": (
         "automation.read",
         "automation.midi-lanes",

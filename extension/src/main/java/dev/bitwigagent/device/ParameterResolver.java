@@ -10,7 +10,9 @@ import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.RequestSnapshot;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -105,6 +107,13 @@ public final class ParameterResolver {
             default:
                 return new ModuleParameter(ref, devices.owner(owner.getAsJsonObject("device")));
         }
+    }
+
+    /** The root devices of the track in this slot whose identity is observed. */
+    public List<DeviceSources.Source> rootDevices(int slot) {
+        List<DeviceSources.Source> out = new ArrayList<>();
+        for (DeviceSources.Source device : devices.roots[slot]) if (device.present()) out.add(device);
+        return out;
     }
 
     private Direct direct(JsonObject ref, DeviceSources.Source device, String id) {

@@ -246,6 +246,16 @@ public final class TestServices {
             public List<String> midiLanes(Object trackProxy, String trackId, Runnable check) {
                 throw new UnsupportedOperationException("a listing reads only the time signature lane");
             }
+
+            @Override
+            public AutomationModule.Lanes lanes(
+                    Object trackProxy,
+                    String trackId,
+                    List<AutomationModule.Target> candidates,
+                    List<DeviceSources.Source> devices,
+                    Runnable check) {
+                throw new UnsupportedOperationException("a listing reads only the time signature lane");
+            }
         };
     }
 
@@ -260,13 +270,17 @@ public final class TestServices {
                 transportSafety,
                 port(access, natives.automation()),
                 holds,
-                sends);
+                sends,
+                sendRefs);
     }
 
     /** The sends an automation module locates by send ref. */
     public java.util.function.Function<JsonObject, AutomationModule.Send> sends = ref -> {
         throw dev.bitwigagent.core.Errors.targetNotFound(ref, "No send exists at that index.");
     };
+
+    /** The refs of the sends in a track's observed send window, for the automation lanes of a track. */
+    public java.util.function.Function<JsonObject, List<JsonObject>> sendRefs = ref -> List.of();
 
     public DeviceModule device() {
         return new DeviceModule(
