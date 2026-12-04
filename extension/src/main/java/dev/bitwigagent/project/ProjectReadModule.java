@@ -293,7 +293,7 @@ public final class ProjectReadModule implements HostModule {
                 JsonObject entry, JsonObject result, Throwable error, Lane lane, Consumer<JsonObject> then) {
             if (op.result.isDone()) return;
             if (error == null) fit(entry, result);
-            else fail(entry, failed(error).get("error"));
+            else fail(entry, failed(error).getAsJsonObject("error"));
             if (lane != null) lane.done();
             if (error != null && BACKBONE.contains(entry.get("method").getAsString())) planned = true;
             if (error == null && then != null) then.accept(result);
