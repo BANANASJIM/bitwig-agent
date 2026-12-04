@@ -30,7 +30,8 @@ class Metric:
     """A pure measurement: compute(input, params) -> result fields.
 
     inputs names what it needs (e.g. "audio", "notes"); method is its provenance (the standard or algorithm, cited);
-    units maps result fields to units; shared lists fields that are the same in every section and are stated once.
+    units maps result fields to units; resolution maps result fields to the smallest step the metric reports (its
+    rounding), the least change worth calling a change; shared lists fields that are the same in every section and are stated once.
     scope "span" computes once per section; "whole" computes once on Whole(input, sections) and returns its own
     sections[] rows (for comparisons across sections). requires names the optional extra it needs, if any.
     """
@@ -43,6 +44,7 @@ class Metric:
     shared: tuple[str, ...] = ()
     scope: Scope = "span"
     requires: str | None = None
+    resolution: Mapping[str, float] = field(default_factory=dict)
 
     def missing(self) -> list[str]:
         """Modules of the required extra that are not installed."""
@@ -111,6 +113,8 @@ def envelope(base: Fields, metric: Metric, fields: Fields) -> Fields:
     }
     if metric.units:
         out["units"] = dict(metric.units)
+    if metric.resolution:
+        out["resolution"] = dict(metric.resolution)
     rows = fields.get("sections")
     if not rows:
         return {**out, **fields}

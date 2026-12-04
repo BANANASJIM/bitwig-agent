@@ -661,8 +661,10 @@ LOUDNESS_UNITS = {
 }
 
 
-def _register(mode: str, method: str, compute: Any, units: dict[str, str], shared: tuple[str, ...] = ()) -> None:
-    REGISTRY.register(Metric(f"audio.{mode}", ("audio",), method, compute, units, shared, requires="audio"))
+def _register(
+    mode: str, method: str, compute: Any, units: dict[str, str], shared: tuple[str, ...] = (), **extra: Any
+) -> None:
+    REGISTRY.register(Metric(f"audio.{mode}", ("audio",), method, compute, units, shared, requires="audio", **extra))
 
 
 _register(
@@ -670,6 +672,7 @@ _register(
     "peak and RMS of the samples, whole span and per window",
     level_metric,
     {"peak": "FS", "rms": "FS", "peakDb": "dBFS", "rmsDb": "dBFS", "deltaDb": "dB", "t": "s"},
+    resolution={"peak": 0.0001, "rms": 0.0001, "peakDb": 0.01, "rmsDb": 0.01},
 )
 _register(
     "onsets",
@@ -690,6 +693,7 @@ _register(
     loudness_metric,
     LOUDNESS_UNITS,
     ("limits", "channelWeights", "channelLayout"),
+    resolution=dict.fromkeys(LOUDNESS_UNITS, 0.01),
 )
 _register(
     "bands",

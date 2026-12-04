@@ -47,6 +47,14 @@ UNITS = {
     "loHz": "Hz",
     "hiHz": "Hz",
 }
+RESOLUTION = {
+    "medianDipDb": 0.01,
+    "dipDbP25": 0.01,
+    "dipDbP75": 0.01,
+    "medianDipMs": 0.1,
+    "medianRecoveryMs": 0.1,
+    "recoveredFraction": 0.001,
+}
 METHOD = (
     f"{ENVELOPE_SECONDS * 1000:g} ms RMS envelope of a zero-phase Butterworth band-pass (order {bandsplit.ORDER} per "
     "edge) in a window from each beat of the stepBeats grid; dip = lowest envelope within dipWindowMs of the beat "
@@ -175,4 +183,4 @@ def pump_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 SHARED = ("stepBeats", "recoveryDb", "windowMs", "dipWindowMs", "referenceLevel", "envelopeTimesMs")
-METRIC = Metric("audio.pump", ("audio",), METHOD, pump_metric, UNITS, SHARED, requires="audio")
+METRIC = Metric("audio.pump", ("audio",), METHOD, pump_metric, UNITS, SHARED, requires="audio", resolution=RESOLUTION)

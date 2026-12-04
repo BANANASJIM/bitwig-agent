@@ -406,6 +406,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "audio.capture": NO_CAPABILITY,
     "audio.analyze": NO_CAPABILITY,
     "audio.compare": NO_CAPABILITY,
+    "audio.exportReference": NO_CAPABILITY,
     "project.analyze": NO_CAPABILITY,
     "actions.list": ("concepts.actions",),
     "actions.invoke": ("concepts.undo", "concepts.actions"),

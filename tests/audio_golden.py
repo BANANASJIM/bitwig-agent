@@ -121,7 +121,7 @@ def run_all(folder):
             call["spectrogramPath"] = str(folder / call["spectrogramPath"])
         out = analysis.analyze(call)
         out.pop("path", None)
-        for added in ("provenance", "units"):  # envelope fields newer than the baseline
+        for added in ("provenance", "units", "resolution"):  # envelope fields newer than the baseline
             out.pop(added, None)
         out.get("spectrogram", {}).pop("path", None)
         results[key(name, args)] = out

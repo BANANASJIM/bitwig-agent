@@ -113,10 +113,10 @@ def import_summary(
 def stat_of(values: Sequence[float]) -> Stat:
     ordered = sorted(values)
     p10, p90 = (
-        (statistics.quantiles(ordered, n=10, method="inclusive")[i] for i in (0, 8))
+        (min(max(statistics.quantiles(ordered, n=10, method="inclusive")[i], ordered[0]), ordered[-1]) for i in (0, 8))
         if len(ordered) > 1
         else (None, None)
-    )
+    )  # interpolation can land an ulp outside two equal values; a percentile never leaves min..max
     return Stat(min=ordered[0], max=ordered[-1], median=statistics.median(ordered), n=len(ordered), p10=p10, p90=p90)
 
 

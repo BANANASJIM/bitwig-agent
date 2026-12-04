@@ -1,42 +1,62 @@
-"""Compare metric envelopes against reference ranges and against a previous run, and deliver audio.compare.
+"""Compare metric envelopes against reference ranges and against a previous run: pure functions, no I/O.
 
-One module for both: `flatten` turns an envelope into {"mode.field": number}, `against` puts each value in its range,
-`delta` judges a change against the measurement noise, `finding` shapes a row like a song.diff finding (node, range,
-deviation, refs, suggestion) and `handle` is audio.compare, which measures files with audio.analyze and runs the same
-functions. Ranges are data (`reference`); nothing here knows a genre.
+`flatten` turns an envelope into {"mode.field": number} (list fields by name, `mode.bands[0-120].field`), `against`
+puts each requested range's value in it (a field that was not measured is unknown, never silently in), `delta`
+judges a change against the measurement noise and its resolution, `finding` shapes a row like a song.diff finding
+(node, range, deviation, refs, suggestion) and `evaluate` runs them over the measurements of one comparison. The
+adapter that measures files (`audio_compare`) delivers audio.compare; ranges are data (`reference`), nothing here
+knows a genre.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Literal
 
-from bitwig_agent.analysis_tree import reference as refs
-from bitwig_agent.analysis_tree.reference import Reference, Stat
-from bitwig_agent.audio import pipewire
-from bitwig_agent.errors import bridge_error
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.analysis_tree.reference import Stat
 
 Verdict = Literal["in", "low", "high", "unknown"]
-META = frozenset({"sampleRate", "channels", "startSeconds", "endSeconds", "startBeat", "endBeat", "bpm", "offsetBeats"})
-"""Envelope keys that describe the call or the file, not the audio: never compared."""
-COMPARE_KEYS = frozenset(
-    {"a", "b", "repeat", "modes", "reference", "level", "targets", "limit", "emitReference", "overwrite"}
+META = frozenset(
+    {
+        "sampleRate",
+        "channels",
+        "startSeconds",
+        "endSeconds",
+        "startBeat",
+        "endBeat",
+        "bpm",
+        "offsetBeats",
+        "loHz",
+        "hiHz",
+        "windowSeconds",
+        "windowMs",
+        "dipWindowMs",
+        "stepBeats",
+        "recoveryDb",
+        "nearPeakDb",
+    }
 )
+"""Envelope keys that describe the call, the file or a band's edges, not the audio: never compared."""
+LIST_KEYS = {"stereo.bands": "band", "pump.bands": "band"}
+"""The lists that are compared, by the field naming each item: path -> key. A list not here (windows, bars, curves)
+has no stable address between two renders and is not compared."""
 DEFAULT_LIMIT = 10
 QUIET = ("unchanged", "within_noise", "unknown_noise")
+Values = dict[str, float]
+ITEM = re.compile(r"\[[^\]]*\]")
 
 
 def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def flatten(node: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
-    """Every finite number of an envelope by dotted path; lists (windows, bars, sections) are not compared."""
-    out: dict[str, float] = {}
+def flatten(node: Mapping[str, Any], prefix: str = "") -> Values:
+    """Every finite number of an envelope by dotted path; the items of a LIST_KEYS list by the name they carry
+    (`pump.bands[0-120].medianDipDb`). Other lists (windows, bars, sections) are not compared."""
+    out: Values = {}
     for key, value in node.items():
         if key in META:
             continue
@@ -45,6 +65,9 @@ def flatten(node: Mapping[str, Any], prefix: str = "") -> dict[str, float]:
             out[path] = float(value)
         elif isinstance(value, Mapping):
             out.update(flatten(value, path))
+        elif isinstance(value, list) and path in LIST_KEYS:
+            for item in value:
+                out.update(flatten(item, f"{path}[{item[LIST_KEYS[path]]}]"))
     return out
 
 
@@ -62,7 +85,7 @@ class Row:
         """How far outside the range (0 inside, or without a value)."""
         if self.value is None:
             return 0.0
-        return max(self.stat.min - self.value, self.value - self.stat.max, 0.0)
+        return _distance(self.value, self.stat)
 
     @property
     def range_widths(self) -> float | None:
@@ -71,14 +94,13 @@ class Row:
         return round(self.distance / width, 3) if width > 0 else None
 
 
-def against(values: Mapping[str, float | None], ranges: Mapping[str, Stat]) -> list[Row]:
-    """A row for each value that has a range, in the order of values: inside min..max (ends included) is in, else
-    low or high; a value that was not measured is unknown. Values without a range are not compared."""
+def against(values: Mapping[str, float], ranges: Mapping[str, Stat]) -> list[Row]:
+    """A row for each range, in the order of ranges: the value inside min..max (ends included) is in, else low or
+    high; a range whose field is not among the values (null, not finite, not measured) is unknown, so a missing
+    measurement can never pass. Values without a range are not compared."""
     rows = []
-    for name, value in values.items():
-        if name not in ranges:
-            continue
-        stat = ranges[name]
+    for name, stat in ranges.items():
+        value = values.get(name)
         verdict: Verdict = (
             "unknown" if value is None else "low" if value < stat.min else "high" if value > stat.max else "in"
         )
@@ -183,121 +205,98 @@ def summarize(rows: Sequence[Row]) -> dict[str, int]:
     return out
 
 
-# ---- audio.compare ----------------------------------------------------------------------------------------
-Measured = dict[str | None, dict[str, float]]
+# ---- one comparison -----------------------------------------------------------------------------------------
+@dataclass(frozen=True)
+class Measured:
+    """What audio.analyze measured of one render: per section (None: the span or the whole file) {"mode.field":
+    value}, and the unit and resolution of each field."""
+
+    values: dict[str | None, Values]
+    units: dict[str, str]
+    resolution: dict[str, float]
+
+    def scopes(self) -> list[str | None]:
+        """The named sections, or None for the one span: the lifted shared fields of a sectioned result are not a
+        scope of their own."""
+        return [s for s in self.values if s is not None] or [None]
 
 
-def measurements(results: Mapping[str, Mapping[str, Any]]) -> tuple[Measured, dict[str, str]]:
-    """Per section (None: the span or whole file) the numbers of each mode's result as {"mode.field": value}, and the
-    unit of each field."""
-    values: Measured = {}
+def measurements(results: Mapping[str, Mapping[str, Any]]) -> Measured:
+    """The comparable numbers of each mode's audio.analyze result, per section, with the unit and resolution the
+    envelope states for each field's own name (`bands[0-120].medianDipDb` takes those of `medianDipDb`)."""
+    values: dict[str | None, Values] = {}
     units: dict[str, str] = {}
+    resolution: dict[str, float] = {}
     for mode, result in results.items():
-        shared = flatten({k: v for k, v in result.items() if k != "sections"}, mode)
-        values.setdefault(None, {}).update(shared)
-        for row in result.get("sections", ()):
-            values.setdefault(row["name"], {}).update(flatten(row, mode))
-        units.update({f"{mode}.{k}": u for k, u in (result.get("units") or {}).items() if isinstance(u, str)})
-    return values, units
+        scopes = {None: flatten({k: v for k, v in result.items() if k != "sections"}, mode)}
+        scopes.update({row["name"]: flatten(row, mode) for row in result.get("sections", ())})
+        for scope, found in scopes.items():
+            values.setdefault(scope, {}).update(found)
+        for path in {p for found in scopes.values() for p in found}:
+            leaf = ITEM.sub("", path).rsplit(".", 1)[-1]
+            if isinstance(unit := (result.get("units") or {}).get(leaf), str):
+                units[path] = unit
+            if (step := (result.get("resolution") or {}).get(leaf)) is not None:
+                resolution[path] = float(step)
+    return Measured(values, units, resolution)
 
 
-async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, Any]) -> tuple[Measured, dict[str, str]]:
-    results = {}
-    for mode in modes:
-        params, _ = validate_call("audio.analyze", {**analyze_args, "path": path, "mode": mode})
-        results[mode] = await pipewire.analyze(params)
-    return measurements(results)
+def split_ranges(ranges: Mapping[str, Stat], modes: Sequence[str]) -> tuple[dict[str, Stat], list[str]]:
+    """The ranges of the measured modes (each is checked), and the names of the others (nothing measured them)."""
+    mine = {n: r for n, r in ranges.items() if n.split(".")[0] in modes}
+    return mine, sorted(set(ranges) - set(mine))
 
 
-def _ranges(args: Mapping[str, Any]) -> tuple[Reference | None, str]:
-    level = args.get("level", "mix")
-    try:
-        loaded = refs.load(args["reference"]) if "reference" in args else None
-        if "targets" in args:
-            request = refs.from_targets(args["targets"], level=level)
-            if loaded is None:
-                return request, level
-            loaded.level(level).update(request.levels[level])
-        return loaded, level
-    except (OSError, ValueError) as exc:
-        raise bridge_error("invalid_params", f"reference: {exc}") from exc
-
-
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    """audio.compare: measure a (and b, and a repeat render of a for the noise) with audio.analyze, then compare b's
-    values (a's without b) against the reference level and, with b, against a."""
-    modes = args.get("modes", ["loudness"])
-    analyze_args = {k: v for k, v in args.items() if k not in COMPARE_KEYS}
-    reference, level = _ranges(args)
-    ranges = _level(reference, level)
-    before, units = await _measure(args["a"], modes, analyze_args)
-    after = (await _measure(args["b"], modes, analyze_args))[0] if "b" in args else None
-    again = (await _measure(args["repeat"], modes, analyze_args))[0] if "repeat" in args else None
-    current = after if after is not None else before
-    source = reference.source.label if reference is not None else "request"
-    path = args["b"] if after is not None else args["a"]
-
-    rows = [(section, row) for section, values in current.items() for row in against(values, ranges)]
-    changes = {} if after is None else _changes(before, after, again, ranges)
-    outside = {(section, row.field) for section, row in rows if row.verdict != "in"}
-    where = Where(level, source, units, {"file": path})
-    findings = [
-        finding(row, where, section, changes.get((section, row.field)))
-        for section, row in rows
-        if (section, row.field) in outside
-    ]
-    limit = args.get("limit", DEFAULT_LIMIT)
-    out: dict[str, Any] = {
-        "a": args["a"],
-        "node": level,
-        "modes": modes,
-        "pass": not findings and not any(c["verdict"] == "worsened" for c in changes.values()),
-        "summary": summarize([row for _, row in rows]),
-        "unranged": sorted({n for v in current.values() for n in v if n not in ranges}),
-        "findings": rank(findings)[:limit],
-        "truncated": max(0, len(findings) - limit),
-    }
-    if after is not None:
-        out["b"] = args["b"]
-        out["deltas"] = [
-            {"section": s, "field": f, **c}
-            for (s, f), c in sorted(changes.items(), key=lambda kv: (str(kv[0][0]), kv[0][1]))
-            if c["verdict"] not in QUIET and (s, f) not in outside
-        ]
-    if "emitReference" in args:
-        out["emitted"] = _emit(args, [before] + ([after] if after is not None else []), level)
-    return out
-
-
-def _level(reference: Reference | None, level: str) -> dict[str, Stat]:
-    if reference is None:
-        return {}
-    try:
-        return reference.level(level)
-    except ValueError as exc:
-        raise bridge_error("invalid_params", str(exc)) from exc
-
-
-def _changes(
+def changes(
     before: Measured, after: Measured, again: Measured | None, ranges: Mapping[str, Stat]
 ) -> dict[tuple[str | None, str], dict[str, Any]]:
-    """The delta of every field both runs measured; the noise of one comes from the repeat render of a."""
+    """The delta of every field both runs measured; its noise comes from the repeat render of the first, and its
+    resolution from the metric."""
     out = {}
-    for section, values in after.items():
-        for name, value in values.items():
-            base = before.get(section, {}).get(name)
+    for section in after.scopes():
+        for name, value in after.values[section].items():
+            base = before.values.get(section, {}).get(name)
             if base is None:
                 continue
-            repeat = (again or {}).get(section, {}).get(name)
-            noise = None if repeat is None else noise_threshold(base, repeat)
-            out[(section, name)] = delta(base, value, stat=ranges.get(name), noise=noise)
+            repeat = None if again is None else again.values.get(section, {}).get(name)
+            resolution = before.resolution.get(name, 0.0)
+            noise = None if repeat is None else noise_threshold(base, repeat, resolution)
+            out[(section, name)] = delta(base, value, stat=ranges.get(name), noise=noise, resolution=resolution)
     return out
 
 
-def _emit(args: Mapping[str, Any], runs: Sequence[Measured], level: str) -> str:
-    target = Path(args["emitReference"])
-    if target.exists() and not args.get("overwrite"):
-        raise bridge_error("invalid_params", f"{target} exists; pass overwrite: true to replace it")
-    built = refs.emit([{level: values.get(None, {})} for values in runs], label=f"{len(runs)} run(s) of {args['a']}")
-    target.write_text(refs.dump(built), encoding="utf-8")
-    return str(target)
+@dataclass(frozen=True)
+class Runs:
+    """The renders of one comparison: before (a), after (b, the change) and again (a repeat render of before)."""
+
+    before: Measured
+    after: Measured | None = None
+    again: Measured | None = None
+
+
+def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = DEFAULT_LIMIT) -> dict[str, Any]:
+    """The comparison of one run (before, or after when given) against ranges, and of after against before. pass is
+    true when no range is outside or unknown and no delta worsened."""
+    before, after = runs.before, runs.after
+    current = before if after is None else after
+    rows = [(section, row) for section in current.scopes() for row in against(current.values[section], ranges)]
+    moved = {} if after is None else changes(before, after, runs.again, ranges)
+    outside = {(section, row.field) for section, row in rows if row.verdict != "in"}
+    found = [
+        finding(row, where, section, moved.get((section, row.field))) for section, row in rows if row.verdict != "in"
+    ]
+    out: dict[str, Any] = {
+        "pass": not found and not any(c["verdict"] == "worsened" for c in moved.values()),
+        "summary": summarize([row for _, row in rows]),
+        "unranged": sorted({n for s in current.scopes() for n in current.values[s] if n not in ranges}),
+        "findings": rank(found)[:limit],
+        "truncated": max(0, len(found) - limit),
+    }
+    if after is not None:
+        out["deltas"] = [
+            {"section": s, "field": f, **c}
+            for (s, f), c in sorted(moved.items(), key=lambda kv: (str(kv[0][0]), kv[0][1]))
+            if c["verdict"] not in QUIET and (s, f) not in outside
+        ]
+        out["quiet"] = {v: sum(c["verdict"] == v for c in moved.values()) for v in QUIET}
+    return out

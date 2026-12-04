@@ -1,20 +1,29 @@
 """analysis_tree: reference ranges (schema, importer, emitter), comparison against ranges and a previous run, and
 audio.compare. The acceptance test rebuilds kawaii-bass-v5's cmp_final table from data."""
 
+import asyncio
 import json
+import math
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
+import soundfile as sf
 from pydantic import ValidationError
-from test_audio_sections import tone, write
 
 from bitwig_agent.analysis_tree import compare, reference
+from bitwig_agent.audio import pipewire
 from bitwig_agent.core.invoke import Error, Result, invoke
 from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol.annotations import resolve
+from bitwig_agent.protocol.base import leaf_rule_holds
+from bitwig_agent.protocol.registry import TOOLS
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kawaii_v5_compare"
 GENRES = ("future_pop", "house", "lofi_hiphop", "kawaii_cc", "jpop_vocal_pop", "ambient")
+RATE = 48000
+BPM = 120.0  # two beats per second
 RHYTHM = ("onsets_per_bar", "sync_index", "offbeat16_share", "offbeat8_share", "micro_ms_sd", "swing_ratio")
 BANDS = ("low_120_500", "mid_500_2k", "himid_2k_6k", "high_6k_16k")
 ROWS = {  # table label -> (field of the reference, where the value sits in a cmp_final.json entry)
@@ -120,6 +129,11 @@ def test_the_importer_names_ranges_by_path_and_by_alias_and_refuses_an_empty_sum
         reference.import_summary({"tracks": []}, label="x")
 
 
+def test_a_percentile_of_equal_values_stays_inside_min_and_max():
+    stat = reference.stat_of([0.01, 0.01])
+    assert (stat.p10, stat.p90) == (0.01, 0.01)
+
+
 def test_emit_builds_ranges_over_the_runs_that_measured_each_field():
     runs: list[dict[str, dict[str, float | None]]] = [
         {"mix": {"a": 1.0, "b": 5.0}, "cat:kick": {"a": 9.0}},
@@ -150,22 +164,38 @@ def test_flatten_keeps_the_finite_numbers_of_an_envelope_by_path():
     assert compare.flatten(envelope, "loudness") == {"loudness.integratedLufs": -9.5, "loudness.limits.x.y": 1.0}
 
 
+def test_flatten_addresses_the_items_of_a_band_list_by_name_and_skips_edges_and_configuration():
+    envelope = {
+        "stepBeats": 1.0,
+        "bands": [
+            {"band": "0-120", "loHz": 0, "hiHz": 120, "medianDipDb": -11.5, "envelopeDb": [1, 2], "recovery": None},
+            {"band": "120-500", "loHz": 120, "hiHz": 500, "medianDipDb": -8.0},
+        ],
+        "other": [{"band": "x", "v": 1}],
+    }
+    assert compare.flatten(envelope, "pump") == {
+        "pump.bands[0-120].medianDipDb": -11.5,
+        "pump.bands[120-500].medianDipDb": -8.0,
+    }
+
+
 def stat(lo, hi):
     return reference.Stat(min=lo, max=hi, median=(lo + hi) / 2, n=2)
 
 
-def test_a_value_is_in_low_high_or_unknown_with_the_range_ends_included():
+def test_every_range_gets_a_row_and_a_field_that_was_not_measured_is_unknown():
     ranges = {"a": stat(2, 4), "b": stat(2, 4), "c": stat(2, 4), "d": stat(2, 4), "e": stat(2, 2), "f": stat(0, 1)}
-    rows = compare.against({"a": 2.0, "b": 4.0, "c": 1.0, "d": None, "e": 3.0, "g": 9.0}, ranges)
+    rows = compare.against({"a": 2.0, "b": 4.0, "c": 1.0, "e": 3.0, "g": 9.0}, ranges)
     assert [(r.field, r.verdict) for r in rows] == [
         ("a", "in"),
         ("b", "in"),
         ("c", "low"),
         ("d", "unknown"),
         ("e", "high"),
+        ("f", "unknown"),
     ]
-    assert [(r.distance, r.range_widths) for r in rows] == [(0, 0), (0, 0), (1, 0.5), (0, 0), (1, None)]
-    assert compare.summarize(rows) == {"in": 2, "low": 1, "high": 1, "unknown": 1}
+    assert [(r.distance, r.range_widths) for r in rows] == [(0, 0), (0, 0), (1, 0.5), (0, 0), (1, None), (0, 0)]
+    assert compare.summarize(rows) == {"in": 2, "low": 1, "high": 1, "unknown": 2}
 
 
 def test_the_noise_is_twice_the_repeat_difference_but_at_least_the_resolution():
@@ -198,9 +228,7 @@ def test_a_delta_is_judged_against_the_noise_and_the_range(before, after, noise,
 
 def test_findings_take_song_diffs_shape_and_rank_by_range_widths_and_share():
     where = compare.Where("mix", "ext", {"a": "dB"}, {"file": "/x.wav"})
-    rows = {
-        r.field: r for r in compare.against({"a": 10.0, "b": 0.0, "c": None, "d": 5.0}, {k: stat(2, 4) for k in "abcd"})
-    }
+    rows = {r.field: r for r in compare.against({"a": 10.0, "b": 0.0, "d": 5.0}, {k: stat(2, 4) for k in "abcd"})}
     found = [compare.finding(rows[k], where, section=s) for k, s in (("a", "drop"), ("b", None), ("c", None))]
     first = found[0]
     assert first == {
@@ -235,15 +263,61 @@ def test_audio_compare_arguments_need_something_to_compare_with():
     for bad in (
         {"a": "/tmp/a.wav"},
         {"a": "/tmp/a.wav", "repeat": "/tmp/r.wav", "reference": "/tmp/ref.json"},
-        {"a": "/tmp/a.wav", "targets": {"x": {"min": 3, "max": 1}}},
+        {"a": "/tmp/a.wav", "targets": {"loudness.x": {"min": 3, "max": 1}}},
+        {"a": "/tmp/a.wav", "targets": {"dynamics.crestFactorDb": {"min": 1, "max": 3}}},  # dynamics is not measured
         {"a": "/tmp/a.wav", "reference": "/tmp/ref.txt"},
         {"a": "/tmp/a.txt", "reference": "/tmp/ref.json"},
         {"a": "/tmp/a.wav", "reference": "/tmp/ref.json", "overwrite": True},
+        {"a": "/tmp/a.wav", "reference": "/tmp/ref.json", "emitReference": "/tmp/out.json"},
         {"a": "/tmp/a.wav", "reference": "/tmp/ref.json", "startBeat": 1},
+        {"a": "/tmp/a.wav", "reference": "/tmp/ref.json", "modes": ["pump"]},
         {"reference": "/tmp/ref.json"},
     ):
         with pytest.raises(ValueError):  # noqa: PT011 - pydantic's ValidationError is one
             validate_call("audio.compare", bad)
+    named = {"a": "/tmp/a.wav", "targets": {"pump.x": {"min": 1, "max": 3}}, "modes": ["pump"], "bpm": 120}
+    assert validate_call("audio.compare", named)[0] == named
+
+
+def test_exporting_a_reference_is_a_write_and_comparing_stays_a_read():
+    assert resolve("audio.compare", TOOLS["audio.compare"].annotations).read_only
+    export = resolve("audio.exportReference", TOOLS["audio.exportReference"].annotations)
+    assert (export.read_only, export.destructive) == (False, True)
+    ok = {"paths": ["/tmp/a.wav", "/tmp/b.flac"], "outPath": "/tmp/ref.json", "overwrite": True}
+    assert validate_call("audio.exportReference", ok)[0] == ok
+    sections = [{"name": "s", "startSeconds": 0, "endSeconds": 1}]
+    for bad in (
+        {"paths": [], "outPath": "/tmp/ref.json"},
+        {"paths": ["/tmp/a.mp3"], "outPath": "/tmp/ref.json"},
+        {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.txt"},
+        {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "sections": sections},
+        {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "modes": ["pump"]},
+    ):
+        with pytest.raises(ValueError):  # noqa: PT011
+            validate_call("audio.exportReference", bad)
+
+
+def tone(seconds, db=-6.0, hz=997.0):
+    t = np.arange(int(seconds * RATE)) / RATE
+    return 10 ** (db / 20) * np.sin(2 * math.pi * hz * t)
+
+
+def write(path, *channels):
+    sf.write(path, np.stack(channels, axis=1), RATE, subtype="FLOAT")
+    return path
+
+
+def pumping(depth_db, seconds=6.0):
+    """A tone ducked by depth_db for 150 ms after each beat of the 120 bpm grid."""
+    x = tone(seconds, -12.0)
+    t = np.arange(len(x)) / RATE
+    ducked = (t % (60 / BPM)) < 0.15
+    return x * np.where(ducked, 10 ** (-depth_db / 20), 1.0)
+
+
+def analyzed(path, mode, **extra):
+    params, _ = validate_call("audio.analyze", {"path": str(path), "mode": mode, "bpm": BPM, **extra})
+    return asyncio.run(pipewire.analyze(params))
 
 
 async def run(args):
@@ -252,8 +326,8 @@ async def run(args):
     return envelope.result
 
 
-async def refusal(args):
-    envelope = await invoke("audio.compare", args)
+async def refusal(args, method="audio.compare"):
+    envelope = await invoke(method, args)
     assert isinstance(envelope, Error), envelope
     return envelope.error["message"]
 
@@ -264,7 +338,73 @@ def renders(tmp_path):
         x = tone(5, db)
         return str(write(tmp_path / name, x, x))
 
-    return {"quiet": make("quiet.wav", -20), "loud": make("loud.wav", -6), "loud2": make("loud2.wav", -6.1)}
+    silent = np.zeros(5 * RATE)
+    return {
+        "quiet": make("quiet.wav", -20),
+        "loud": make("loud.wav", -6),
+        "loud2": make("loud2.wav", -6.1),
+        "silent": str(write(tmp_path / "silent.wav", silent, silent)),
+        "flat": str(write(tmp_path / "flat.wav", tone(6, -12), tone(6, -12))),
+        "pumped": str(write(tmp_path / "pumped.wav", pumping(12), pumping(12))),
+    }
+
+
+def test_the_numbers_come_out_of_real_envelopes_with_their_units_and_resolution(renders):
+    results = {m: analyzed(renders["pumped"], m) for m in ("loudness", "stereo", "pump", "dynamics")}
+    measured = compare.measurements(results)
+    values = measured.values[None]
+    assert values["loudness.integratedLufs"] == results["loudness"]["integratedLufs"]
+    row = next(r for r in results["pump"]["bands"] if "medianDipDb" in r)
+    band = f"pump.bands[{row['band']}].medianDipDb"
+    assert values[band] == row["medianDipDb"]
+    assert any(n.startswith("stereo.bands[") and n.endswith("].sideFraction") for n in values)
+    assert "loudness.sampleRate" not in values
+    assert not any(n.endswith(("loHz", "hiHz", "stepBeats")) for n in values)
+    assert (measured.units[band], measured.resolution[band]) == ("dB re reference level", 0.01)
+    assert measured.units["loudness.integratedLufs"] == "LUFS"
+    assert measured.resolution["loudness.integratedLufs"] == 0.01
+
+
+@pytest.mark.anyio
+async def test_a_target_that_could_not_be_measured_is_unknown_and_never_passes(renders):
+    targets = {"loudness.integratedLufs": {"min": -12, "max": -8}}
+    out = await run({"a": renders["silent"], "targets": targets})  # silence has no integrated loudness
+    assert out["pass"] is False
+    assert out["summary"] == {"in": 0, "low": 0, "high": 0, "unknown": 1}
+    (finding,) = out["findings"]
+    assert (finding["kind"], finding["value"], finding["field"]) == ("unknown", None, "loudness.integratedLufs")
+    absent = await run({"a": renders["loud"], "targets": {"loudness.nothingLikeThis": {"min": 0, "max": 1}}})
+    assert (absent["pass"], absent["summary"]["unknown"]) == (False, 1)
+    inside = await run({"a": renders["loud"], "targets": {"loudness.integratedLufs": {"min": -8, "max": -4}}})
+    assert (inside["pass"], inside["summary"]["unknown"]) == (True, 0)
+
+
+@pytest.mark.anyio
+async def test_compare_reads_per_band_pump_and_stereo_fields_and_tells_different_pumping_apart(renders, tmp_path):
+    base = {
+        "a": renders["flat"],
+        "b": renders["pumped"],
+        "repeat": renders["flat"],
+        "modes": ["pump", "stereo"],
+        "bpm": BPM,
+    }
+    out = await run(base)
+    moved = {d["field"]: d for d in out["deltas"]}
+    dips = [f for f in moved if f.startswith("pump.bands[") and f.endswith(".medianDipDb")]
+    assert dips
+    assert all(moved[f]["after"] < moved[f]["before"] for f in dips)
+    assert {f for f in moved if f.startswith("pump.") and not f.startswith("pump.bands[")} <= {"pump.bands"}
+    same = await run({**base, "b": renders["flat"]})
+    assert not [d for d in same["deltas"] if d["field"].startswith("pump.bands[")]
+    ref = tmp_path / "ref.json"
+    export = {"paths": [renders["flat"]], "outPath": str(ref), "modes": ["pump"], "bpm": BPM}
+    envelope = await invoke("audio.exportReference", export)
+    assert isinstance(envelope, Result), envelope
+    flat_pass = await run({"a": renders["flat"], "reference": str(ref), "modes": ["pump"], "bpm": BPM})
+    pumped = await run({"a": renders["pumped"], "reference": str(ref), "modes": ["pump"], "bpm": BPM})
+    assert flat_pass["pass"] is True
+    assert pumped["pass"] is False
+    assert all(f["field"].startswith("pump.bands[") for f in pumped["findings"])
 
 
 @pytest.mark.anyio
@@ -296,20 +436,28 @@ async def test_audio_compare_ranks_what_is_outside_the_targets(renders):
 @pytest.mark.anyio
 async def test_audio_compare_reads_a_reference_file_and_merges_targets_over_it(renders, tmp_path):
     ref = reference.import_summary(
-        {"loudness": {"integratedLufs": {"min": -23, "max": -14, "median": -18, "n": 3}}}, label="ext"
+        {
+            "loudness": {"integratedLufs": {"min": -23, "max": -14, "median": -18, "n": 3}},
+            "dynamics": {"plrLu": {"min": 1, "max": 2, "median": 1, "n": 1}},
+            "rhythm": {"swing": {"min": 1, "max": 2, "median": 1, "n": 1}},
+        },
+        label="ext",
     )
     path = tmp_path / "ref.json"
     path.write_text(reference.dump(ref), encoding="utf-8")
     args = {"a": renders["loud"], "reference": str(path)}
     out = await run(args)
     assert (out["findings"][0]["range"]["source"], out["pass"]) == ("ext", False)
+    assert out["unmeasuredRanges"] == ["dynamics.plrLu", "rhythm.swing"]  # their modes were not measured
     merged = await run({**args, "targets": {"loudness.integratedLufs": {"min": -8, "max": -4}}})
     assert (merged["pass"], merged["findings"]) == (True, [])
-    assert (await refusal({**args, "level": "bus"})).startswith("the reference has no level 'bus'")
+    assert "the reference has no level 'bus'" in await refusal({**args, "level": "bus"})
     bad = tmp_path / "bad.json"
     bad.write_text("{}", encoding="utf-8")
     assert "reference: not a version 1 reference" in await refusal({**args, "reference": str(bad)})
     assert "reference:" in await refusal({**args, "reference": str(tmp_path / "none.json")})
+    other = await run({**args, "level": "bus", "targets": {"loudness.integratedLufs": {"min": -8, "max": -4}}})
+    assert other["pass"] is True
 
 
 @pytest.mark.anyio
@@ -317,6 +465,7 @@ async def test_audio_compare_judges_a_change_against_the_repeat_render_noise(ren
     targets = {"loudness.integratedLufs": {"min": -23, "max": -14}}
     unknown = await run({"a": renders["quiet"], "b": renders["loud"], "targets": targets})
     assert unknown["findings"][0]["delta"]["verdict"] == "unknown_noise"
+    assert unknown["quiet"]["unknown_noise"] > 1  # the other fields are counted, not dropped
     out = await run({"a": renders["quiet"], "b": renders["loud"], "repeat": renders["quiet"], "targets": targets})
     assert out["findings"][0]["delta"]["verdict"] == "worsened"
     assert out["pass"] is False
@@ -326,12 +475,23 @@ async def test_audio_compare_judges_a_change_against_the_repeat_render_noise(ren
     assert out["findings"][0]["refs"] == {"file": renders["loud"]}
     same = await run({"a": renders["loud"], "b": renders["loud2"], "repeat": renders["loud2"]})
     assert (same["pass"], same["findings"], same["deltas"]) == (True, [], [])  # a 0.1 dB move is within the noise
+    assert same["quiet"]["within_noise"] > 0
+    assert sum(same["quiet"].values()) > 0
     closer = await run({"a": renders["loud"], "b": renders["quiet"], "targets": targets})
-    assert (closer["pass"], closer["findings"], closer["deltas"]) == (True, [], [])  # unknown_noise is not reported
+    assert (closer["pass"], closer["findings"], closer["deltas"]) == (True, [], [])
+    assert (closer["quiet"]["unknown_noise"], closer["quiet"]["within_noise"]) == (6, 0)
 
 
 @pytest.mark.anyio
-async def test_audio_compare_sections_and_limit_and_emit(renders, tmp_path):
+async def test_the_noise_floor_is_at_least_the_metric_resolution(renders):
+    out = await run({"a": renders["loud"], "b": renders["loud"], "repeat": renders["loud"]})
+    assert out["quiet"]["unchanged"] == sum(out["quiet"].values()) > 0
+    again = await run({"a": renders["loud"], "b": renders["loud2"], "repeat": renders["loud"]})
+    assert {d["field"]: d["noise"] for d in again["deltas"]}["loudness.integratedLufs"] == 0.01
+
+
+@pytest.mark.anyio
+async def test_audio_compare_sections_and_limit(renders):
     sections = [
         {"name": "one", "startSeconds": 0, "endSeconds": 2},
         {"name": "two", "startSeconds": 2, "endSeconds": 4},
@@ -347,11 +507,23 @@ async def test_audio_compare_sections_and_limit_and_emit(renders, tmp_path):
         ("two", "loudness.integratedLufs"),
         ("two", "loudness.truePeakDbtp"),
     ]
+
+
+@pytest.mark.anyio
+async def test_audio_compare_writes_nothing_and_export_reference_writes_the_ranges(renders, tmp_path):
+    before = sorted(p.name for p in tmp_path.iterdir())
+    await run({"a": renders["loud"], "b": renders["loud2"], "targets": {"loudness.x": {"min": 0, "max": 1}}})
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
     path = tmp_path / "emitted.json"
-    emitting = {"a": renders["loud"], "b": renders["loud2"], "emitReference": str(path), "level": "bus"}
-    assert (await run(emitting))["emitted"] == str(path)
+    export = {"paths": [renders["loud"], renders["loud2"]], "outPath": str(path), "level": "bus"}
+    envelope = await invoke("audio.exportReference", export)
+    assert isinstance(envelope, Result), envelope
+    assert envelope.result["files"] == 2
+    assert leaf_rule_holds(envelope.result)
     built = reference.load(str(path))
     assert built.source.kind == "runs"
     assert built.levels["bus"]["loudness.integratedLufs"].n == 2
-    assert "exists" in await refusal(emitting)
-    assert (await run({**emitting, "overwrite": True}))["emitted"] == str(path)
+    assert envelope.result["fields"] == len(built.levels["bus"])
+    assert "exists" in await refusal(export, "audio.exportReference")
+    again = await invoke("audio.exportReference", {**export, "overwrite": True})
+    assert isinstance(again, Result), again
