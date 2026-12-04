@@ -222,6 +222,14 @@ def test_a_delta_is_judged_against_the_noise_and_the_range(before, after, noise,
     assert compare.delta(1.0, 1.04, noise=0.5, resolution=0.05)["verdict"] == "unchanged"
 
 
+def test_one_rounding_step_is_noise_not_a_move():
+    assert compare.delta(-16.0, -16.01, noise=0.01, resolution=0.01)["verdict"] == "unchanged"
+    assert compare.delta(-16.0, -16.02, noise=0.02, resolution=0.01)["verdict"] == "within_noise"
+    assert compare.delta(-16.0, -16.03, noise=0.02, resolution=0.01)["verdict"] == "moved"
+    assert compare.delta(-16.0, -16.01, noise=0.01)["verdict"] == "within_noise"
+    assert compare.noise_threshold(-16.0, -16.01, 0.0) == 0.02
+
+
 def test_findings_take_song_diffs_shape_and_rank_by_range_widths_and_share():
     where = compare.Where("mix", "ext", {"a": "dB"}, {"file": "/x.wav"})
     rows = {r.field: r for r in compare.against({"a": 10.0, "b": 0.0, "d": 5.0}, {k: stat(2, 4) for k in "abcd"})}

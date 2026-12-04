@@ -67,7 +67,7 @@ RESOLUTION = {
     "preDb": 0.01,
     "residueDb": 0.1,
     "centroidHz": 0.01,
-    "flatness": 0.00001,
+    "flatness": 0.01,
     "attackMs": 0.01,
     "decayMs": 0.01,
     "thirdOctaveDb": 0.1,

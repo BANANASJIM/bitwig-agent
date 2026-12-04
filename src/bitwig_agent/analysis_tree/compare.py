@@ -124,7 +124,13 @@ def against(values: Mapping[str, float], ranges: Mapping[str, Stat]) -> list[Row
 def noise_threshold(first: float, second: float, resolution: float = 0.0) -> float:
     """The change a repeat render can show without anything changing: the larger of twice the difference of two
     renders of the same state and the metric's resolution."""
-    return max(2 * abs(first - second), resolution)
+    return max(_exact(2 * abs(first - second)), resolution)
+
+
+def _exact(amount: float) -> float:
+    """A difference of two rounded values with the float error of the subtraction removed, so that one rounding step
+    compares equal to the resolution (-16 against -16.01 is 0.01, not 0.010000000000000675)."""
+    return round(amount, 9)
 
 
 def _distance(value: float, stat: Stat) -> float:
@@ -139,13 +145,13 @@ def delta(
     unchanged: within the metric's resolution; unknown_noise: no noise measured; within_noise: moved, but not past
     the noise. A move past the noise is closed (back inside the range), improved or worsened (nearer or farther from
     it) or, without a range or inside one, moved."""
-    change = abs(after - before)
+    change = _exact(abs(after - before))
     verdict: str
     if change <= resolution:
         verdict = "unchanged"
     elif noise is None:
         verdict = "unknown_noise"
-    elif change <= noise:
+    elif change <= _exact(noise):
         verdict = "within_noise"
     elif stat is None:
         verdict = "moved"
