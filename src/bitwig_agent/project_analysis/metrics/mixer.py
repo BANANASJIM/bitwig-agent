@@ -15,6 +15,7 @@ from bitwig_agent.project_analysis.model import Channel, Control, Song
 DB = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*dB\s*$")
 SILENT = re.compile(r"^\s*-\s*(inf|∞)", re.IGNORECASE)
 UNITY_DB = 0.05  # a fader that shows 0.0 dB
+CENTRE = 0.005  # a pan position within this of 0 counts as centre (the host shows 0.00 %)
 NO_MIXER = "the input has no mixer (a MIDI file)"
 
 
@@ -81,13 +82,17 @@ def strip(channel: Channel, by_id: dict[str, Channel]) -> dict[str, Any]:
 
 def placement(song: Song, by_id: dict[str, Channel], start: float, end: float) -> dict[str, Any]:
     """Where the tracks that sound in [start, end) sit in the stereo field."""
-    pans = {t.name: position(by_id[t.id].pan) for t in song.tracks if t.sounding(start, end) and t.id in by_id}
-    known = [p for p in pans.values() if p is not None]
+    pans: list[dict[str, Any]] = [
+        {"track": by_id[t.id].ref, "position": position(by_id[t.id].pan)}
+        for t in song.tracks
+        if t.sounding(start, end) and t.id in by_id
+    ]
+    known: list[float] = [row["position"] for row in pans if row["position"] is not None]
     return {
         "pan": pans,
-        "left": sum(1 for p in known if p < 0),
-        "centre": sum(1 for p in known if p == 0),
-        "right": sum(1 for p in known if p > 0),
+        "left": sum(1 for p in known if p < -CENTRE),
+        "centre": sum(1 for p in known if abs(p) <= CENTRE),
+        "right": sum(1 for p in known if p > CENTRE),
         "meanAbsPan": round(fmean(abs(p) for p in known), 3) if known else None,
     }
 
@@ -97,25 +102,32 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     if song.channels is None:
         return {"channels": None, "reason": NO_MIXER}
     by_id = {c.ref["id"]: c for c in song.channels}
-    faders = [(c.name, db(c.volume.display)) for c in song.channels if c.type != "Master"]
+    faders = [(c.ref, db(c.volume.display)) for c in song.channels if c.type != "Master"]
     known = [value for _, value in faders if value is not None]
-    sends: dict[str, list[dict[str, Any]]] = {}
+    sends: dict[str, dict[str, Any]] = {}  # by effect track id: two effect tracks may share a name
     for channel in song.channels:
         for send in channel.sends:
             if send.enabled and not silent(send.control.display):
-                sends.setdefault(send.name, []).append(
-                    {"track": channel.ref, "db": db(send.control.display), "preFader": send.pre_fader}
+                assert send.effect_track is not None  # tracks.get names every send's effect track
+                row = sends.setdefault(send.effect_track["id"], {"effectTrack": send.effect_track, "from": []})
+                row["from"].append(
+                    {
+                        "track": channel.ref,
+                        "send": send.control.ref,
+                        "db": db(send.control.display),
+                        "preFader": send.pre_fader,
+                    }
                 )
     return {
         "channels": [strip(c, by_id) for c in song.channels],
         "faderDb": {"min": min(known), "max": max(known), "spread": round(max(known) - min(known), 2)}
         if known
         else None,
-        "atUnity": [name for name, value in faders if value is not None and abs(value) < UNITY_DB],
-        "silentFaders": [c.name for c in song.channels if silent(c.volume.display)],
-        "muted": [c.name for c in song.channels if c.mute],
-        "soloed": [c.name for c in song.channels if c.solo],
-        "sends": sends,
+        "atUnity": [ref for ref, value in faders if value is not None and abs(value) < UNITY_DB],
+        "silentFaders": [c.ref for c in song.channels if silent(c.volume.display)],
+        "muted": [c.ref for c in song.channels if c.mute],
+        "soloed": [c.ref for c in song.channels if c.solo],
+        "sends": list(sends.values()),
         "sections": [{**section.fields(), **placement(song, by_id, start, end)} for section, start, end in parts],
     }
 
@@ -126,8 +138,8 @@ METRIC = Metric(
     "tracks.get of every track in the window: fader, pan, mute, solo and sends with their refs. dB is read from the "
     "host's own display text, never converted; pathDb adds the faders of every enclosing group; pan position is "
     "(value - 0.5) * 2. faderDb, atUnity and silentFaders cover every track but the master; sends lists the enabled, "
-    "non-silent sends per effect track. Per section: the pan positions of the tracks that sound in it (project.density's "
-    "rule) and how many sit left, centre and right.",
+    "non-silent sends per effect track (by its ref). Per section: the pan positions of the tracks that sound in it "
+    "(project.density's rule) and how many sit left, centre (within 0.005 of 0) and right.",
     compute,
     scope="whole",
     units={"db": "dB (as displayed)", "pathDb": "dB", "position": "-1 left .. 1 right"},
