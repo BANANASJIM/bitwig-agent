@@ -8,7 +8,7 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 from bitwig_agent.project_analysis.model import Song
 
 NO_BARS = "no whole bar lies in the section"
@@ -34,7 +34,7 @@ def bar_rows(song: Song) -> list[dict[str, Any]]:
                 **bar.fields(),
                 "activeTracks": len(names),
                 "onsets": count,
-                "onsetsPerBeat": rounded(count / (bar.end - bar.start)),
+                "onsetsPerBeat": round(count / (bar.end - bar.start), 3),
             }
         )
     return rows
@@ -49,11 +49,11 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         inside = [row for row in bars if start <= row["startBeat"] < end]
         layers = active(song, start, end)
         row: dict[str, Any] = {
-            **span(section),
+            **section.fields(),
             "layers": layers,
-            "activeTracksMean": rounded(fmean(r["activeTracks"] for r in inside)) if inside else None,
+            "activeTracksMean": round(fmean(r["activeTracks"] for r in inside), 3) if inside else None,
             "activeTracksMax": max((r["activeTracks"] for r in inside), default=None),
-            "onsetsPerBeat": rounded(onsets(song, start, end) / (end - start)),
+            "onsetsPerBeat": round(onsets(song, start, end) / (end - start), 3),
         }
         if not inside:
             row["reason"] = NO_BARS
@@ -66,7 +66,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "tracks": len(song.tracks),
         "activeTracksMax": max(counts, default=None),
-        "activeTracksMean": rounded(fmean(counts)) if counts else None,
+        "activeTracksMean": round(fmean(counts), 3) if counts else None,
         "onsetsPerBeatMax": max((r["onsetsPerBeat"] for r in bars), default=None),
         **({} if bars else {"reason": NO_BARS_IN_SPAN}),
         "sections": sections,
