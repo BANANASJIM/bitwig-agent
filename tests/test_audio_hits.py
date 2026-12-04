@@ -340,3 +340,26 @@ def test_modes_that_cannot_follow_tempo_changes_refuse_them():
         validate_call("audio.analyze", {**base, "mode": "level", "windowBeats": 1})
     for mode in ("level", "bands", "stereo", "probe", "onsets"):
         validate_call("audio.analyze", {**base, "mode": mode})
+
+
+def test_pump_fields_that_depend_on_tempo_stay_in_each_section_when_the_tempos_differ(tmp_path):
+    beats = [0.5 * i for i in range(8)] + [4.0 + 0.25 * i for i in range(16)]
+    path = write(tmp_path / "p.wav", dips(beats, 8.0))
+    args = {"tempoChanges": [[0, 120], [8, 240]], "mode": "pump", "bands": [[500, 2000]]}
+    differ = run(
+        path,
+        **args,
+        sections=[{"name": "slow", "startBeat": 0, "endBeat": 7}, {"name": "fast", "startBeat": 9, "endBeat": 22}],
+    )
+    slow, fast = differ["sections"]
+    assert (slow["windowMs"], fast["windowMs"]) == (500.0, 250.0)
+    assert len(slow["envelopeTimesMs"]) == 2 * len(fast["envelopeTimesMs"])
+    assert "windowMs" not in differ and "envelopeTimesMs" not in differ
+    assert differ["stepBeats"] == 1.0  # the same in both: stated once
+    same = run(
+        path,
+        **args,
+        sections=[{"name": "a", "startBeat": 9, "endBeat": 14}, {"name": "b", "startBeat": 15, "endBeat": 22}],
+    )
+    assert same["windowMs"] == 250.0
+    assert all("windowMs" not in s for s in same["sections"])

@@ -104,7 +104,7 @@ REGISTRY = Registry()
 
 def envelope(base: Fields, metric: Metric, fields: Fields) -> Fields:
     """base, provenance and units, then the metric's fields; the metric's shared fields are lifted out of every
-    sections[] row and stated once."""
+    sections[] row and stated once, when every row has the same value (else each row keeps its own)."""
     out: Fields = {
         **base,
         "provenance": {"metric": metric.name, "inputs": list(metric.inputs), "method": metric.method},
@@ -116,7 +116,7 @@ def envelope(base: Fields, metric: Metric, fields: Fields) -> Fields:
         return {**out, **fields}
     rows = [dict(row) for row in rows]
     for name in metric.shared:
-        if name in rows[0]:
+        if name in rows[0] and all(row.get(name) == rows[0][name] for row in rows):
             out[name] = rows[0][name]
             for row in rows:
                 row.pop(name, None)
