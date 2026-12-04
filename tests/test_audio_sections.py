@@ -217,6 +217,7 @@ def test_spectrogram_takes_one_span_not_sections(tmp_path):
         ({"skipSeconds": 2}, "lies outside the input"),
         ({"bpm": BPM, "startBeat": 2, "endSeconds": 0.5}, "is empty"),
         ({"sections": [{"name": "late", "startSeconds": 3, "endSeconds": 4}]}, "section 'late' .* lies outside"),
+        ({"startSeconds": 1, "endSeconds": 1.000001}, "shorter than one sample"),
     ],
 )
 def test_spans_outside_the_file_or_empty_are_refused(tmp_path, args, message):
