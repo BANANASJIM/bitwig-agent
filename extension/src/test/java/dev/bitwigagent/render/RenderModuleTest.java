@@ -405,6 +405,43 @@ public final class RenderModuleTest {
     }
 
     @Test
+    void aGroupIsArrangedByTheClipsOfTheTracksInsideIt() throws IOException {
+        Sim group = new Sim();
+        group.launcherContent = true;
+        parent(group, 1, A);
+        group.clips.put(B, lanes(clip(8, 16, "Verse", "instrument")));
+        HostOperation op = group.start("export.audio", export(group.dir.toString(), "master", A), 5000);
+        group.drainUntil(op);
+        assertFalse(assertOutcome("applied", op).has("warnings"), "a clip on a track inside the group is enough");
+
+        Sim empty = new Sim();
+        empty.launcherContent = true;
+        empty.fixture.addTrack(2, C, "Instrument");
+        parent(empty, 1, A);
+        empty.clips.put(C, lanes(clip(8, 16, "Verse", "instrument")));
+        op = empty.start("export.audio", export(empty.dir.toString(), "master", A), 5000);
+        empty.drainUntil(op);
+        assertTrue(
+                assertOutcome("applied", op)
+                        .getAsJsonArray("warnings")
+                        .get(0)
+                        .getAsString()
+                        .contains("follows the arranger"),
+                "a clip on a track outside the group does not count");
+
+        Sim nested = new Sim();
+        nested.launcherContent = true;
+        nested.fixture.addTrack(2, C, "Instrument");
+        parent(nested, 1, A);
+        parent(nested, 2, B);
+        nested.clips.put(C, lanes(clip(8, 16, "Verse", "instrument")));
+        op = nested.start("export.audio", export(nested.dir.toString(), "master", A), 5000);
+        nested.drainUntil(op);
+        JsonObject deep = assertOutcome("applied", op);
+        assertFalse(deep.has("warnings"), "a clip in a group inside the group counts too: " + deep);
+    }
+
+    @Test
     void exportWarnsPerTrackWhenItsRenderDiffersFromTheArranger() throws IOException {
         // Playing a launcher clip overrides the arranger, whether or not the arranger holds a clip in range.
         for (boolean covered : new boolean[] {false, true}) {

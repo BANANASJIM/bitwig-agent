@@ -124,18 +124,24 @@ def shown(host: str) -> str:
     return f"{version} {PLATFORMS[platform]}"
 
 
+def versions(labels: list[str], host: str) -> str:
+    """Versions, the headline host's platform left out (the legend names it)."""
+    platform = host.split()[1]
+    return " · ".join(v if p == platform else f"{v} {PLATFORMS[p]}" for v, p in (label.split() for label in labels))
+
+
 def status_cell(standing: Standing, host: str) -> str:
+    """The symbol, then only what differs between rows: the versions it passed on, and a partial row's limit."""
     kind = status(standing, host)
-    verified = host in standing.verified_on
-    others = [shown(label) for label in standing.verified_on if label != host]
-    text = f"{SYMBOLS[kind]} {LABELS[kind]}"
-    if kind == "verified":
-        text += f" on {shown(host)}"
+    ordered = [host] * (host in standing.verified_on) + [v for v in standing.verified_on if v != host]
+    if ordered and host in ordered:
+        text = f"{SYMBOLS[kind]} {versions(ordered, host)}"
+    elif ordered:
+        text = f"{SYMBOLS[kind]} {versions(ordered, host)} only"
+    else:
+        text = f"{SYMBOLS[kind]} not yet" if kind != "none" else f"{SYMBOLS[kind]} no"
     if standing.partial:
-        text += f", verified on {shown(host)}" if verified else ", not yet verified"
-        text += f": {standing.partial.missing}"
-    if others:
-        text += f" (also verified on {', '.join(others)})"
+        text += f" — {standing.partial.missing}"
     return text
 
 
@@ -169,8 +175,8 @@ def render(standings: list[Standing], host: str, anchors: dict[str, list[str]]) 
         "docs/verification/; do not edit by hand. -->",
         "",
         "Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods "
-        "that do it: call them as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` "
-        "(`tracks.duplicate` is `bitwig-agent tracks duplicate`). Each method links to its reference in PROTOCOL.md.",
+        "that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` "
+        "(`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.",
         "",
         f"**Verified on Bitwig {version} ({platform}): {totals[0]} of {len(high)} common tasks "
         f"({percent(totals[0], len(high))}).**",
@@ -179,12 +185,15 @@ def render(standings: list[Standing], host: str, anchors: dict[str, list[str]]) 
         "|---|---:|",
         *(f"| {SYMBOLS[kind]} {LABELS[kind]} | {total} |" for kind, total in zip(kinds, totals, strict=True)),
         "",
-        f"- **{LABELS['verified']}**: tested end to end on a real Bitwig {version} on {platform}, "
-        "and the methods have not changed since.",
-        f"- **{LABELS['available']}**: the methods exist but have not been tried on a real Bitwig yet.",
-        f"- **{LABELS['partial']}**: part of the task is available; the row says what is missing and whether the "
-        "available part is verified; [recipes](recipes.md) names the other paths to the goal of a partial task.",
-        f"- **{LABELS['none']}**: no method does it yet.",
+        "How to read the Status column. Numbers are Bitwig versions, all tested on "
+        f"{platform}, with the methods unchanged since. The first number is {version}.",
+        "",
+        f"- {SYMBOLS['verified']} `{version} · …`: works, tested end to end on a real Bitwig of each version listed.",
+        f"- {SYMBOLS['available']} `not yet`: the methods exist but have not been tried on a real Bitwig {version}; "
+        "`6.1.4 only` means it passed on that version alone.",
+        f"- {SYMBOLS['partial']} versions (or `not yet`), then what is missing: only part of the task works; "
+        "[recipes](recipes.md) names other paths to the goal.",
+        f"- {SYMBOLS['none']} `no`: no method does it yet.",
         "",
         "Tasks marked † are less common and not counted above.",
         "",

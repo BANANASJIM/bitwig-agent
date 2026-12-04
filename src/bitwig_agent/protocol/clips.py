@@ -443,6 +443,7 @@ ImportStretch = Literal["sync", "neutral", "raw"]
 class ClipImportArgs(StatusArgs):
     to: SlotRef
     path: Nonempty
+    timeoutMs: int = long_timeout()
     stretch: ImportStretch = omitted(
         description="Audio only: how Bitwig stretches the file, as a drop with a modifier picks it. sync: Sync to "
         "Project, stretched to the project tempo from the tempo Bitwig detects in the file; neutral: Original speed "

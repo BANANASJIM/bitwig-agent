@@ -203,6 +203,21 @@ public final class TransportModuleTest {
     }
 
     @Test
+    void transportGetListsTheArmedTracks() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        assertEquals(
+                0,
+                f.call(module, "transport.get", new JsonObject())
+                        .getAsJsonArray("armedTracks")
+                        .size());
+        f.tracks[0].child("arm").data = true;
+        JsonArray armed = f.call(module, "transport.get", new JsonObject()).getAsJsonArray("armedTracks");
+        assertEquals(1, armed.size(), armed.toString());
+        assertEquals(HostFixture.A, armed.get(0).getAsJsonObject().get("id").getAsString());
+    }
+
+    @Test
     void recordingWithoutArmedTracksOrWithoutPlaybackDoesNotWarn() {
         HostFixture f = new HostFixture();
         TransportModule module = f.services.transportModule();

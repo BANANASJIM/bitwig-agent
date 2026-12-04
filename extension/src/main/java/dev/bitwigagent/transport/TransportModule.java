@@ -251,7 +251,9 @@ public final class TransportModule implements HostModule {
     public void dispatch(HostOperation op, String method, JsonObject params) {
         scheduler.check(op);
         if (method.equals("transport.get")) {
-            op.result.complete(snapshot());
+            JsonObject result = snapshot();
+            result.add("armedTracks", armed.get());
+            op.result.complete(result);
             return;
         }
         JsonObject p = flat(params);
