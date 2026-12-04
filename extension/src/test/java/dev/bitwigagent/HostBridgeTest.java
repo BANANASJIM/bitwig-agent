@@ -587,8 +587,24 @@ public final class HostBridgeTest {
         assertTrue(
                 limited.getAsJsonArray("actions").size() == 1
                         && limited.get("total").getAsInt() == 2
-                        && !limited.get("complete").getAsBoolean(),
-                "limit truncates and reports incomplete total");
+                        && !limited.get("complete").getAsBoolean()
+                        && limited.get("nextOffset").getAsInt() == 1,
+                "limit truncates, reports the incomplete total and the next page");
+        p.addProperty("offset", 1);
+        JsonObject next = call(host, bridge, "actions.list", p);
+        assertTrue(
+                next.getAsJsonArray("actions").size() == 1
+                        && next.getAsJsonArray("actions")
+                                .get(0)
+                                .getAsJsonObject()
+                                .get("category")
+                                .isJsonNull()
+                        && next.get("offset").getAsInt() == 1
+                        && !next.has("nextOffset"),
+                "the next page holds the rest and names no further page");
+        p = new JsonObject();
+        p.addProperty("offset", -1);
+        assertRpcError("invalid_params", bridge.handle("actions.list", p, host.deadline()));
         p = new JsonObject();
         p.addProperty("limit", 0);
         assertRpcError("invalid_params", bridge.handle("actions.list", p, host.deadline()));
