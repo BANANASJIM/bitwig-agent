@@ -120,9 +120,9 @@ def test_the_result_carries_the_summary_the_findings_and_the_views_source():
     }
 
 
-def test_mix_and_energy_are_listed_as_not_compared_never_as_findings():
+def test_energy_and_a_mix_left_out_of_the_levels_are_listed_as_not_compared_never_as_findings():
     doc = {"intent": 1, "mix": {"Lead": {"devices": [{"name": "Polymer"}]}}, "energy": []}
-    result = run(doc)
+    result = run(doc, levels=[0, 1, 2])
     assert result["findings"] == []
     assert result["summary"]["notCompared"] == ["mix", "energy"]
 
@@ -618,8 +618,8 @@ def test_the_bass_counts_as_sounding_when_the_harmony_row_does_not_list_it_among
             if row["bar"] == 1:
                 row["chord"] = {"name": "x", "bass": "D", "tones": ["C", "E", "A", "F"]}
     doc = {"intent": 1, "bars": {"1": {"chord": "Dm9"}}}
-    assert diff.diff(doc, out)["findings"] == []
-    assert diff.diff({"intent": 1, "bars": {"1": {"chord": "Dm9/F"}}}, out)["findings"][0]["kind"] == "different"
+    assert diff.diff(doc, out)[0]["findings"] == []
+    assert diff.diff({"intent": 1, "bars": {"1": {"chord": "Dm9/F"}}}, out)[0]["findings"][0]["kind"] == "different"
 
 
 # --- review round 1: suggestions never destroy, mislead or rest on an incomplete read ---------------------------

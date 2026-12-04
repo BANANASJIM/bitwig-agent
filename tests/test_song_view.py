@@ -338,7 +338,7 @@ def test_a_call_goes_through_the_registry_and_the_text_view_is_read_only_and_sta
         ({"bars": "8-5"}, "bars"),
         ({"bars": "x"}, "bars"),
         ({"bars": {"from": 3, "to": 2}}, "bars"),
-        ({"level": 3}, "level"),
+        ({"level": 4}, "level"),
         ({"tracks": []}, "tracks"),
     ):
         with pytest.raises(ValueError, match=field):

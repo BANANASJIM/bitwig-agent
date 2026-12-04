@@ -14,12 +14,11 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
-from bitwig_agent.project_analysis.model import Region
-from bitwig_agent.song import chords, diff_notes, suggest
-from bitwig_agent.song.findings import Context, Scope, bars_of, finding, narrowest, within
+from bitwig_agent.song import chords, diff_mix, diff_notes, suggest
+from bitwig_agent.song.findings import Context, Reads, Scope, bars_of, finding, narrowest, within
 
 BPM_TOLERANCE = 0.01
-LEVEL_SONG, LEVEL_BARS, LEVEL_NOTES = 0, 1, 2
+LEVEL_SONG, LEVEL_BARS, LEVEL_NOTES, LEVEL_MIX = 0, 1, 2, 3
 Check = Callable[[Any, Any], bool]
 
 
@@ -149,6 +148,10 @@ def used_names(c: Context) -> list[str]:
         names |= dict.fromkeys(n for n in notes if n != "*")
         if "*" in notes:
             names |= dict.fromkeys(t["track"] for t in c.view.get("notes", []))
+    if LEVEL_MIX in c.scope.levels:
+        mix = c.intent.get("mix", {})
+        names |= dict.fromkeys(mix)
+        names |= dict.fromkeys(m["sidechain"]["from"] for m in mix.values() if "sidechain" in m)
     return [n for n in names if c.scope.track(n)]
 
 
@@ -273,6 +276,8 @@ def levels_of(c: Context) -> None:
         bar_findings(c)
     if LEVEL_NOTES in c.scope.levels:
         diff_notes.note_findings(c)
+    if LEVEL_MIX in c.scope.levels:
+        diff_mix.mix_findings(c)
 
 
 def summarize(found: list[dict[str, Any]], view: dict[str, Any], skipped: list[str]) -> dict[str, Any]:
@@ -296,12 +301,15 @@ def diff(
     intent: dict[str, Any],
     view: dict[str, Any],
     scope: Scope = Scope(),  # noqa: B008 - frozen
-    clips: dict[str, list[Region]] | None = None,
-) -> dict[str, Any]:
-    """The findings of the intent against the view, in a stable order, with the summary. Pure."""
-    c = Context(intent, view, scope, clips or {})
+    reads: Reads | None = None,
+) -> tuple[dict[str, Any], set[str]]:
+    """The findings of the intent against the view, in a stable order, with the summary, and the lookups (see
+    `Reads.lookups`) the suggestions asked for that `reads` did not hold. Pure."""
+    c = Context(intent, view, scope, reads or Reads())
     name_findings(c)
     levels_of(c)
     found = sorted(c.found.values(), key=lambda f: (f["level"], -(2**31) if f["bar"] is None else f["bar"], f["id"]))
-    skipped: list[str] = [k for k in ("mix", "energy") if k in intent]
-    return {"summary": summarize(found, view, skipped), "findings": found}
+    left_out: list[str] = [
+        k for k in ("mix", "energy") if k in intent and (k == "energy" or LEVEL_MIX not in scope.levels)
+    ]
+    return {"summary": summarize(found, view, left_out), "findings": found}, c.wanted
