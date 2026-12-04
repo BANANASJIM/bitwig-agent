@@ -8,7 +8,8 @@ from copy import deepcopy
 
 import pytest
 from fakes import track_ref
-from test_song_diff import BACK, IDS, Host, ids, locked, only, run, seen, valid
+from song_support import BACK, IDS, Host, ids, locked, only, seen, valid
+from song_support import diff_run as run
 
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import validate_call

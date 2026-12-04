@@ -6,84 +6,14 @@ from copy import deepcopy
 
 import pytest
 from fakes import track_ref
-from test_song_view import SongHost, clip, looped_drums
+from song_support import IDS, Host, clip, ids, locked, looped_drums, mutated, only, remap, seen, valid
+from song_support import diff_run as run
 
 from bitwig_agent.core.invoke import Result, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.song import chords, diff, diff_handler, view
-from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song.findings import Scope, narrowest
-
-IDS = {key: f"00000000-0000-0000-0000-00000000000{n}" for n, key in enumerate("gpbdlkf")}
-BACK = {v: k for k, v in IDS.items()}
-
-
-def remap(node, table):
-    if isinstance(node, dict):
-        return {k: table.get(v, v) if k == "id" else remap(v, table) for k, v in node.items()}
-    if isinstance(node, list):
-        return [remap(v, table) for v in node]
-    return node
-
-
-class Host(SongHost):
-    """The song fixture with uuid track ids, as the host's refs are (a suggestion is validated against the protocol)."""
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.rows, self.clips = remap(self.rows, IDS), remap(self.clips, IDS)
-        self.partial = set()
-
-    async def read(self, method, params, timeout_ms=5000):
-        out = await super().read(method, remap(params, BACK), timeout_ms)
-        if method == "notes.get" and params["target"]["name"] in self.partial:
-            return out | {"complete": False}
-        return out
-
-
-def seen(host=None, level=2, **args):
-    host = host or Host()
-    return host, asyncio.run(view.handle(host, {"level": level, "originBeat": 4, **args}, 5000))
-
-
-def locked(level=2, host=None):
-    """The intent that locks the current state, as song.view format=intent writes it."""
-    host, out = seen(host, level)
-    return host, song_intent.export(out)
-
-
-def run(intent, host=None, **args):
-    host = host or Host()
-    args.setdefault("originBeat", 4)
-    parsed, _ = validate_call("song.diff", {"intent": intent, **args})
-    return asyncio.run(diff_handler.handle(host, parsed, 5000))
-
-
-def only(result, id):
-    found = [f for f in result["findings"] if f["id"] == id]
-    assert len(found) == 1, [f["id"] for f in result["findings"]]
-    return found[0]
-
-
-def mutated(path, value, level=2):
-    """The locked intent with one field changed: path is a list of keys."""
-    _, doc = locked(level)
-    node = doc
-    for key in path[:-1]:
-        node = node[key]
-    node[path[-1]] = value
-    return doc
-
-
-def ids(result):
-    return sorted(f["id"] for f in result["findings"])
-
-
-def valid(finding):
-    for item in finding["suggestion"]["calls"]:
-        validate_call(item["method"], item["params"])
-
 
 # --- the round trip and the summary -------------------------------------------------------------------------
 

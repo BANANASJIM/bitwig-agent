@@ -3,10 +3,11 @@ answers the way the native reads do (creation-order clips, native_unavailable fo
 
 import asyncio
 import random
-from copy import deepcopy
 
 import pytest
-from fakes import ReadsProject, track_ref
+from fakes import track_ref
+from song_support import SongHost, bpm_point, looped_drums
+from song_support import view_run as run
 
 from bitwig_agent.core import views
 from bitwig_agent.core.invoke import Error, Result, invoke
@@ -15,135 +16,9 @@ from bitwig_agent.protocol import validate_call
 from bitwig_agent.song import view
 from bitwig_agent.song.text import chord_text, grid_line, key_text, render, song_line
 
-TRIADS = {"F": (53, 57, 60), "Dm": (50, 53, 57), "Bb": (46, 50, 53), "C": (48, 52, 55)}
-PROGRESSION = ["F", "Dm", "Bb", "C", "Dm", "Bb", "C", "F"]
-
-
-def clip(track, name, start, length, kind="instrument"):
-    ref = {"kind": "clip", "track": track, "lane": "main", "start": start, "name": name}
-    return {
-        "ref": ref,
-        "name": name,
-        "start": start,
-        "length": length,
-        "kind": kind,
-        "loopEnabled": False,
-        "playStart": 0,
-    }
-
-
-def chord_notes():
-    return [
-        {"beat": 4 * bar, "pitch": pitch, "velocity": 90, "duration": 4}
-        for bar, chord in enumerate(PROGRESSION)
-        for pitch in TRIADS[chord]
-    ]
-
-
-def point(beat, display):
-    return {"beat": beat, "value": 0.5, "display": display, "interpolation": "hold"}
-
-
-def bpm_point(beat, bpm):
-    return {"beat": beat, "value": (bpm - 20) / 646, "display": f"{bpm:g} bpm", "interpolation": "hold"}
-
-
-class SongHost(ReadsProject):
-    """An 8-bar project, song bar 1 at beat 4 (a one-bar lead-in): Band group > Pad, Bass, Drums, Lead from bar 5, a
-    muted Keys track and a track without clips."""
-
-    def __init__(self, shuffle=None):
-        group, pad, bass, drums, lead, keys, fx = (
-            track_ref("g", "Band"),
-            track_ref("p", "Pad"),
-            track_ref("b", "Bass"),
-            track_ref("d", "Drums"),
-            track_ref("l", "Lead"),
-            track_ref("k", "Keys"),
-            track_ref("f", "FX"),
-        )
-        self.calls = []
-        self.fails = {}
-        self.rows = [
-            {"ref": group, "type": "Group", "isGroup": True, "parent": None, "mute": False},
-            {"ref": pad, "type": "Instrument", "parent": group, "mute": False},
-            {"ref": bass, "type": "Instrument", "parent": group, "mute": False},
-            {"ref": drums, "type": "Instrument", "parent": group, "mute": False},
-            {"ref": lead, "type": "Instrument", "parent": None, "mute": False},
-            {"ref": keys, "type": "Instrument", "parent": None, "mute": True},
-            {"ref": fx, "type": "Effect", "parent": None, "mute": False},
-        ]
-        self.clips = [
-            clip(pad, "Pad", 4, 32),
-            clip(bass, "Bass", 4, 32),
-            clip(drums, "beat", 4, 16),
-            clip(lead, "Lead pre", 20, 16),
-            clip(keys, "Keys", 4, 32),
-        ]
-        self.notes = {
-            "Pad": chord_notes(),
-            "Bass": [
-                {"beat": 4 * i, "pitch": TRIADS[c][0] - 12, "velocity": 100, "duration": 4}
-                for i, c in enumerate(PROGRESSION)
-            ],
-            "beat": [{"beat": b, "pitch": 36, "velocity": 100, "duration": 0.25} for b in range(16)],
-            "Lead pre": [{"beat": 0, "pitch": 69, "velocity": 100, "duration": 16}],
-            "Keys": [{"beat": 0, "pitch": 40, "velocity": 100, "duration": 32}],
-        }
-        self.lanes = {"tempo": [bpm_point(0, 150)], "timeSignature": [point(0, "4/4")]}
-        self.key = {
-            "root": {"value": 5, "label": "F"},
-            "scale": {"value": 2741, "label": "Major"},
-            "scaleName": "major",
-        }
-        if shuffle is not None:
-            rng = random.Random(shuffle)
-            rng.shuffle(self.clips)
-            for rows in self.notes.values():
-                rng.shuffle(rows)
-
-    async def read(self, method, params, timeout_ms=5000):
-        self.calls.append(method)
-        if method in self.fails:
-            raise self.fails[method]
-        if method == "tracks.list":
-            return {"tracks": self.rows, "window": {"complete": True}, "tree": {"complete": True}}
-        if method == "arranger.list":
-            return {
-                "clips": deepcopy(self.clips),
-                "markers": [
-                    {"ref": {"kind": "marker", "index": 0, "name": "verse", "beat": 4}, "name": "verse", "beat": 4},
-                    {"ref": {"kind": "marker", "index": 1, "name": "pre", "beat": 20}, "name": "pre", "beat": 20},
-                ],
-                "markersComplete": True,
-                "tempo": 150,
-                "timeSignature": "4/4",
-                "window": {"complete": True},
-            }
-        if method == "notes.get":
-            name = params["target"]["name"]
-            if ("notes.get", name) in self.fails:
-                raise self.fails["notes.get", name]
-            return {"notes": deepcopy(self.notes[name]), "complete": True}
-        if method == "devices.list":
-            names = {"d": ["Drum Machine"]}.get(params["target"]["id"], ["Polysynth"])
-            return {"devices": [{"name": n} for n in names]}
-        if method == "automation.points.get":
-            return {"points": self.lanes[params["target"]["id"]], "truncated": False}
-        if method == "project.key.get":
-            return self.key
-        raise AssertionError(method)
-
 
 async def call(args, host=None):
     return await invoke("song.view", args, host or SongHost())  # type: ignore[arg-type]
-
-
-def run(host=None, **args):
-    host = host or SongHost()
-    args.setdefault("originBeat", 4)
-    result = asyncio.run(view.handle(host, args, 5000))
-    return host, result
 
 
 def test_the_song_map_reads_tempo_meter_keys_sections_and_every_track():
@@ -410,20 +285,6 @@ def test_the_text_view_has_a_form_for_every_absent_or_unknown_piece():
     }
     assert song_line(song) == "song: tempo ?  ?/?  D None (declared)  estimated none  2 bars"
     assert key_text("estimated", {"unknown": "no"}) == "estimated unknown (no)"
-
-
-def looped_drums():
-    """Drums as a 4-beat pattern looped over bars 1-4, with a chance note, a spread note and one off the 1/64 grid."""
-    host = SongHost()
-    drums = next(c for c in host.clips if c["name"] == "beat")
-    drums |= {"loopEnabled": True, "loop": {"start": 0, "length": 4}}
-    host.notes["beat"] = [
-        {"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25},
-        {"beat": 1, "pitch": 42, "velocity": 80, "duration": 0.25, "chance": 0.5},
-        {"beat": 2, "pitch": 38, "velocity": 100, "duration": 0.25, "velocitySpread": 0.2},
-        {"beat": 3.0234375, "pitch": 42, "velocity": 100, "duration": 0.25},
-    ]
-    return host
 
 
 def test_level_two_lists_each_tracks_notes_by_bar_with_clip_content_beat_and_pass():

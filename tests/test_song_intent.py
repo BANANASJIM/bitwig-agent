@@ -5,7 +5,8 @@ from copy import deepcopy
 
 import pytest
 from pydantic import ValidationError
-from test_song_view import SongHost, run
+from song_support import SongHost
+from song_support import view_run as run
 
 from bitwig_agent.core import text_views, views
 from bitwig_agent.errors import bridge_error
