@@ -82,12 +82,12 @@ def strip(channel: Channel, by_id: dict[str, Channel]) -> dict[str, Any]:
 
 def placement(song: Song, by_id: dict[str, Channel], start: float, end: float) -> dict[str, Any]:
     """Where the tracks that sound in [start, end) sit in the stereo field."""
-    pans = [
+    pans: list[dict[str, Any]] = [
         {"track": by_id[t.id].ref, "position": position(by_id[t.id].pan)}
         for t in song.tracks
         if t.sounding(start, end) and t.id in by_id
     ]
-    known = [row["position"] for row in pans if row["position"] is not None]
+    known: list[float] = [row["position"] for row in pans if row["position"] is not None]
     return {
         "pan": pans,
         "left": sum(1 for p in known if p < -CENTRE),
