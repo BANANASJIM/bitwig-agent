@@ -34,6 +34,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- `export.audio` and `tracks.bounce` take a `timeoutMs` up to 600000 ms (was 60000): a full song renders offline in over a minute (73 s in a native run, 6.1.10), so every full render came back `unknown`/`deadline` and needed `jobs.get`. The default stays 30000; a render that outlives its `timeoutMs` is still `unknown`/`deadline` with a job. An MCP client's own request timeout may be shorter than a long `timeoutMs`.
 - The song model behind `project.analyze` keeps the refs of what it read (track, clip region, cue marker and, for each note, its clip ref, content beat and loop pass) and can keep muted tracks flagged, for the `song.view` work that follows. Whether a clip is an alias of another is unknown there (Bitwig lists no pattern identity), never false. `project.analyze` results are unchanged: muted tracks are still left out.
 - `project.analyze` takes `originBeat`, the project beat where song bar 1 starts (a lead-in is bar 0); every bar number follows it, through the analysis core's new bar-grid `Meter`.
 - `project.analyze` on a MIDI file follows every tempo event (seconds are integrated over a piecewise tempo map; `song.tempoChanges` lists them and `bpm` is null), and lists time-signature changes it does not follow under `song.source.meterChangesIgnored` (bars keep the first meter). `offsetBeats` applies under either tempo and is `invalid_params` when the project tempo was not observed. The project path still reads one tempo and meter.
