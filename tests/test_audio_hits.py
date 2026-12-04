@@ -354,7 +354,8 @@ def test_pump_fields_that_depend_on_tempo_stay_in_each_section_when_the_tempos_d
     slow, fast = differ["sections"]
     assert (slow["windowMs"], fast["windowMs"]) == (500.0, 250.0)
     assert len(slow["envelopeTimesMs"]) == 2 * len(fast["envelopeTimesMs"])
-    assert "windowMs" not in differ and "envelopeTimesMs" not in differ
+    assert "windowMs" not in differ
+    assert "envelopeTimesMs" not in differ
     assert differ["stepBeats"] == 1.0  # the same in both: stated once
     same = run(
         path,
