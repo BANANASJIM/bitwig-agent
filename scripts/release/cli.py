@@ -33,6 +33,9 @@ CHANGELOG = "CHANGELOG.md"
 PYPROJECT = "pyproject.toml"
 RECIPE_FILES = (f"{DIRECTORY.as_posix()}/PKGBUILD", f"{DIRECTORY.as_posix()}/.SRCINFO")
 PREPARED = (CHANGELOG, PYPROJECT, *RECIPE_FILES)
+# PYTHONPATH (scripts/, for this package) would make `python -m build` scripts/build.py instead of pypa build; a
+# SOURCE_DATE_EPOCH would change the sdist's timestamps, so the local sdist hash would differ from CI's rebuild.
+DROPPED_ENV = {"PYTHONPATH", "SOURCE_DATE_EPOCH"}
 
 
 def report(message: str) -> None:
@@ -40,9 +43,8 @@ def report(message: str) -> None:
 
 
 def run(*command: object, cwd: Path) -> str:
-    """Run a command and return its stdout. PYTHONPATH (scripts/, for this package) is dropped so that `python -m
-    build` is pypa build rather than scripts/build.py."""
-    environment = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
+    """Run a command and return its stdout, without DROPPED_ENV."""
+    environment = {key: value for key, value in os.environ.items() if key not in DROPPED_ENV}
     return subprocess.run(
         [str(part) for part in command], cwd=cwd, env=environment, check=True, capture_output=True, text=True
     ).stdout.strip()
@@ -125,11 +127,13 @@ def preflight(root: Path, version: str, commit: str | None, push: bool) -> str:
     newer = [known for known in released_versions(root) if version_key(known) >= version_key(version)]
     if newer:
         raise ReleaseError(f"Release tags at or above {version} exist: {', '.join(f'v{known}' for known in newer)}")
+    if git(root, "branch", "--list", f"release-{version}"):
+        raise ReleaseError(f"Branch release-{version} exists (a failed earlier run?); delete it first")
     previous = previous_tag(root, version)
     released((root / CHANGELOG).read_text(encoding="utf-8"), version, "0000-00-00")
     recipe = Recipe.read(root)
     current = pyproject_version(root)
-    recipe.digests()
+    recipe.digests()  # raises when PKGBUILD and .SRCINFO disagree on sources or sha256sums
     if recipe.version != current:
         raise ReleaseError(f"pyproject.toml is at {current} but the AUR recipe at {recipe.version}")
     jars = os.environ.get("BITWIG_HOST_JARS", "")
@@ -230,31 +234,58 @@ def notes(root: Path, version: str, previous: str, out: Path, build_id: str) -> 
     return path
 
 
-def publish_commands(root: Path, version: str, out: Path, notes_file: Path) -> list[list[str]]:
-    """Push the tag and the release branch, then create the draft release on that pushed tag (never a new tag)."""
-    slug = repository(root).removeprefix("https://github.com/")
+def publish_commands(root: Path, version: str, slug: str, out: Path, notes_file: Path) -> list[list[str]]:
+    """Push the tag and the release branch, then create the draft release on that pushed tag (never a new tag).
+    A 0.y.z release is marked prerelease."""
     name = f"v{version}"
     out = out.relative_to(root)
     assets = [(out / asset).as_posix() for asset in (*names(version), SUMS)]
+    prerelease = ["--prerelease"] if version_key(version)[0] == 0 else []
     return [
         ["git", "push", "origin", name],
         ["git", "push", "origin", f"release-{version}"],
-        ["gh", "release", "create", name, "--repo", slug, "--verify-tag", "--draft", "--prerelease",
+        ["gh", "release", "create", name, "--repo", slug, "--verify-tag", "--draft", *prerelease,
          "--title", name, "--notes-file", notes_file.relative_to(root).as_posix(), *assets],
     ]  # fmt: skip
 
 
-def publish(root: Path, version: str, commands: list[list[str]]) -> None:
+def publish(root: Path, version: str, slug: str, commands: list[list[str]]) -> None:
     report("==> Push and create the draft release")
-    for command in commands:
-        run(*command, cwd=root)
-    slug = repository(root).removeprefix("https://github.com/")
+    for index, command in enumerate(commands):
+        try:
+            run(*command, cwd=root)
+        except subprocess.CalledProcessError:
+            report(f"Failed: {subprocess.list2cmdline(command)}")
+            if index:
+                report(f"Already pushed: {', '.join(command[-1] for command in commands[:index])}")
+            report("To finish, run:")
+            for remaining in commands[index:]:
+                report("  " + subprocess.list2cmdline(remaining))
+            if index:
+                report(f"Or withdraw the pushed tag and branch: git push origin --delete refs/tags/v{version}"
+                       f" refs/heads/release-{version}")  # fmt: skip
+            raise
+        report(f"    ok: {subprocess.list2cmdline(command[:4])}")
     view = run("gh", "release", "view", f"v{version}", "--repo", slug, "--json", "isDraft,assets",
                "--jq", '[.isDraft, (.assets | map(.name) | sort | join(","))] | @tsv', cwd=root)  # fmt: skip
     expected = ",".join(sorted((*names(version), SUMS)))
     if view != f"true\t{expected}":
         raise ReleaseError(f"Draft release v{version} is not a draft with exactly {expected}: {view}")
     report(f"    ok: draft release v{version} with {expected}")
+
+
+def recover(root: Path, version: str, committed: bool) -> None:
+    """After a failed real run: undo an uncommitted release, or say how to discard the committed one."""
+    branch = f"release-{version}"
+    if committed:
+        report(f"Nothing was pushed. To start over: git checkout - && git branch -D {branch}"
+               f" (and git tag -d v{version} if it was created)")  # fmt: skip
+        return
+    git(root, "checkout", "HEAD", "--", *PREPARED)
+    if git(root, "branch", "--show-current") == branch:
+        git(root, "checkout", "--quiet", "-")
+        git(root, "branch", "--quiet", "-D", branch)
+    report(f"Nothing was committed or pushed; restored {', '.join(PREPARED)} and removed branch {branch} if made.")
 
 
 def cut(root: Path, args: argparse.Namespace) -> None:
@@ -264,11 +295,14 @@ def cut(root: Path, args: argparse.Namespace) -> None:
     out = root / "build/release" / version
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
+    slug = repository(root).removeprefix("https://github.com/")
+    committed = False
     try:
         prepare(root, version, args.date)
         if not dry_run:
             git(root, "switch", "--quiet", "--create", f"release-{version}")
             commit(root, PREPARED, f"Release {version}")
+            committed = True
         digests = build(root, version, out, dry_run)
         build_id = extension_properties(out / names(version)[2])["build"]
         record_hashes(root, version, previous, digests)
@@ -282,17 +316,16 @@ def cut(root: Path, args: argparse.Namespace) -> None:
         notes_file = notes(root, version, previous, out, build_id)
     except BaseException:
         if not dry_run:
-            report(f"Nothing was pushed. To start over: git switch - && git branch -D release-{version}"
-                   f" (and git tag -d v{version} if it was created)")  # fmt: skip
+            recover(root, version, committed)
         raise
     finally:
         if dry_run:
             git(root, "checkout", "HEAD", "--", *PREPARED)
-    commands = publish_commands(root, version, out, notes_file)
+    commands = publish_commands(root, version, slug, out, notes_file)
     if dry_run:
         report(f"Dry run complete: nothing committed, tagged or pushed; edited files restored. Outputs in {out}")
     elif push:
-        publish(root, version, commands)
+        publish(root, version, slug, commands)
     if not push:
         report("A real run then prints:" if dry_run else "Next, from the repository root, push and create the draft:")
         for command in commands:

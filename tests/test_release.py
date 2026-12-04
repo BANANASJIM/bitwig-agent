@@ -22,6 +22,7 @@ from release.recipe import Recipe
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-24"
+SLUG = "owner/bitwig-agent"
 OLD_HASHES = {"bitwig_agent-0.1.0.tar.gz": "1" * 64, EXTENSION: "2" * 64}
 
 PYPROJECT = """\
@@ -180,8 +181,34 @@ def test_a_failed_build_stops_with_recovery_steps(project: Path, capsys: pytest.
     git(project, "push", "--quiet", "origin", "main")
     with pytest.raises(ReleaseError, match="Built versions"):
         cli.cut(project, options())
-    assert "git branch -D release-0.2.0" in capsys.readouterr().out
+    assert "git checkout - && git branch -D release-0.2.0" in capsys.readouterr().out
     assert git(project, "tag", "--list", "v0.2.0") == ""
+
+
+def test_a_failure_before_the_first_commit_restores_main(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    head = git(project, "rev-parse", "HEAD")
+
+    def refuse(*args: object) -> None:
+        raise ReleaseError("commit refused")
+
+    monkeypatch.setattr(cli, "commit", refuse)
+    with pytest.raises(ReleaseError, match="commit refused"):
+        cli.cut(project, options())
+    assert "Nothing was committed or pushed" in capsys.readouterr().out
+    assert git(project, "status", "--porcelain") == ""
+    assert git(project, "branch", "--show-current") == "main"
+    assert git(project, "rev-parse", "HEAD") == head
+    assert git(project, "branch", "--list", "release-0.2.0") == ""
+
+
+def test_a_failed_prepare_restores_the_edited_files(project: Path) -> None:
+    commit_pyproject(project, PYPROJECT.replace('version = "0.1.0"', 'version="0.1.0"'))
+    with pytest.raises(ReleaseError, match="did not take the new version"):
+        cli.cut(project, options())
+    assert git(project, "status", "--porcelain") == ""
+    assert git(project, "branch", "--show-current") == "main"
 
 
 def commit_all_empty(root: Path) -> None:
@@ -210,6 +237,8 @@ def commit_pyproject(root: Path, text: str) -> None:
         (lambda root: (root / "stray.txt").write_text("x", encoding="utf-8"), "not clean"),
         (commit_all_empty, "HEAD is not origin/main"),
         (lambda root: retag(root, "v0.3.0"), "at or above 0.2.0 exist: v0.3.0"),
+        (lambda root: retag(root, "v0.2.0"), "at or above 0.2.0 exist: v0.2.0"),
+        (lambda root: git(root, "branch", "release-0.2.0"), "Branch release-0.2.0 exists"),
         (lambda root: commit_changelog(root, CHANGELOG.replace("### Added\n\n- A new thing.\n\n", "", 1)), "empty"),
         (lambda root: commit_changelog(root, CHANGELOG.replace("compare", "diff")), "no \\[Unreleased\\]"),
         (lambda root: commit_pyproject(root, PYPROJECT.replace("0.1.0", "0.1.5")), "AUR recipe at 0.1.0"),
@@ -311,7 +340,7 @@ def test_publish_pushes_then_drafts_on_the_pushed_tag_and_checks_the_draft(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     out = project / "build/release/0.2.0"
-    commands = cli.publish_commands(project, "0.2.0", out, out / "notes.md")
+    commands = cli.publish_commands(project, "0.2.0", SLUG, out, out / "notes.md")
     assert commands[0] == ["git", "push", "origin", "v0.2.0"]
     assert commands[2][:9] == ["gh", "release", "create", "v0.2.0", "--repo", "owner/bitwig-agent", "--verify-tag",
                                "--draft", "--prerelease"]  # fmt: skip
@@ -325,11 +354,42 @@ def test_publish_pushes_then_drafts_on_the_pushed_tag_and_checks_the_draft(
         return replies["view"] if command[:3] == ("gh", "release", "view") else ""
 
     monkeypatch.setattr(cli, "run", run)
-    cli.publish(project, "0.2.0", commands)
+    cli.publish(project, "0.2.0", SLUG, commands)
     assert [list(command) for command in ran[:3]] == commands
     replies["view"] = f"false\t{assets}"
     with pytest.raises(ReleaseError, match="is not a draft"):
-        cli.publish(project, "0.2.0", commands)
+        cli.publish(project, "0.2.0", SLUG, commands)
+
+
+def test_a_major_release_is_not_a_prerelease(project: Path) -> None:
+    out = project / "build/release/1.0.0"
+    (*_, draft) = cli.publish_commands(project, "1.0.0", SLUG, out, out / "notes.md")
+    assert "--draft" in draft
+    assert "--prerelease" not in draft
+
+
+@pytest.mark.parametrize("failing", [0, 1, 2])
+def test_a_failed_push_says_what_was_pushed_and_what_remains(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture, failing: int
+) -> None:
+    out = project / "build/release/0.2.0"
+    commands = cli.publish_commands(project, "0.2.0", SLUG, out, out / "notes.md")
+
+    def run(*command: object, cwd: Path) -> str:
+        if list(command) == commands[failing]:
+            raise subprocess.CalledProcessError(1, [str(part) for part in command], output="", stderr="denied\n")
+        return ""
+
+    monkeypatch.setattr(cli, "run", run)
+    with pytest.raises(subprocess.CalledProcessError):
+        cli.publish(project, "0.2.0", SLUG, commands)
+    printed = capsys.readouterr().out
+    assert f"Failed: {subprocess.list2cmdline(commands[failing])}" in printed
+    for remaining in commands[failing:]:
+        assert f"  {subprocess.list2cmdline(remaining)}" in printed
+    withdraw = "git push origin --delete refs/tags/v0.2.0 refs/heads/release-0.2.0"
+    assert (withdraw in printed) == (failing > 0)
+    assert ("Already pushed: v0.2.0" in printed) == (failing > 0)
 
 
 def test_cut_with_push_publishes(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -342,7 +402,7 @@ def test_cut_with_push_publishes(project: Path, monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(cli, "build", lambda *args: dict.fromkeys(names("0.2.0"), "0" * 64))
     monkeypatch.setattr(cli, "extension_properties", lambda path: {"build": "abc+def"})
     monkeypatch.setattr(cli, "notes", lambda *args: args[3] / "notes.md")
-    monkeypatch.setattr(cli, "publish", lambda root, version, commands: published.append(version))
+    monkeypatch.setattr(cli, "publish", lambda root, version, slug, commands: published.append(version))
     cli.cut(project, options(push=True))
     assert published == ["0.2.0"]
 
@@ -372,9 +432,11 @@ def test_main_reports_failures(monkeypatch: pytest.MonkeyPatch, capsys: pytest.C
         cli.main(["cut", "0.2.0", "--dry-run", "--push"])
 
 
-def test_run_drops_pythonpath_so_python_m_build_is_pypa_build(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_run_drops_the_environment_that_changes_the_builds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("PYTHONPATH", "scripts")
-    assert cli.run(sys.executable, "-c", "import os; print(os.environ.get('PYTHONPATH'))", cwd=tmp_path) == "None"
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "0")
+    code = "import os; print(os.environ.get('PYTHONPATH'), os.environ.get('SOURCE_DATE_EPOCH'))"
+    assert cli.run(sys.executable, "-c", code, cwd=tmp_path) == "None None"
 
 
 def test_recipe_edits_match_the_committed_recipe_and_reject_disagreement() -> None:

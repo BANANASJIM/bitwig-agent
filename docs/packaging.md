@@ -47,7 +47,7 @@ The Python sdist excludes downstream `packaging/` so that the AUR recipe can rec
 
 ### Maintaining the recipe
 
-The [release command](#release-procedure) sets the recipe's version and source hashes from the **exact built candidate artifacts** and commits the final recipe with the release source before tagging. To test the recipe before publication, prefill `makepkg`'s source cache with that sdist and version-aliased extension when testing before publication. Build/check and rebuild without `--cleanbuild` in an isolated official Arch environment, inspect installed file ownership/dependencies/notices, exercise offline entrypoints and smoke the real installed Python package outside the checkout. After any other `PKGBUILD` change, regenerate `.SRCINFO` from it:
+The [release command](#release-procedure) sets the recipe's version and source hashes from the **exact built candidate artifacts** and commits the final recipe with the release source before tagging. To test the recipe before publication, prefill `makepkg`'s source cache with that sdist and version-aliased extension. Build/check and rebuild without `--cleanbuild` in an isolated official Arch environment, inspect installed file ownership/dependencies/notices, exercise offline entrypoints and smoke the real installed Python package outside the checkout. After any other `PKGBUILD` change, regenerate `.SRCINFO` from it:
 
 ```sh
 cd packaging/aur
@@ -97,7 +97,7 @@ BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z
 1. Checks the tree is clean and `HEAD` is `origin/main` (or the commit `--commit` names), no tag at or above `X.Y.Z` exists, `Unreleased` has entries, and `pyproject.toml`, `PKGBUILD` and `.SRCINFO` agree on the current version.
 2. Renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` under a new empty `Unreleased`, points `[Unreleased]` at `compare/vX.Y.Z...HEAD`, adds the `[X.Y.Z]` release link ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)), sets the version in `pyproject.toml` and the recipe, and commits `Release X.Y.Z` on a new `release-X.Y.Z` branch.
 3. Builds the wheel and sdist (`python -m build`) and the extension (`scripts/build.py --release`) from that commit, and checks each carries `X.Y.Z` and the extension's build names the commit.
-4. Writes `SHA256SUMS` (exactly the three bare asset filenames), records the sdist and extension hashes in `PKGBUILD` and `.SRCINFO` (what `updpkgsums` and `makepkg --printsrcinfo` would write), checks none is the previous release's, and commits the recipe. `packaging/` is excluded from the sdist, so this commit does not change it: the command rebuilds the sdist and requires the same bytes.
+4. Writes `SHA256SUMS` (exactly the three bare asset filenames), records the sdist and extension hashes in `PKGBUILD` and `.SRCINFO` (what `updpkgsums` and `makepkg --printsrcinfo` would write), checks none is the previous release's, and commits the recipe. `packaging/` is excluded from the sdist, so this commit does not change it: the command rebuilds the sdist and requires the same bytes. That relies on the locked hatchling: do not refresh `pixi.lock` between the release commit and the tag (the command also ignores `SOURCE_DATE_EPOCH`).
 5. Tags that commit `vX.Y.Z` (annotated) and checks the tag carries the version and the built hashes.
 6. Writes `build/release/X.Y.Z/notes.md`: the changelog's `X.Y.Z` section, the checks it ran with the extension build, the native verification records added since the previous release, a link to the [capability map](capabilities.md), and `SHA256SUMS`. The changelog is the source of the release notes; do not add notes that are not in it. Add the verification the command cannot see (for example `pixi run check` and the native runs' outcome) by editing the draft.
 
@@ -110,7 +110,7 @@ It pushes nothing. It prints the remaining commands: push the tag and the branch
 - After `aur.yml` passes, publish the recipe through the separate AUR Git repository's `master` branch ([maintenance](#maintaining-the-recipe)); confirm the public package version and maintainer before announcing helper-based installation.
 - Neither a pending PyPI publisher nor an AUR recipe establishes public package availability; retain GitHub release assets as an alternative installation source.
 
-If a step fails after the first commit, nothing has been pushed: `git switch -`, delete the `release-X.Y.Z` branch (and the `vX.Y.Z` tag if it was created), fix the cause on `main` and run the command again.
+If a step fails before the first commit, the command restores the edited files and removes the new branch. After it, nothing has been pushed: `git checkout -`, delete the `release-X.Y.Z` branch (and the `vX.Y.Z` tag if it was created), fix the cause on `main` and run the command again. If a `--push` command fails, the command prints what was already pushed, the commands that remain, and how to delete the pushed tag and branch.
 
 ## PyPI Trusted Publishing
 
