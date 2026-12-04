@@ -1,8 +1,8 @@
 """The neutral song model every metric reads: tracks with notes on the timeline, clip regions and sections in beats.
 
-Beats are quarter notes from the arrangement start (beat 0). Bars follow one constant meter from beat 0: bar n (1-based)
-spans [(n - 1) * beats_per_bar, n * beats_per_bar). Seconds come from the shared analysis core's tempo map (one constant
-tempo here), or are None when the tempo is unknown. Sections are the shared core's `analysis.sections.Section`; the
+Beats are quarter notes from the arrangement start (beat 0). Bars come from the shared core's `Meter` (one time
+signature today, bar 1 at beat 0) and seconds from its `TempoMap` (constant, or piecewise from a MIDI file's tempo
+events), or are None when the tempo is unknown. Sections are the shared core's `analysis.sections.Section`; the
 metrics read them with both bounds in beats (`beat_section`), as project.analyze resolves them once per call.
 """
 
@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from bitwig_agent.analysis.sections import Bar, Bound, Section, TempoMap, bars
+from bitwig_agent.analysis.sections import Bar, Bound, Meter, Section, TempoMap
 
 TrackKind = Literal["instrument", "audio", "other"]
 
@@ -64,30 +64,30 @@ class Track:
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
-    beats_per_bar: float
+    meter: Meter
     tempo: TempoMap | None
     end: float  # the end of the last note or region, rounded up to a whole bar
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
 
     def bars(self) -> list[Bar]:
-        """The whole bars inside [start, end) (the shared core's bar grid: bar 1 at beat 0)."""
-        return bars(self.start, self.end, self.beats_per_bar)
+        """The whole bars inside [start, end) on the meter's grid."""
+        return self.meter.bars(self.start, self.end)
 
     def bar_of(self, beat: float) -> float:
         """The 1-based bar position of a beat; fractional inside a bar."""
-        return 1 + beat / self.beats_per_bar
+        return self.meter.bar_of(beat)
 
     def seconds(self, beat: float) -> float | None:
         return None if self.tempo is None else self.tempo.seconds(beat)
 
 
-def song_end(tracks: tuple[Track, ...] | list[Track], beats_per_bar: float) -> float:
+def song_end(tracks: tuple[Track, ...] | list[Track], meter: Meter) -> float:
     """The end of the last note or region, rounded up to a whole bar (one bar for an empty song)."""
     last = max(
         [n.end for t in tracks for n in t.notes] + [r.end for t in tracks for r in t.regions] + [0.0],
     )
-    return max(1, math.ceil(last / beats_per_bar - 1e-9)) * beats_per_bar
+    return meter.beat_of(max(2, math.ceil(meter.bar_of(last) - 1e-9)))
 
 
 def beat_section(name: str | None, start: float, end: float) -> Section:
