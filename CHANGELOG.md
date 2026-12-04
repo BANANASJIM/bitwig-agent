@@ -13,6 +13,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- `parameters.set` takes `true`/`false` for an on/off device parameter (the determinism probe's `Consistent Sound`), written as 1/0 and read back natively; a parameter that is not on/off refuses a boolean and says to write the number it reads.
 - `parameters.list` rows of an option parameter (a Sampler's `Filter Mode`) carry `options`, the labels `parameters.set {display}` takes, in the host's order; without native access the result says in `optionsNote` that none are listed.
 - `song.view` lists every cue marker in `markers` (`name`, `startBeat`, `marker` ref) beside `sections`, which leave out a marker at or after the song end such as `End`; `song.diff` checks whether a beat is taken against it before it suggests `markers.insert`.
 - `song.view format=intent` carries `truncated {shown, total, nextBars}` in the document when the view was cut at `maxNotes`, so a partial lock is visible; the cut is at a bar line, so a bar is either whole in `notes.exact` or absent (no expectation), and `song.diff` accepts and ignores the field.

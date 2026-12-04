@@ -366,7 +366,6 @@ MODULATOR_REF = {"kind": "modulator", "device": DEVICE_REF, "id": TRACK, "name":
         {"target": {"kind": "parameter", "owner": DEVICE_REF, "id": "p", "layerId": TRACK}},
         {"target": {"kind": "parameter", "owner": DEVICE_REF, "id": ""}},
         {"value": "0.5"},
-        {"value": True},
         {"value": -0.01},
         {"value": {"label": "Bipolar"}},
         {"contextToken": "c"},

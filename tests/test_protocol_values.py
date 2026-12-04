@@ -87,3 +87,10 @@ def test_copy_is_an_add_verb_and_help_explains_refs_and_values():
 def test_a_label_on_a_host_parameter_points_to_display():
     with pytest.raises(ValidationError, match=r"label as \{display\}"):
         validate_call("parameters.set", {"target": PARAMETER_REF, "value": {"label": "Low-cut 4"}})
+
+
+def test_a_host_parameter_takes_true_or_false_and_a_number_outside_0_to_1_is_refused():
+    for value in (True, False, 0, 1, 0.5):
+        assert validate_call("parameters.set", {"target": PARAMETER_REF, "value": value})
+    with pytest.raises(ValidationError, match="true/false"):
+        validate_call("parameters.set", {"target": PARAMETER_REF, "value": 2})

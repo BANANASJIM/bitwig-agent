@@ -312,6 +312,38 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void trueAndFalseWriteAnOnOffParameterAs1And0WithReadbackAndAnyOtherParameterRefusesThem() {
+        Fixture f = new Fixture();
+        f.mode.bool = true;
+        JsonObject on = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "true"));
+        assertEquals("applied", on.get("outcome").getAsString());
+        assertEquals("native_readback", on.get("verification").getAsString());
+        assertEquals(1, f.mode.value, 1e-9);
+        assertEquals(1, observed(on).get("value").getAsDouble(), 1e-9);
+        assertEquals(
+                "already_matched",
+                f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "true"))
+                        .get("outcome")
+                        .getAsString());
+        f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "false"));
+        assertEquals(0, f.mode.value, 1e-9);
+        assertEquals(2, f.mode.writes);
+        RpcException number =
+                f.refused("invalid_params", "parameters.set", params(Refs.parameter(eq, "gain", null), "true"));
+        assertTrue(number.getMessage().contains("not an on/off parameter"), number.getMessage());
+        assertEquals(0, f.gain.writes);
+    }
+
+    @Test
+    void trueIsNotWrittenWithoutNativeAccessWhereTheHostCannotSayWhichParametersAreOnOff() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        RpcException refused =
+                f.refused("native_unavailable", "parameters.set", params(Refs.parameter(eq, "mode", null), "true"));
+        assertTrue(refused.getMessage().contains("write 0 or 1"), refused.getMessage());
+        assertEquals(0, f.eqParameters.writes);
+    }
+
+    @Test
     void aDeviceInsideAChainIsListedAndWrittenLikeARootDevice() {
         Fixture f = new Fixture();
         JsonObject listed = f.run("parameters.list", list(synth));
