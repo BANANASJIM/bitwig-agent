@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
 import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import java.util.*;
@@ -254,5 +255,50 @@ public final class DeviceListModuleTest {
         for (JsonElement item : result.getAsJsonArray("devices"))
             names.add(item.getAsJsonObject().get("name").getAsString());
         return names;
+    }
+
+    private static JsonObject listPresets(DeviceFixture f, JsonObject parent) {
+        return f.finish(f.submit(f.list(), "devices.list", params("target", parent, "presetNames", true)));
+    }
+
+    @Test
+    void presetNamesAddsEachRootDevicesPresetReadNativelyInOnePass() {
+        DeviceFixture f = DeviceFixture.twins();
+        f.natives.root(0, 0, FakeChains.device("Twin")).preset = "Warm Tape";
+        f.natives.root(0, 1, FakeChains.device("Twin")).preset = null;
+        int before = f.natives.executions;
+        JsonObject result = listPresets(f, f.trackRef);
+        assertEquals("Warm Tape", row(result, "devices", 0).get("presetName").getAsString());
+        assertTrue(row(result, "devices", 1).get("presetName").isJsonNull(), "no preset reads as null");
+        assertEquals(before + 1, f.natives.executions, "one document-thread pass for every root device");
+        assertFalse(row(list(f, f.trackRef), "devices", 0).has("presetName"), "only when asked");
+    }
+
+    @Test
+    void presetNamesOnATrackWithoutDevicesReadsNothingNatively() {
+        DeviceFixture f = new DeviceFixture();
+        f.top.seed();
+        f.start();
+        int before = f.natives.executions;
+        assertEquals(0, listPresets(f, f.trackRef).getAsJsonArray("devices").size());
+        assertEquals(before, f.natives.executions);
+    }
+
+    @Test
+    void presetNamesOnAChainReadsEachDevicesPreset() {
+        DeviceFixture.Rack[] rack = new DeviceFixture.Rack[1];
+        DeviceFixture f = racks(rack);
+        rack[0].chains.get(0).devices.get(1).preset = "Big Room";
+        JsonObject result = listPresets(f, rack[0].chainRef(0));
+        assertEquals("", row(result, "devices", 0).get("presetName").getAsString());
+        assertEquals("Big Room", row(result, "devices", 1).get("presetName").getAsString());
+    }
+
+    @Test
+    void aPresetReadThatFailsNativelyFailsTheCall() {
+        DeviceFixture f = DeviceFixture.twins();
+        f.natives.broken = new IllegalStateException("gone");
+        HostOperation read = f.submit(f.list(), "devices.list", params("target", f.trackRef, "presetNames", true));
+        assertRpcError("native_unavailable", f.finishOrError(read));
     }
 }

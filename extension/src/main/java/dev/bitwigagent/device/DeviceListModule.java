@@ -36,7 +36,9 @@ public final class DeviceListModule implements HostModule {
     @Override
     public void dispatch(HostOperation operation, String method, JsonObject params) {
         JsonObject parent = params.getAsJsonObject("target");
-        if ("chain".equals(Refs.kind(parent))) listChain(operation, parent);
+        boolean presets = params.has("presetNames") && params.get("presetNames").getAsBoolean();
+        if ("chain".equals(Refs.kind(parent))) listChain(operation, parent, presets);
+        else if (presets) listTrackPresets(operation, listTrack(parent));
         else operation.result.complete(listTrack(parent));
     }
 
@@ -63,8 +65,24 @@ public final class DeviceListModule implements HostModule {
         return result;
     }
 
+    /** The root rows with each device's preset name, read natively in one pass (none without a root device). */
+    private void listTrackPresets(HostOperation operation, JsonObject result) {
+        JsonArray rows = result.getAsJsonArray("devices");
+        if (rows.isEmpty()) {
+            operation.result.complete(result);
+            return;
+        }
+        List<JsonObject> refs = new ArrayList<>();
+        for (JsonElement row : rows) refs.add(row.getAsJsonObject().getAsJsonObject("ref"));
+        chains.presetNames(operation, refs, names -> {
+            for (int i = 0; i < names.size(); i++)
+                rows.get(i).getAsJsonObject().addProperty("presetName", names.get(i));
+            return result;
+        });
+    }
+
     /** Every device of the chain, read natively in one pass. */
-    private void listChain(HostOperation operation, JsonObject parent) {
+    private void listChain(HostOperation operation, JsonObject parent, boolean presets) {
         chains.run(operation, parent, walk -> {
             NativeChains.Chain chain = walk.chain(parent, false);
             JsonArray items = new JsonArray();
@@ -73,6 +91,7 @@ public final class DeviceListModule implements HostModule {
                 NativeChains.Device device = walk.at(chain, i);
                 JsonObject row = row(device.ref, device.name, walk.a.deviceType(device.device));
                 row.addProperty("available", true);
+                if (presets) row.addProperty("presetName", walk.a.presetName(device.device));
                 items.add(row);
             }
             JsonObject result = new JsonObject();
