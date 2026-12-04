@@ -35,6 +35,9 @@ def slots(*content, complete=True, offset=0):
 def Host(**overrides):
     """The fake extension of the configured-insert tests, answering the methods an arranger import calls."""
     defaults = {
+        "arranger.list": {
+            "clips": [{"start": 0, "length": 8, "name": "intro"}, {"start": 12, "length": 4, "name": "x"}]
+        },
         "launcher.list": slots(True, False),
         "clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False},
         "clips.copy": {**NATIVE, "ref": ARRANGER, "clip": {"start": 8, "length": 4, "name": "beat"}},
@@ -73,6 +76,7 @@ def test_an_arranger_import_goes_through_the_first_empty_slot_then_copies_and_de
     host = Host()
     result = call(host, {"to": TO, "path": beat})
     assert host.calls == [
+        ("arranger.list", {"target": TRACK_REF}),
         ("launcher.list", {"target": TRACK_REF}),
         ("clips.import", {"to": EMPTY, "path": beat}),
         ("clips.copy", {"from": TEMPORARY, "to": TO}),
@@ -90,7 +94,13 @@ def test_an_arranger_import_goes_through_the_first_empty_slot_then_copies_and_de
 def test_a_long_import_timeout_waits_on_the_import_only(beat):
     host = Host()
     assert call(host, {"to": TO, "path": beat, "timeoutMs": 60000})["outcome"] == "applied"
-    assert [method for method, _ in host.calls] == ["launcher.list", "clips.import", "clips.copy", "clips.delete"]
+    assert [method for method, _ in host.calls] == [
+        "arranger.list",
+        "launcher.list",
+        "clips.import",
+        "clips.copy",
+        "clips.delete",
+    ]
     assert file_import.within("clips.import", 60000) == 60000
     assert file_import.within("launcher.list", 60000) == 10000
 
@@ -105,11 +115,11 @@ def test_a_slot_import_is_the_plain_host_call():
 def test_the_empty_slot_is_searched_through_every_scene_window():
     host = Host(**{"launcher.list": [slots(True, True, complete=False), slots(False, offset=2)]})
     call(host, {"to": TO, "path": "/samples/beat.wav"})
-    assert host.calls[:2] == [
+    assert host.calls[1:3] == [
         ("launcher.list", {"target": TRACK_REF}),
         ("launcher.list", {"target": TRACK_REF, "sceneOffset": 2}),
     ]
-    assert host.calls[2][1]["to"]["scene"]["index"] == 2
+    assert host.calls[3][1]["to"]["scene"]["index"] == 2
 
 
 def test_a_track_without_an_empty_slot_is_refused_before_anything_is_written():
@@ -118,7 +128,17 @@ def test_a_track_without_an_empty_slot_is_refused_before_anything_is_written():
     assert isinstance(envelope, Error)
     assert envelope.error["reason"] == "limit_reached"
     assert "scenes.insert" in envelope.error["next"]
-    assert [method for method, _ in host.calls] == ["launcher.list"]
+    assert [method for method, _ in host.calls] == ["arranger.list", "launcher.list"]
+
+
+def test_a_clip_covering_start_is_refused_before_anything_is_written():
+    host = Host(**{"arranger.list": {"clips": [{"start": 6, "length": 2.5, "name": "Nya"}]}})
+    envelope = run(host, {"to": TO, "path": "/samples/beat.wav"})
+    assert isinstance(envelope, Error)
+    assert envelope.error["reason"] == "overlap"
+    assert "'Nya' (6..8.5) already covers start 8" in envelope.error["message"]
+    assert "clips.move" in envelope.error["next"]
+    assert [method for method, _ in host.calls] == ["arranger.list"]
 
 
 def test_an_import_error_is_the_call_error():
@@ -142,18 +162,52 @@ def test_an_unknown_import_runs_nothing_else():
     assert "ref" not in result
 
 
-def test_a_refused_copy_leaves_the_launcher_clip_named_in_next():
-    host = Host(**{"clips.copy": bridge_error("overlap", "Another clip is there.")})
+def test_a_refused_copy_deletes_the_launcher_clip_again():
+    host = Host(**{"clips.copy": bridge_error("overlap", "Range 8..12 overlaps arranger clip 2 (11..13).")})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert steps(result) == [
         ("import", "applied", None),
         ("copy", "not_applied", "overlap"),
-        ("delete", "not_applied", "not_reached"),
+        ("delete", "applied", None),
     ]
+    assert host.calls[-1] == ("clips.delete", {"target": TEMPORARY})
+    assert result["outcome"] == "not_applied"
     assert result["reason"] == "overlap"
+    assert result["next"] == (
+        "Nothing is left: the launcher clip the import made was deleted again. The copy said: Range 8..12 overlaps "
+        "arranger clip 2 (11..13). Then import again."
+    )
+    assert "ref" not in result
+
+
+def test_a_refused_copy_whose_cleanup_is_refused_names_the_launcher_clip():
+    host = Host(
+        **{
+            "clips.copy": bridge_error("overlap", "Another clip is there."),
+            "clips.delete": bridge_error("busy", "Another write is running."),
+        }
+    )
+    result = call(host, {"to": TO, "path": "/samples/beat.wav"})
+    assert steps(result)[2] == ("delete", "not_applied", "busy")
     assert "do not repeat clips.import" in result["next"]
     assert dumps(TEMPORARY) in result["next"]  # JSON an agent can pass back, not a Python repr
-    assert "ref" not in result
+
+
+def test_a_refused_copy_whose_cleanup_is_unknown_says_to_inspect_the_slot():
+    host = Host(
+        **{
+            "clips.copy": bridge_error("overlap", "Another clip is there."),
+            "clips.delete": unknown_result("not_observed", "Clip delete was not observed."),
+        }
+    )
+    result = call(host, {"to": TO, "path": "/samples/beat.wav"})
+    assert result["outcome"] == "unknown"
+    assert result["next"] == (
+        f"The copy was refused and deleting the launcher clip is unknown: inspect launcher.list "
+        f"{dumps({'target': TRACK_REF})} for the launcher clip {dumps(TEMPORARY)} before any further write; never "
+        "resend clips.delete or clips.import."
+    )
+    assert leaf_rule_holds(result)
 
 
 def test_an_unknown_copy_says_to_inspect_the_arranger_before_anything_else():
@@ -206,7 +260,7 @@ AUDIO = {"events": [{"stretchMode": "raw", "beats": 26.61, "seconds": 13.305, "t
 def test_an_arranger_import_passes_the_stretch_to_the_slot_import_and_reports_its_audio(beat):
     host = Host(**{"clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False, "audio": AUDIO}})
     result = call(host, {"to": TO, "path": beat, "stretch": "raw"})
-    assert host.calls[1] == ("clips.import", {"to": EMPTY, "path": beat, "stretch": "raw"})
+    assert host.calls[2] == ("clips.import", {"to": EMPTY, "path": beat, "stretch": "raw"})
     assert result["audio"] == AUDIO
     assert leaf_rule_holds(result)
 

@@ -7,9 +7,11 @@ modal dialog and clears scene names.
 
 The public API has no arranger insertion point, so an arranger import goes through a launcher slot: clips.import into
 the track's first empty slot, clips.copy of that clip onto the timeline at start, then clips.delete of the slot clip.
-Each runs as the standalone call would, with its own verification and holds, one entry each (three Undo steps); the
-first that does not succeed stops the rest and nothing is rolled back. Once the copy applied the result keeps the
-arranger clip's ref; a slot clip left behind is named in next.
+Each runs as the standalone call would, with its own verification and holds, one entry each (three Undo steps). An
+arranger clip already covering start is refused before anything is written; the clip's length is known only after the
+import, so a copy refused for another reason still deletes the slot clip, leaving nothing behind. Otherwise the first
+step that does not succeed stops the rest. Once the copy applied the result keeps the arranger clip's ref; a slot clip
+left behind is named in next.
 """
 
 from __future__ import annotations
@@ -64,6 +66,19 @@ async def empty_slot(client: Any, track: dict[str, Any], timeout_ms: int) -> dic
         args = {"target": track, **listed["next"]}
 
 
+async def refuse_covered_start(client: Any, to: dict[str, Any], timeout_ms: int) -> None:
+    """An arranger clip on the track that already covers start would refuse the copy: refuse before the import."""
+    listed = await client.call("arranger.list", {"target": to["track"]}, within("arranger.list", timeout_ms))
+    for row in listed["clips"]:
+        if row["start"] <= to["start"] < row["start"] + row["length"]:
+            raise bridge_error(
+                "overlap",
+                f"Arranger clip {row['name']!r} ({row['start']}..{row['start'] + row['length']}) already covers "
+                f"start {to['start']}; nothing was imported.",
+                next="Move or delete that clip (clips.move, clips.delete), or import at another start.",
+            )
+
+
 def finish(entries: list[dict[str, Any]], clip: dict[str, Any] | None, track: dict[str, Any]) -> str:
     """What is left to do after the first entry that did not succeed; refs are JSON to pass back as they are."""
     failed = next(e for e in entries if Outcome(e["outcome"]) not in SUCCEEDED)
@@ -79,10 +94,7 @@ def finish(entries: list[dict[str, Any]], clip: dict[str, Any] | None, track: di
             "clip. Never resend clips.copy or clips.import." + own
         )
     if failed["step"] == "copy":
-        return (
-            f"The file is in the launcher clip {dumps(clip)}, not on the arranger: copy it with clips.copy and delete "
-            "it with clips.delete, or delete it; do not repeat clips.import."
-        )
+        return refused_copy(failed, entries[2], clip, track)
     if unknown:
         return (
             f"The arranger clip is in this result; the delete is unknown: inspect launcher.list "
@@ -90,6 +102,27 @@ def finish(entries: list[dict[str, Any]], clip: dict[str, Any] | None, track: di
             "clips.delete." + own
         )
     return f"The arranger clip is in this result; the launcher clip {dumps(clip)} remains: delete it with clips.delete."
+
+
+def refused_copy(
+    copy: dict[str, Any], delete: dict[str, Any], clip: dict[str, Any] | None, track: dict[str, Any]
+) -> str:
+    """After a refused copy, the slot clip's cleanup decides what is left."""
+    if Outcome(delete["outcome"]) is Outcome.APPLIED:
+        return (
+            f"Nothing is left: the launcher clip the import made was deleted again. The copy said: "
+            f"{copy['message']} Then import again."
+        )
+    if delete["outcome"] == Outcome.UNKNOWN:
+        return (
+            f"The copy was refused and deleting the launcher clip is unknown: inspect launcher.list "
+            f"{dumps({'target': track})} for the launcher clip {dumps(clip)} before any further write; never "
+            "resend clips.delete or clips.import."
+        )
+    return (
+        f"The file is in the launcher clip {dumps(clip)}, not on the arranger: copy it with clips.copy and delete "
+        "it with clips.delete, or delete it; do not repeat clips.import."
+    )
 
 
 def verdict(entries: list[dict[str, Any]]) -> dict[str, Any]:
@@ -173,6 +206,7 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     if "kind" in to:  # a slot: the host's own import
         return dict(await client.call("clips.import", args, timeout_ms))
     file = describe(args["path"])
+    await refuse_covered_start(client, to, timeout_ms)
     slot = await empty_slot(client, to["track"], timeout_ms)
     # an error from the import changed nothing: it stays the call's error
     wire = {"to": slot, "path": args["path"]} | ({"stretch": args["stretch"]} if "stretch" in args else {})
@@ -184,11 +218,11 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
             client, Call("copy", "clips.copy", {"from": clip, "to": to}), within("clips.copy", timeout_ms)
         )
         entries.append(copied)
-        if Outcome(copied["outcome"]) is Outcome.APPLIED:
+        if Outcome(copied["outcome"]) is Outcome.UNKNOWN:  # the clip may be on the arranger: keep the source
+            entries.append({"step": "delete", **NOT_REACHED})
+        else:
             delete = Call("delete", "clips.delete", {"target": clip})
             entries.append(await run(client, delete, within(delete.method, timeout_ms)))
-        else:
-            entries.append({"step": "delete", **NOT_REACHED})
     else:
         entries += [{"step": "copy", **NOT_REACHED}, {"step": "delete", **NOT_REACHED}]
     return report(entries, imported, file, to["track"])
