@@ -18,8 +18,8 @@ def movement(lane: Lane, start: float, end: float) -> dict[str, Any]:
     """How the lane moves over [start, end), sampled at the edges and every point inside (exact for held and linear
     segments)."""
     assert lane.points  # only lanes with points are measured
-    beats = [start, *[p.beat for p in lane.points if start < p.beat < end], end]
-    values = [lane.value(b) or 0.0 for b in beats]
+    inside = [p.beat for p in lane.points if start < p.beat < end]
+    values = [lane.value(start), *[lane.value(b) for b in inside], lane.value(end, left=True)]
     first, last = values[0], values[-1]
     return {
         "start": round(first, 4),
@@ -38,7 +38,7 @@ def section_rows(song: Song, lanes: list[Lane], start: float, end: float) -> lis
         moved = movement(lane, start, end)
         bars = song.bar_of(end) - song.bar_of(start)
         ramp_from = max(start, bar)
-        before, at = lane.value(ramp_from) or 0.0, moved["end"]
+        before, at = lane.value(ramp_from), moved["end"]
         rows.append(
             {
                 "track": lane.track,
@@ -69,7 +69,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
             }
             for lane in song.lanes
         ],
-        "unread": list(song.lanes_unread),
+        "tracks": list(song.lane_tracks),
         "sections": [
             {**section.fields(), "lanes": section_rows(song, measured, start, end)} for section, start, end in parts
         ],
@@ -81,7 +81,9 @@ METRIC = Metric(
     ("project", "automation"),
     "automation.lanes.list of every track in the window, then automation.points.get of each lane that maps to a "
     "parameter ref. Values are normalized 0..1 as the lane stores them; a lane's value at a beat is held or linear "
-    "between its points (segment curves are not applied). Per section and lane: start, end, min and max value, travel "
+    "between its points (segment curves are not applied); a section's end is the value arriving there, so a step "
+    "exactly at the end belongs to the next section. A lane whose points.get pointsHash differs from the listed one "
+    "changed between the reads and is not measured. Per section and lane: start, end, min and max value, travel "
     "(summed absolute change), its direction, travelPerBar, and rampIntoEnd, the change over the last bar before the "
     "section's end. Lanes without a ref are listed with their reason and not measured.",
     compute,

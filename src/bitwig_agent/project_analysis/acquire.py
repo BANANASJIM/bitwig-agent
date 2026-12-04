@@ -161,22 +161,31 @@ def point(row: dict[str, Any]) -> Point:
     return Point(float(row["beat"]), float(row["value"]), row.get("interpolation") == "hold")
 
 
+CHANGED_BETWEEN = "the lane changed between automation.lanes.list and automation.points.get; read again"
+
+
 async def lanes(
     client: Any, rows: list[dict[str, Any]], timeout_ms: int
 ) -> tuple[tuple[Lane, ...], tuple[dict[str, Any], ...]]:
     """Every track's arranger automation lanes (automation.lanes.list) with the points of each lane that maps to a
-    ref (automation.points.get); the tracks whose list could not be read."""
+    ref (automation.points.get, kept only when its pointsHash is the listed one); per track its lane count, or null
+    with the failed read when its list could not be read (unknown, not an empty list)."""
     out: list[Lane] = []
-    unread: list[dict[str, Any]] = []
+    tracks: list[dict[str, Any]] = []
     for row in rows:
         failed: list[dict[str, Any]] = []
         listed = await optional(client, "automation.lanes.list", {"target": row["ref"]}, timeout_ms, failed)
-        unread += [{"track": row["ref"], **f} for f in failed]
-        for lane in (listed or {}).get("lanes", []):
+        if listed is None:
+            tracks.append({"track": row["ref"], "lanes": None, **failed[0]})
+            continue
+        tracks.append({"track": row["ref"], "lanes": len(listed["lanes"])})
+        for lane in listed["lanes"]:
             points, reason = None, lane.get("reason")
             if lane.get("target") is not None:
                 lost: list[dict[str, Any]] = []
                 read = await optional(client, "automation.points.get", {"target": lane["target"]}, timeout_ms, lost)
+                if read is not None and read["lane"]["pointsHash"] != lane["pointsHash"]:
+                    read, lost = None, [{"message": CHANGED_BETWEEN}]
                 points = None if read is None else tuple(point(p) for p in read.get("points", []))
                 reason = lost[0]["message"] if lost else None
             out.append(
@@ -191,7 +200,7 @@ async def lanes(
                     reason,
                 )
             )
-    return tuple(out), tuple(unread)
+    return tuple(out), tuple(tracks)
 
 
 async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = frozenset()) -> Song:
@@ -249,7 +258,7 @@ async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = froze
     tempo = None if bpm is None else ConstantTempo(float(bpm))
     mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
     rigs = await chains(client, tracks_listed["tracks"], timeout_ms) if "devices" in inputs else None
-    automation, lanes_unread = (
+    automation, lane_tracks = (
         await lanes(client, tracks_listed["tracks"], timeout_ms) if "automation" in inputs else (None, ())
     )
     return Song(
@@ -262,7 +271,7 @@ async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = froze
         channels=mixer,
         chains=rigs,
         lanes=automation,
-        lanes_unread=lanes_unread,
+        lane_tracks=lane_tracks,
     )
 
 

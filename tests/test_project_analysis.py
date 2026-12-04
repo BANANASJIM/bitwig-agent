@@ -225,6 +225,13 @@ class Host:
                     "automationClips": 0,
                 },
                 {
+                    "target": {"kind": "parameter", "id": "edited"},
+                    "name": "Width",
+                    "count": 2,
+                    "pointsHash": "before",
+                    "automationClips": 0,
+                },
+                {
                     "target": None,
                     "name": "Nested",
                     "count": 1,
@@ -239,10 +246,11 @@ class Host:
         if params["target"]["id"] == "gone":
             raise bridge_error("target_not_found", "lane parameter is gone")
         return {
+            "lane": {"pointsHash": "after" if params["target"]["id"] == "edited" else "h"},
             "points": [
                 {"beat": 0, "value": 0.2, "interpolation": "linear"},
                 {"beat": 8, "value": 0.6, "interpolation": "hold"},
-            ]
+            ],
         }
 
     def tracks_routing_get(self, params):
@@ -930,16 +938,17 @@ async def test_automation_lanes_with_refs_and_movement_per_section_from_the_host
     assert [(lane["name"], lane["target"] is not None, lane.get("reason")) for lane in lanes] == [
         ("Volume", True, None),
         ("Cutoff", True, "lane parameter is gone"),
+        ("Width", True, acquire.CHANGED_BETWEEN),
         ("Nested", False, "inside a chain"),
     ]
-    assert result["unread"] == [
-        {
-            "track": track_ref("v", "Vox"),
-            "method": "automation.lanes.list",
-            "reason": "native_unavailable",
-            "message": "no lane binding",
-        }
-    ]
+    assert result["tracks"][2] == {
+        "track": track_ref("v", "Vox"),
+        "lanes": None,
+        "method": "automation.lanes.list",
+        "reason": "native_unavailable",
+        "message": "no lane binding",
+    }
+    assert [row["lanes"] for row in result["tracks"]] == [4, 0, None, 0]
     start, verse = result["sections"]  # (start) 0-4 and verse 4-12 in 3/4
     assert start["lanes"] == [
         {
@@ -963,12 +972,25 @@ def test_a_lane_value_holds_ramps_and_extends_past_its_points():
         track_ref("k"), None, None, 3, None, 0, (Point(4, 0.0, True), Point(8, 1.0, False), Point(12, 0.5, False))
     )
     assert [lane.value(b) for b in (0, 6, 8, 10, 20)] == [0.0, 0.0, 1.0, 0.75, 0.5]
-    assert Lane(track_ref("k"), None, None, 0, None, 0, ()).value(3) is None
+    assert [lane.value(b, left=True) for b in (4, 8, 12)] == [0.0, 0.0, 0.5]
     falling = Lane(track_ref("k"), None, None, 2, None, 0, (Point(0, 1.0, False), Point(16, 0.0, False)))
     rows = automation_module.section_rows(song([]).song, [falling], 0, 16)
     assert (rows[0]["direction"], rows[0]["rampIntoEnd"]) == ("down", -0.25)
     flat = Lane(track_ref("k"), None, None, 1, None, 0, (Point(0, 0.5, False),))
     assert automation_module.section_rows(song([]).song, [flat], 0, 4)[0]["direction"] == "flat"
+
+
+def test_a_step_exactly_at_a_section_end_belongs_to_the_next_section():
+    held = Lane(track_ref("k"), None, None, 2, None, 0, (Point(0, 0.2, True), Point(8, 0.9, True)))
+    stepped = Lane(
+        track_ref("k"), None, None, 3, None, 0, (Point(0, 0.0, False), Point(8, 0.5, False), Point(8, 1.0, False))
+    )
+    model_ = song([]).song
+    for lane, arriving in ((held, 0.2), (stepped, 0.5)):
+        (a,) = automation_module.section_rows(model_, [lane], 0, 8)
+        (b,) = automation_module.section_rows(model_, [lane], 8, 16)
+        assert (a["end"], a["max"]) == (arriving, arriving)
+        assert b["start"] == lane.points[-1].value
 
 
 def test_the_automation_of_a_midi_file_is_null_with_a_reason():
