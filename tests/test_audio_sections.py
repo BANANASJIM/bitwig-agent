@@ -1,0 +1,237 @@
+"""audio.analyze channel selection and span/section slicing, on synthetic signals and (when present) a real mix."""
+
+import asyncio
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+from pydantic import ValidationError
+
+from bitwig_agent.audio import analysis, pipewire
+from bitwig_agent.errors import BridgeError
+from bitwig_agent.protocol import validate_call
+
+RATE = 48000
+BPM = 120.0  # two beats per second
+
+
+def tone(seconds, db=-6.0, hz=997.0, rate=RATE):
+    t = np.arange(int(seconds * rate)) / rate
+    return 10 ** (db / 20) * np.sin(2 * math.pi * hz * t)
+
+
+def write(path, *channels, rate=RATE):
+    sf.write(path, np.stack(channels, axis=1), rate, subtype="FLOAT")
+    return path
+
+
+def run(path, **args):
+    params, _ = validate_call("audio.analyze", {"path": str(path), **args})
+    return asyncio.run(pipewire.analyze(params))
+
+
+def steps(*levels, seconds=2.0):
+    """A 997 Hz tone whose level changes every `seconds` (one 4-beat bar at 120 bpm)."""
+    return np.concatenate([tone(seconds, db) for db in levels])
+
+
+@pytest.mark.parametrize(
+    ("channel", "peak"),
+    [(None, -12.04), ("mid", -12.04), ("left", -6.02), ("right", None), ("side", -12.04)],
+)
+def test_channel_picks_left_right_mid_or_side(tmp_path, channel, peak):
+    x = tone(1)
+    path = write(tmp_path / "a.wav", x, np.zeros_like(x))
+    out = run(path, mode="level", **({"channel": channel} if channel else {}))
+    assert out["analyzedChannel"] == (channel or "mid")
+    assert out["peakDb"] == (None if peak is None else pytest.approx(peak, abs=0.05))
+
+
+def test_a_mono_file_is_its_own_left_right_and_mid_and_has_no_side(tmp_path):
+    path = write(tmp_path / "m.wav", tone(1))
+    for channel in ("left", "right", "mid"):
+        assert run(path, mode="level", channel=channel)["peakDb"] == pytest.approx(-6.02, abs=0.05)
+    assert run(path, mode="level", channel="side")["peak"] == 0
+
+
+def test_loudness_reads_every_channel_unless_a_channel_is_named(tmp_path):
+    x = tone(4, db=-20)
+    path = write(tmp_path / "s.wav", x, x)
+    whole = run(path, mode="loudness")
+    assert (whole["analyzedChannel"], whole["channelLayout"]) == ("all", "stereo")
+    assert whole["integratedLufs"] == pytest.approx(-20.0, abs=0.05)
+    mid = run(path, mode="loudness", channel="mid")
+    assert (mid["analyzedChannel"], mid["channelLayout"]) == ("mid", "mono")
+    assert mid["integratedLufs"] == pytest.approx(-23.01, abs=0.05)  # one front channel: 3 dB under two speakers
+
+
+def test_sections_in_beats_give_one_result_each_with_their_bounds(tmp_path):
+    path = write(tmp_path / "s.wav", *[steps(-30, -20, -10)] * 2)
+    sections = [{"name": "quiet", "startBeat": 0, "endBeat": 4}, {"name": "loud", "startBeat": 8, "endBeat": 12}]
+    out = run(path, mode="loudness", bpm=BPM, sections=sections)
+    quiet, loud = out["sections"]
+    bounds = {"name": "quiet", "startBeat": 0, "endBeat": 4, "startSeconds": 0.0, "endSeconds": 2.0}
+    assert {k: quiet[k] for k in bounds} == bounds
+    assert (loud["startSeconds"], loud["endSeconds"]) == (4.0, 6.0)
+    assert quiet["integratedLufs"] == pytest.approx(-30.0, abs=0.05)
+    assert loud["integratedLufs"] == pytest.approx(-10.0, abs=0.05)
+    assert "limits" in out and "limits" not in quiet  # shared fields are stated once
+    assert out["channelLayout"] == "stereo"
+    assert "channelLayout" not in loud
+    assert out["provenance"]["metric"] == "audio.loudness"
+    assert out["units"]["integratedLufs"] == "LUFS"
+
+
+def test_offset_beats_is_the_beat_at_the_first_sample(tmp_path):
+    path = write(tmp_path / "o.wav", steps(-30, -20, -10))
+    out = run(path, mode="level", bpm=BPM, offsetBeats=-4, startBeat=0, endBeat=4)  # one bar of lead-in
+    assert (out["startSeconds"], out["endSeconds"], out["startBeat"]) == (2.0, 4.0, 0)
+    assert out["rmsDb"] == pytest.approx(-23.01, abs=0.05)
+    assert out["windows"][0]["t"] == 2.0
+
+
+def test_per_bar_loudness_uses_full_windows_on_the_beat_grid(tmp_path):
+    x = np.concatenate([steps(-30, -20, -10), tone(0.5, -10)])  # half a bar left over at the end
+    path = write(tmp_path / "b.wav", x, x)
+    out = run(path, mode="loudness", bpm=BPM, windowBeats=4, offsetBeats=8)
+    assert out["windowBeats"] == 4
+    assert [w["beat"] for w in out["windows"]] == [8, 12, 16]
+    assert [w["t"] for w in out["windows"]] == [0, 2, 4]
+    assert [w["integratedLufs"] for w in out["windows"]] == pytest.approx([-30, -20, -10], abs=0.05)
+
+
+def test_per_bar_loudness_agrees_with_pyloudnorm(tmp_path):
+    pyloudnorm = pytest.importorskip("pyloudnorm")
+    rng = np.random.default_rng(3)
+    x = rng.normal(0, 0.1, 6 * RATE) * np.repeat([0.3, 1.0, 0.6], 2 * RATE)
+    path = write(tmp_path / "n.wav", x, 0.7 * x)
+    windows = run(path, mode="loudness", windowSeconds=2.0)["windows"]
+    meter = pyloudnorm.Meter(RATE)
+    data = np.stack([x, 0.7 * x], axis=1)
+    expected = [meter.integrated_loudness(data[i * 2 * RATE : (i + 1) * 2 * RATE]) for i in range(3)]
+    assert [w["integratedLufs"] for w in windows] == pytest.approx(expected, abs=0.1)
+
+
+def test_a_seconds_span_reports_its_bounds_and_clamps_an_end_past_the_file(tmp_path):
+    path = write(tmp_path / "c.wav", steps(-30, -20))
+    out = run(path, mode="level", startSeconds=2, endSeconds=9)
+    assert (out["startSeconds"], out["endSeconds"], out["endClamped"]) == (2.0, 4.0, True)
+    assert out["rmsDb"] == pytest.approx(-23.01, abs=0.05)
+    inside = run(path, mode="level", startSeconds=0.5, endSeconds=1.5)
+    assert "endClamped" not in inside
+
+
+def test_every_mode_honours_the_span(tmp_path):
+    clicks = np.zeros(4 * RATE)
+    for start in range(int(0.1 * RATE), len(clicks), RATE // 2):
+        clicks[start : start + 2400] = 0.8 * np.exp(-np.arange(2400) / 400) * np.sin(np.arange(2400) * 0.13)
+    path = write(tmp_path / "k.wav", clicks, clicks)
+    onsets = run(path, mode="onsets", startSeconds=1, endSeconds=2)["onsets"]
+    assert onsets and all(1 <= t < 2 for t in onsets)
+    pitch = run(path, mode="mono_pitch", startSeconds=1, endSeconds=3)
+    assert pitch["notes"] and all(1 <= n["t"] < 3 for n in pitch["notes"])
+    probe = run(path, mode="probe", startSeconds=1, endSeconds=1.5)
+    assert (probe["startSeconds"], probe["count"]) == (1.0, 50)
+    bands = run(path, mode="bands", startSeconds=1, endSeconds=3, windowSeconds=1.0)
+    assert [w["t"] for w in bands["windows"]] == [1.0, 2.0]
+
+
+def test_bands_correlation_is_over_the_span(tmp_path):
+    x = tone(4)
+    right = np.concatenate([x[: 2 * RATE], -x[2 * RATE :]])
+    path = write(tmp_path / "p.wav", x, right)
+    sections = [
+        {"name": "same", "startSeconds": 0, "endSeconds": 2},
+        {"name": "flipped", "startSeconds": 2, "endSeconds": 4},
+    ]
+    same, flipped = run(path, mode="bands", sections=sections)["sections"]
+    assert (same["stereoCorrelation"], flipped["stereoCorrelation"]) == (1.0, -1.0)
+
+
+def test_reference_compares_the_same_span_and_channel(tmp_path):
+    path = write(tmp_path / "a.wav", steps(-30, -20), np.zeros(4 * RATE))
+    ref = write(tmp_path / "r.wav", steps(-36, -26), np.zeros(4 * RATE))
+    out = run(path, mode="level", startSeconds=2, windowSeconds=1.0, reference=str(ref), channel="left")
+    assert [w["deltaDb"] for w in out["windows"]] == pytest.approx([6.0, 6.0], abs=0.05)
+
+
+def test_window_bounds_stay_on_the_exact_grid():
+    seconds = 60 / 155 * 4  # a bar at 155 bpm is not a whole number of samples
+    bounds = analysis.window_bounds(100 * 74322 + 10, RATE, seconds)
+    assert bounds[99][0] == round(99 * seconds * RATE)  # no drift after 99 bars
+    assert bounds[-1] == (bounds[-2][1], 100 * 74322 + 10)
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"startBeat": 0}, "need bpm"),
+        ({"bpm": 120, "offsetBeats": 2}, None),
+        ({"offsetBeats": 2}, "need bpm"),
+        ({"sections": [{"name": "a", "startBeat": 0, "endBeat": 4}]}, "need bpm"),
+        ({"startSeconds": 1, "skipSeconds": 1}, "replace skipSeconds"),
+        ({"sections": [{"name": "a", "startSeconds": 0, "endSeconds": 1}], "startSeconds": 1}, "sections replaces"),
+        ({"bpm": 120, "startBeat": 0, "startSeconds": 1}, "not both"),
+        ({"startSeconds": 2, "endSeconds": 1}, "must be after"),
+        ({"sections": [{"name": "a", "startSeconds": 0}]}, "needs a start"),
+        ({"sections": [{"name": "a", "startSeconds": 1, "endSeconds": 1}]}, "must be after"),
+    ],
+)
+def test_span_arguments_are_validated(tmp_path, args, message):
+    call = {"path": str(tmp_path / "a.wav"), "mode": "level", **args}
+    if message is None:
+        validate_call("audio.analyze", call)
+        return
+    with pytest.raises(ValidationError, match=message):
+        validate_call("audio.analyze", call)
+
+
+def test_spectrogram_takes_one_span_not_sections(tmp_path):
+    call = {"path": str(tmp_path / "a.wav"), "mode": "bands", "spectrogramPath": str(tmp_path / "s.png")}
+    validate_call("audio.analyze", {**call, "startSeconds": 1})
+    with pytest.raises(ValidationError, match="sections replaces"):
+        validate_call("audio.analyze", {**call, "sections": [{"name": "a", "startSeconds": 0, "endSeconds": 1}]})
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        ({"startSeconds": 5}, "starts beyond the end"),
+        ({"bpm": BPM, "offsetBeats": 4, "startBeat": 0}, "starts before the file"),
+        ({"bpm": BPM, "startBeat": 2, "endSeconds": 0.5}, "ends before it starts"),
+        ({"sections": [{"name": "late", "startSeconds": 3, "endSeconds": 4}]}, "section 'late' starts beyond"),
+    ],
+)
+def test_spans_outside_the_file_are_refused(tmp_path, args, message):
+    path = write(tmp_path / "a.wav", tone(2))
+    with pytest.raises(BridgeError, match=message):
+        run(path, mode="level", **args)
+
+
+# A real mix: kawaii-bass-v3 (155 bpm, beat 0 at the file start). Expected values are the dogfood's own measurement
+# (pyloudnorm on the same beat ranges, analysis/m_final.json); pyloudnorm's approximate shelf reads about 0.04 LU
+# lower on this material than the standard's coefficients do.
+V3 = Path.home() / "Dev/bitwig-hosts/showcase/kawaii-bass-v3/kawaii-bass-v3.wav"
+V3_SECTIONS = {
+    "intro": (0, 32, -12.65),
+    "build1": (96, 128, -13.85),
+    "drop1A": (128, 160, -8.53),
+    "breakA": (192, 224, -15.96),
+    "drop2B": (320, 352, -7.34),
+    "outro": (384, 416, -9.73),
+}
+V3_BARS = {24: -16.4, 31: -11.5, 32: -8.2, 71: -11.8, 72: -7.9}  # bar index (0-based) -> LUFS
+
+
+@pytest.mark.skipif(not V3.exists(), reason="kawaii-bass-v3 mix not on this machine")
+def test_section_and_bar_loudness_match_the_dogfood_measurement():
+    sections = [{"name": k, "startBeat": a, "endBeat": b} for k, (a, b, _) in V3_SECTIONS.items()]
+    out = run(V3, mode="loudness", bpm=155, sections=sections)
+    for row in out["sections"]:
+        assert row["integratedLufs"] == pytest.approx(V3_SECTIONS[row["name"]][2], abs=0.1), row["name"]
+    bars = run(V3, mode="loudness", bpm=155, windowBeats=4)["windows"]
+    for index, lufs in V3_BARS.items():
+        assert bars[index]["beat"] == index * 4
+        assert bars[index]["integratedLufs"] == pytest.approx(lufs, abs=0.15), index

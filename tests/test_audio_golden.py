@@ -13,7 +13,7 @@ import soundfile as sf
 from audio_golden import key, run_all, sine, write
 
 import bitwig_agent.audio
-from bitwig_agent.audio import analysis, loudness, pipewire
+from bitwig_agent.audio import analysis, loudness, pipewire, source
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
@@ -22,6 +22,7 @@ RATE = 48000
 
 # Intended differences from the baseline, each explained in the PR that replaced the stdlib DSP:
 TEXT_CHANGED = {"limits", "note"}  # wording about the new filters / removed "pure Python" timing
+RENAMED = {"analyzedChannel"}  # 0 became "left" when channel arrived (the calls pin channel=left)
 TRUE_PEAK_DB = 0.2  # resample_poly's filter instead of a 24-tap windowed sinc; wideband noise moves most
 CHROMA_SHARE = 0.02  # the anti-alias low-pass removes folded energy that small shares carried
 NUMERIC_FLOOR_DB = -200.0  # bandsDb this low is FFT round-off of an empty band, not a measurement
@@ -48,6 +49,8 @@ def _diff(old, new, path, out):
 def _allowed(signal, path, field, old, new):
     if field in TEXT_CHANGED:
         return True
+    if field in RENAMED:
+        return (old, new) == (0, "left")
     if field in ("truePeakDbtp", "perChannelTruePeakDbtp"):
         return all(abs(a - b) <= TRUE_PEAK_DB for a, b in zip(np.atleast_1d(old), np.atleast_1d(new), strict=True))
     if ".chroma" in path and signal not in ALIASED and field != "name":
@@ -116,8 +119,9 @@ def test_chroma_floor_is_relative_to_the_total_power(tmp_path, level_db, kept):
 
 def test_unrelated_import_errors_are_not_reported_as_the_missing_extra(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "soundfile", None)
-    monkeypatch.delitem(sys.modules, "bitwig_agent.audio.analysis")
-    monkeypatch.delattr(bitwig_agent.audio, "analysis")
+    for name in ("analysis", "source", "spans"):  # the modules that import soundfile, directly or not
+        monkeypatch.delitem(sys.modules, f"bitwig_agent.audio.{name}")
+        monkeypatch.delattr(bitwig_agent.audio, name)
     with pytest.raises(BridgeError, match="soundfile is missing"):
         run_analyze(tmp_path / "x.wav", mode="level")
     monkeypatch.setitem(sys.modules, "bitwig_agent.audio.loudness", None)  # a broken install, not the extra
@@ -167,7 +171,7 @@ def test_reader_rejects_low_rates_and_large_files(tmp_path, monkeypatch):
     with pytest.raises(BridgeError, match="sample rate"):
         run_analyze(tmp_path / "low.wav", mode="level")
     write(tmp_path / "ok.wav", [sine(440, 0.1, RATE)], RATE, 16)
-    monkeypatch.setattr(analysis, "MAX_BYTES", 100)
+    monkeypatch.setattr(source, "MAX_BYTES", 100)
     with pytest.raises(BridgeError, match="256 MiB"):
         run_analyze(tmp_path / "ok.wav", mode="level")
 
@@ -184,8 +188,9 @@ def test_true_peak_covers_every_chunk_of_a_long_signal(monkeypatch):
 
 def test_missing_audio_extra_names_the_install_command(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "numpy", None)
-    monkeypatch.delitem(sys.modules, "bitwig_agent.audio.analysis")
-    monkeypatch.delattr(bitwig_agent.audio, "analysis")
+    for name in ("analysis", "source", "spans"):  # the modules that import soundfile, directly or not
+        monkeypatch.delitem(sys.modules, f"bitwig_agent.audio.{name}")
+        monkeypatch.delattr(bitwig_agent.audio, name)
     with pytest.raises(BridgeError) as error:
         run_analyze(tmp_path / "x.wav", mode="level")
     assert error.value.error["reason"] == "unsupported_platform"

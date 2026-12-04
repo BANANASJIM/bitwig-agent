@@ -182,12 +182,3 @@ def test_length_cap_names_the_fix(tmp_path, monkeypatch):
     with pytest.raises(BridgeError) as error:
         analyze(tmp_path / "long.wav")
     assert "skipSeconds" in str(error.value)
-
-
-def test_existing_modes_still_read_channel_zero(tmp_path):
-    tone = sine(-6, 997, 1)
-    write_float_wav(tmp_path / "e.wav", [tone, [0.0] * len(tone)])
-    params, _ = validate_call("audio.analyze", {"path": str(tmp_path / "e.wav"), "mode": "level"})
-    out = asyncio.run(pipewire.analyze(params))
-    assert out["analyzedChannel"] == 0
-    assert out["peakDb"] == pytest.approx(-6.02, abs=0.05)
