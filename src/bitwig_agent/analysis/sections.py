@@ -79,19 +79,20 @@ class Meter(Protocol):
 
 @dataclass(frozen=True)
 class ConstantMeter:
-    """One time signature throughout, bar 1 at beat 0."""
+    """One time signature throughout; bar 1 starts at origin_beat (4 for a one-bar 4/4 lead-in, which is bar 0)."""
 
     beats_per_bar: float = 4.0
+    origin_beat: float = 0.0
 
     def bars(self, start: float, end: float) -> list[Bar]:
-        return bars(start, end, self.beats_per_bar)
+        return bars(start, end, self.beats_per_bar, self.origin_beat)
 
     def bar_of(self, beat: float) -> float:
-        """The 1-based bar position of a beat; fractional inside a bar."""
-        return 1 + beat / self.beats_per_bar
+        """The bar position of a beat, 1 at origin_beat; fractional inside a bar."""
+        return 1 + (beat - self.origin_beat) / self.beats_per_bar
 
     def beat_of(self, bar: float) -> float:
-        return (bar - 1) * self.beats_per_bar
+        return self.origin_beat + (bar - 1) * self.beats_per_bar
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,7 @@ class Section:
 
 @dataclass(frozen=True)
 class Bar:
-    """Bar number (bar 1 starts at beat 0) and its beats."""
+    """Bar number (bar 1 starts at the meter's origin, beat 0 by default) and its beats."""
 
     number: int
     start: float
@@ -179,13 +180,14 @@ class Bar:
 BAR_EPSILON = 1e-3  # beats: a bound one sample off a bar line still counts as on it
 
 
-def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0) -> list[Bar]:
-    """The full bars between two beats, on the grid of bar 1 at beat 0 (one meter throughout)."""
-    first = math.ceil(start_beat / beats_per_bar - BAR_EPSILON / beats_per_bar)
+def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0, origin_beat: float = 0.0) -> list[Bar]:
+    """The full bars between two beats, on the grid of bar 1 at origin_beat (one meter throughout; bars before the
+    origin are numbered 0, -1, ...)."""
+    first = math.ceil((start_beat - origin_beat) / beats_per_bar - BAR_EPSILON / beats_per_bar)
     out = []
     k = first
-    while (k + 1) * beats_per_bar <= end_beat + BAR_EPSILON:
-        out.append(Bar(k + 1, k * beats_per_bar, (k + 1) * beats_per_bar))
+    while origin_beat + (k + 1) * beats_per_bar <= end_beat + BAR_EPSILON:
+        out.append(Bar(k + 1, origin_beat + k * beats_per_bar, origin_beat + (k + 1) * beats_per_bar))
         k += 1
     return out
 

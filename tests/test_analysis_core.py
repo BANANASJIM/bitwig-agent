@@ -194,6 +194,13 @@ def test_a_piecewise_tempo_integrates_its_changes_both_ways():
     assert late.beat(late.seconds(1)) == pytest.approx(1)
 
 
-def test_a_constant_meter_is_the_bar_grid():
+def test_a_constant_meter_is_the_bar_grid_from_its_origin():
     meter = ConstantMeter(3)
     assert (meter.bar_of(6), meter.beat_of(3), [b.number for b in meter.bars(0, 9)]) == (3, 6, [1, 2, 3])
+    lead_in = ConstantMeter(4, origin_beat=4)
+    assert (lead_in.bar_of(4), lead_in.bar_of(2), lead_in.beat_of(3)) == (1, 0.5, 12)
+    assert [b.fields() for b in lead_in.bars(0, 12)] == [
+        {"bar": 0, "startBeat": 0, "endBeat": 4},
+        {"bar": 1, "startBeat": 4, "endBeat": 8},
+        {"bar": 2, "startBeat": 8, "endBeat": 12},
+    ]
