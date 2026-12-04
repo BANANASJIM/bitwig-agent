@@ -1258,3 +1258,16 @@ def test_a_result_left_out_for_the_size_of_the_response_is_read_by_itself():
     replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
     assert asyncio.run(replay.call("notes.get", {"target": {"id": "c"}}, 5000)) == {"notes": []}
     assert asked[-1] == ("notes.get", {"target": {"id": "c"}})
+
+
+def test_a_backbone_read_left_out_for_size_is_read_by_itself():
+    left_out = bridge_error("limit_reached", "too large", "read it").error
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            if method == "project.read":
+                return {"reads": [{"method": "tracks.list", "error": left_out}]}
+            return {"tracks": []}
+
+    replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert asyncio.run(replay.call("tracks.list", {}, 5000)) == {"tracks": []}

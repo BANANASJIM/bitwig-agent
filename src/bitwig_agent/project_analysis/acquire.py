@@ -425,7 +425,7 @@ async def read_project(client: Any, include_muted: bool, inputs: frozenset[str])
             params["includeMuted"] = True
         page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
         for entry in page["reads"]:
-            if entry["method"] in BACKBONE and "error" in entry:
+            if entry["method"] in BACKBONE and entry.get("error", {}).get("reason") not in (None, "limit_reached"):
                 raise BridgeError(entry["error"])  # a page without its tracks or clips cannot be read from
         entries += page["reads"]
         if "truncated" not in page:

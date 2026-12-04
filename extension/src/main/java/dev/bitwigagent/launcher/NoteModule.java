@@ -197,7 +197,7 @@ public final class NoteModule implements HostModule {
                 entry.add("error", Errors.error(Errors.cause(error)));
                 refused.add(entry);
             }
-            scheduler.post(() -> done.accept(refused));
+            scheduler.post(() -> done.accept(refused), 0);
         });
         scheduler.afterNative(
                 op,

@@ -294,6 +294,8 @@ public final class ProjectReadModuleTest {
         HostOperation op = new HostOperation(tasks.after(1000));
         JsonObject p = json("{\"limit\":50,\"include\":[\"mixer\"]}");
         scheduler.schedule(op, () -> module.dispatch(op, "project.read", p), 0);
+        tasks.take().run();
+        tasks.advance(5_000_000_000L); // a stalled controller: the request is past its deadline when the watchdog runs
         while (!tasks.isEmpty() && !op.result.isDone()) tasks.take().run();
         JsonObject out = op.result.join();
         assertTrue(out.getAsJsonArray("reads").get(0).getAsJsonObject().has("result"), "what was read is kept");
@@ -314,5 +316,22 @@ public final class ProjectReadModuleTest {
                 "limit_reached", left.getAsJsonObject("error").get("reason").getAsString());
         assertTrue(left.getAsJsonObject("error").get("next").getAsString().contains("tracks.get"));
         assertTrue(out.getAsJsonArray("reads").get(0).getAsJsonObject().has("result"), "smaller reads stay");
+    }
+
+    @Test
+    void theBudgetCountsUtf8BytesNotCharacters() {
+        world(row("lead", false));
+        JsonObject wide = new JsonObject();
+        wide.addProperty("text", "\u6f22".repeat(ProjectReadModule.BUDGET / 3 + 100));
+        answers.put("tracks.get lead", wide);
+        JsonObject out = run("{\"include\":[\"mixer\"]}");
+        assertEquals(
+                "limit_reached",
+                out.getAsJsonArray("reads")
+                        .get(4)
+                        .getAsJsonObject()
+                        .getAsJsonObject("error")
+                        .get("reason")
+                        .getAsString());
     }
 }
