@@ -27,10 +27,33 @@ def bar_key(first: int, last: int) -> str:
     return str(first) if first == last else f"{first}-{last}"
 
 
+def shared_names(view: dict[str, Any]) -> dict[str, list[str]]:
+    """The track ids behind each name that more than one track has: the intent matches by name, so none is locked."""
+    ids: dict[str, list[str]] = {}
+    for track in view["tracks"]:
+        ids.setdefault(track["name"], []).append(track["ref"]["id"])
+    return {name: found for name, found in ids.items() if len(found) > 1}
+
+
+def omitted(view: dict[str, Any]) -> tuple[dict[str, str], ...]:
+    """The shaping warning naming the tracks the intent leaves out for sharing a name, with their ids."""
+    shared = shared_names(view)
+    if not shared:
+        return ()
+    named = "; ".join(f"{name!r}: {', '.join(found)}" for name, found in shared.items())
+    return (
+        {
+            "warning": "tracks_omitted",
+            "message": "Left out of the intent, which names tracks, because several tracks share the name (track ids): "
+            + named
+            + ". Rename them to lock them.",
+        },
+    )
+
+
 def export(view: dict[str, Any]) -> dict[str, Any]:
     song = view["song"]
-    names = [t["name"] for t in view["tracks"]]
-    ambiguous = {n for n in names if names.count(n) > 1}  # matched by name, so a shared name is never locked
+    ambiguous = set(shared_names(view))
     declared = song["key"]["declared"]
     out: dict[str, Any] = {
         "intent": 1,

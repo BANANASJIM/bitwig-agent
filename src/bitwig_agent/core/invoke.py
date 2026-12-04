@@ -17,7 +17,7 @@ from bitwig_agent.protocol import (
     validate_call,
 )
 from bitwig_agent.protocol.alternatives import alternatives_for
-from bitwig_agent.protocol.base import SUCCEEDED, Outcome
+from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,19 @@ def invalid_params_error(message: str) -> Error:
 def invalid_params(name: str, exc: Exception) -> Error:
     reason, next = invalid_params_reason(exc)
     return Error(bridge_error(reason, invalid_params_message(name, exc), next).error, usage=True)
+
+
+def execution_failure(name: str, exc: Exception) -> Error:
+    """What went wrong while a validated call ran: bad input a handler named, else a failure inside the toolkit,
+    whose message says the call was valid and is not to be changed."""
+    if isinstance(exc, InputError):
+        return Error(bridge_error(exc.reason, str(exc), exc.next).error, usage=True)
+    message = (
+        f"{name} failed inside the toolkit ({type(exc).__name__}: {exc}); the call was valid, so do not change its "
+        "arguments to avoid this. A method that writes may have changed the host before failing: read the state it "
+        "touches before repeating it."
+    )
+    return Error(bridge_error("internal", message).error)
 
 
 def ask_help(arguments: Mapping[str, Any]) -> Envelope:
@@ -140,4 +153,4 @@ async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | Non
     except HostChanged as exc:
         return Result(exc.result)
     except (ValueError, TypeError, RecursionError) as exc:
-        return invalid_params(name, exc)
+        return execution_failure(name, exc)

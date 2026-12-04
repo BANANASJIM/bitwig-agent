@@ -34,6 +34,8 @@ MIN_SPIKE_GAP_SECONDS = 0.05
 DEFAULT_BEATS_PER_BAR = 4.0
 MIN_ENVELOPE_FRAMES = 10
 MIN_TILT_BANDS = 3
+SILENT_DB = -120.0  # a band whose RMS envelope never rises above this has no signal to measure
+SILENCE_NOTE = "no signal in the high band: its level figures and spikes are null (the envelope has no level to report)"
 
 UNITS = {
     "ltasDb": "dB re total power",
@@ -53,6 +55,7 @@ RESOLUTION = {
     "hfP50Db": 0.01,
     "hfP99Db": 0.01,
     "hfP99MinusP50Db": 0.01,
+    "hfSpikes": 1,
     "hfSpikesPerMinute": 0.01,
     "excessDb": 0.1,
 }
@@ -101,6 +104,14 @@ def hf_spikes(
     env = hf_envelope_db(clip, band, hop)
     if len(env) < MIN_ENVELOPE_FRAMES:
         return {"hfNote": f"the span is too short for the {HOP_SECONDS * 1000:g} ms high-band envelope"}
+    if np.max(env) < SILENT_DB:
+        return {
+            "hfBandHz": [band.lo, round(band.hi, 1)],
+            **dict.fromkeys(("hfP50Db", "hfP99Db", "hfP99MinusP50Db", "hfSpikes", "hfSpikesPerMinute"), None),
+            "spikeDb": spike_db,
+            "spikes": [],
+            "silenceNote": SILENCE_NOTE,
+        }
     p50, p99 = (float(v) for v in np.percentile(env, [50, 99]))
     size = max(3, round(BASELINE_SECONDS / hop_seconds)) | 1
     excess = env - median_filter(env, size=size, mode="nearest")

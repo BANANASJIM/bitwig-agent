@@ -18,6 +18,7 @@ from bitwig_agent.grid import raw_scales
 from bitwig_agent.grid.bundled import bundled_schema
 from bitwig_agent.grid.display import SECONDS_PARAMS
 from bitwig_agent.grid.names import resolve
+from bitwig_agent.protocol.base import InputError
 
 DEFAULT_ROOTS = ("/opt/bitwig-studio",)
 LANGS = ("en", "de", "es", "fr", "ja", "ko", "zh")
@@ -56,7 +57,7 @@ PREFIX_ALIASES: dict[str, tuple[str, ...]] = {
 MIN_PLURAL_STEM_LENGTH = 3
 
 
-class DocsUnavailable(ValueError):
+class DocsUnavailable(InputError):
     """The Bitwig resource files cannot be found or read."""
 
 
@@ -409,9 +410,9 @@ def resolve_type(modules: dict[str, Any], value: str) -> str:
     if len(matches) == 1:
         return matches[0]
     if matches:
-        raise ValueError(f"Grid module {value!r} is ambiguous: {matches}; use the exact name or typeId")
+        raise InputError(f"Grid module {value!r} is ambiguous: {matches}; use the exact name or typeId")
     close = difflib.get_close_matches(value, list(modules), n=5, cutoff=0.5)
-    raise ValueError(
+    raise InputError(
         f"Unknown Grid module {value!r}" + (f"; did you mean {close}?" if close else "; use query to search")
     )
 
@@ -437,10 +438,16 @@ def _score(terms: set[str], name: str, desc: str, keywords: str, category: str |
     return score
 
 
-def search(docs: Docs, modules: dict[str, Any], query: str, limit: int) -> list[dict[str, Any]]:
+def query_terms(query: str) -> set[str]:
+    """The words of a search query; checked before the docs are loaded, so a bad query reads the same without Bitwig."""
     terms = _tokens(query)
     if not terms:
-        raise ValueError("query needs at least one word")
+        raise InputError("query needs at least one word")
+    return terms
+
+
+def search(docs: Docs, modules: dict[str, Any], query: str, limit: int) -> list[dict[str, Any]]:
+    terms = query_terms(query)
     ranked = []
     for name, info in modules.items():
         rid = docs.resource_id(name)
@@ -468,6 +475,8 @@ def mapping_report(root: str | os.PathLike[str] | None = None, lang: str = "en")
 
 def describe(args: dict[str, Any]) -> dict[str, Any]:
     """Tool entry point; `args` is the validated GridDescribeArgs dump."""
+    if "query" in args:
+        query_terms(args["query"])
     docs = get_docs(args.get("installationRoot"), args.get("lang", "en"))
     modules = bundled_schema()["modules"]
     if "type" in args:

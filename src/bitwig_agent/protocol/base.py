@@ -12,7 +12,6 @@ from pydantic.config import JsonDict
 from bitwig_agent.protocol.annotations import Annotations
 from bitwig_agent.protocol.limits import (
     DEFAULT_TIMEOUT_MS,
-    DEVICE_WINDOW,
     LONG_TIMEOUT_MS,
     MAX_TIMEOUT_MS,
     MIN_TIMEOUT_MS,
@@ -150,7 +149,14 @@ REASONS: dict[str, ErrorCode] = {reason: code for code, names in _REASONS_BY_COD
 """The closed reason list: each reason belongs to one error code and also explains a result entry."""
 
 
-class ReasonError(ValueError):
+class InputError(ValueError):
+    """A call's own input is wrong: the one ValueError a handler raises that is invalid_params, not a toolkit failure."""
+
+    reason = "invalid_params"
+    next: str | None = None
+
+
+class ReasonError(InputError):
     """A validator's refusal with an invalid_params reason more specific than invalid_params, and maybe a next."""
 
     def __init__(self, reason: str, message: str, next: str | None = None):
@@ -252,17 +258,7 @@ class StatusArgs(StrictModel):
     timeoutMs: int = Field(default=DEFAULT_TIMEOUT_MS, ge=MIN_TIMEOUT_MS, le=MAX_TIMEOUT_MS)
 
 
-class DeviceArgs(StatusArgs):
-    trackId: Uuid
-
-
-class ParameterArgs(DeviceArgs):
-    deviceIndex: int = Field(ge=0, le=DEVICE_WINDOW - 1)
-    expectedDeviceName: Nonempty
-
-
 TRACK = "12345678-1234-1234-1234-123456789abc"
-TARGET = {"trackId": TRACK, "deviceIndex": 0, "expectedDeviceName": "Poly Grid"}
 
 
 PROJECT_READY = ("projectReady",)
@@ -327,6 +323,10 @@ class ToolSpec:
             if getattr(constraint, "le", None) is not None:
                 return int(constraint.le)
         return MAX_TIMEOUT_MS
+
+    def bound(self, timeout_ms: int) -> int:
+        """The wait a child read of a longer call may use: the call's, up to this method's own ceiling."""
+        return min(timeout_ms, self.max_timeout_ms)
 
     def describe(self) -> dict[str, Any]:
         return {

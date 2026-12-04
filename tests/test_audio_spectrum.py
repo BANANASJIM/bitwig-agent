@@ -146,6 +146,14 @@ def test_silence_has_no_spectrum_and_no_tilt(tmp_path):
     assert out["tiltDbPerOctave"] is None
 
 
+def test_a_silent_high_band_reports_null_and_a_note_never_a_floor_level(tmp_path):
+    out = run(write(tmp_path / "z.wav", np.zeros(RATE), np.zeros(RATE)), mode="spectrum")
+    for field in ("hfP50Db", "hfP99Db", "hfP99MinusP50Db", "hfSpikes", "hfSpikesPerMinute"):
+        assert out[field] is None
+    assert (out["spikes"], out["hfBandHz"]) == ([], [4000.0, 12000.0])
+    assert "no signal in the high band" in out["silenceNote"]
+
+
 def test_a_single_band_has_no_tilt():
     assert spectrum.tilt([-3.0, -4.0], [1000.0, 1250.0]) is None
 

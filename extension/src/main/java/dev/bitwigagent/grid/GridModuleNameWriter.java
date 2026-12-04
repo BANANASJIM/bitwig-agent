@@ -70,7 +70,7 @@ public final class GridModuleNameWriter {
                 contexts.capture(target.target, target.graph, before.modules, null, check);
         boolean changed = !previous.custom.equals(request.customName);
         Runnable mutation = changed ? nativeWriter.prepareSet(selected, request.customName) : null;
-        guard(target, source, before, context, check);
+        guard(target, before, context, check);
         Names ready = names(selected);
         request.requireExpected(ready.custom);
         if (!previous.effective.equals(ready.effective))
@@ -86,11 +86,11 @@ public final class GridModuleNameWriter {
             try {
                 values.documentThread();
                 check.run();
-                guard(target, source, before, context, check);
+                guard(target, before, context, check);
                 Names actual = names(selected);
                 requireActual(actual, request);
                 JsonObject graph = snapshots.snapshot(source, 0, MAX_MODULES, false, false, null, check);
-                guard(target, source, before, context, check);
+                guard(target, before, context, check);
                 Names finalNames = names(selected);
                 requireActual(finalNames, request);
                 if (!actual.effective.equals(finalNames.effective))
@@ -137,7 +137,6 @@ public final class GridModuleNameWriter {
 
     private void guard(
             GridSnapshotReader.NativeTarget target,
-            DeviceSources.Source source,
             Members before,
             GridTopologyContext.Capture context,
             Runnable check) {

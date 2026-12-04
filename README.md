@@ -4,7 +4,7 @@
 [![GitHub release](https://img.shields.io/github/v/release/BANANASJIM/bitwig-agent?include_prereleases)](https://github.com/BANANASJIM/bitwig-agent/releases)
 [![PyPI version](https://img.shields.io/pypi/v/bitwig-agent)](https://pypi.org/project/bitwig-agent/)
 [![AUR version](https://img.shields.io/aur/version/bitwig-agent)](https://aur.archlinux.org/packages/bitwig-agent)
-[![Bitwig 6.1.4 | 6.1.7 | 6.1.10](https://img.shields.io/badge/Bitwig-6.1.4%20%7C%206.1.7%20%7C%206.1.10-orange)](#supported-bitwig-versions)
+[![Bitwig 6.1.10 | 6.1.7 maintained, 6.1.4 best-effort](https://img.shields.io/badge/Bitwig-6.1.10%20%7C%206.1.7%20maintained%20%C2%B7%206.1.4%20best--effort-orange)](#supported-bitwig-versions)
 [![MIT license](https://img.shields.io/github/license/BANANASJIM/bitwig-agent)](https://github.com/BANANASJIM/bitwig-agent/blob/main/LICENSE)
 
 **Control Bitwig Studio from an MCP client or the command line.** Inspect tracks and devices, edit MIDI clips, and author **The Grid** patches through structured tools. Your agent owns planning; this thin bridge provides bounded controls and observed results, not an autonomous music workflow or automatic GUI fallback.
@@ -12,7 +12,7 @@
 [Quickstart](#quickstart) · [Documentation](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
 
 > **Experimental — use a disposable project and keep backups.**
-> **`0.6.0` supports Bitwig 6.1.4, 6.1.7 and 6.1.10 for private Grid/modulator access**, each with an exact loaded host-JAR check; other versions fail closed. Older releases keep their own boundary ([supported versions](#supported-bitwig-versions)). `0.6.0` speaks protocol 0.5 with no 0.4 compatibility. Update Python and the extension together. The [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) lists, task by task, what is natively verified on Linux; also read the [bounded native evidence](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md) and [safety boundaries](#safety-and-compatibility).
+> **`0.6.0` supports Bitwig 6.1.10 and 6.1.7 (maintained) and 6.1.4 (best-effort) for private Grid/modulator access**, each with an exact loaded host-JAR check; other versions fail closed. Older releases keep their own boundary ([supported versions](#supported-bitwig-versions)). `0.6.0` speaks protocol 0.5 with no 0.4 compatibility. Update Python and the extension together. The [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) lists, task by task, what is natively verified on Linux; also read the [bounded native evidence](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md) and [safety boundaries](#safety-and-compatibility).
 
 ## Quickstart
 
@@ -99,12 +99,12 @@ For an agent, copy the complete [portable skill folder](https://github.com/BANAN
 
 | bitwig-agent | Bitwig Studio |
 |---|---|
-| 0.6.0 | 6.1.4, 6.1.7, 6.1.10 |
+| 0.6.0 | 6.1.10, 6.1.7 (maintained); 6.1.4 (best-effort) |
 | 0.5.0 | 6.1.4, 6.1.7 |
 | 0.2.0 – 0.4.0 | 6.1.4 |
 | 0.1.0 – 0.1.2 | 6.1.3 |
 
-Each release gates private access to the exact host JARs it maps; `bitwig-agent status` lists the versions as `supportedBitwig`.
+Maintained means the latest Bitwig version and the previous one: they are tested and extended. Older mapped versions are best-effort: they ship, but are not tested or extended. Each release gates private access to the exact host JARs it maps; `bitwig-agent status` lists the versions as `supportedBitwig`.
 
 ### Platform support
 
@@ -132,9 +132,9 @@ Private features need a name table for each platform's and version's `bitwig.jar
 
 | Bitwig | Linux | Windows | macOS |
 |---|---|---|---|
-| 6.1.4 | public + private | public; private welcome | public; private welcome |
-| 6.1.7 | public + private | public; private welcome | public; private welcome |
-| 6.1.10 | public + private (main, unreleased) | public; private welcome | public; private welcome |
+| 6.1.4 (best-effort) | public + private | public; private welcome | public; private welcome |
+| 6.1.7 (maintained) | public + private | public; private welcome | public; private welcome |
+| 6.1.10 (maintained) | public + private (main, unreleased) | public; private welcome | public; private welcome |
 
 "Public" is the Controller API, which works everywhere; "private" is the version-gated native features. The [name table guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) gives the steps, what to submit and a [prompt for your coding agent](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md#start-with-your-coding-agent). Contributions never include Bitwig's own files.
 

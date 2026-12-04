@@ -31,8 +31,18 @@ VIEWS: dict[tuple[str, str], tuple[Renderer, str]] = {
 }
 
 
+WARNINGS: dict[tuple[str, str], Callable[[dict[str, Any]], tuple[dict[str, str], ...]]] = {
+    ("song.view", "intent"): song_intent.omitted,
+}
+
+
 def render(name: str, view: str, result: dict[str, Any]) -> str:
     return VIEWS[(name, view)][0](result)
+
+
+def warnings(name: str, view: str, result: dict[str, Any]) -> tuple[dict[str, str], ...]:
+    """What the rendering left out of the result, for the views that leave something out."""
+    return WARNINGS[(name, view)](result) if (name, view) in WARNINGS else ()
 
 
 def summary(name: str, view: str) -> str:

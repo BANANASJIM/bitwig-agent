@@ -29,6 +29,7 @@ DEFAULT_REFINE_MS = 20.0  # groove and humanize move a note this far from its gr
 DEFAULT_MAX_WINDOW_MS = 500.0  # a cap, not a style: a hit never owns more than this
 DEFAULT_DECAY_DB = 30.0  # the tail below this holds under 0.1 % of the hit's power
 DEFAULT_CLEAN_MARGIN_DB = 20.0  # a residue peak at 10 % of the hit's moves its level by under 0.9 dB
+DEFAULT_MAX_HITS = 100  # hit rows per result (about 60 KB)
 DEFAULT_PRESENCE_DB = 6.0  # a hit sounds when its first 30 ms peak at twice the amplitude of what came before
 FRAME_MS = 2.0  # envelope frame; hop is 1 ms
 HOP_MS = 1.0
@@ -350,6 +351,8 @@ def hits_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
         rows.setdefault(hit.key, []).append(row)
         if row["detected"] and not row["clean"] and row.get("measured") and (diff := _difference(stem, hit)):
             diffs.setdefault(hit.key, []).append(diff)
+    first = int(args.get("hitOffset", 0))
+    last = first + int(args.get("maxHits", DEFAULT_MAX_HITS))
     return {
         "hitCount": len(out_rows),
         "detectedCount": sum(1 for r in out_rows if r["detected"]),
@@ -363,7 +366,9 @@ def hits_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
         },
         "thirdOctaveCentersHz": [round(c, 1) for c in stem.centers],
         "pads": [_pad(key, rows[key], diffs.get(key, [])) for key in rows],
-        "hits": out_rows,
+        "hitOffset": first,
+        **({"nextHitOffset": last, "truncated": len(out_rows) - last} if last < len(out_rows) else {}),
+        "hits": out_rows[first:last],
     }
 
 

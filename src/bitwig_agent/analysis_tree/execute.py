@@ -25,7 +25,7 @@ from typing import Any
 
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
-from bitwig_agent.analysis_tree import cache, classify, compare, findings, plan
+from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
@@ -34,7 +34,7 @@ from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
-from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
@@ -46,8 +46,8 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 
 class Host:
-    """The bridge client, counting what the run reads and renders. Each call waits as long as the call allows: the
-    request's timeoutMs is for the render, a read keeps its method's own ceiling."""
+    """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
+    allows, up to that method's own ceiling (the request's ceiling is for the whole run, a render's is lower)."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -56,9 +56,10 @@ class Host:
         self.render_seconds = 0.0
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
+        timeout_ms = TOOLS[method].bound(timeout_ms)
         if method != "export.audio":
             self.reads += 1
-            return await self.client.call(method, params, min(timeout_ms, TOOLS[method].max_timeout_ms))
+            return await self.client.call(method, params, timeout_ms)
         self.renders += 1
         began = time.monotonic()
         try:
@@ -139,8 +140,7 @@ async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) 
     """The audio.analyze envelope of each mode (the one measurement path), unchanged."""
     results = {}
     for mode in modes:
-        params, _ = validate_call("audio.analyze", {**measuring, "path": path, "mode": mode})
-        results[mode] = await pipewire.analyze(params)
+        results[mode] = await pipewire.analyze(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
     return results
 
 
@@ -435,7 +435,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 "span": span,
                 "summary": {
                     "nodes": len(planned.nodes),
-                    "compared": sum(1 for n in planned.nodes if sum(done[n.id]["summary"].values())),
+                    "compared": sum(1 for n in planned.nodes if n.id in sinces or sum(done[n.id]["summary"].values())),
                     "fields": findings.summary(done),
                     "skipped": len(planned.skipped),
                 },

@@ -6,6 +6,8 @@ audio.analyze takes and project.analyze reports. Names from music21 ('E-', 'F#')
 
 from __future__ import annotations
 
+from bitwig_agent.protocol.base import InputError
+
 SHARP_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 FLAT_NAMES = ("C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B")
 MODES = {
@@ -33,7 +35,7 @@ def pitch_class(name: str) -> int:
     name = normalize(name)
     letter, accidental = _LETTERS.get(name[:1]), name[1:]
     if letter is None or accidental not in _ACCIDENTALS:
-        raise ValueError(f"not a pitch name: {name!r} (A-G with an optional # or b)")
+        raise InputError(f"not a pitch name: {name!r} (A-G with an optional # or b)")
     return (letter + _ACCIDENTALS[accidental]) % 12
 
 
@@ -56,7 +58,7 @@ def parse_key(spec: str) -> tuple[int, str]:
     except ValueError:
         pc = None
     if pc is None or mode not in MODES:
-        raise ValueError(
+        raise InputError(
             f"key must look like 'F:aeolian' (tonic A-G with optional #/b; mode one of {', '.join(MODES)})"
         )
     return pc, mode

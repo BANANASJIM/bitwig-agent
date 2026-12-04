@@ -10,7 +10,7 @@ from bitwig_agent.client import BridgeClient, configured_port, package_version, 
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import COMPOSED, TOOLS, validate_call
-from bitwig_agent.protocol.base import PROTOCOL
+from bitwig_agent.protocol.base import PROTOCOL, InputError
 from bitwig_agent.protocol.grid import TARGET as GRID
 from bitwig_agent.protocol.limits import MAX_MESSAGE_BYTES
 from bitwig_agent.protocol.parameters import ParametersSetArgs
@@ -148,8 +148,13 @@ def test_port_environment(monkeypatch):
     assert configured_port() == 62222
     for value in ["0", "65536", "not-a-port"]:
         monkeypatch.setenv("BITWIG_AGENT_PORT", value)
-        with pytest.raises(ValueError, match=r"BITWIG_AGENT_PORT must be in|invalid literal"):
+        with pytest.raises(InputError, match="BITWIG_AGENT_PORT must be in"):
             configured_port()
+
+
+def test_a_port_outside_the_range_is_input_not_a_toolkit_failure():
+    with pytest.raises(InputError, match="port must be in"):
+        BridgeClient(0)
 
 
 @pytest.mark.parametrize("lost_response", [False, True])

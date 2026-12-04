@@ -434,7 +434,7 @@ class Replay:
         entry = self._entries[_key(method, params)]
         if "error" in entry:
             if entry["error"]["reason"] == "limit_reached":  # left out of the page for its size: read it by itself
-                result: dict[str, Any] = await self._client.call(method, params, timeout_ms)
+                result: dict[str, Any] = await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
                 return result
             raise BridgeError(entry["error"])
         read: dict[str, Any] = entry["result"]
