@@ -1458,7 +1458,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Create a named MIDI clip in an empty launcher slot (to: slot ref, loop {length}) or on an instrument track's timeline (to {track, start}, length), with optional notes (beats on the 1/128 grid, any duration). Returns the new ref. A launcher create selects it. Unobserved: unknown, ack the hold, never retry.",
     ),
     "clips.import": ToolSpec(
         ClipImportPlacedArgs,
@@ -1471,7 +1470,6 @@ SPECS: dict[str, ToolSpec] = {
             {"to": SLOT_REF, "path": "/absolute/path/song.mid", "track": 1, "tempo": True},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Import an audio file (stretch sync|neutral|raw, default the Dashboard's; audio reads back the events) or a .mid (client-side: one track (index) becomes a new clip's notes, or a clip ref's; tempo=true sets its tempo) into an empty slot or onto a track's arranger (to {track, start}). Unobserved steps are unknown and hold; never retry.",
         wire=ClipImportArgs,
         wire_description=CLIPS_IMPORT_DESCRIPTION,
     ),
@@ -1493,7 +1491,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "length": 8},
             {"target": ARRANGER_CLIP_REF, "loopEnabled": True, "loop": {"start": 0, "length": 4}},
         ),
-        summary="Set fields of one clip. Launcher: name, color, loop, Next Action, launch fields; arranger: name, length, loop, loopEnabled. Runs next action, launch, clip fields in order; the first failure stops the rest. Next Action and launch need a stopped transport.",
     ),
     "clips.delete": ToolSpec(
         ClipDeleteArgs, CLIPS_DELETE_DESCRIPTION, False, examples=({"target": CLIP_REF},), requires=STOPPED
@@ -1510,7 +1507,6 @@ SPECS: dict[str, ToolSpec] = {
             {"from": SCENE_REF, "to": {"start": 64}},
             {"from": {"range": {"tracks": [TRACK_REF], "start": 64, "end": 72}}, "to": SCENE_REF},
         ),
-        summary="Copy a launcher clip to an empty slot or its track's timeline; an arranger clip onto any track's timeline (to {track, start}; alias:true shares its pattern, own track only) or into an empty slot of its track; a scene onto the arranger ({start}); a beat range of tracks into a scene. Returns the new refs.",
         requires=NOT_RECORDING,
     ),
     "clips.move": ToolSpec(
@@ -1522,7 +1518,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "to": {"track": TRACK_REF, "start": 64}},
         ),
         requires=STOPPED,
-        summary="Move an arranger clip to to.start, on its own track or another (to.track); overlaps are refused. Read back natively; a move to another track returns the new ref.",
     ),
     "clips.launch": ToolSpec(
         ClipsLaunchArgs,
@@ -1531,7 +1526,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": CLIP_REF}, {"target": CLIP_REF, "at": 32}),
         requires=ENGINE,
         annotations=RETRIGGER,
-        summary="Launch a launcher clip; can start playback, and with Global Record on it is recorded into the arranger. at places it on that beat via launch quantization. applied: observed playing; sent: queued; unknown: not observed, stop the writer and never retry blindly.",
     ),
     "clips.record": ToolSpec(
         ClipRecordArgs,
@@ -1540,7 +1534,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": SLOT_REF},),
         requires=ENGINE,
         annotations=EDIT,
-        summary="Start recording into a launcher slot of an armed track (else unsafe_state). applied: observed recording; sent: queued (a stopped transport stays queued until transport.set playing=true; it never starts the transport). End it with launcher.stop or transport.set playing=false.",
     ),
     "clips.transpose": ToolSpec(
         ClipTransposeArgs,
@@ -1548,7 +1541,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": CLIP_REF, "semitones": -2}, {"target": ARRANGER_CLIP_REF, "semitones": 12}),
         annotations=EDIT,
-        summary="Transpose a clip by semitones (-48..48, nonzero) and read the notes back. Selects the clip. Launcher: every note of every channel in a loop of at most 32 beats (else unverifiable_clip or no_notes, nothing changed); arranger: every note, read back natively. An unobserved result is unknown and holds; never retry.",
     ),
     "clips.quantize": ToolSpec(
         ClipQuantizeArgs,
@@ -1560,7 +1552,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": ARRANGER_CLIP_REF, "amount": 1, "grid": "1/8", "sensitivity": 0.5},
         ),
         annotations=EDIT,
-        summary="Quantize a clip's notes: amount 0..1 morphs note starts toward the host's grid. Selects the clip. Launcher: same loop limits as clips.transpose; arranger: read back natively. An arranger audio clip runs Quantize Audio (grid, sensitivity), verified by its beat markers. Below amount 1 an unobserved result holds; never retry.",
     ),
     "clips.transform": ToolSpec(
         ClipTransformArgs,
@@ -1574,7 +1565,6 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [CLIP_REF], "op": "setProjectTempo"},
         ),
         annotations=EDIT,
-        summary="Apply op to each clip in targets: doubleContent (launcher), a Bitwig clip command (reverse, legato, normalize, ...; focuses launcher or arranger; arranger reverse and makeUnique are native) or setProjectTempo (one audio clip; overrides tempo automation). Checks all targets first; stops at the first failure.",
     ),
     "clips.duplicate": ToolSpec(
         ClipDuplicateArgs,
@@ -1582,7 +1572,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": CLIP_REF}, {"target": CLIP_REF, "alias": True}),
         annotations=EDIT,
-        summary="Duplicate a launcher clip in place (alias:true for an alias); returns the new refs in created and the pattern read back (aliasOf for an alias). Selects the clip and focuses the Clip Launcher.",
     ),
     "clips.slice": ToolSpec(
         ClipSliceArgs,
@@ -1597,7 +1586,6 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Slice an audio clip into a new Drum Machine (or Sampler) track with a note clip that replays it; returns the track, clip and slice count. slicedSampler: a sliced Sampler (Bitwig's default slicing) with a note clip playing its slices. inPlace: cut an arranger audio clip into clips on its lane.",
     ),
     "clips.stretch": ToolSpec(
         ClipStretchArgs,
@@ -1609,7 +1597,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": CLIP_REF, "tempo": "detected"},
         ),
         annotations=EDIT,
-        summary="Give an audio clip a fixed tempo in BPM (Set Event Tempo; launcher or arranger, no selection, read back natively), or set a launcher clip to its detected or the project tempo (outcome sent; selects the clip and focuses the Clip Launcher).",
     ),
     "clips.fades.set": ToolSpec(
         ClipFadesSetArgs,
@@ -1622,7 +1609,6 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
-        summary="Set an arranger audio clip's fade in/out length (beats), curve (slope, sCurve) and level (midpoint gain); one Undo step, no selection, read back natively (fades before and after). Needs a stopped transport.",
     ),
     "clips.consolidate": ToolSpec(
         ClipConsolidateArgs,
@@ -1631,7 +1617,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"targets": [ARRANGER_CLIP_REF, {**ARRANGER_CLIP_REF, "start": 72}]},),
         annotations=EDIT,
         requires=STOPPED,
-        summary="Consolidate arranger clips of one track into one clip spanning them (Bitwig's Consolidate, Ctrl+J): one Undo step, no selection, read back from the lane (clip, replaced). Needs a stopped transport.",
     ),
     "clips.pitch": ToolSpec(
         ClipPitchArgs,
@@ -1639,7 +1624,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": ARRANGER_CLIP_REF, "semitones": -12}, {"target": CLIP_REF, "semitones": 3, "cents": -20}),
         annotations=EDIT,
-        summary="Shift an audio clip's pitch by semitones and cents (relative; launcher or arranger): every audio event's Pitch expression, one Undo step, no selection, read back natively per event with its stretch mode.",
     ),
     "clips.gain": ToolSpec(
         ClipGainArgs,
@@ -1647,7 +1631,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": CLIP_REF, "deltaDb": 6}, {"target": ARRANGER_CLIP_REF, "deltaDb": 12}),
         annotations=EDIT,
-        summary="Change an audio clip's gain by whole dB (relative; launcher or arranger), read back natively (gainDb before/after). A launcher clip is selected and the Clip Launcher focused; an arranger clip is changed natively, one Undo step, no selection.",
     ),
     "clips.split": ToolSpec(
         ClipSplitArgs,
@@ -1656,7 +1639,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": ARRANGER_CLIP_REF, "at": [68]}, {"target": ARRANGER_CLIP_REF, "at": [72, 80]}),
         annotations=EDIT,
         requires=STOPPED,
-        summary="Split an arranger clip at arranger beats (each strictly inside it); one Undo step, read back natively; created lists the new clips' refs. Needs a stopped transport.",
     ),
     "notes.get": ToolSpec(
         NotesGetArgs,
@@ -1670,7 +1652,6 @@ SPECS: dict[str, ToolSpec] = {
         annotations=STEER,
         records="notes",
         views=("grid",),
-        summary="Read every note of a launcher or arranger clip, all channels, as records {beat, pitch, velocity, duration, channel?, operators?} that notes.set takes; range limits the output. exact=false means the public note grid (onsets snapped, clip selected).",
     ),
     "notes.set": ToolSpec(
         NotesSetArgs,
@@ -1698,6 +1679,5 @@ SPECS: dict[str, ToolSpec] = {
                 ],
             },
         ),
-        summary="Write a clip's notes (launcher or arranger). No range: insert or update the listed notes (omitted fields kept, null turns an operator off). With range ('all' or {start, end, pitches?}): that region becomes exactly the listed notes. Replays are already_matched. Never retry unknown.",
     ),
 }

@@ -840,8 +840,8 @@ async def test_help_layers_are_plain_text_on_stdout_and_exit_zero(monkeypatch):
         assert "\x1b" not in out.stdout
     overview = (await cli.execute(["--help"])).stdout
     assert (
-        len(overview.encode()) < 9200
-    )  # grows with the method table (8522 B with the seven devices.sampler methods and dialog.answer, 8718 B with project.analyze, 8755 B with automation.lanes.list, plus audio.exportReference, modulators.steps.set and song.diff): loop text plus a usage line per method
+        len(overview.encode()) < 9500
+    )  # grows with the method table (8522 B with the seven devices.sampler methods and dialog.answer, 8718 B with project.analyze, 8755 B with automation.lanes.list, plus audio.exportReference, modulators.steps.set and song.diff, then the one-call reads in the loop text): loop text plus a usage line per method
     assert all(f"  {name} " in overview for name in {n.split(".")[0] for n in TOOLS})
     for name in views.names():  # one generated line per exposed method, from the registry; batch reads JSON Lines
         assert f"\n    {cli.BATCH_USAGE if name == 'batch' else views.usage(name)}\n" in overview, name
@@ -867,6 +867,13 @@ async def test_version_and_unknown_help_target():
     assert out.stdout == f"bitwig-agent {views.version()}\n"
     out = await cli.execute(["help", "nope"])
     assert (out.code, out.stdout) == (2, "")
+
+
+async def test_method_help_prints_every_field_description_whole():
+    for name in ("project.read", "notes.set", "audio.analyze"):
+        out = (await cli.execute([*name.split("."), "--help"])).stdout
+        for field in views.fields(name):
+            assert " ".join(field["description"].split()) in out, (name, field["name"])
 
 
 @pytest.mark.parametrize("method", sorted(TOOLS))

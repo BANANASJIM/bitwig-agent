@@ -216,9 +216,6 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({}, {"metrics": ["density", "harmony"], "offsetBeats": 4}, {"midiPath": "/tmp/song.mid"}),
         host=False,
-        summary="Objective metrics from the arrangement's notes and clips (or a MIDI file with midiPath), not audio: "
-        "density and layer changes per section, phrase lengths, first peak, key/chords/Roman numerals (analysis "
-        "extra), melody range and motion, velocity variation. Sections from cue markers or sections=[...].",
     ),
     "project.analyzeTree": ToolSpec(
         ProjectAnalyzeTreeArgs,
@@ -231,6 +228,5 @@ SPECS: dict[str, ToolSpec] = {
         ),
         host=False,
         annotations=EDIT,
-        summary="Render the mix, groups and tracks in one export job, measure every stem and compare each with its reference level (mix, group:<role>, cat:<category>): ranked paged findings, a tree file per run, cost and cache hits; calibrate adds a per-node render noise floor.",
     ),
 }

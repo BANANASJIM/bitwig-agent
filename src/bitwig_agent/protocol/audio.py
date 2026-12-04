@@ -464,7 +464,6 @@ SPECS: dict[str, ToolSpec] = {
             {"path": "/tmp/ducked.wav", "mode": "level", "bpm": 128, "windowBeats": 1, "reference": "/tmp/dry.wav"},
         ),
         host=False,
-        summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness, bands, stereo, pump, dynamics, spectrum or hits (per note-aligned hit: level, spectrum, clean-hit pads). channel picks mid (default), left, right or side; sections or startBeat/endBeat slice any mode; beat modes need bpm or tempoChanges.",
     ),
     "audio.compare": ToolSpec(
         AudioCompareArgs,
@@ -476,7 +475,6 @@ SPECS: dict[str, ToolSpec] = {
             {"a": "/tmp/mix.wav", "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}},
         ),
         host=False,
-        summary="Offline, read-only: compare the loudness, stereo, pump, dynamics or level fields of a render with reference ranges and with a previous render, ranked findings (song.diff's shape) and deltas against noise; pass/fail.",
     ),
     "audio.exportReference": ToolSpec(
         AudioExportReferenceArgs,
@@ -485,6 +483,5 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"paths": ["/tmp/ref1.wav", "/tmp/ref2.wav"], "outPath": "/tmp/ref.json", "modes": ["loudness"]},),
         host=False,
         annotations=EDIT,
-        summary="Offline: write a reference .json (min, max, median, n per field) from the measurements of several renders, for audio.compare.",
     ),
 }

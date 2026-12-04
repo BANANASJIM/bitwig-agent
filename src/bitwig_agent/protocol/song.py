@@ -105,9 +105,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({}, {"level": 0}, {"level": 2, "bars": "5-8", "tracks": ["Lead"], "originBeat": 4}),
         host=False,
         views=("text", "intent"),
-        summary="The open project as one bar-anchored, deterministic read-only view: song map (tempo, meter, "
-        "declared and estimated key, sections, tracks) and the bar grid (section, layers with clip refs, chord, "
-        "onsets per bar) with source.unknown for anything unreadable and a viewHash. Paged by bars and tracks.",
     ),
 }
 
@@ -401,6 +398,4 @@ SPECS["song.diff"] = ToolSpec(
         {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
     ),
     host=False,
-    summary="Compare an intent document with the open project (levels 0-3) as typed findings with refs and "
-    "validated suggested calls; read only.",
 )

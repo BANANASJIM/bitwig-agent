@@ -85,7 +85,6 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({"target": PARAMETER_REF["owner"]},),
         records="parameters",
-        summary="List one device's direct parameters without changing selection: each row has the parameter ref, name, value {value, display?} and, for an option parameter, options (its labels, the texts {display} takes). target is a device ref from devices.list.",
     ),
     "parameters.set": ToolSpec(
         ParametersSetArgs,
@@ -96,6 +95,5 @@ SPECS: dict[str, ToolSpec] = {
             {"target": PARAMETER_REF, "value": {"display": "800 Hz"}},
             {"target": MODULATOR_PARAMETER_REF, "value": {"label": "Bipolar"}, "expect": {"value": 0}},
         ),
-        summary='Set one parameter by ref (parameters.list, devices.remote.get, modulators.list): the bare value read (normalized 0..1), {display: "800 Hz"} ("-4.00", "2 oct" too) or {label} for a modulator enum; expect {value} guards it. The result shows value and display after the write. Display writes need stopped transport.',
     ),
 }

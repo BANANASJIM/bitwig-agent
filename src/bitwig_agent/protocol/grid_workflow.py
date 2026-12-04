@@ -372,7 +372,6 @@ SPECS: dict[str, ToolSpec] = {
         GRID_APPLY_DESCRIPTION,
         False,
         examples=({"target": DEVICE, **BASS_SPEC},),
-        summary="Make ONE Grid device match a spec: modules [{name, type, x, y, params?}] (unique customName; re-applying is safe) and connections [{from:'name.OUT', to:'name.IN'}]. A module with only name and params changes that live module's params, also while playing; inserting, moving or rewiring needs a stopped transport. dryRun is for prune/replace. grid.export gives a spec to edit; help recipes has a bass.",
         host=False,
         annotations=SET,
     ),

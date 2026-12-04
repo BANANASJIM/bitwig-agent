@@ -196,7 +196,6 @@ SPECS: dict[str, ToolSpec] = {
         PROJECT_READ_DESCRIPTION,
         True,
         examples=({}, {"include": ["mixer", "devices", "automation"], "offset": 50}),
-        summary="Read tracks, arranger clips, every instrument clip's notes and the transport lanes in one host job; include adds mixer, devices (routing, modulators, sidechains) and automation. Each entry of reads holds one method's result or its error; page with offset from truncated.nextOffset.",
         records="reads",
     ),
     "project.save": ToolSpec(

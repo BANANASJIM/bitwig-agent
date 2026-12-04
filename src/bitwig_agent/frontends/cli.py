@@ -43,6 +43,7 @@ EXIT_INTERRUPTED = 130
 EXIT_PIPE_CLOSED = 141
 USAGE_CODES = frozenset({"invalid_params", "unknown_method"})
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
+# Width of one row of the verb index; a verb's own --help prints its description and fields whole.
 SUMMARY_WIDTH = 90
 BATCH_USAGE = "batch [-|@file]"
 BATCH_HELP = "\n".join(
@@ -231,7 +232,7 @@ def method_help(name: str) -> str:
     info = views.method(name)
     table = [
         f"  --{f['name']:<20} {f['type']}{' (required)' if f['required'] else ''}"
-        + (f"  {summary(f['description'])}" if f["description"] else "")
+        + (f"  {' '.join(f['description'].split())}" if f["description"] else "")
         for f in views.fields(name)
     ]
     lines = [

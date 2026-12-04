@@ -152,7 +152,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         annotations=EDIT,
-        summary="Renders each track as it is set to play over a beat range to wav/flac/mp3/ogg/opus files (a list: several types in one pass) in an existing directory: the arranger only while the track follows it; a launcher clip it plays, or a launcher stop, overrides it and is warned with the fix. Needs a stopped transport; existing files need overwrite. Longer: unknown + job, jobs.get.",
         requires=STOPPED,
     ),
     "tracks.bounce": ToolSpec(
@@ -164,7 +163,6 @@ SPECS: dict[str, ToolSpec] = {
             {"targets": [TRACK_REF], "start": 0, "end": 16, "tap": "post_fader", "inPlace": False},
         ),
         annotations=EDIT,
-        summary="Bounce a beat range of audio/instrument/group track refs, one undoable action: in place (one audio clip replaces the range; an instrument track becomes Hybrid; a group gets its output on its own lane) or, inPlace false, onto a new track after each target, which stays unchanged. Needs a stopped transport. A longer job returns unknown with job: follow it with jobs.get; never retry unknown.",
         requires=STOPPED,
     ),
 }

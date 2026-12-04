@@ -223,7 +223,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": EXAMPLE_TRACK},
             {"target": EXAMPLE_TRACK, "includeChoices": True},
         ),
-        summary="Read one track's output chooser and, for audio/instrument/hybrid tracks, its input chooser by track ref. the entry of output and of input is copied verbatim into expect.output / expect.input of tracks.routing.set; kinds lists what a chooser accepts, writable whether it can be set. includeChoices lists every track's accepted entries and the hardware audio inputs and controller note inputs by stable id.",
     ),
     "tracks.routing.set": ToolSpec(
         TrackRoutingSetArgs,
@@ -294,11 +293,6 @@ SPECS: dict[str, ToolSpec] = {
         DEVICES_SIDECHAIN_GET_DESCRIPTION,
         True,
         examples=({"target": EXAMPLE_DEVICE},),
-        summary="Read the sidechain source choosers of one top-level device (a device ref from devices.list): the device's own, its modulators', Grid Audio Sidechain modules' and a plug-in's. Each component carries the sidechain ref devices.sidechain.set takes. "
-        + ", ".join(_SIDECHAIN["audioSidechainDevices"][:3])
-        + " have an audio sidechain; plain "
-        + WITHOUT_SIDECHAIN
-        + " has none. includeChoices lists the accepted tracks.",
     ),
     "devices.sidechain.set": ToolSpec(
         SidechainSetArgs,
@@ -333,6 +327,5 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Set one sidechain component's source by the sidechain ref devices.sidechain.get returned; optional expect.source. An unaccepted kind is kind_mismatch.",
     ),
 }

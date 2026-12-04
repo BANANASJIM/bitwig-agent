@@ -248,7 +248,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": CHAIN_REF, "mute": True, "expect": {"mute": False}},
             {"target": CHAIN_REF, "active": True},
         ),
-        summary='Set only the given fields of a chain by its chains.list ref: volume and pan (0..1 as read, or {display: "-6 dB"}, stopped transport), mute, solo, active true. Per-field outcomes; never retry unknown. Solo is not an Undo step: reverse it with solo false.',
     ),
     "chains.insert": ToolSpec(
         ChainInsertFillArgs,
@@ -264,7 +263,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Add one empty chain to a layer device or Selector, or a Drum Machine pad (pad: its MIDI pitch, 36 is C1); insert? fills it in the same call (an audio file gives the pad a Sampler holding it). Returns the chain's ref; if the fill fails, finish with devices.insert on that ref, never repeat chains.insert.",
         wire=ChainInsertArgs,
         wire_description=CHAINS_INSERT_DESCRIPTION,
     ),
@@ -303,7 +301,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Insert a native device, plug-in or preset into a track's chain or a layer chain: to (track or chain ref), position? start|end|{before|after: deviceRef}, insert {kind, id|path} as presets.search or devices.catalog return it; params? {name: value} sets initial values (if a step fails, finish with parameters.set on the new ref, never re-insert). Identity is unproven: check requestedIdentifierVerified.",
         wire=DeviceInsertArgs,
         wire_description=DEVICES_INSERT_DESCRIPTION,
     ),
@@ -330,7 +327,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": DEVICE_REF, "to": CHAIN_REF, "position": "start"},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary="Copy a device (root or inside a chain) right after itself, or into a track or chain: to? (track or chain ref), position? start|end|{before|after: deviceRef}. Returns ref of the copy and source; never retry unknown: read devices.list.",
     ),
     "devices.replace": ToolSpec(
         DeviceReplaceArgs,

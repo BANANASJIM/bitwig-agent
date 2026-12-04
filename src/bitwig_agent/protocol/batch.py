@@ -56,6 +56,5 @@ SPECS: dict[str, ToolSpec] = {
         ),
         host=False,
         annotations=EDIT,
-        summary=BATCH_SUMMARY,
     ),
 }
