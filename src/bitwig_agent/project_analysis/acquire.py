@@ -13,15 +13,17 @@ from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
     Channel,
     Control,
+    Device,
     Note,
     Region,
     Send,
     Song,
     Track,
+    TrackChain,
     TrackKind,
     song_end,
 )
@@ -112,8 +114,50 @@ async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> 
     return tuple(out)
 
 
+async def optional(
+    client: Any, method: str, params: dict[str, Any], timeout_ms: int, unread: list[dict[str, Any]]
+) -> Any:
+    """A read whose failure leaves its element unknown (recorded in unread), not the whole call."""
+    try:
+        return await client.call(method, params, timeout_ms)
+    except BridgeError as exc:
+        unread.append({"method": method, "reason": exc.error.get("reason"), "message": exc.error.get("message")})
+        return None
+
+
+async def device(client: Any, row: dict[str, Any], timeout_ms: int) -> Device:
+    unread: list[dict[str, Any]] = []
+    target = {"target": row["ref"]}
+    modulators = await optional(client, "modulators.list", target, timeout_ms, unread)
+    sidechains = await optional(client, "devices.sidechain.get", target, timeout_ms, unread)
+    return Device(
+        row["ref"],
+        row.get("name", ""),
+        row.get("type", ""),
+        None if modulators is None else tuple(modulators.get("modulators", [])),
+        None if sidechains is None else tuple(sidechains.get("components", [])),
+        tuple(unread),
+    )
+
+
+async def chains(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[TrackChain, ...]:
+    """Every track's routing output and root devices with their modulators and sidechain sources."""
+    out = []
+    for row in rows:
+        unread: list[dict[str, Any]] = []
+        routing = await optional(client, "tracks.routing.get", {"target": row["ref"]}, timeout_ms, unread)
+        listed = await optional(client, "devices.list", {"target": row["ref"]}, timeout_ms, unread)
+        devices = [await device(client, d, timeout_ms) for d in (listed or {}).get("devices", [])]
+        output = None if routing is None else routing.get("output")
+        out.append(
+            TrackChain(row["ref"], row.get("type", ""), row.get("parent"), output, tuple(devices), tuple(unread))
+        )
+    return tuple(out)
+
+
 async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = frozenset()) -> Song:
-    """The arrangement; with "mixer" in inputs also every track's mixer strip."""
+    """The arrangement; with "mixer" in inputs also every track's mixer strip, with "devices" every track's devices
+    and routing."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
     arranger = await client.call("arranger.list", {}, timeout_ms)
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
@@ -165,7 +209,8 @@ async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = froze
     bpm = arranger.get("tempo")
     tempo = None if bpm is None else ConstantTempo(float(bpm))
     mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
-    return Song(tuple(tracks), markers, meter, tempo, end, source, channels=mixer)
+    rigs = await chains(client, tracks_listed["tracks"], timeout_ms) if "devices" in inputs else None
+    return Song(tuple(tracks), markers, meter, tempo, end, source, channels=mixer, chains=rigs)
 
 
 def from_midi(path: str) -> Song:
