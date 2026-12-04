@@ -86,6 +86,7 @@ class Song:
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
     marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
+    track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 
     def bars(self) -> list[Bar]:
         """The whole bars inside [start, end) on the meter's grid."""

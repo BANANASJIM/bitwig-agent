@@ -14,6 +14,7 @@ keeps its tempo events (a piecewise tempo map) and reports meter changes it does
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from bitwig_agent import midi_file
@@ -177,71 +178,125 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     return out
 
 
-async def from_host(client: Any, timeout_ms: int, include_muted: bool = False) -> Song:
+@dataclass
+class _Tally:
+    """What one acquisition set aside: unreadable elements, cut note lists and left-out tracks."""
+
+    keep_unreadable: bool
+    unknown: list[dict[str, Any]] = field(default_factory=list)
+    partial: list[dict[str, Any]] = field(default_factory=list)
+    excluded: list[dict[str, Any]] = field(default_factory=list)
+
+    async def read(self, client: Any, method: str, params: dict[str, Any], timeout_ms: int, **where: Any) -> Any:
+        """The read's result, or None when keep_unreadable lists it under unknown (with where, the reason and next)."""
+        try:
+            return await client.call(method, params, timeout_ms)
+        except BridgeError as exc:
+            if not self.keep_unreadable:
+                raise
+            refusal = exc.error
+            self.unknown.append(
+                {**where, "method": method, "reason": refusal["reason"]}
+                | ({"next": refusal["next"]} if "next" in refusal else {})
+            )
+            return None
+
+
+async def _track(
+    client: Any, timeout_ms: int, tally: _Tally, clips: list[dict[str, Any]], row: dict[str, Any]
+) -> Track:
+    ref = clips[0]["ref"]["track"]
+    track_id = ref["id"]
+    name = row.get("name") or ref.get("name") or track_id
+    notes: list[Note] = []
+    for clip in clips:
+        if clip.get("kind") != "instrument":
+            continue
+        span = {"startBeat": float(clip["start"]), "endBeat": float(clip["start"]) + float(clip["length"])}
+        read = await tally.read(
+            client,
+            "notes.get",
+            {"target": clip["ref"]},
+            timeout_ms,
+            element="clipNotes",
+            track=name,
+            clip=clip["ref"],
+            **span,
+        )
+        if read is None:
+            continue
+        if read.get("complete") is False:
+            tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
+        notes += placed(clip, read.get("notes", []))
+    drums = False
+    if notes:
+        devices = await tally.read(
+            client, "devices.list", {"target": row.get("ref", ref)}, timeout_ms, element="drums", track=name
+        )
+        drums = devices is not None and any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
+    kinds = {c.get("kind") for c in clips}
+    kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
+    regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"]), c["ref"]) for c in clips)
+    ordered = tuple(sorted(notes, key=_order))
+    return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
+
+
+async def from_host(client: Any, timeout_ms: int, include_muted: bool = False, keep_unreadable: bool = False) -> Song:
+    """include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
+    notes or a track whose devices cannot be read under source.unknown and goes on; otherwise that read's error stands
+    (the backbone reads, tracks.list and arranger.list, always do)."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
     arranger = await client.call("arranger.list", {}, timeout_ms)
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
     by_track: dict[str, list[dict[str, Any]]] = {}
-    for clip in arranger["clips"]:
+    for clip in sorted(arranger["clips"], key=lambda c: (float(c["start"]), str(c.get("name")))):
         by_track.setdefault(clip["ref"]["track"]["id"], []).append(clip)
-    tracks, excluded, partial = [], [], []
-    for track_id, clips in by_track.items():
+    order = [i for i in rows if i in by_track] + [i for i in by_track if i not in rows]  # track-window order
+    tally = _Tally(keep_unreadable)
+    tracks = []
+    for track_id in order:
         row = rows.get(track_id, {})
-        ref = clips[0]["ref"]["track"]
-        name = row.get("name") or ref.get("name") or track_id
-        muted = bool(row.get("mute"))
-        if muted and not include_muted:
-            excluded.append({"track": name, "reason": "muted"})
+        if row.get("mute") and not include_muted:
+            name = row.get("name") or by_track[track_id][0]["ref"]["track"].get("name") or track_id
+            tally.excluded.append({"track": name, "reason": "muted"})
             continue
-        notes: list[Note] = []
-        for clip in clips:
-            if clip.get("kind") != "instrument":
-                continue
-            read = await client.call("notes.get", {"target": clip["ref"]}, timeout_ms)
-            if read.get("complete") is False:
-                partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
-            notes += placed(clip, read.get("notes", []))
-        drums = False
-        if notes:
-            devices = await client.call("devices.list", {"target": row.get("ref", ref)}, timeout_ms)
-            drums = any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
-        kinds = {c.get("kind") for c in clips}
-        kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
-        regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"]), c["ref"]) for c in clips)
-        tracks.append(
-            Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums, row.get("ref", ref), muted)
-        )
-    unknown: list[dict[str, Any]] = []
+        tracks.append(await _track(client, timeout_ms, tally, by_track[track_id], row))
     current = arranger.get("tempo")
-    lane = await _lane(client, "tempo", timeout_ms, unknown)
-    tempo_lane = tempo_of(lane, None if current is None else float(current), unknown)
-    signature = signature_of(await _lane(client, "timeSignature", timeout_ms, unknown), unknown) or arranger.get(
-        "timeSignature"
-    )
+    lane = await _lane(client, "tempo", timeout_ms, tally.unknown)
+    tempo_lane = tempo_of(lane, None if current is None else float(current), tally.unknown)
+    signature = signature_of(
+        await _lane(client, "timeSignature", timeout_ms, tally.unknown), tally.unknown
+    ) or arranger.get("timeSignature")
     meter = meter_of(signature)
-    end = song_end(tracks, meter)
     markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
     source: dict[str, Any] = {
         "kind": "project",
         "timeSignature": signature,
         "markers": len(markers),
         "complete": bool(
-            not unknown
+            not tally.unknown
             and tracks_listed.get("window", {}).get("complete", True)
             and arranger.get("window", {}).get("complete", True)
             and arranger.get("markersComplete", True)
-            and not partial
+            and not tally.partial
         ),
+        **{
+            k: v
+            for k, v in (("excluded", tally.excluded), ("unknown", tally.unknown), ("partialClips", tally.partial))
+            if v
+        },
     }
-    if excluded:
-        source["excluded"] = excluded
-    if unknown:
-        source["unknown"] = unknown
-    if partial:
-        source["partialClips"] = partial
     tempo = tempo_lane or (None if current is None else ConstantTempo(float(current)))
-    marker_refs = tuple(m["ref"] for m in arranger.get("markers", []))
-    return Song(tuple(tracks), markers, meter, tempo, end, source, marker_refs=marker_refs)
+    return Song(
+        tuple(tracks),
+        markers,
+        meter,
+        tempo,
+        song_end(tracks, meter),
+        source,
+        marker_refs=tuple(m["ref"] for m in arranger.get("markers", [])),
+        track_rows=tuple(rows.values()),
+    )
 
 
 def from_midi(path: str) -> Song:
