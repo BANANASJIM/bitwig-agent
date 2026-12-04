@@ -203,7 +203,7 @@ def overview() -> str:
             "  Field names are the protocol's (--dryRun, --timeoutMs). Flags and ARGS merge; a repeat is an error.",
             "  A ref field also takes --<kind>=REF (--track, --clip, --device ...) when REF's own kind matches.",
             "Output: stdout is the result as JSON (indented on a terminal, one line in a pipe).",
-            '  stderr is only an error: {"code","reason","message","next"?,"alternatives"?}. No colour, no progress.',
+            '  stderr is only an error: {"code","reason","message",...}. No colour, no progress.',
             "  Reads that return a record list: --format=jsonl|csv|tsv [--fields=a,b.c] prints only the records,",
             "  one per line (scope, total, window are not output; the default JSON keeps them).",
             "  notes get --format=grid and arranger list --format=timeline print a read-only text view of the",
