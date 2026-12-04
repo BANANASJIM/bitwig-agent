@@ -69,6 +69,9 @@ public final class NativeChains {
          */
         List<Map.Entry<String, Double>> options(Object parameter);
 
+        /** Whether the parameter is an on/off parameter, whose value is 0 or 1. */
+        boolean isBoolean(Object parameter);
+
         void write(Object parameter, double normalized);
 
         /** The device's On/Off parameter. */
