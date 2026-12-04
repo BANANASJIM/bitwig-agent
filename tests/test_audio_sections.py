@@ -213,16 +213,24 @@ def test_spectrogram_takes_one_span_not_sections(tmp_path):
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        ({"startSeconds": 5}, "starts beyond the end"),
-        ({"bpm": BPM, "offsetBeats": 4, "startBeat": 0}, "starts before the file"),
-        ({"bpm": BPM, "startBeat": 2, "endSeconds": 0.5}, "ends before it starts"),
-        ({"sections": [{"name": "late", "startSeconds": 3, "endSeconds": 4}]}, "section 'late' starts beyond"),
+        ({"startSeconds": 5}, r"the span \(5-2\) lies outside the input \(0-2 seconds\)"),
+        ({"skipSeconds": 2}, "lies outside the input"),
+        ({"bpm": BPM, "startBeat": 2, "endSeconds": 0.5}, "is empty"),
+        ({"sections": [{"name": "late", "startSeconds": 3, "endSeconds": 4}]}, "section 'late' .* lies outside"),
     ],
 )
-def test_spans_outside_the_file_are_refused(tmp_path, args, message):
+def test_spans_outside_the_file_or_empty_are_refused(tmp_path, args, message):
     path = write(tmp_path / "a.wav", tone(2))
     with pytest.raises(BridgeError, match=message):
         run(path, mode="level", **args)
+
+
+def test_spans_past_either_end_of_the_file_are_clamped_and_say_so(tmp_path):
+    path = write(tmp_path / "a.wav", tone(2))
+    early = run(path, mode="level", bpm=BPM, offsetBeats=4, startBeat=0, endSeconds=1)
+    assert (early["startClamped"], early["startSeconds"], early["endSeconds"]) == (True, 0, 1)
+    rows = run(path, mode="level", sections=[{"name": "a", "startSeconds": 1, "endSeconds": 9}])["sections"]
+    assert (rows[0]["endClamped"], rows[0]["endSeconds"], "startClamped" in rows[0]) == (True, 2, False)
 
 
 # A real mix: kawaii-bass-v3 (155 bpm, beat 0 at the file start). Expected values are the dogfood's own measurement
