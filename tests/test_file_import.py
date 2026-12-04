@@ -274,3 +274,13 @@ def test_a_stretch_is_for_audio_files_only():
         run(Host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"]
         == "invalid_params"
     )
+
+
+@pytest.mark.parametrize("outcome", ["sent", "already_matched"])
+def test_an_unverified_copy_keeps_the_launcher_clip(outcome):
+    host = Host(**{"clips.copy": {"outcome": outcome, "ref": ARRANGER}})
+    result = call(host, {"to": TO, "path": "/samples/beat.wav"})
+    assert steps(result)[1:] == [("copy", outcome, None), ("delete", "not_applied", "not_reached")]
+    assert "clips.delete" not in [method for method, _ in host.calls]
+    assert result["next"].startswith(f"The copy was not verified ({outcome}): inspect arranger.list")
+    assert dumps(TEMPORARY) in result["next"]

@@ -95,6 +95,12 @@ def finish(entries: list[dict[str, Any]], clip: dict[str, Any] | None, track: di
         )
     if failed["step"] == "copy":
         return refused_copy(failed, entries[2], clip, track)
+    if Outcome(entries[1]["outcome"]) is not Outcome.APPLIED:  # copy sent or already_matched: not verified
+        return (
+            f"The copy was not verified ({entries[1]['outcome']}): inspect arranger.list {dumps({'target': track})} "
+            f"before any further write; only if the clip is there, delete the launcher clip {dumps(clip)} with "
+            "clips.delete. Never resend clips.copy or clips.import."
+        )
     if unknown:
         return (
             f"The arranger clip is in this result; the delete is unknown: inspect launcher.list "
@@ -111,7 +117,7 @@ def refused_copy(
     if Outcome(delete["outcome"]) is Outcome.APPLIED:
         return (
             f"Nothing is left: the launcher clip the import made was deleted again. The copy said: "
-            f"{copy['message']} Then import again."
+            f"{copy.get('message', copy['reason'])} Then import again."
         )
     if delete["outcome"] == Outcome.UNKNOWN:
         return (
@@ -218,11 +224,12 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
             client, Call("copy", "clips.copy", {"from": clip, "to": to}), within("clips.copy", timeout_ms)
         )
         entries.append(copied)
-        if Outcome(copied["outcome"]) is Outcome.UNKNOWN:  # the clip may be on the arranger: keep the source
-            entries.append({"step": "delete", **NOT_REACHED})
-        else:
+        # Only a verified copy or a refusal that changed nothing frees the source; otherwise keep it.
+        if Outcome(copied["outcome"]) in (Outcome.APPLIED, Outcome.NOT_APPLIED):
             delete = Call("delete", "clips.delete", {"target": clip})
             entries.append(await run(client, delete, within(delete.method, timeout_ms)))
+        else:
+            entries.append({"step": "delete", **NOT_REACHED})
     else:
         entries += [{"step": "copy", **NOT_REACHED}, {"step": "delete", **NOT_REACHED}]
     return report(entries, imported, file, to["track"])
