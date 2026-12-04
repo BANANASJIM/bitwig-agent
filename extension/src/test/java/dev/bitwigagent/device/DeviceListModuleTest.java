@@ -265,11 +265,11 @@ public final class DeviceListModuleTest {
     void presetNamesAddsEachRootDevicesPresetReadNativelyInOnePass() {
         DeviceFixture f = DeviceFixture.twins();
         f.natives.root(0, 0, FakeChains.device("Twin")).preset = "Warm Tape";
-        f.natives.root(0, 1, FakeChains.device("Twin")).preset = null;
+        f.natives.root(0, 1, FakeChains.device("Twin")).preset = "";
         int before = f.natives.executions;
         JsonObject result = listPresets(f, f.trackRef);
         assertEquals("Warm Tape", row(result, "devices", 0).get("presetName").getAsString());
-        assertTrue(row(result, "devices", 1).get("presetName").isJsonNull(), "no preset reads as null");
+        assertTrue(row(result, "devices", 1).get("presetName").isJsonNull(), "an empty preset name reads as null");
         assertEquals(before + 1, f.natives.executions, "one document-thread pass for every root device");
         assertFalse(row(list(f, f.trackRef), "devices", 0).has("presetName"), "only when asked");
     }
@@ -288,9 +288,10 @@ public final class DeviceListModuleTest {
     void presetNamesOnAChainReadsEachDevicesPreset() {
         DeviceFixture.Rack[] rack = new DeviceFixture.Rack[1];
         DeviceFixture f = racks(rack);
+        rack[0].chains.get(0).devices.get(0).preset = null;
         rack[0].chains.get(0).devices.get(1).preset = "Big Room";
         JsonObject result = listPresets(f, rack[0].chainRef(0));
-        assertEquals("", row(result, "devices", 0).get("presetName").getAsString());
+        assertTrue(row(result, "devices", 0).get("presetName").isJsonNull(), "no preset reads as null");
         assertEquals("Big Room", row(result, "devices", 1).get("presetName").getAsString());
     }
 
