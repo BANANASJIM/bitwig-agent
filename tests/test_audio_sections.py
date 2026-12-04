@@ -1,40 +1,13 @@
 """audio.analyze channel selection and span/section slicing, on synthetic signals and (when present) a real mix."""
 
-import asyncio
-import math
-from pathlib import Path
-
 import numpy as np
 import pytest
-import soundfile as sf
+from audio_support import BPM, RATE, V3, run, steps, tone, write
 from pydantic import ValidationError
 
-from bitwig_agent.audio import analysis, pipewire
+from bitwig_agent.audio import analysis
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
-
-RATE = 48000
-BPM = 120.0  # two beats per second
-
-
-def tone(seconds, db=-6.0, hz=997.0, rate=RATE):
-    t = np.arange(int(seconds * rate)) / rate
-    return 10 ** (db / 20) * np.sin(2 * math.pi * hz * t)
-
-
-def write(path, *channels, rate=RATE):
-    sf.write(path, np.stack(channels, axis=1), rate, subtype="FLOAT")
-    return path
-
-
-def run(path, **args):
-    params, _ = validate_call("audio.analyze", {"path": str(path), **args})
-    return asyncio.run(pipewire.analyze(params))
-
-
-def steps(*levels, seconds=2.0):
-    """A 997 Hz tone whose level changes every `seconds` (one 4-beat bar at 120 bpm)."""
-    return np.concatenate([tone(seconds, db) for db in levels])
 
 
 @pytest.mark.parametrize(
@@ -237,7 +210,6 @@ def test_spans_past_either_end_of_the_file_are_clamped_and_say_so(tmp_path):
 # A real mix: kawaii-bass-v3 (155 bpm, beat 0 at the file start). Expected values are the dogfood's own measurement
 # (pyloudnorm on the same beat ranges, analysis/m_final.json); pyloudnorm's approximate shelf reads about 0.04 LU
 # lower on this material than the standard's coefficients do.
-V3 = Path.home() / "Dev/bitwig-hosts/showcase/kawaii-bass-v3/kawaii-bass-v3.wav"
 V3_SECTIONS = {
     "intro": (0, 32, -12.65),
     "build1": (96, 128, -13.85),

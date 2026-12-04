@@ -16,7 +16,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS, TRACK_WINDOW
+from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS, TRACK_WINDOW
 from bitwig_agent.protocol.refs import TrackRef
 
 TRACK_REF = {"kind": "track", "id": TRACK, "name": "Lead"}
@@ -27,7 +27,7 @@ RENDER_MAX_LENGTH = 65536
 
 
 class RenderRangeArgs(StrictModel):
-    timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
+    timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS)
     start: float = Field(
         ge=0, le=RENDER_MAX_BEATS, description="Range start in quarter-note beats from the project start."
     )
@@ -104,12 +104,16 @@ class TracksBounceArgs(RenderRangeArgs):
 EXPORT_AUDIO_DESCRIPTION = (
     "Renders each track as it is set to play over a beat range: the Arranger timeline only while the track follows the arranger. A track playing a launcher clip overrides the arranger and renders that clip instead; a track stopped from the launcher renders silent whatever the arranger holds; a launcher clip not playing is never in the file unless clips.copy put it on the arranger (to {track, start}). Per requested track whose render would differ from the arranger in range or be silent the result carries a warning naming the state and the fix, and next: launcher.returnToArrangement target=all (playback state is never changed for you), plus clips.copy where the arranger is empty in range; the files are still written. Writes the master and/or tracks to audio files without the Export Audio dialog, through the job the dialog starts (version-gated). One file per source and file type in directory: <baseName>.<fileType>, or <baseName>-01, -02, ... in sources order for several; a fileType list renders every type in one pass. Refused before dispatch (an error, nothing changed): an existing file unless overwrite (target_exists), a missing directory, playing transport/recording/automation write, a render already running (busy), Bitwig's own refusals (host_refused: engine not connected, no project directory, recording), missing files/plugins (needs_confirmation: Bitwig would ask in a dialog). outcome applied only after the job's completion latch and every file read back: new or changed, nonempty, and for wav/flac a valid header with the requested bit depth and sample rate and at least one frame; for mp3/ogg/opus the container and codec signature (an MPEG frame header, after any ID3 tag; Ogg with a Vorbis or Opus header), not decoded. Completed but not verified: job_failed (an error if nothing was written, else outcome unknown). On success Bitwig may open the folder in the file manager (mayOpenFileManager). A requested track that has launcher clips but no arranger clip overlapping the range (a group: on none of its tracks) adds a warnings entry to the result (that file would be silent). The call waits up to "
     + str(LONG_DEFAULT_TIMEOUT_MS)
-    + " ms; a longer render returns outcome unknown, reason deadline and job: follow it with jobs.get; further renders are busy until it completes or you ack its job hold after inspecting. Never retry unknown."
+    + " ms by default, timeoutMs up to "
+    + str(RENDER_TIMEOUT_MS)
+    + " (a full song takes over a minute); a longer render returns outcome unknown, reason deadline and job: follow it with jobs.get; further renders are busy until it completes or you ack its job hold after inspecting. Never retry unknown."
 )
 TRACKS_BOUNCE_DESCRIPTION = (
     "Bounce a beat range of audio, instrument or group tracks (version-gated; no dialog). inPlace true (default, Bitwig's Bounce in Place): each track's main arranger lane gets one audio clip over [start, end) replacing what was there; an instrument track becomes Hybrid (tracks[].trackTypeBefore/trackTypeAfter, warning), which Undo reverts and deleting the clip does not. A group track (Bitwig 6's group Bounce in Place) gets the audio of its output on its own lane, as Bitwig names it (<group> Master-bounce-1); its tracks keep their clips, which the group clip plays over; arranger.list does not read group lanes. inPlace false (the Bounce dialog with In-Place off, on fresh options: the dialog's remembered settings are untouched): each track is left unchanged and a new audio track right after it (after a group's own tracks), named ^<track name> (^<group> Master for a group), gets one audio clip over the range (tracks[].newTrack); with post_fader its fader is set to 0 dB; it needs the new tracks inside the track window (outside_window). Default-named tracks below a new track are renumbered by Bitwig: re-read tracks.list. Either way one undoable action; the audio lives in the project's managed audio folder. Same refusals as export.audio before dispatch. outcome applied only after the job's completion latch and arranger readback of every track: in place, exactly one new audio clip at the range and nothing else overlapping it; to a new track, the track's lane unchanged and the new track holding exactly one audio clip at the range (the clip is in tracks[].clip, its ref in tracks[].clipRef, the track in tracks[].track). Completed with nothing changed: job_failed (an error, nothing changed); any other readback difference: outcome unknown, reason readback_mismatch, and further bounces are refused until you inspect arranger.list and ack the hold. The call waits up to "
     + str(LONG_DEFAULT_TIMEOUT_MS)
-    + " ms; a longer job returns outcome unknown, reason deadline and job: follow it with jobs.get, which also verifies it. Never retry unknown; undo with the Undo action."
+    + " ms by default, timeoutMs up to "
+    + str(RENDER_TIMEOUT_MS)
+    + " (a full song takes over a minute); a longer job returns outcome unknown, reason deadline and job: follow it with jobs.get, which also verifies it. Never retry unknown; undo with the Undo action."
 )
 
 

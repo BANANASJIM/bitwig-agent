@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 import pytest
+from audio_support import RATE, run, tone, write
 from pydantic import ValidationError
-from test_audio_sections import RATE, run, tone, write
 
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call

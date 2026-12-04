@@ -55,10 +55,11 @@ public final class ActionModule implements HostModule {
             Params.string(params, "actionId");
             if (params.has("discardUnsavedChanges")) Params.bool(params, "discardUnsavedChanges");
         } else {
-            Params.fields(params, Set.of(), Set.of("query", "category", "limit"));
+            Params.fields(params, Set.of(), Set.of("query", "category", "limit", "offset"));
             if (params.has("query")) Params.string(params, "query");
             if (params.has("category")) Params.string(params, "category");
             if (params.has("limit")) Params.integer(params, "limit", 1, 1000);
+            if (params.has("offset")) Params.integer(params, "offset", 0, 100000);
         }
     }
 
@@ -73,6 +74,7 @@ public final class ActionModule implements HostModule {
         String wanted =
                 params.has("category") ? params.get("category").getAsString().toLowerCase(Locale.ROOT) : null;
         int limit = params.get("limit").getAsInt();
+        int offset = params.has("offset") ? params.get("offset").getAsInt() : 0;
         JsonArray actions = new JsonArray();
         int total = 0;
         for (Action action : application.getActions()) {
@@ -86,7 +88,8 @@ public final class ActionModule implements HostModule {
                                     || category.getName()
                                             .toLowerCase(Locale.ROOT)
                                             .equals(wanted)))) continue;
-            if (total++ >= limit) continue;
+            int index = total++;
+            if (index < offset || index >= offset + limit) continue;
             JsonObject item = new JsonObject();
             item.addProperty("actionId", action.getId());
             item.addProperty("name", action.getName());
@@ -101,8 +104,10 @@ public final class ActionModule implements HostModule {
         }
         JsonObject result = new JsonObject();
         result.addProperty("scope", "host_action_catalog");
+        result.addProperty("offset", offset);
         result.addProperty("total", total);
-        result.addProperty("complete", total <= limit);
+        result.addProperty("complete", offset == 0 && total <= limit);
+        if (offset + limit < total) result.addProperty("nextOffset", offset + limit);
         result.add("actions", actions);
         return result;
     }

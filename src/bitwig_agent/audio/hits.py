@@ -21,7 +21,7 @@ from scipy.signal import get_window, welch
 from scipy.stats import gmean
 
 from bitwig_agent.analysis.metrics import Metric
-from bitwig_agent.audio import bandsplit
+from bitwig_agent.audio import bandsplit, thirdoctave
 from bitwig_agent.audio.source import Signal, rms
 from bitwig_agent.audio.spans import Clip
 
@@ -55,7 +55,7 @@ UNITS = {
     "flatness": "geometric/arithmetic mean of the power spectrum",
     "attackMs": "ms",
     "decayMs": "ms",
-    "thirdOctaveDb": "dB re window total",
+    "thirdOctaveDb": "dB re the summed band power",
     "thirdOctaveCentersHz": "Hz",
     "bandShares": "fraction of window power",
 }
@@ -172,11 +172,9 @@ def _close_window(stem: Stem, hit: Hit, next_onset: int | None) -> None:
     hit.peak = float(np.max(np.abs(x[hit.onset : stop]))) if stop > hit.onset else 0.0
 
 
-def _third_octave(rate: int) -> NDArray[np.float64]:
-    top = rate / 2 * bandsplit.TOP_FRACTION
-    k = np.arange(-30, 20)
-    centers = 1000.0 * 2.0 ** (k / 3)
-    return centers[(centers >= THIRD_OCTAVE_LOW_HZ) & (centers * 2 ** (1 / 6) <= top)]
+def _third_octave(rate: int) -> list[float]:
+    """Band centres from THIRD_OCTAVE_LOW_HZ up to the last whole band under the band-split limit of Nyquist."""
+    return thirdoctave.centers(THIRD_OCTAVE_LOW_HZ, rate / 2 * bandsplit.TOP_FRACTION / thirdoctave.EDGE_RATIO)
 
 
 def _power(seg: Signal, size: int) -> NDArray[np.float64]:
@@ -187,24 +185,15 @@ def _power(seg: Signal, size: int) -> NDArray[np.float64]:
 def _spectral(power: NDArray[np.float64], rate: int, centers: Sequence[float], bands: Sequence[Any]) -> dict[str, Any]:
     freqs = np.fft.rfftfreq((len(power) - 1) * 2, 1 / rate)
     total = float(power.sum())
-    if total <= 0:
+    if total < thirdoctave.SILENT_POWER:
         return {}
-    audible = freqs >= THIRD_OCTAVE_LOW_HZ / 2**0.5
-    third = [
-        round(
-            10
-            * math.log10(
-                max(float(power[(freqs >= c / 2 ** (1 / 6)) & (freqs < c * 2 ** (1 / 6))].sum()), 1e-30) / total
-            ),
-            1,
-        )
-        for c in centers
-    ]
+    third = thirdoctave.levels_db(thirdoctave.band_power(freqs, power, list(centers)))
+    audible = freqs >= THIRD_OCTAVE_LOW_HZ / thirdoctave.EDGE_RATIO
     positive = power[audible] + 1e-30
     return {
         "centroidHz": round(float((freqs * power).sum() / total), 1),
         "flatness": round(float(gmean(positive) / positive.mean()), 5),
-        "thirdOctaveDb": [max(v, FLOOR_DB) for v in third],
+        "thirdOctaveDb": [max(round(float(v), 1), FLOOR_DB) for v in third] if third is not None else [],
         "bandShares": {b.name: round(float(power[(freqs >= b.lo) & (freqs < b.hi)].sum() / total), 4) for b in bands},
     }
 
@@ -326,9 +315,7 @@ def hits_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     times = _hit_times(given, clip)
     order = sorted(range(len(given)), key=lambda i: times[i])
     env, rise, hop = _envelope(x, rate)
-    stem = Stem(
-        x, env, rise, hop, [float(c) for c in _third_octave(rate)], bandsplit.fit(args.get("bands"), rate)[0], p
-    )
+    stem = Stem(x, env, rise, hop, _third_octave(rate), bandsplit.fit(args.get("bands"), rate)[0], p)
     hits = [Hit(i, given[i].get("key"), round(times[i] * rate)) for i in order]
     for hit in hits:
         if not 0 <= hit.nominal < len(x):
