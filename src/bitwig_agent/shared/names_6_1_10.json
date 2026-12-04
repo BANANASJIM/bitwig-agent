@@ -484,6 +484,7 @@
   "automation.lane.content": {"owner": "automation.lane", "name": "BEU", "desc": "()LwyE;"},
   "automation.lane.createClip": {"owner": "automation.lane", "name": "PDZ", "desc": "(ID)V"},
   "automation.lane.follows": {"owner": "automation.lane", "name": "sPF", "desc": "(Z)Z"},
+  "automation.lane.parameter": {"owner": "automation.lane", "name": "neY", "desc": "()LHXB;"},
   "automation.lane.slots": {"owner": "automation.lane", "name": "Skw", "desc": "()Lr3q;"},
   "automation.laneContent.clearRange": {"owner": "automation.laneContent", "name": "FUU", "desc": "(DDZ)V"},
   "automation.laneContent.insertClip": {"owner": "automation.laneContent", "name": "oUy", "desc": "(DDLKc3;)V"},
