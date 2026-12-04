@@ -66,6 +66,8 @@ public final class HostFixture {
     public int createPosition;
     /** The group navigation calls in order: "into" and "out". */
     public final List<String> navigation = new ArrayList<>();
+    /** How many groups deep the arranger is after the navigation calls so far. */
+    public int navigationDepth;
 
     public Consumer<String> create = type -> {};
     public Runnable addMarker = () -> {};
@@ -272,11 +274,13 @@ public final class HostFixture {
         application.on("navigateIntoTrackGroup", args -> {
             mutation();
             navigation.add("into");
+            navigationDepth++;
             return null;
         });
         application.on("navigateToParentTrackGroup", args -> {
             mutation();
             navigation.add("out");
+            navigationDepth--;
             return null;
         });
         host.returns("getHostVersion", "test-only");

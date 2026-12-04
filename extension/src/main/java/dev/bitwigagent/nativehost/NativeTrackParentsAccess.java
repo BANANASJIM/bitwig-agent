@@ -26,10 +26,9 @@ public final class NativeTrackParentsAccess implements TrackParents.Access {
     public Map<String, String> parents(List<Object> groupProxies, List<String> groupIds) {
         a.documentThread();
         Map<String, String> out = new LinkedHashMap<>();
-        for (int i = 0; i < groupProxies.size(); i++) {
-            Object group = resolver.resolve(groupProxies.get(i), groupIds.get(i), NativeTrackResolver.Kind.GROUP);
-            out.put(groupIds.get(i), resolver.parentId(resolver.parent(group)));
-        }
+        resolver.parentIds(resolver.groups(groupProxies, groupIds))
+                .entrySet()
+                .forEach(e -> out.put(e.getKey(), e.getValue().getAsString()));
         return out;
     }
 }

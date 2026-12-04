@@ -1,11 +1,15 @@
 package dev.bitwigagent.nativehost;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.host.TrackWindow;
 import java.lang.reflect.Method;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.StringJoiner;
 import java.util.UUID;
 
@@ -137,6 +141,20 @@ final class NativeTrackResolver {
 
     UUID aliasUuid(Object channelAlias) {
         return (UUID) a.invoke(aliasUuid, channelAlias);
+    }
+
+    /** The native groups behind bank proxies, by id; resolved before an edit that moves the proxies. */
+    Map<String, Object> groups(List<Object> proxies, List<String> ids) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (int i = 0; i < proxies.size(); i++) out.put(ids.get(i), resolve(proxies.get(i), ids.get(i), Kind.GROUP));
+        return out;
+    }
+
+    /** The public parent ids of resolved groups, by group id, as the native model has them now. */
+    JsonObject parentIds(Map<String, Object> groups) {
+        JsonObject out = new JsonObject();
+        groups.forEach((id, group) -> out.addProperty(id, parentId(parent(group))));
+        return out;
     }
 
     /** The public id of a track's parent: the root's marker, or the parent group's public trackId. */

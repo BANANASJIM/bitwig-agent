@@ -277,6 +277,23 @@ final class TrackTree {
         return out;
     }
 
+    /** The parents a native edit reported, by group id, taken out of its result. */
+    static Map<String, String> reportedParents(JsonObject info) {
+        Map<String, String> out = new HashMap<>();
+        info.remove("groupParents")
+                .getAsJsonObject()
+                .entrySet()
+                .forEach(e -> out.put(e.getKey(), e.getValue().getAsString()));
+        return out;
+    }
+
+    /** Every group in the window except {@code skip} (may be null), in flat order. */
+    List<Node> groups(String skip) {
+        List<Node> out = new ArrayList<>();
+        for (Node node : nodes) if (!node.master() && node.group() && !node.id.equals(skip)) out.add(node);
+        return out;
+    }
+
     /** The tracks directly inside the group {@code parentId}, in flat order. */
     List<Node> children(String parentId) {
         List<Node> out = new ArrayList<>();

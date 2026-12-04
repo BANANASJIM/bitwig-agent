@@ -850,12 +850,48 @@ public final class TrackLifecycleModuleTest {
         JsonObject result = op.result.join();
         assertEquals("applied", result.get("outcome").getAsString(), result.toString());
         assertEquals(List.of("into", "out"), f.navigation, "navigates into the group and back out around the factory");
+        assertEquals(0, f.navigationDepth, "the arranger ends at the level it started from");
         assertEquals(1, f.createPosition, "the index counts the group's tracks: after B is index 1");
         JsonObject insertion = result.getAsJsonObject("insertion");
         assertEquals("inside_group", insertion.get("parentScope").getAsString());
         assertEquals(
                 HostFixture.A, insertion.getAsJsonObject("parent").get("id").getAsString());
         assertEquals(E, id(result));
+    }
+
+    @Test
+    void aTrackBesideAGroupNestedTwoLevelsDeepNavigatesDownAndBackOutByTheSameLevels() {
+        // Outer[Inner[B, C]], top-level D.
+        HostFixture f = new HostFixture();
+        group(f, 0, G, 0);
+        parent(f, 0, ROOT);
+        group(f, 1, D, 1);
+        parent(f, 1, G);
+        f.addTrack(2, HostFixture.C, "Audio");
+        parent(f, 2, D);
+        f.addTrack(3, KEYS, "Audio");
+        parent(f, 3, D);
+        f.addTrack(4, VOX, "Audio");
+        parent(f, 4, ROOT);
+        f.create = factory -> {
+            f.addTrack(5, E, "Audio");
+            parent(f, 5, D);
+            f.tracks[3].child("position").emit(4);
+            f.tracks[4].child("position").emit(5);
+            f.tracks[5].child("position").emit(3);
+        };
+        HostOperation op = f.submit(lifecycle(f), "tracks.insert", insertAt("audio", after(ref(f, HostFixture.C))));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) {
+            mix(f).flush();
+            f.next();
+        }
+        assertEquals(
+                "applied",
+                op.result.join().get("outcome").getAsString(),
+                op.result.join().toString());
+        assertEquals(
+                List.of("into", "into", "out", "out"), f.navigation, "down through Outer then Inner, then up twice");
+        assertEquals(0, f.navigationDepth, "the arranger ends at the level it started from");
     }
 
     @Test
@@ -1167,7 +1203,60 @@ public final class TrackLifecycleModuleTest {
         JsonObject result = op.result.join();
         assertEquals("applied", result.get("outcome").getAsString(), result.toString());
         assertEquals(D, id(result));
-        assertFalse(result.getAsJsonObject("group").has("groupId"), "the seed is not part of the result");
+        assertFalse(result.getAsJsonObject("group").has("groupParents"), "the seed is not part of the result");
+    }
+
+    static final String WRAP = "00000000-0000-0000-0000-00000000000c";
+
+    /** Low[Bass], Music[Keys] (placed from the native read), top-level Vox, Master. */
+    private static HostFixture lowThenMusic() {
+        HostFixture f = new HostFixture();
+        group(f, 0, G, 0);
+        parent(f, 0, ELSEWHERE);
+        parent(f, 1, G);
+        group(f, 2, D, 2);
+        parent(f, 2, ELSEWHERE);
+        f.addTrack(3, KEYS, "Audio");
+        parent(f, 3, D);
+        f.addTrack(4, VOX, "Audio");
+        parent(f, 4, ROOT);
+        f.addTrack(5, MASTER, "Master");
+        parent(f, 5, null);
+        f.services.window.rememberGroupParents(Map.of(D, TrackWindow.ROOT_PARENT));
+        return f;
+    }
+
+    @Test
+    void wrappingAnExistingGroupTakesItsNewParentFromTheNativeModel() {
+        HostFixture f = lowThenMusic();
+        FakeGroup access = new FakeGroup();
+        access.groupId = WRAP;
+        // The wrapper takes Music's place and Music moves into it: the cached root for Music is now wrong.
+        access.otherParents = Map.of(D, WRAP, G, TrackWindow.ROOT_PARENT);
+        access.effect = () -> {
+            group(f, 2, WRAP, 2);
+            parent(f, 2, ELSEWHERE);
+            group(f, 3, D, 3);
+            parent(f, 3, ELSEWHERE);
+            f.addTrack(4, KEYS, "Audio");
+            parent(f, 4, D);
+            f.addTrack(5, VOX, "Audio");
+            parent(f, 5, ROOT);
+            f.addTrack(6, MASTER, "Master");
+            parent(f, 6, null);
+        };
+        HostOperation op = f.submit(lifecycle(f, access), "tracks.group", groupRequest(f, D));
+        while (!op.result.isDone() && !f.tasks.isEmpty()) {
+            mix(f).flush();
+            f.next();
+        }
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(WRAP, id(result));
+        assertEquals(WRAP, f.services.window.groupParent(D), "the wrapped group's cached parent is the wrapper");
+        assertTrue(f.services.holds.list().isEmpty(), "no hold is left behind");
+        TrackTree after = TrackTree.capture(f.services.window);
+        assertTrue(after.complete && WRAP.equals(after.byId.get(D).parentId) && after.byId.get(KEYS).depth == 2);
     }
 
     @Test
@@ -1241,7 +1330,17 @@ public final class TrackLifecycleModuleTest {
             work.run();
         }
 
-        public JsonObject group(List<Object> proxies, List<String> ids, String name, Runnable check, Runnable before) {
+        /** The native parents of the other groups after the edit, by group id (the wrapped group moves). */
+        Map<String, String> otherParents = Map.of();
+
+        public JsonObject group(
+                List<Object> proxies,
+                List<String> ids,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                String name,
+                Runnable check,
+                Runnable before) {
             calls++;
             this.ids = ids;
             this.name = name;
@@ -1251,8 +1350,10 @@ public final class TrackLifecycleModuleTest {
             if (name != null) rename.accept(name);
             JsonObject out = new JsonObject();
             out.addProperty("nativeOperation", "track_group.group_tracks");
-            out.addProperty("groupId", groupId);
-            out.addProperty("groupParent", groupParent);
+            JsonObject parents = new JsonObject();
+            otherParents.forEach(parents::addProperty);
+            parents.addProperty(groupId, groupParent);
+            out.add("groupParents", parents);
             return out;
         }
     }

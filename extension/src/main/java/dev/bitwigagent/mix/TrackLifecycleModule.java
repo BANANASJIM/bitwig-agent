@@ -42,9 +42,19 @@ public final class TrackLifecycleModule implements HostModule {
     public interface GroupAccess {
         void execute(Runnable work);
 
-        /** Groups the tracks; a non-null name is applied in the same native transaction as the grouping. */
+        /**
+         * Groups the tracks; a non-null name is applied in the same native transaction as the grouping. The result's
+         * {@code groupParents} holds the native parent of the new group and of every group in {@code groupIds}
+         * (resolved before the edit, since it moves other groups too), by group id.
+         */
         JsonObject group(
-                List<Object> trackProxies, List<String> trackIds, String name, Runnable check, Runnable beforeWrite);
+                List<Object> trackProxies,
+                List<String> trackIds,
+                List<Object> groupProxies,
+                List<String> groupIds,
+                String name,
+                Runnable check,
+                Runnable beforeWrite);
     }
 
     private final Scheduler scheduler;
@@ -156,7 +166,7 @@ public final class TrackLifecycleModule implements HostModule {
         op.markDispatched();
         holds.place(INSERTION, "A prior tracks.insert factory remains unattributed.");
         if (file != null) point.insertFile(file);
-        else if (place.parent != null) createInGroup(place, type);
+        else if (place.parent != null) createInGroup(place, type, before.tree);
         else
             switch (type) {
                 case "audio":
@@ -172,14 +182,19 @@ public final class TrackLifecycleModule implements HostModule {
     }
 
     /**
-     * Makes the track inside the group the way the public API can: navigate into it, create at the index among its
-     * tracks, navigate back out. The navigation is the arranger's current group, not the project.
+     * Makes the track inside the group the way the public API can: navigate into each group down to it, create at the
+     * index among its tracks, navigate out as many levels. The navigation is the arranger's current group, not the
+     * project, and its starting level cannot be read: it is taken to be the root, so a user who started inside a group
+     * ends at the root.
      */
-    private void createInGroup(Place place, String type) {
-        application.navigateIntoTrackGroup(window.at(window.trackSlot(place.parent)));
+    private void createInGroup(Place place, String type, TrackTree tree) {
+        Deque<TrackTree.Node> path = new ArrayDeque<>();
+        for (TrackTree.Node group = tree.byId.get(place.parent); group != null; group = tree.byId.get(group.parentId))
+            path.addFirst(group);
+        for (TrackTree.Node group : path) application.navigateIntoTrackGroup(window.at(group.slot));
         if (type.equals("audio")) application.createAudioTrack(place.index);
         else application.createInstrumentTrack(place.index);
-        application.navigateToParentTrackGroup();
+        for (int level = 0; level < path.size(); level++) application.navigateToParentTrackGroup();
     }
 
     /**
@@ -313,6 +328,12 @@ public final class TrackLifecycleModule implements HostModule {
             proxies.add(window.bank().getItemAt(node.slot));
             ordered.add(node.id);
         }
+        List<Object> groupProxies = new ArrayList<>();
+        List<String> groupIds = new ArrayList<>();
+        for (TrackTree.Node group : before.tree.groups(null)) {
+            groupProxies.add(window.bank().getItemAt(group.slot));
+            groupIds.add(group.id);
+        }
         GroupAccess access = groupAccess.get(op);
         String name = p.has("name") ? p.get("name").getAsString() : null;
         // The native operation selects the new group: hold the selection lease like other selection-moving calls.
@@ -324,14 +345,12 @@ public final class TrackLifecycleModule implements HostModule {
         };
         access.execute(() -> {
             try {
-                JsonObject nativeInfo = access.group(proxies, ordered, name, check, () -> {
+                JsonObject nativeInfo = access.group(proxies, ordered, groupProxies, groupIds, name, check, () -> {
                     check.run();
                     op.markDispatched();
                     holds.place(GROUP, "A prior tracks.group operation remains unattributed.");
                 });
-                window.rememberGroupParents(Map.of(
-                        nativeInfo.remove("groupId").getAsString(),
-                        nativeInfo.remove("groupParent").getAsString()));
+                window.rememberGroupParents(TrackTree.reportedParents(nativeInfo));
                 long until = Math.min(scheduler.deadlineUntil(op), scheduler.now() + GROUP_OBSERVE_NANOS);
                 scheduler.schedule(op, () -> awaitGroup(op, p, before, ordered, parent, nativeInfo, until), 0);
             } catch (RuntimeException | Error error) {
