@@ -188,3 +188,12 @@ def test_a_scope_is_a_launcher_clip_or_an_arranger_automation_clip():
         for scope in ({}, {**ARRANGED, "clip": clip}, {"automationClip": {"start": 0, "length": 0}}):
             with pytest.raises(ValidationError):
                 validate_call(method, {"target": VOLUME, "scope": scope})
+
+
+def test_lanes_list_takes_a_track_ref_only():
+    assert validate_call("automation.lanes.list", {"target": TRACK})[0] == {"target": TRACK}
+    for target in (VOLUME, DEVICE, {**TRACK, "extra": 1}):
+        with pytest.raises(ValidationError):
+            validate_call("automation.lanes.list", {"target": target})
+    with pytest.raises(ValidationError):
+        validate_call("automation.lanes.list", {})

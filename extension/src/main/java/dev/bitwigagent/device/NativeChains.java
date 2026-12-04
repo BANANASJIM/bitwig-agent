@@ -425,6 +425,37 @@ public final class NativeChains {
         });
     }
 
+    /**
+     * The preset name of each root device {@code refs} names, read natively in one document-thread pass (null for a
+     * device not loaded from a preset); {@code finish} builds the result from them, delivered while every root device
+     * is still the one read.
+     */
+    void presetNames(HostOperation op, List<JsonObject> refs, Function<List<String>, JsonObject> finish) {
+        Access a = access.get(op);
+        List<Root> roots = new ArrayList<>();
+        for (JsonObject ref : refs) roots.add(root(op, ref));
+        a.execute(() -> {
+            try {
+                a.documentThread();
+                List<String> names = new ArrayList<>();
+                for (Root root : roots) {
+                    root.check.run();
+                    names.add(a.presetName(a.root(root.source, root.check)));
+                }
+                JsonObject result = finish.apply(names);
+                scheduler.schedule(
+                        op,
+                        () -> {
+                            for (Root root : roots) sources.guardRootRead(root.ticket);
+                            op.result.complete(result);
+                        },
+                        0);
+            } catch (RuntimeException | Error error) {
+                op.fail(translated(error));
+            }
+        });
+    }
+
     /** Whether this host binds native chain access; without it a root device's public features use the API. */
     boolean bound(HostOperation op) {
         try {

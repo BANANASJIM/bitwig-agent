@@ -332,6 +332,7 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
 
     @Override
     public String presetName(Object device) {
+        if (broken != null) throw broken;
         return ((Node) device).preset;
     }
 

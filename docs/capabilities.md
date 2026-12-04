@@ -138,7 +138,7 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Enable or bypass a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.set`](../PROTOCOL.md#domain-controls) |
-| List a device chain, read device state, select a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Selecting a device is confirmed only on Linux Bitwig 6.1.4, 6.1.7 and 6.1.10; elsewhere a top-level device is selected without confirmation. | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
+| List a device chain, read device state, select a device | ◑ 6.1.10 — Selecting a device is confirmed only on Linux Bitwig 6.1.4, 6.1.7 and 6.1.10; elsewhere a top-level device is selected without confirmation. | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
 | Delete a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Duplicate or copy a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Read and set device parameters, including mix knobs | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
@@ -175,7 +175,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ● 6.1.10 · 6.1.7 | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ● 6.1.10 | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Draw and replace arranger automation, linear and hold | ● 6.1.10 · 6.1.7 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Automate any device or Remote Controls parameter | ◑ 6.1.10 · 6.1.7 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
