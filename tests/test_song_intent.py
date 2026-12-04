@@ -180,4 +180,6 @@ def test_an_export_cut_at_maxnotes_carries_the_cut_and_every_bar_in_it_is_whole(
     for track, bars in doc["notes"].items():
         for bar, notes in bars["exact"].items():
             assert len(notes) == full[track][int(bar)]  # a bar is all of its notes or absent
-    assert Intent.model_validate(doc).truncated.nextBars == cut["truncated"]["nextBars"]
+    parsed = Intent.model_validate(doc).truncated
+    assert parsed is not None
+    assert parsed.nextBars == cut["truncated"]["nextBars"]
