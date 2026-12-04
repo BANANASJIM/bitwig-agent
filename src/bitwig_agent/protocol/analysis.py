@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 
 from pydantic import Field, field_validator
 
-from bitwig_agent.protocol.annotations import READ
 from bitwig_agent.protocol.base import Nonempty, ToolSpec, long_timeout, omitted, validate_local_path
 from bitwig_agent.protocol.sections import SpanArgs
 
@@ -62,7 +61,6 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({}, {"metrics": ["density", "harmony"], "offsetBeats": 4}, {"midiPath": "/tmp/song.mid"}),
         host=False,
-        annotations=READ,
         summary="Objective metrics from the arrangement's notes and clips (or a MIDI file with midiPath), not audio: "
         "density and layer changes per section, phrase lengths, first peak, key/chords/Roman numerals (analysis "
         "extra), melody range and motion, velocity variation. Sections from cue markers or sections=[...].",

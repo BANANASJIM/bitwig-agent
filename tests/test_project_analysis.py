@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import replace
 
+import mido
 import pytest
 from fakes import track_ref, write_midi
 
@@ -79,7 +80,11 @@ def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_lo
     looped = {"start": 8, "length": 6, "playStart": 3, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
     placed = acquire.placed(looped, content)
     # a play start past the loop end: the clip plays the loop from its start (no pre-roll segment)
-    assert [(n.start, n.pitch, n.duration) for n in placed] == [(8, 60, 1), (9, 61, 1), (10, 60, 1), (11, 61, 1)] + [
+    assert [(n.start, n.pitch, n.duration) for n in placed] == [
+        (8, 60, 1),
+        (9, 61, 1),
+        (10, 60, 1),
+        (11, 61, 1),
         (12, 60, 1),
         (13, 61, 1),
     ]
@@ -214,8 +219,6 @@ def test_a_midi_file_gives_tracks_markers_drums_and_tempo(tmp_path):
         tempos=[(0, 140), (1920, 70)],
         meter=(4, 4),
     )
-    import mido
-
     midi = mido.MidiFile(path)
     midi.tracks[0].insert(0, mido.MetaMessage("marker", text="drop", time=0))
     midi.save(path)
