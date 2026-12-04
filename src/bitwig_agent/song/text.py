@@ -9,6 +9,7 @@ from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name
 from bitwig_agent.core import text_cells as cells
+from bitwig_agent.song.mix import source_name
 
 GUIDANCE = (
     "read-only: write with notes.set, clips.insert, automation.points.set, markers.insert and the refs in the JSON; "
@@ -32,6 +33,8 @@ def render(view: dict[str, Any]) -> str:
         lines += [grid_line(r) for r in view["bars"]] or ["(no whole bar)"]
     if "notes" in view:
         lines += notes_lines(view)
+    if "mix" in view:
+        lines += mix_lines(view["mix"])
     lines += [unknown_line(u) for u in source["unknown"]]
     lines.append(GUIDANCE)
     return "\n".join(lines) + "\n"
@@ -147,4 +150,52 @@ def notes_lines(view: dict[str, Any]) -> list[str]:
     cut = view.get("truncated")
     if cut:
         lines.append(f"truncated: {cut['shown']} of {cut['total']} notes shown; next bars {cut['nextBars']}")
+    return lines
+
+
+def volume_text(control: dict[str, Any]) -> str:
+    return str(control["display"]) if control["display"] is not None else "?"
+
+
+def device_text(device: dict[str, Any]) -> str:
+    flags = ""
+    if isinstance(device["bypass"], dict):
+        flags += "[bypass ?]"
+    elif device["bypass"]:
+        flags += "[bypassed]"
+    if isinstance(device["sidechains"], dict):
+        flags += "[sidechain ?]"
+    for component in [] if isinstance(device["sidechains"], dict) else device["sidechains"]:
+        if (component.get("source") or {}).get("kind", "none") != "none":
+            flags += f"[sidechain: {source_name(component)}]"
+    return str(device["name"]) + flags
+
+
+def chain_text(chain: list[dict[str, Any]] | dict[str, Any]) -> str:
+    if isinstance(chain, dict):
+        return f"devices ? ({chain['unknown']})"
+    return " > ".join(device_text(d) for d in chain) or "no devices"
+
+
+def lane_text(lane: dict[str, Any]) -> str:
+    if "unknown" in lane:
+        return f"{lane['name']} ? ({lane['unknown']})"
+    shapes = " ".join(
+        f"{row['section']}:{row['direction']} {number(row['min'])}-{number(row['max'])}" for row in lane["sections"]
+    )
+    return f"{lane['name']} {shapes}"
+
+
+def mix_lines(mix: list[dict[str, Any]]) -> list[str]:
+    lines = ["# L3  track | volume pan | devices | automation per section"]
+    for record in mix:
+        lanes = record["automation"]
+        automation = (
+            f"automation ? ({lanes['unknown']})" if isinstance(lanes, dict) else "; ".join(lane_text(x) for x in lanes)
+        )
+        flags = "".join(f"[{f}]" for f, on in (("muted", record["mute"]), ("solo", record["solo"])) if on)
+        lines.append(
+            f"{record['track']}{flags}  vol {volume_text(record['volume'])} pan {volume_text(record['pan'])}  "
+            f"{chain_text(record['devices'])}  {automation or 'no automation'}"
+        )
     return lines

@@ -14,7 +14,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from bitwig_agent.project_analysis.model import Region
+from bitwig_agent.project_analysis.model import Lane, Region
 
 EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
 BAR_SPAN = re.compile(r"(-?\d+)(?:-(\d+))?")
@@ -25,7 +25,7 @@ KINDS = ("missing", "extra", "different", "unknown", "ambiguous")
 class Scope:
     """What the call asked for: the levels, a window of song bars and the tracks."""
 
-    levels: frozenset[int] = frozenset({0, 1, 2})
+    levels: frozenset[int] = frozenset({0, 1, 2, 3})
     bars: tuple[int, int] | None = None
     tracks: frozenset[str] | None = None
 
@@ -36,6 +36,18 @@ class Scope:
         return self.tracks is None or name in self.tracks
 
 
+@dataclass(frozen=True)
+class Reads:
+    """What a comparison needs beyond the view's records, each read once by the handler."""
+
+    clips: dict[str, list[Region]] = field(default_factory=dict)
+    """Per track name, its arranger clips (span, passes, content hash): where a note is placed and who may be an alias."""
+    lanes: dict[str, Lane] = field(default_factory=dict)
+    """The automation lanes by their parameter ref (as JSON): the points a lane's shape over some bars is measured from."""
+    lookups: dict[str, Any] = field(default_factory=dict)
+    """What the handler read for suggestions (`catalog:<name>`, `parameters:<device ref>`): rows, or {unknown: reason}."""
+
+
 @dataclass
 class Context:
     """The intent, the view it is compared with, and the findings so far."""
@@ -43,13 +55,17 @@ class Context:
     intent: dict[str, Any]
     view: dict[str, Any]
     scope: Scope
-    clips: dict[str, list[Region]] = field(default_factory=dict)
-    """Per track name, its arranger clips (span, passes, content hash): where a note is placed and who may be an alias."""
+    reads: Reads = field(default_factory=Reads)
+    wanted: set[str] = field(default_factory=set)
+    """The lookups a suggestion asked for that `reads.lookups` does not hold yet."""
     found: dict[str, dict[str, Any]] = field(default_factory=dict)
     skip: set[str] = field(default_factory=set)
     """Track names that cannot be compared (absent or shared by two tracks): already reported once."""
 
     def __post_init__(self) -> None:
+        self.clips: dict[str, list[Region]] = self.reads.clips
+        self.lanes: dict[str, Lane] = self.reads.lanes
+        self.lookups: dict[str, Any] = self.reads.lookups
         song = self.view["song"]
         self.origin: float = song["originBeat"]
         self.beats_per_bar: float = song["beatsPerBar"]
@@ -84,6 +100,22 @@ class Context:
     def add(self, found: dict[str, Any] | None) -> None:
         if found is not None:
             self.found.setdefault(found["id"], found)
+
+    def name_problem(self, name: str) -> bool:
+        """Report a name no track has (missing) or two tracks share (ambiguous), once, and skip it; whether it did."""
+        rows = self.track_rows(name)
+        if len(rows) == 1:
+            return False
+        self.skip.add(name)
+        id = f"L0.track.{name}"
+        base = {"path": f"tracks.{name}", "expected": {"name": name}}
+        if not rows:
+            source = self.intent.get("tracks", {}).get(name, {}).get("source")
+            self.add(finding(id, 0, "missing", **base, source=source))
+        else:
+            refs = [r["ref"] for r in rows]
+            self.add(finding(id, 0, "ambiguous", **base, candidates=refs, refs={"tracks": refs}))
+        return True
 
     def track_rows(self, name: str) -> list[dict[str, Any]]:
         return [t for t in self.view["tracks"] if t["name"] == name]

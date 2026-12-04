@@ -40,16 +40,18 @@ def check_bars(value: str | BarSpan) -> str | BarSpan:
 
 class SongViewArgs(StatusArgs):
     timeoutMs: int = long_timeout()
-    level: Literal[0, 1, 2] = omitted(
+    level: Literal[0, 1, 2, 3] = omitted(
         description="0: the song map (tempo, meter, key, sections, tracks); 1 (default): plus the bar grid; 2: plus each "
-        "track's notes bar by bar. Levels are cumulative."
+        "track's notes bar by bar; 3: plus the mix (fader, pan, sends, devices with bypass and sidechain source, "
+        "automation shape per section). Levels are cumulative."
     )
     bars: str | BarSpan = omitted(
         description='Song bars to show in the bar grid: "33-48", "7" or {from, to} (bar 1 starts at originBeat). A '
         "range past the song is clamped (barsClamped); one outside it is invalid_params."
     )
     tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = omitted(
-        description="Only these tracks (exact names) in the bar grid's layers; the song map and the chords stay whole."
+        description="Only these tracks (exact names) in the bar grid's layers and the mix; the song map and the chords "
+        "stay whole."
     )
     maxNotes: int = omitted(
         ge=1,
@@ -79,7 +81,11 @@ SONG_VIEW_DESCRIPTION = (
     "from project.harmony) and onsets per beat (project.density). Level 2 adds each track's notes bar by bar "
     "(beat from the bar start, pitch, duration, velocity, chance and velocitySpread when set) with the clip ref, "
     "content beat and loop pass each note comes from (alias is unknown: Bitwig lists no pattern identity) and the "
-    "notes off the 1/64 grid under offGrid; maxNotes cuts at a bar line (truncated.nextBars). Muted tracks are shown and flagged (mute), while "
+    "notes off the 1/64 grid under offGrid; maxNotes cuts at a bar line (truncated.nextBars). Level 3 adds mix, per "
+    "track: volume, pan and sends (tracks.get), the root devices with bypass (devices.get) and sidechain components "
+    "with their source (devices.sidechain.get), and each automation lane's shape per section (direction rise, fall or "
+    "flat, start, end, min, max, ramp into the section's end, from automation.lanes.list and automation.points.get; "
+    "a lane cut at the read's cap or without a parameter ref is {unknown}). Muted tracks are shown and flagged (mute), while "
     "the chords and onsets leave them out. Bars come from originBeat and the song's one time signature. Nothing "
     "unreadable is shown as empty: an element that could not be read is {unknown: reason} and listed in "
     "source.unknown with the read, reason and next; source.complete says whether every read was whole. A failing "
@@ -87,7 +93,8 @@ SONG_VIEW_DESCRIPTION = (
     "canonical JSON of the view: the same project state gives the same hash. The reads are not atomic: a project "
     "edited meanwhile can tear the view, so compare viewHash before and after when it matters. format=text is the "
     "read-only text view; it is never input, write with the refs in the JSON. format=intent is the view as an intent "
-    "document (help song.intent), for what the level shows: the song map, at level 1 the layers and chords, at level 2 the exact notes."
+    "document (help song.intent), for what the level shows: the song map, at level 1 the layers and chords, at level 2 the exact notes, at level 3 the "
+    "device names, the sidechain source and the automation shape of each device parameter."
 )
 
 SPECS: dict[str, ToolSpec] = {
@@ -226,8 +233,10 @@ class IntentParameter(StrictModel):
 class IntentAutomation(IntentModel):
     parameter: IntentParameter
     bars: str = Field(pattern=SECTION_BARS.pattern)
-    direction: Literal["rise", "fall", "flat"] | None = omitted()
-    range: Range | None = omitted(description="Normalized [low, high].")
+    direction: Literal["rise", "fall", "flat"] | None = omitted(
+        description="The lane's value at the end of the bars against its value at their start, within tolerance.parameter."
+    )
+    range: Range | None = omitted(description="Normalized [low, high]: the lane's lowest and highest value there.")
 
     @field_validator("range")
     @classmethod
@@ -313,7 +322,10 @@ INTENT_HELP = (
     "records with beat 0-based from the bar start; pitch is a MIDI number or a name where 60 is C4 (Bitwig's UI "
     "shows 60 as C3). An exact bar is the track's complete note list for that bar; rules (scale, range, "
     "onsetsPerBar, grid, operators) say what a generative build must satisfy instead of notes. Any target may "
-    "carry a source, echoed by the diff. song.view format=intent emits the open project as such a document, to "
+    "carry a source, echoed by the diff. mix, by track name: devices (names, an ordered subsequence of the root "
+    "chain), sidechain ({device, from}: the track that feeds it) and automation ({parameter: {device: name or chain "
+    "position, name or id}, bars, direction rise|fall|flat, range [lowest, highest] normalized}: the lane's first and "
+    "last value give the direction, its lowest and highest the range, within tolerance.parameter). song.view format=intent emits the open project as such a document, to "
     "lock what is good. Example: "
     + json.dumps(INTENT_EXAMPLE, separators=(",", ":"))
     + " JSON schema: "
@@ -329,9 +341,10 @@ DEFAULT_FINDINGS = 100
 class SongDiffArgs(StatusArgs):
     timeoutMs: int = long_timeout()
     intent: Intent = Field(description="The intent document (help song.intent); the CLI takes --intent @intent.json.")
-    levels: Annotated[list[Literal[0, 1, 2]], Field(min_length=1, max_length=3)] = omitted(
-        description="Which levels to compare (default [0, 1, 2]): 0 the song map, 1 the bar grid (layers, chords), "
-        "2 the notes. mix (level 3) and energy are not compared yet and are listed under summary.notCompared."
+    levels: Annotated[list[Literal[0, 1, 2, 3]], Field(min_length=1, max_length=4)] = omitted(
+        description="Which levels to compare (default [0, 1, 2, 3]): 0 the song map, 1 the bar grid (layers, chords), "
+        "2 the notes, 3 the mix (devices, sidechain, automation). energy is not compared yet and is listed under "
+        "summary.notCompared."
     )
     bars: str | BarSpan = omitted(
         description='Only findings in these song bars: "33-48", "7" or {from, to} (bar 1 starts at originBeat).'
@@ -352,7 +365,7 @@ class SongDiffArgs(StatusArgs):
 
 
 SONG_DIFF_DESCRIPTION = (
-    "Compare an intent document (help song.intent) with the open project as song.view reads it, for levels 0-2, "
+    "Compare an intent document (help song.intent) with the open project as song.view reads it, for levels 0-3, "
     "and return typed findings; read only, nothing is written, and a suggestion is never sent. One acquisition "
     "feeds the comparison (the same reads as song.view, each once). Every comparator is one row of a table: "
     "song.bpm (within 0.01), timeSignature and bars (exact), song.key against the declared key (project.key.get; "
@@ -361,15 +374,19 @@ SONG_DIFF_DESCRIPTION = (
     "symbol's tones contained in the bar's chord tones and the same bass, from project.harmony), notes.exact (the "
     "track's complete note list in a bar: a note matches on channel, pitch and an onset within tolerance.onsetBeats, "
     "then duration and, when given, velocity within their tolerances; the rest is missing or extra) and notes.rules "
-    "(scale, range, onsetsPerBar, grid, operators). A document with no tolerance compares exactly: the code holds "
+    "(scale, range, onsetsPerBar, grid, operators), mix.devices (an ordered subsequence of the root chain by name), "
+    "mix.sidechain (the named device has a sidechain fed by the track) and mix.automation (a device parameter's "
+    "lane over the bars: direction by its first and last value, range by its lowest and highest, within "
+    "tolerance.parameter; no lane or no points is missing). A document with no tolerance compares exactly: the code holds "
     "no defaults. Findings: {id, level, kind, path, bar, expected, actual, tolerance, source, refs, suggestion}, "
     "kind one of missing, extra, different, unknown (the actual could not be read: never a pass, never a failure, "
     "never a suggestion, never retried) or ambiguous (two tracks share a name: refs of both, never a guess). A rule "
     "finding names the rule and the offending notes. suggestion is {calls: [{method, params}], verify, affects, "
     "cost} built only from refs read in this call and validated against the protocol model of each call (pass "
     "calls to batch as written, or null where no single call fixes it: a missing track, a chord, a scale); affects "
-    "lists the bars a looped or aliased edit changes. A suggestion that cannot be made well-formed is null with "
-    "suggestionNote. The result: summary {total, byLevel, differences, unknown, viewHash, complete, notCompared?}, "
+    "lists the bars a looped or aliased edit changes. A suggestion that cannot be made well-formed, or might change "
+    "data it does not name or cannot take effect, is null with suggestionNote. Suggestions for a missing device or "
+    "lane read devices.catalog by name or parameters.list of the device (listed under lookups). The result: summary {total, byLevel, differences, unknown, viewHash, complete, notCompared?}, "
     "findings (ordered by level, bar, id; paged by limit and offset with truncated {shown, total, nextOffset}) and "
     "the view's source. After applying suggestions, run song.diff again: the loop is closed when it has no findings "
     "left or the rest are intent questions."
@@ -384,6 +401,6 @@ SPECS["song.diff"] = ToolSpec(
         {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
     ),
     host=False,
-    summary="Compare an intent document with the open project (levels 0-2) as typed findings with refs and "
+    summary="Compare an intent document with the open project (levels 0-3) as typed findings with refs and "
     "validated suggested calls; read only.",
 )

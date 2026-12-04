@@ -18,7 +18,7 @@ def call(method: str, **params: Any) -> dict[str, Any]:
 
 
 def build(
-    calls: list[dict[str, Any]], verify: str, affects: list[str] | None = None
+    calls: list[dict[str, Any]], verify: str, affects: list[str] | None = None, cost: str | None = None
 ) -> tuple[dict[str, Any] | None, str | None]:
     """(suggestion, None) when every call validates, else (None, why the first one does not)."""
     for item in calls:
@@ -26,11 +26,17 @@ def build(
             validate_call(item["method"], item["params"])
         except ValueError as exc:
             return None, f"{item['method']}: {exc}"
-    return {"calls": calls, "verify": verify, "affects": affects or [], "cost": None}, None
+    return {"calls": calls, "verify": verify, "affects": affects or [], "cost": cost}, None
 
 
-def offer(found: dict[str, Any], calls: list[dict[str, Any]], verify: str, affects: list[str] | None = None) -> None:
+def offer(
+    found: dict[str, Any],
+    calls: list[dict[str, Any]],
+    verify: str,
+    affects: list[str] | None = None,
+    cost: str | None = None,
+) -> None:
     """Set the finding's suggestion, or `suggestionNote` saying why the calls are not well-formed (never both)."""
-    found["suggestion"], why = build(calls, verify, affects)
+    found["suggestion"], why = build(calls, verify, affects, cost)
     if why:
         found["suggestionNote"] = why
