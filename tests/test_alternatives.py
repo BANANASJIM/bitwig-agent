@@ -132,6 +132,13 @@ def test_a_call_that_refuses_a_whole_batch_carries_its_alternatives():
     assert [a["methods"] for a in envelope.error["entries"][0]["alternatives"]] == [["export.audio"]]
 
 
+def test_a_modulator_control_refusal_names_its_own_form_not_a_normalized_value():
+    target = {"kind": "parameter", "owner": {"kind": "modulator"}, "id": "RATE_MODE"}
+    refusal = {"reason": "unsupported_unit", "message": "A modulator option control is written by {label}"}
+    assert alternatives_for("parameters.set", {"target": target, "value": {"display": "Beats"}}, refusal) == []
+    assert alternatives_for("parameters.set", DISPLAY, refusal) != []
+
+
 def test_an_unlisted_method_or_reason_has_no_alternatives():
     invalid = {"reason": "invalid_params", "message": "x"}
     assert alternatives_for("tracks.set", {}, invalid) == []

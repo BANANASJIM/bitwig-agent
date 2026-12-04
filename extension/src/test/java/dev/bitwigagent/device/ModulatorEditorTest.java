@@ -1303,14 +1303,23 @@ public final class ModulatorEditorTest {
                 mix.getAsJsonObject("fields").getAsJsonObject("value").get("requested"));
         assertEquals("75 %", mix.getAsJsonObject("parameter").get("display").getAsString());
         assertEquals(1, d[0]);
-        assertRpcError(
+        RpcException steps = assertRpcError(
                 "unsupported_unit",
                 () -> e.set(Refs.parameter(e.random, "STEPS", "Steps"), "{\"display\":\"5\"}", null, d));
-        assertRpcError(
+        assertTrue(steps.getMessage().contains("a whole number"), steps.getMessage());
+        RpcException mode = assertRpcError(
                 "unsupported_unit",
                 () -> e.set(Refs.parameter(e.random, "MODE", "Mode"), "{\"display\":\"Free\"}", null, d));
-        assertRpcError(
+        assertTrue(mode.getMessage().contains("write {\"label\":\"Free\"}"), "a matching label names {label}");
+        RpcException other = assertRpcError(
+                "unsupported_unit",
+                () -> e.set(Refs.parameter(e.random, "MODE", "Mode"), "{\"display\":\"Tape\"}", null, d));
+        assertTrue(
+                other.getMessage().contains("{label}") && other.getMessage().contains("[Free, Sync, Sync]"),
+                other.getMessage());
+        RpcException on = assertRpcError(
                 "unsupported_unit", () -> e.set(Refs.parameter(e.random, "ON", "On"), "{\"display\":\"on\"}", null, d));
+        assertTrue(on.getMessage().contains("true or false"), on.getMessage());
         RpcException noUnit = assertThrows(RpcException.class, () -> e.set(e.rate, "{\"display\":\"0.5\"}", null, d));
         assertEquals(
                 "unsupported_unit",

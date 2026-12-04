@@ -105,7 +105,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         ValueInput input = ValueInput.parse("value", params.get("value"));
         if (ParameterRefs.MODULATOR.equals(ParameterRefs.owner(params.getAsJsonObject("target")))) return;
         if (input.form == ValueInput.Form.LABEL)
-            throw Errors.invalid("{label} is only for a modulator control's enum; write the value you read.");
+            throw Errors.invalid(
+                    "{label} is only for a modulator control's options; write a device option parameter's label as {display}.");
         if (input.form == ValueInput.Form.BARE) input.normalized("value");
         JsonObject expect = params.has("expect") ? params.getAsJsonObject("expect") : null;
         if (expect != null && expect.get("value").getAsJsonPrimitive().isBoolean())

@@ -822,15 +822,28 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 break;
             case DISPLAY:
                 if (!kind.equals("float"))
-                    throw Errors.notApplied(
-                            Reason.UNSUPPORTED_UNIT,
-                            "Only a float control shows a number to write by display; write the value you read.");
+                    throw Errors.notApplied(Reason.UNSUPPORTED_UNIT, notByDisplay(kind, before, input.text));
                 request.addProperty("display", input.text);
                 break;
             default:
                 request.addProperty("value", optionValue(before, input.text));
         }
         return request;
+    }
+
+    /** Why a non-float control refuses {display}, and the form it takes: {label} for one with options. */
+    static String notByDisplay(String kind, JsonObject row, String text) {
+        JsonElement options = row.get("options");
+        if (options == null || !options.isJsonArray())
+            return "Only a float control is written by display; write this " + kind + " control's value ("
+                    + (kind.equals("boolean") ? "true or false" : "a whole number") + ").";
+        List<String> labels = new ArrayList<>();
+        for (JsonElement option : options.getAsJsonArray())
+            labels.add(option.getAsJsonObject().get("label").getAsString());
+        JsonObject label = new JsonObject();
+        label.addProperty("label", text);
+        return "A modulator option control is written by {label}, not {display}: "
+                + (labels.contains(text) ? "write " + label : "one of " + labels) + ".";
     }
 
     /** The integer token of the one option with this label; a label that is none or several is refused. */
