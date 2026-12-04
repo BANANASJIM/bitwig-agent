@@ -25,7 +25,7 @@ public final class NativeHost {
     private static final JsonArray HOSTS = SharedData.readArray("host");
     public static final String SUPPORTED = SharedData.hostVersions();
     private final ClassLoader loader;
-    private final String hostVersion;
+    private String hostVersion;
     private JsonObject classes, members;
     private Path hostJar;
     private String expectedHash, actualHash, gateError, modelThreadError;
@@ -43,24 +43,21 @@ public final class NativeHost {
         Access binding = access();
         try {
             check.run();
-            JsonObject target = null;
-            for (JsonElement entry : hosts)
-                if (entry.getAsJsonObject().get("version").getAsString().equals(version))
-                    target = entry.getAsJsonObject();
-            if (target == null)
-                throw Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE,
-                        "Native access requires exactly Bitwig " + SUPPORTED + "; running " + version + ".");
-            expectedHash = target.get("jarSha256").getAsString();
             hostJar = source(host.getClass());
             if (!Files.isRegularFile(hostJar))
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Loaded host CodeSource is not a regular JAR file.");
             actualHash = hash(hostJar, check);
-            if (!expectedHash.equals(actualHash))
+            JsonObject target = null;
+            for (JsonElement entry : hosts)
+                if (entry.getAsJsonObject().get("jarSha256").getAsString().equals(actualHash))
+                    target = entry.getAsJsonObject();
+            if (target == null)
                 throw Errors.notApplied(
                         Reason.NATIVE_UNAVAILABLE,
-                        "Loaded host JAR SHA-256 is not the inspected " + version
-                                + " binary; obtain a matching adapter, do not bypass this gate.");
+                        "Loaded host JAR SHA-256 matches no supported Bitwig (" + SUPPORTED + "); running " + version
+                                + ". Do not bypass this gate.");
+            expectedHash = actualHash;
+            hostVersion = target.get("version").getAsString();
             JsonObject names = tables.apply(target.get("names").getAsString());
             classes = names.getAsJsonObject("classes");
             members = names.getAsJsonObject("members");

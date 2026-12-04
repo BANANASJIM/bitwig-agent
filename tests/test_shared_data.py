@@ -85,7 +85,7 @@ def test_each_host_target_is_one_fact():
     assert measured_notes()["hostVersion"] == host_version()
     api = tomllib.loads((ROOT / "extension/deps.toml").read_text(encoding="utf-8"))["extension-api"]
     for host in hosts:
-        assert set(host) == {"version", "apiVersion", "jarSha256", "names"}
+        assert set(host) == {"version", "apiVersion", "jarSha256", "names", "tier"}
         assert re.fullmatch(r"[0-9a-f]{64}", host["jarSha256"])
         assert host["names"] == f"names_{host['version'].replace('.', '_')}"
         names = shared(host["names"])

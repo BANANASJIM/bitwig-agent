@@ -48,7 +48,7 @@ public final class NativePortsTest {
         assertEquals(2, bound, "Grid and modulator reads bind and report their own availability");
         RpcException gated = assertRpcError(
                 Reason.NATIVE_UNAVAILABLE.wire(), () -> ports.keySignature().get(OP));
-        assertTrue(gated.getMessage().startsWith("The project key signature needs the native gate: Native access"));
+        assertTrue(gated.getMessage().startsWith("The project key signature needs the native gate: "));
         assertTrue(assertRpcError(
                         Reason.NATIVE_UNAVAILABLE.wire(),
                         () -> ports.modulatorEdits().get(OP))

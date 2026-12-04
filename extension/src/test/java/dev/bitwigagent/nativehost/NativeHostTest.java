@@ -125,12 +125,23 @@ public final class NativeHostTest {
                 assertEquals(
                         "native_unavailable",
                         assertThrows(RpcException.class, missing).reason.wire());
-            NativeHost other = new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, hosts, name -> {
-                throw new AssertionError("a hash mismatch must close the gate before any binding");
-            });
+            NativeHost relabelled =
+                    new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, hosts, name -> {
+                        assertEquals("names_9_9_9", name);
+                        return table;
+                    });
+            assertNull(relabelled.access().gateError());
+            assertEquals("9.9.9", relabelled.access().hostVersion(), "the entry's version names the adapter");
+            JsonArray unlisted = JsonParser.parseString(
+                            "[{\"version\":\"0.0.1\",\"jarSha256\":\"0\",\"names\":\"none\"}]")
+                    .getAsJsonArray();
+            NativeHost other =
+                    new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, unlisted, name -> {
+                        throw new AssertionError("a hash mismatch must close the gate before any binding");
+                    });
             String gate = other.access().gateError();
             assertTrue(
-                    gate != null && gate.startsWith("Loaded host JAR SHA-256"),
+                    gate != null && gate.startsWith("Loaded host JAR SHA-256 matches no supported Bitwig"),
                     "a gate refusal carries its own message, not the exception class: " + gate);
             // Lookups through a member's owner class must hit the gate before the (unloaded) name table.
             for (Executable closed : List.<Executable>of(
