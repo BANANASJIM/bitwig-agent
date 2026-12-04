@@ -203,6 +203,23 @@ def test_a_failure_before_the_first_commit_restores_main(
     assert git(project, "branch", "--list", "release-0.2.0") == ""
 
 
+def test_a_failing_recovery_does_not_hide_the_original_error(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    def refuse(*args: object) -> None:
+        raise ReleaseError("commit refused")
+
+    def broken(*args: object) -> None:
+        raise ReleaseError("checkout failed")
+
+    monkeypatch.setattr(cli, "commit", refuse)
+    monkeypatch.setattr(cli, "recover", broken)
+    with pytest.raises(ReleaseError, match="commit refused") as raised:
+        cli.cut(project, options())
+    assert str(raised.value.__cause__) == "checkout failed"
+    assert "Recovery failed too: checkout failed" in capsys.readouterr().out
+
+
 def test_a_failed_prepare_restores_the_edited_files(project: Path) -> None:
     commit_pyproject(project, PYPROJECT.replace('version = "0.1.0"', 'version="0.1.0"'))
     with pytest.raises(ReleaseError, match="did not take the new version"):
@@ -239,6 +256,7 @@ def commit_pyproject(root: Path, text: str) -> None:
         (lambda root: retag(root, "v0.3.0"), "at or above 0.2.0 exist: v0.3.0"),
         (lambda root: retag(root, "v0.2.0"), "at or above 0.2.0 exist: v0.2.0"),
         (lambda root: git(root, "branch", "release-0.2.0"), "Branch release-0.2.0 exists"),
+        (lambda root: git(root, "push", "--quiet", "origin", "HEAD:refs/heads/release-0.2.0"), "on origin"),
         (lambda root: commit_changelog(root, CHANGELOG.replace("### Added\n\n- A new thing.\n\n", "", 1)), "empty"),
         (lambda root: commit_changelog(root, CHANGELOG.replace("compare", "diff")), "no \\[Unreleased\\]"),
         (lambda root: commit_pyproject(root, PYPROJECT.replace("0.1.0", "0.1.5")), "AUR recipe at 0.1.0"),
@@ -387,9 +405,12 @@ def test_a_failed_push_says_what_was_pushed_and_what_remains(
     assert f"Failed: {subprocess.list2cmdline(commands[failing])}" in printed
     for remaining in commands[failing:]:
         assert f"  {subprocess.list2cmdline(remaining)}" in printed
-    withdraw = "git push origin --delete refs/tags/v0.2.0 refs/heads/release-0.2.0"
-    assert (withdraw in printed) == (failing > 0)
-    assert ("Already pushed: v0.2.0" in printed) == (failing > 0)
+    pushed = ["refs/tags/v0.2.0", "refs/heads/release-0.2.0"][:failing]
+    if pushed:
+        assert f"To withdraw them: git push origin --delete {' '.join(pushed)}\n" in printed
+    else:
+        assert "--delete" not in printed
+    assert ("gh release delete v0.2.0 --repo owner/bitwig-agent --yes" in printed) == (failing == 2)
 
 
 def test_cut_with_push_publishes(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:

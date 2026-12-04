@@ -127,8 +127,9 @@ def preflight(root: Path, version: str, commit: str | None, push: bool) -> str:
     newer = [known for known in released_versions(root) if version_key(known) >= version_key(version)]
     if newer:
         raise ReleaseError(f"Release tags at or above {version} exist: {', '.join(f'v{known}' for known in newer)}")
-    if git(root, "branch", "--list", f"release-{version}"):
-        raise ReleaseError(f"Branch release-{version} exists (a failed earlier run?); delete it first")
+    branch = f"release-{version}"
+    if git(root, "branch", "--list", branch) or git(root, "ls-remote", "--heads", "origin", branch):
+        raise ReleaseError(f"Branch {branch} exists locally or on origin (a failed earlier run?); delete it first")
     previous = previous_tag(root, version)
     released((root / CHANGELOG).read_text(encoding="utf-8"), version, "0000-00-00")
     recipe = Recipe.read(root)
@@ -255,15 +256,18 @@ def publish(root: Path, version: str, slug: str, commands: list[list[str]]) -> N
         try:
             run(*command, cwd=root)
         except subprocess.CalledProcessError:
+            # commands are: push the tag, push the branch, create the draft; only refs this run pushed are named.
+            pushed = [f"refs/tags/v{version}", f"refs/heads/release-{version}"][:index]
             report(f"Failed: {subprocess.list2cmdline(command)}")
-            if index:
-                report(f"Already pushed: {', '.join(command[-1] for command in commands[:index])}")
             report("To finish, run:")
             for remaining in commands[index:]:
                 report("  " + subprocess.list2cmdline(remaining))
-            if index:
-                report(f"Or withdraw the pushed tag and branch: git push origin --delete refs/tags/v{version}"
-                       f" refs/heads/release-{version}")  # fmt: skip
+            if pushed:
+                report(
+                    f"Already pushed: {' '.join(pushed)}. To withdraw them: git push origin --delete {' '.join(pushed)}"
+                )
+            if index == len(commands) - 1:
+                report(f"If a draft was created anyway: gh release delete v{version} --repo {slug} --yes")
             raise
         report(f"    ok: {subprocess.list2cmdline(command[:4])}")
     view = run("gh", "release", "view", f"v{version}", "--repo", slug, "--json", "isDraft,assets",
@@ -314,9 +318,13 @@ def cut(root: Path, args: argparse.Namespace) -> None:
             tag(root, version, previous, digests)
         report("==> Release notes")
         notes_file = notes(root, version, previous, out, build_id)
-    except BaseException:
+    except BaseException as error:
         if not dry_run:
-            recover(root, version, committed)
+            try:
+                recover(root, version, committed)
+            except Exception as failure:
+                report(f"Recovery failed too: {failure}")
+                raise error from failure
         raise
     finally:
         if dry_run:

@@ -110,7 +110,7 @@ It pushes nothing. It prints the remaining commands: push the tag and the branch
 - After `aur.yml` passes, publish the recipe through the separate AUR Git repository's `master` branch ([maintenance](#maintaining-the-recipe)); confirm the public package version and maintainer before announcing helper-based installation.
 - Neither a pending PyPI publisher nor an AUR recipe establishes public package availability; retain GitHub release assets as an alternative installation source.
 
-If a step fails before the first commit, the command restores the edited files and removes the new branch. After it, nothing has been pushed: `git checkout -`, delete the `release-X.Y.Z` branch (and the `vX.Y.Z` tag if it was created), fix the cause on `main` and run the command again. If a `--push` command fails, the command prints what was already pushed, the commands that remain, and how to delete the pushed tag and branch.
+If a step fails before the first commit, the command restores the edited files and removes the new branch. After it, nothing has been pushed: `git checkout -`, delete the `release-X.Y.Z` branch (and the `vX.Y.Z` tag if it was created), fix the cause on `main` and run the command again. If a `--push` command fails, the command prints what was already pushed, the commands that remain, and how to delete what this run pushed (and a draft `gh release create` may have left).
 
 ## PyPI Trusted Publishing
 
