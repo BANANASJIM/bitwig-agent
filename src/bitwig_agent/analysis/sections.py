@@ -58,6 +58,7 @@ class Section:
     name: str | None = None
     start: Bound | None = None
     end: Bound | None = None
+    clamped: tuple[str, ...] = ()  # the sides ("start", "end") resolve moved onto the input's extent
 
     @property
     def label(self) -> str:
@@ -70,7 +71,33 @@ class Section:
         for side, bound in (("start", self.start), ("end", self.end)):
             if bound is not None:
                 out[f"{side}{bound.unit}"] = bound.value
-        return out
+        return {**out, **self.flags()}
+
+    def values(self, unit: Unit) -> tuple[float, float]:
+        """The two bound values of a section resolve put in unit."""
+        if self.start is None or self.end is None or {self.start.unit, self.end.unit} != {unit}:
+            raise ValueError(f"{self.label} is not resolved to {unit.lower()}s")
+        return self.start.value, self.end.value
+
+    def flags(self) -> dict[str, bool]:
+        """startClamped/endClamped for each side resolve clamped."""
+        return {f"{side}Clamped": True for side in self.clamped}
+
+    def resolve(self, start: float, end: float, unit: Unit, tempo: TempoMap | None) -> Section:
+        """The section with both bounds in unit on an input that spans [start, end): a missing bound is the
+        input's, a bound past either end is clamped onto it (recorded in clamped, echoed as startClamped or
+        endClamped). ValueError when the section is empty or lies outside the input, or a bound needs a tempo
+        there is none of. The one clamping rule every analysis tool uses."""
+        convert = Bound.seconds if unit == "Seconds" else Bound.beat
+        units = "seconds" if unit == "Seconds" else "beats"
+        low = start if self.start is None else convert(self.start, tempo)
+        high = end if self.end is None else convert(self.end, tempo)
+        if low >= end or high <= start:
+            raise ValueError(f"{self.label} ({low:g}-{high:g}) lies outside the input ({start:g}-{end:g} {units})")
+        if high <= low:
+            raise ValueError(f"{self.label} is empty: it ends at {high:g}, not after its start {low:g} ({units})")
+        clamped = tuple(side for side, out in (("start", low < start), ("end", high > end)) if out)
+        return Section(self.name, Bound(max(low, start), unit), Bound(min(high, end), unit), clamped)
 
 
 @dataclass(frozen=True)
