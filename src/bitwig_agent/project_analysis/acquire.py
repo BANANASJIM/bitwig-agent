@@ -21,9 +21,12 @@ from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
+    Channel,
+    Control,
     Note,
     Origin,
     Region,
+    Send,
     Song,
     Track,
     TrackKind,
@@ -184,6 +187,42 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     return out
 
 
+def control(read: dict[str, Any] | None) -> Control:
+    read = read or {}
+    return Control(read.get("ref"), read.get("value"), read.get("display"))
+
+
+async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[Channel, ...]:
+    """Every track's mixer strip: tracks.get of each tracks.list row, for the parameter and send refs."""
+    out = []
+    for row in rows:
+        read = await client.call("tracks.get", {"target": row["ref"]}, timeout_ms)
+        sends = tuple(
+            Send(
+                Control(s.get("ref"), (s.get("value") or {}).get("value"), (s.get("value") or {}).get("display")),
+                s["ref"]["name"],  # tracks.get names a send in its ref
+                s.get("enabled"),
+                s.get("preFader"),
+                s.get("effectTrack"),
+            )
+            for s in read.get("sends") or []
+        )
+        volume, pan = control(read.get("volume")), control(read.get("pan"))
+        out.append(
+            Channel(
+                row["ref"],
+                row.get("type", ""),
+                row.get("parent"),
+                volume,
+                pan,
+                read.get("mute"),
+                read.get("solo"),
+                sends,
+            )
+        )
+    return tuple(out)
+
+
 @dataclass
 class _Tally:
     """What one acquisition set aside: unreadable elements, cut note lists and left-out tracks."""
@@ -247,8 +286,14 @@ async def _track(
     return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
 
 
-async def from_host(client: Any, timeout_ms: int, include_muted: bool = False, keep_unreadable: bool = False) -> Song:
-    """include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
+async def from_host(
+    client: Any,
+    timeout_ms: int,
+    include_muted: bool = False,
+    keep_unreadable: bool = False,
+    inputs: frozenset[str] = frozenset(),
+) -> Song:
+    """With "mixer" in inputs also every track's mixer strip. include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
     notes or a track whose devices cannot be read under source.unknown and goes on; otherwise that read's error stands
     (the backbone reads, tracks.list and arranger.list, always do)."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
@@ -293,6 +338,7 @@ async def from_host(client: Any, timeout_ms: int, include_muted: bool = False, k
         },
     }
     tempo = tempo_lane or (None if current is None else ConstantTempo(float(current)))
+    mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
     return Song(
         tuple(tracks),
         markers,
@@ -302,6 +348,7 @@ async def from_host(client: Any, timeout_ms: int, include_muted: bool = False, k
         source,
         marker_refs=tuple(m["ref"] for m in arranger.get("markers", [])),
         track_rows=tuple(rows.values()),
+        channels=mixer,
     )
 
 
