@@ -1,0 +1,139 @@
+"""The intent schema v1 and song.view format=intent: the view's records as an intent skeleton, over the song fixtures."""
+
+import json
+from copy import deepcopy
+
+import pytest
+from pydantic import ValidationError
+from test_song_view import SongHost, run
+
+from bitwig_agent.core import text_views, views
+from bitwig_agent.errors import bridge_error
+from bitwig_agent.protocol.bundle import export_bundle
+from bitwig_agent.protocol.song import INTENT_EXAMPLE, Intent, intent_schema
+from bitwig_agent.song import intent
+
+
+def exported(**args):
+    host, out = run(**args)
+    return host, out, intent.export(out)
+
+
+def test_the_example_round_trips_through_the_schema():
+    parsed = Intent.model_validate(INTENT_EXAMPLE)
+    assert parsed.model_dump(exclude_none=True, by_alias=True, mode="json") == INTENT_EXAMPLE
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {},
+        {"intent": 2},
+        {"intent": 1, "unknown": 1},
+        {"intent": 1, "song": {"bpm": 0}},
+        {"intent": 1, "bars": {"x": {"chord": "F"}}},
+        {"intent": 1, "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": "H4", "duration": 1}]}}}},
+        {"intent": 1, "notes": {"Lead": {"rules": {"1-8": {"range": [80, 60]}}}}},
+        {"intent": 1, "notes": {"Lead": {"rules": {"1-8": {"operators": "chance"}}}}},
+        {"intent": 1, "energy": [{"section": "a", "vsSection": "b", "deltaLu": [4, 1]}]},
+        {"intent": 1, "mix": {"Lead": {"automation": [{"parameter": {"device": 0}, "bars": "5-8", "range": [1, 0]}]}}},
+    ],
+)
+def test_the_schema_refuses_what_it_does_not_define(bad):
+    with pytest.raises(ValidationError):
+        Intent.model_validate(bad)
+
+
+def test_the_schema_takes_names_and_numbers_for_pitch_and_negative_bars_for_a_lead_in():
+    doc = {
+        "intent": 1,
+        "bars": {"-1-4": {"chord": "Bb/D"}, "0": {"layers": ["Pad"]}},
+        "notes": {"*": {"rules": {"1-8": {"operators": "none"}}}},
+        "mix": {"Pad": {"sidechain": {"device": "Compressor+", "from": "Drums"}}},
+    }
+    assert Intent.model_validate(doc).model_dump(exclude_none=True, by_alias=True, mode="json") == doc
+
+
+def test_the_skeleton_at_level_zero_is_the_song_map():
+    _, _, doc = exported(level=0)
+    assert doc["timeline"] == {"originBeat": 4}
+    assert doc["song"] == {"bpm": 150, "timeSignature": "4/4", "key": "F:ionian", "bars": 8}
+    assert doc["sections"] == [{"name": "verse", "bars": "1-4"}, {"name": "pre", "bars": "5-8"}]
+    assert doc["tracks"]["Drums"] == {"kind": "instrument", "drums": True}
+    assert doc["tracks"]["Band"] == {"kind": "group"}
+    assert "bars" not in doc
+    assert "notes" not in doc
+    Intent.model_validate(doc)
+
+
+def test_the_skeleton_at_level_one_adds_layers_and_one_chord_per_bar():
+    _, _, doc = exported(level=1)
+    assert doc["bars"]["5-8"]["layers"] == ["Pad", "Bass", "Lead"]  # Keys is muted: it does not sound
+    chords = [doc["bars"][str(b)]["chord"] for b in range(1, 9)]
+    assert [c[:2] for c in chords[:3]] == ["F", "Dm", "Bb"]  # the Lead's notes add extensions from bar 5
+    Intent.model_validate(doc)
+
+
+def test_the_skeleton_at_level_two_adds_the_exact_notes_from_the_bar_start():
+    _, out, doc = exported(level=2, bars="5-6", tracks=["Lead"])
+    lead = doc["notes"]["Lead"]["exact"]
+    assert sorted(lead) == ["5"]
+    assert all(set(n) <= {"beat", "pitch", "duration", "velocity", "channel"} for ns in lead.values() for n in ns)
+    assert lead["5"][0]["beat"] == 0
+    Intent.model_validate(doc)
+    shown = out["notes"][0]["bars"][0]["notes"]
+    assert [n["pitch"] for n in lead["5"]] == [n["pitch"] for n in shown]
+
+
+def test_a_non_default_channel_is_kept_and_the_default_is_left_out():
+    note = {"beat": 1, "pitch": 60, "duration": 1, "velocity": 90, "channel": 3}
+    assert intent.note_intent(note)["channel"] == 3
+    assert "channel" not in intent.note_intent(note | {"channel": 0})
+
+
+def test_the_skeleton_is_deterministic_and_identical_in_the_text_form():
+    _, out, doc = exported(level=2)
+    again = intent.export(deepcopy(out))
+    assert json.dumps(doc, sort_keys=True) == json.dumps(again, sort_keys=True)
+    assert json.loads(text_views.render("song.view", "intent", out)) == doc
+
+
+def test_nothing_unreadable_is_locked_as_an_expectation():
+    host = SongHost()
+    host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "private read", "update the extension")
+    _, out = run(host, level=2)
+    doc = intent.export(out)
+    assert "Lead" not in doc["notes"]
+    assert not any("Lead" in e.get("layers", ()) for e in doc["bars"].values())
+    assert doc["bars"]["5"]["chord"]
+    Intent.model_validate(doc)
+
+
+def test_a_bar_without_a_chord_has_no_chord_expectation():
+    _, out = run(level=1)
+    out["bars"][0]["perBar"][0]["chord"] = None
+    out["bars"][0]["perBar"][1]["chord"] = {"unknown": "unsupported_platform"}
+    doc = intent.export(out)
+    assert "1" not in doc["bars"]
+    assert "2" not in doc["bars"]
+
+
+def test_help_prints_the_schema_and_the_bundle_exports_it():
+    text = views.help("song.intent")["text"]
+    assert "song.view format=intent" in text
+    assert json.dumps(intent_schema(), separators=(",", ":"), sort_keys=True) in text
+    assert export_bundle()["songIntent"] == intent_schema()
+    assert "intent" in views.formats("song.view")
+
+
+@pytest.mark.parametrize(
+    ("bass", "tones", "symbol"),
+    [
+        ("F", ["F", "A", "C"], "F"),
+        ("Bb", ["Bb", "D", "F"], "Bb"),
+        ("F", ["D", "F", "A"], "Dm/F"),
+        ("Eb", ["Bb", "Eb", "G"], "Eb"),
+    ],
+)
+def test_a_chord_is_written_as_a_symbol_in_the_flat_spelling(bass, tones, symbol):
+    assert intent.chord_symbol({"bass": bass, "tones": tones}) == symbol

@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.core import arranger_timeline, notes_grid
+from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song import text as song_text
 
 Renderer = Callable[[dict[str, Any]], str]
@@ -22,6 +23,10 @@ VIEWS: dict[tuple[str, str], tuple[Renderer, str]] = {
     ("song.view", "text"): (
         song_text.render,
         "a read-only text view: song map, bar grid (section, chords, layers, onsets) and what could not be read",
+    ),
+    ("song.view", "intent"): (
+        song_intent.render,
+        "the view as an intent document (JSON, see help song.intent): the current state as the expectations to lock",
     ),
 }
 
