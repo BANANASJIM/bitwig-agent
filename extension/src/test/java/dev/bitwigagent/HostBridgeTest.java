@@ -248,10 +248,10 @@ public final class HostBridgeTest {
                         && saved.get("outcome").getAsString().equals("applied")
                         && !saved.get("projectModified").getAsBoolean(),
                 "observed isModified=false after dispatch reports saved");
-        JsonObject again = call(host, bridge, "project.save", new JsonObject());
+        reject(host, bridge, "host_mismatch", "project.save", new JsonObject());
         assertTrue(
-                host.saveInvocations == 1 && again.get("outcome").getAsString().equals("already_matched"),
-                "observed-saved project dispatches nothing");
+                host.saveInvocations == 1,
+                "nothing marked modified goes to the native save pipeline (unavailable here), not the Save action");
         // Unobserved (null) state still dispatches, and only a fresh false callback counts.
         Fake unobserved = new Fake();
         HostBridge b2 = unobserved.bridge();

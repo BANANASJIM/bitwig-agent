@@ -32,7 +32,8 @@ import java.util.function.Function;
 
 /**
  * project.activateEngine: the native activate-engine action, confirmed only by an observed hasActiveEngine true.
- * project.save: the native Save action, confirmed only by an observed Project.isModified() change to false.
+ * project.save: the native Save action, confirmed only by an observed Project.isModified() change to false; with
+ * nothing marked modified, the Save Project pipeline to the open project's own file, as project.save {collect}.
  * project.saveAs: the native Save Project pipeline to an explicit path without the dialog, confirmed by its
  * completion callback plus the written file, isModified=false and the new project name.
  * project.save {collect}: Collect and Save, the same pipeline to the open project's own file with its collect flags.
@@ -188,14 +189,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             open(op, Path.of(params.get("path").getAsString()));
             return;
         }
-        if (params.has(COLLECT)) {
-            collectAndSave(op, collect(params));
-            return;
-        }
-        if (Boolean.FALSE.equals(projectState.modified())) {
-            JsonObject done = Results.alreadyMatched();
-            done.addProperty("projectModified", false);
-            op.result.complete(done);
+        // Bitwig leaves isModified false after some edits (a track's arm, native run 6.1.10), which its Save action
+        // still writes: with nothing marked modified, the pipeline's callback and the file confirm the save.
+        if (params.has(COLLECT) || Boolean.FALSE.equals(projectState.modified())) {
+            saveInPlace(op, params.has(COLLECT) ? collect(params) : Collect.NONE);
             return;
         }
         Action save = application.getAction(SAVE_ACTION);
@@ -460,14 +457,16 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 bridge -> ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath));
     }
 
-    private void collectAndSave(HostOperation op, Collect collect) {
+    /** The open project's own file through the Save Project pipeline, collecting samples unless Collect.NONE. */
+    private void saveInPlace(HostOperation op, Collect collect) {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(
                 op,
                 SAVE,
                 "the open project's file",
                 collect,
-                bridge -> ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home));
+                bridge -> ProjectSaveAsPlan.current(
+                        bridge.projectFile(project), bridge.projectsRoot(), home, collect != Collect.NONE));
     }
 
     private void startSave(
