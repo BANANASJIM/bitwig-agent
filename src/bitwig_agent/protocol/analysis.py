@@ -7,7 +7,7 @@ from pydantic import Field, field_validator
 from bitwig_agent.protocol.base import Nonempty, ToolSpec, long_timeout, omitted, validate_local_path
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, SpanArgs
 
-PROJECT_METRICS = ("density", "phrases", "peak", "harmony", "melody", "velocity")
+PROJECT_METRICS = ("density", "phrases", "peak", "harmony", "melody", "velocity", "mixer", "devices", "roles")
 """The metrics project.analyze runs (bitwig_agent.project_analysis.metrics registers each as project.<name>)."""
 MAX_NAMED_TRACKS = 64
 
@@ -50,10 +50,11 @@ class ProjectAnalyzeArgs(SpanArgs):
 
 PROJECT_ANALYZE_DESCRIPTION = (
     "Objective metrics from project data, not audio: the arrangement's notes and clips (tracks.list, arranger.list, "
-    "notes.get of each arranger instrument clip, devices.list, the transport tempo and time-signature lanes; nothing "
-    "is written or selected), or an absolute MIDI file with midiPath (offline). Launcher clips and muted tracks are "
-    "left out. The transport's tempo lane gives the tempo and its first time signature the one meter; tempo ramps "
-    "(held at their start), meter changes and unreadable lanes are listed under song.source.unknown. "
+    "notes.get of each arranger instrument clip, devices.list, tracks.get for mixer, tracks.routing.get, modulators.list and devices.sidechain.get for devices, the transport tempo and "
+    "time-signature lanes; nothing is written or selected), or an absolute MIDI file with midiPath (offline). "
+    "Launcher clips and muted tracks are left out. The transport's tempo lane gives the tempo and its first time "
+    "signature the one meter; tempo ramps (held at their start), meter changes and unreadable lanes are listed under "
+    "song.source.unknown. "
     "Sections are the cue markers (material before the first is '(start)'; none: one '(song)' section), or "
     "sections=[{name, startBeat, endBeat}]; startBeat/endBeat crop the song; originBeat is where song bar 1 "
     "starts; offsetBeats is the beat at second 0 for every seconds value. metrics (default all): density (active tracks and onsets per beat per bar and section, "
@@ -61,8 +62,13 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "multiple), peak (first bar/section of maximum density: a time-to-peak proxy), harmony (music21 key per song and "
     "section, chord, Roman numeral and bass degree per bar; drum tracks left out; needs the optional analysis "
     "extra), melody (range, step/leap, contour, climax of each pitched track's top line; melodyTracks narrows), "
-    "velocity (mean, "
-    "stdev, extremes, randomized share per track and section). Each metric names its method under provenance. "
+    "velocity (mean, stdev, extremes, randomized share per track and section), mixer (every track's fader, pan, "
+    "mute, solo and sends with refs from tracks.get, dB as displayed, pathDb through enclosing groups, enabled "
+    "sends per effect track, pan placement of the tracks sounding in each section; project only; one tracks.get "
+    "per track), devices (per track its output, root devices, modulator mappings and sidechain sources with refs, "
+    "group children, tracks per output; project only; per track tracks.routing.get and devices.list, per root "
+    "device modulators.list and devices.sidechain.get), roles (register and polyphony per track and section; no "
+    "labels). Each metric names its method under provenance. "
     "Values are measurements without targets or genre defaults; compare them against a reference or your intent."
 )
 

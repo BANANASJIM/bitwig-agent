@@ -77,6 +77,63 @@ class Track:
 
 
 @dataclass(frozen=True)
+class Control:
+    """One mixer control as tracks.get reads it: its parameter or send ref, normalized value and the host's text."""
+
+    ref: dict[str, Any] | None
+    value: float | None
+    display: str | None
+
+
+@dataclass(frozen=True)
+class Send:
+    control: Control
+    name: str
+    enabled: bool | None
+    pre_fader: bool | None
+    effect_track: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One track's mixer strip (every track in the window, groups, effect tracks and the master included)."""
+
+    ref: dict[str, Any]
+    type: str
+    parent: dict[str, Any] | None
+    volume: Control
+    pan: Control
+    mute: bool | None
+    solo: bool | None
+    sends: tuple[Send, ...] = ()
+
+
+@dataclass(frozen=True)
+class Device:
+    """One root device of a track as devices.list reads it, with its modulators (modulators.list rows) and sidechain
+    components (devices.sidechain.get rows); None where that read failed, with the reason in unread."""
+
+    ref: dict[str, Any]
+    name: str
+    type: str
+    modulators: tuple[dict[str, Any], ...] | None
+    sidechains: tuple[dict[str, Any], ...] | None
+    unread: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class TrackChain:
+    """A track's place in the routing (group parent, output) and its root devices."""
+
+    ref: dict[str, Any]
+    type: str
+    parent: dict[str, Any] | None
+    output: dict[str, Any] | None  # tracks.routing.get output {entry, name}; None when unread
+    devices: tuple[Device, ...]
+    unread: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -85,6 +142,8 @@ class Song:
     end: float  # the end of the last note or region, rounded up to a whole bar
     source: dict[str, Any] = field(default_factory=dict)  # provenance: where the data came from and what was left out
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
+    channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
+    chains: tuple[TrackChain, ...] | None = None  # devices and routing, when a metric needs them and the input has them
     marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
     track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 
