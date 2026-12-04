@@ -46,8 +46,8 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 
 class Host:
-    """The bridge client, counting what the run reads and renders. Each call waits as long as the call allows: the
-    request's timeoutMs is for the render, a read keeps its method's own ceiling."""
+    """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
+    allows, up to that method's own ceiling (the request's ceiling is for the whole run, a render's is lower)."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -56,9 +56,10 @@ class Host:
         self.render_seconds = 0.0
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
+        timeout_ms = TOOLS[method].bound(timeout_ms)
         if method != "export.audio":
             self.reads += 1
-            return await self.client.call(method, params, min(timeout_ms, TOOLS[method].max_timeout_ms))
+            return await self.client.call(method, params, timeout_ms)
         self.renders += 1
         began = time.monotonic()
         try:
@@ -435,7 +436,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 "span": span,
                 "summary": {
                     "nodes": len(planned.nodes),
-                    "compared": sum(1 for n in planned.nodes if sum(done[n.id]["summary"].values())),
+                    "compared": sum(1 for n in planned.nodes if n.id in sinces or sum(done[n.id]["summary"].values())),
                     "fields": findings.summary(done),
                     "skipped": len(planned.skipped),
                 },

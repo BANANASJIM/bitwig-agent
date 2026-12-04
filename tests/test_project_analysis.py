@@ -32,7 +32,7 @@ from bitwig_agent.project_analysis.model import (
     crop,
     marker_sections,
 )
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import PROJECT_METRICS
 
 
@@ -1248,7 +1248,7 @@ def test_a_result_left_out_for_the_size_of_the_response_is_read_by_itself():
 
     class Client:
         async def call(self, method, params, timeout_ms):
-            asked.append((method, params))
+            asked.append((method, params, timeout_ms))
             return (
                 {"reads": [{"method": "notes.get", "target": {"id": "c"}, "error": left_out}]}
                 if method == "project.read"
@@ -1256,8 +1256,12 @@ def test_a_result_left_out_for_the_size_of_the_response_is_read_by_itself():
             )
 
     replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
-    assert asyncio.run(replay.call("notes.get", {"target": {"id": "c"}}, 5000)) == {"notes": []}
-    assert asked[-1] == ("notes.get", {"target": {"id": "c"}})
+    assert asyncio.run(replay.call("notes.get", {"target": {"id": "c"}}, 60000)) == {"notes": []}
+    assert asked[-1] == (
+        "notes.get",
+        {"target": {"id": "c"}},
+        TOOLS["notes.get"].max_timeout_ms,
+    )  # not the call's 60000
 
 
 def test_a_backbone_read_left_out_for_size_is_read_by_itself():

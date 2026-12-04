@@ -11,6 +11,16 @@ The Python package and the Java extension are released as a matched pair: update
 - `project.analyze` harmony names the runner-up keys `candidates` (was `alternatives`, the name refusals use for other paths to a goal).
 - `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
 
+### Changed
+
+- `export.audio` and `tracks.bounce` wait 180000 ms by default (was 30000), so a full-song render (55-73 s in native runs) returns its result instead of `unknown`/`deadline`; MCP hides `timeoutMs`, so the default is what an agent gets. `project.analyzeTree` takes a `timeoutMs` up to 3600000 and waits that long by default (was 30000, ceiling 600000): a calibrate run took 627 s on one project and 2159 s on a larger one. A call that outlives its wait is still `unknown` with a job: follow it with `jobs.get`. Each render inside the run waits up to `export.audio`'s own 600000 ms.
+
+### Fixed
+
+- `project.analyzeTree` with `since`: `summary.compared` counted only nodes judged against a range, so a run compared node by node with an earlier run and no ranges reported 0. It now counts every node compared with a range or the earlier run (`summary.fields` stays the range verdicts; the since verdicts are in `compare.summary`).
+- `song.view` (and `song.diff`, `project.analyze`) with a `timeoutMs` above a child read's own ceiling no longer fail: each read the call makes waits up to that read's ceiling, as `project.analyzeTree` already did.
+- `song.view format=intent` names the tracks it leaves out because several share a name (`tracks_omitted` warning with the track ids); the exported intent is unchanged and still valid.
+
 ### Added
 
 - `song.view level=3` adds the mix per track (fader, pan and sends from `project.mixer`; the root devices with bypass (`devices.get`) and sidechain sources; every automation lane's direction, start, end, range and ramp per section), `format=intent` emits it as `mix` (device names, the sidechain source, the automation shape per device parameter and cue-marker section), and `song.diff` compares `mix` (`devices` as an ordered subsequence, `sidechain`, `automation` direction and range within `tolerance.parameter`) with findings and validated suggestions (`devices.insert`, `devices.sidechain.set`, `automation.points.set`) that are withheld when an edit might not take effect (a lane with automation clips, a full device window, a track feeding itself); `levels` takes 3 and defaults to `[0, 1, 2, 3]` (decision 0010, slice S7).

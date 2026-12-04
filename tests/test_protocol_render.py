@@ -33,7 +33,7 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
         "end": 16,
         "fileType": "wav",
     }
-    assert validate_call("export.audio", base) == (base, 30000)
+    assert validate_call("export.audio", base) == (base, 180000)
     assert (
         validate_call(
             "export.audio",
@@ -90,7 +90,7 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
         with pytest.raises(ValidationError):
             validate_call("export.audio", base | bad)
     bounce = {"targets": [ref(track)], "start": 8, "end": 24, "tap": "pre_fx", "inPlace": True}
-    assert validate_call("tracks.bounce", bounce) == (bounce, 30000)
+    assert validate_call("tracks.bounce", bounce) == (bounce, 180000)
     assert validate_call("tracks.bounce", {k: v for k, v in bounce.items() if k != "inPlace"})[0] == {
         k: v for k, v in bounce.items() if k != "inPlace"
     }
@@ -113,3 +113,9 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
 
 def test_the_old_render_names_are_gone():
     assert "bounce.inPlace" not in TOOLS
+
+
+def test_a_full_song_render_and_a_calibrated_analysis_fit_the_default_and_the_ceiling():
+    assert TOOLS["export.audio"].default_timeout_ms == TOOLS["tracks.bounce"].default_timeout_ms == 180000
+    assert TOOLS["project.analyzeTree"].default_timeout_ms == TOOLS["project.analyzeTree"].max_timeout_ms == 3600000
+    assert validate_call("project.analyzeTree", {"calibrate": True, "timeoutMs": 3600000})[1] == 3600000

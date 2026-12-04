@@ -101,7 +101,9 @@ def apply(name: str, result: dict[str, Any], shape: Shape) -> Shaped:
     if shape.plain or "outcome" in result:
         return Shaped(result)
     if shape.format in views.text_views_of(name):
-        return Shaped(result, text_views.render(name, shape.format, result))
+        return Shaped(
+            result, text_views.render(name, shape.format, result), text_views.warnings(name, shape.format, result)
+        )
     key = str(views.records(name))
     records = rows.records_of(result, key)
     warnings: tuple[dict[str, str], ...] = ()
