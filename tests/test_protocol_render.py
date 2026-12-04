@@ -10,6 +10,19 @@ def ref(track: str, name: str = "Lead") -> dict[str, str]:
     return {"kind": "track", "id": track, "name": name}
 
 
+def test_renders_wait_up_to_ten_minutes():
+    track = "12345678-1234-1234-1234-123456789abc"
+    export = {"sources": ["master"], "directory": "/home/me/Music", "baseName": "Mix", "start": 0, "end": 16}
+    calls = {
+        "export.audio": export | {"fileType": "wav"},
+        "tracks.bounce": {"targets": [ref(track)], "start": 0, "end": 16, "tap": "post_fader"},
+    }
+    for method, args in calls.items():
+        assert validate_call(method, args | {"timeoutMs": 600000})[1] == 600000
+        with pytest.raises(ValidationError, match="less than or equal to 600000"):
+            validate_call(method, args | {"timeoutMs": 600001})
+
+
 def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
     track = "12345678-1234-1234-1234-123456789abc"
     base = {
@@ -42,7 +55,7 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
     assert TOOLS["export.audio"].read_only is False
     assert TOOLS["tracks.bounce"].read_only is False
     assert TOOLS["jobs.get"].read_only is True
-    assert TOOLS["export.audio"].max_timeout_ms == TOOLS["tracks.bounce"].max_timeout_ms == 60000
+    assert TOOLS["export.audio"].max_timeout_ms == TOOLS["tracks.bounce"].max_timeout_ms == 600000
     assert TOOLS["jobs.get"].max_timeout_ms == 10000
     bad: Any
     for bad in (
