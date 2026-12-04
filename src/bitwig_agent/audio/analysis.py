@@ -622,7 +622,14 @@ def loudness_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
             {**bar.fields(), "integratedLufs": loudness.integrated_lufs([ch[begin:end] for ch in channels], rate)}
             for bar, begin, end in _bar_bounds(clip, args.get("beatsPerBar", 4.0))
         ]
+        out["limits"] = [*out["limits"], BAR_LIMIT]
     return out
+
+
+BAR_LIMIT = (
+    "Each bar is measured on its own: the K-weighting filter restarts at the bar start, so its first milliseconds carry "
+    "the filter's startup transient (negligible for a bar of music, as when measuring a bar cut out of the file)."
+)
 
 
 def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
@@ -631,8 +638,8 @@ def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
     assert tempo is not None  # the schema requires bpm with bars
     found = bars(tempo.beat(clip.start / rate), tempo.beat(clip.end / rate), beats_per_bar)
 
-    def sample(beat: float) -> int:
-        return min(clip.end, max(clip.start, round(tempo.seconds(beat) * rate))) - clip.start
+    def sample(beat: float) -> int:  # the same truncation as audio.spans.cut
+        return min(clip.end, max(clip.start, int(tempo.seconds(beat) * rate))) - clip.start
 
     return [(bar, sample(bar.start), sample(bar.end)) for bar in found]
 

@@ -101,10 +101,14 @@ def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0) -> list
 
 
 def _bound(item: Mapping[str, Any], side: str) -> Bound | None:
-    for unit in ("Beat", "Seconds"):
-        if item.get(f"{side}{unit}") is not None:
-            return Bound(float(item[f"{side}{unit}"]), unit)
-    return None
+    given = [
+        Bound(float(item[f"{side}{unit}"]), unit)
+        for unit in ("Beat", "Seconds")
+        if item.get(f"{side}{unit}") is not None
+    ]
+    if len(given) > 1:
+        raise ValueError(f"give {side}Beat or {side}Seconds, not both")
+    return given[0] if given else None
 
 
 def sections_from_args(args: Mapping[str, Any]) -> list[Section]:
