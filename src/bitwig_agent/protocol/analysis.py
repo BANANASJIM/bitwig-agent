@@ -61,7 +61,7 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "(range, step/leap, contour, climax of each pitched track's top line; melodyTracks narrows), velocity (mean, "
     "stdev, extremes, randomized share per track and section), mixer (every track's fader, pan, mute, solo and "
     "sends with refs from tracks.get, dB as displayed, pathDb through enclosing groups, enabled sends per effect "
-    "track, pan placement of the tracks sounding in each section; project only). Each metric names its method under provenance. "
+    "track, pan placement of the tracks sounding in each section; project only; one tracks.get per track). Each metric names its method under provenance. "
     "Values are measurements without targets or genre defaults; compare them against a reference or your intent."
 )
 
