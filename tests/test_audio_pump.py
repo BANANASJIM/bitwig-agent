@@ -2,8 +2,8 @@
 
 import numpy as np
 import pytest
+from audio_support import BPM, RATE, V3, run, write
 from pydantic import ValidationError
-from test_audio_sections import BPM, RATE, V3, run, write
 
 from bitwig_agent.audio import pump
 from bitwig_agent.protocol import validate_call

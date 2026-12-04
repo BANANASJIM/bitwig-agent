@@ -17,7 +17,9 @@ MAX_INITIAL_PARAMS = 128
 def check_host_value(value: ParameterValue) -> None:
     """A parameter not owned by a modulator takes a normalized number or {display}."""
     if isinstance(value, Label):
-        raise ValueError("{label} is only for a modulator control's enum; write the value you read")
+        raise ValueError(
+            "{label} is only for a modulator control's options; write a device option parameter's label as {display}"
+        )
     if isinstance(value, bool) or (isinstance(value, int | float) and not 0 <= value <= 1):
         raise ValueError("value must be a number from 0 to 1 or {display}")
 
