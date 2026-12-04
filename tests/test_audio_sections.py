@@ -1,5 +1,7 @@
 """audio.analyze channel selection and span/section slicing, on synthetic signals and (when present) a real mix."""
 
+import json
+
 import numpy as np
 import pytest
 from audio_support import BPM, RATE, V3, run, steps, tone, write
@@ -231,3 +233,37 @@ def test_section_and_bar_loudness_match_the_dogfood_measurement():
     for index, lufs in V3_BARS.items():
         assert bars[index]["bar"] == index + 1
         assert bars[index]["integratedLufs"] == pytest.approx(lufs, abs=0.15), index
+
+
+MODES = ("level", "onsets", "mono_pitch", "probe", "loudness", "bands", "stereo", "pump", "dynamics", "spectrum")
+SILENT_NULLS = {
+    "loudness": ("integratedLufs", "momentaryMaxLufs", "shortTermMaxLufs", "loudnessRangeLu", "truePeakDbtp"),
+    "dynamics": ("integratedLufs", "shortTermMaxLufs", "truePeakDbtp", "plrLu", "psrLu", "rmsDbfs"),
+}
+
+
+def _strict_json(value):
+    """The value as the wire carries it: a -inf, inf or NaN anywhere raises."""
+    return json.loads(json.dumps(value, allow_nan=False))
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_silent_section_does_not_fail_the_call_and_reports_null_for_what_it_cannot_measure(tmp_path, mode):
+    x = np.concatenate([tone(8), np.zeros(8 * RATE)])
+    path = write(tmp_path / "gap.wav", x, x)
+    sections = [{"name": "tone", "startBeat": 0, "endBeat": 16}, {"name": "gap", "startBeat": 16, "endBeat": 32}]
+    out = _strict_json(run(path, mode=mode, bpm=BPM, sections=sections))
+    sounding, gap = out["sections"]
+    assert (sounding["name"], gap["name"]) == ("tone", "gap")
+    for field in SILENT_NULLS.get(mode, ()):
+        assert gap[field] is None
+    if mode in SILENT_NULLS:
+        assert "digital silence" in (gap.get("silenceNote") or gap.get("loudnessNote"))
+        assert sounding["integratedLufs"] is not None
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_wholly_silent_file_is_valid_json_in_every_mode(tmp_path, mode):
+    z = np.zeros(4 * RATE)
+    path = write(tmp_path / "zero.wav", z, z)
+    _strict_json(run(path, mode=mode, bpm=BPM))
