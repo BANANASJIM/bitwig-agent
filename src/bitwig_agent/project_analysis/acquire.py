@@ -151,8 +151,11 @@ def from_midi(path: str) -> Song:
         "timeSignature": f"{song.meter[0]}/{song.meter[1]}",
         "markers": len(song.markers),
     }
-    tempo: TempoMap = ConstantTempo(song.tempos[0] if song.tempos else midi_file.DEFAULT_BPM)
-    changes = [(beat, bpm) for i, (beat, bpm) in enumerate(song.tempo_changes) if i == 0 or bpm != song.tempos[i - 1]]
+    events = list(song.tempo_changes)
+    if not events or events[0][0] > 0:  # the SMF default holds until the first tempo event
+        events.insert(0, (0.0, midi_file.DEFAULT_BPM))
+    changes = [(beat, bpm) for i, (beat, bpm) in enumerate(events) if i == 0 or bpm != events[i - 1][1]]
+    tempo: TempoMap = ConstantTempo(changes[0][1])
     if len(changes) > 1:
         tempo = PiecewiseTempo(tuple(changes))
         source["tempoChanges"] = len(changes)

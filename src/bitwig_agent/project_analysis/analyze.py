@@ -16,7 +16,7 @@ from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX
 from bitwig_agent.project_analysis.metrics.base import rounded
-from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
+from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections, song_end
 
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -40,7 +40,8 @@ def view(song: Song, args: dict[str, Any]) -> tuple[Song, list[Section], dict[st
     clamp flags of a top-level span (given sections carry their own)."""
     if "originBeat" in args:
         assert isinstance(song.meter, ConstantMeter)  # every acquisition gives one meter today
-        song = replace(song, meter=replace(song.meter, origin_beat=float(args["originBeat"])))
+        meter = replace(song.meter, origin_beat=float(args["originBeat"]))
+        song = replace(song, meter=meter, end=song_end(song.tracks, meter))  # the extent on the new bar grid
     if "offsetBeats" in args:
         if not isinstance(song.tempo, ConstantTempo | PiecewiseTempo):
             raise bridge_error("invalid_params", "offsetBeats needs the project tempo, which was not observed.")

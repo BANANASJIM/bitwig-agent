@@ -241,6 +241,25 @@ def test_a_midi_file_gives_tracks_markers_drums_and_tempo(tmp_path):
     assert (shifted["bpm"], len(shifted["tempoChanges"]), shifted["beatsPerBar"]) == (None, 2, 4)
 
 
+@pytest.mark.parametrize(
+    ("tempos", "changes", "beat4_seconds"),
+    [
+        ([(1920, 60)], [(0, 120), (4, 60)], 2.0),
+        ([(1920, 60), (3840, 120)], [(0, 120), (4, 60), (8, 120)], 2.0),
+        ([], None, 2.0),
+    ],
+)
+def test_the_midi_default_tempo_holds_until_the_first_tempo_event(tmp_path, tempos, changes, beat4_seconds):
+    path = write_midi(tmp_path / "t.mid", [{"name": "Lead", "events": note_events(0, 480, 72)}], tempos=tempos)
+    model = acquire.from_midi(path)
+    if changes is None:
+        assert model.tempo == ConstantTempo(120)
+    else:
+        assert isinstance(model.tempo, PiecewiseTempo)
+        assert [(b, round(bpm, 3)) for b, bpm in model.tempo.changes] == changes
+    assert model.seconds(4) == pytest.approx(beat4_seconds, rel=1e-4)
+
+
 def test_a_midi_file_without_notes_is_refused(tmp_path):
     path = write_midi(tmp_path / "e.mid", [{"name": "x", "events": []}])
     with pytest.raises(BridgeError, match="no notes"):
@@ -515,6 +534,17 @@ def test_origin_beat_numbers_song_bars_from_it():
         ("(start)", 0),
         ("intro", 1),
     ]
+
+
+def test_a_new_origin_recomputes_the_song_extent_on_its_grid():
+    late = Track("l", "Lead", "instrument", notes((7, 1, 60, 90)))
+    result = analyze.analyze(model([late], end=8), {"originBeat": 2, "metrics": ["density", "peak"]})
+    assert (result["song"]["endBeat"], result["song"]["bars"]) == (10, 2.5)
+    assert [(b["bar"], b["startBeat"], b["onsets"]) for b in result["metrics"]["density"]["bars"]] == [
+        (1, 2, 0),
+        (2, 6, 1),
+    ]
+    assert result["metrics"]["peak"]["firstMaxOnsetsPerBeat"]["bar"] == 2
 
 
 def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
