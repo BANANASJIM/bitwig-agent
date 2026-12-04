@@ -1,0 +1,47 @@
+name: Release tag
+
+# A pushed vX.Y.Z tag must carry an AUR recipe for its own assets: aur.yml checks out the tag, so a stale recipe
+# there cannot be repaired from main. Runs before the draft release is published.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  recipe:
+    name: Recipe version and hashes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the previous release tag's recipe
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.84.2
+          environments: py311
+          cache: false
+      - name: Match the recipe to a fresh sdist build and the previous release
+        env:
+          PYTHONPATH: scripts
+        run: pixi run --environment py311 python -m release verify-tag "$GITHUB_REF_NAME"
+
+  srcinfo:
+    name: .SRCINFO matches makepkg
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: archlinux:base-devel@sha256:3cbf69d2d5958d6a294f3722c5668e6187c4df8e00fa27f72352f0bf83e495e1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Diff .SRCINFO against makepkg --printsrcinfo (makepkg refuses to run as root)
+        run: |
+          useradd --create-home builder
+          install -o builder -g builder packaging/aur/PKGBUILD /home/builder/PKGBUILD
+          cd /home/builder
+          runuser -u builder -- makepkg --printsrcinfo | diff - "$GITHUB_WORKSPACE/packaging/aur/.SRCINFO"

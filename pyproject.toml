@@ -51,7 +51,7 @@ bitwig-agent-install = "bitwig_agent.install:main"
 testpaths = ["tests"]
 
 [tool.coverage.run]
-source = ["src/bitwig_agent", "scripts/remap", "scripts/native"]
+source = ["src/bitwig_agent", "scripts/remap", "scripts/native", "scripts/release"]
 data_file = "build/coverage/.coverage"
 
 
@@ -148,6 +148,8 @@ extension = "python scripts/build.py"
 [tool.pixi.feature.package.tasks]
 dist = "python -m build --no-isolation --outdir dist"
 smoke-dist = "python scripts/smoke-dists.py"
+# Cut release X.Y.Z up to a local tag and the draft-release command (docs/packaging.md#release-procedure).
+release = { cmd = "python -m release cut", env = { PYTHONPATH = "scripts" } }
 validate-skills = "agentskills validate skills/bitwig-agent"
 
 [tool.pixi.feature.workstation.tasks]

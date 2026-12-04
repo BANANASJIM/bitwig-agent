@@ -47,7 +47,7 @@ The Python sdist excludes downstream `packaging/` so that the AUR recipe can rec
 
 ### Maintaining the recipe
 
-Before creating the release tag, set the recipe's version and source hashes from the **exact built candidate artifacts** and commit the final recipe with the release source. Prefill `makepkg`'s source cache with that sdist and version-aliased extension when testing before publication. Build/check and rebuild without `--cleanbuild` in an isolated official Arch environment, inspect installed file ownership/dependencies/notices, exercise offline entrypoints and smoke the real installed Python package outside the checkout. Generate `.SRCINFO` from the final `PKGBUILD`:
+The [release command](#release-procedure) sets the recipe's version and source hashes from the **exact built candidate artifacts** and commits the final recipe with the release source before tagging. To test the recipe before publication, prefill `makepkg`'s source cache with that sdist and version-aliased extension. Build/check and rebuild without `--cleanbuild` in an isolated official Arch environment, inspect installed file ownership/dependencies/notices, exercise offline entrypoints and smoke the real installed Python package outside the checkout. After any other `PKGBUILD` change, regenerate `.SRCINFO` from it:
 
 ```sh
 cd packaging/aur
@@ -66,39 +66,51 @@ Version `0.6.0` maps the exact Bitwig 6.1.4, 6.1.7 and 6.1.10 bindings ([support
 
 The maintainer builds the Python wheel, Python sdist and Java extension from one reviewed source/version snapshot. Java building requires the maintainer's own licensed host JAR (pixi supplies JDK 25); public CI is not supplied with the proprietary JAR. The extension targets Java 11 bytecode but its Bitwig loader superclass requires JDK 25 to read during building/checking.
 
-1. Update matching versions and installation links, resolve the lockfile, and run the applicable [verification layers](../VERIFICATION.md). Record which layers actually ran. In [CHANGELOG.md](../CHANGELOG.md), move the `Unreleased` entries into a new `X.Y.Z` section dated with the release day, leave an empty `Unreleased`, and update the compare and release links at the bottom.
-2. Build wheel and sdist with `pixi run dist`, and the extension with every supported host JAR: `BITWIG_HOST_JARS=<dir of <version>.jar> pixi run python scripts/build.py --release`.
+1. Merge the version-scoped edits and native records, resolve the lockfile, and run the applicable [verification layers](../VERIFICATION.md). Record which layers actually ran.
+2. Run the [release command](#release-procedure): it builds the wheel, sdist and extension (with every supported host JAR) from one commit, records `SHA256SUMS` and the Arch recipe's hashes from those same bytes, and tags the source and recipe. The recipe's exclusion from the sdist avoids checksum recursion.
 3. Inspect packaged contents and licenses. Do not include the host JAR, proprietary factory assets, credentials, private diagnostics or machine configuration.
-4. Record real SHA-256 values in `SHA256SUMS` using exactly the three bare asset filenames. Finalize and validate the Arch recipe and `.SRCINFO` from those same bytes before committing/tagging; its exclusion from the sdist avoids checksum recursion.
-5. Tag the reviewed source and recipe, then publish all four unchanged assets on the matching `vX.Y.Z` GitHub release.
-6. Consume the real downloaded artifacts in isolated environments outside the checkout and confirm the release-triggered Arch workflow checks that version. Extension download/copy checks must use an isolated destination, not a user's native controller directory. Package/MCP startup checks do not authorize or establish native DAW behavior.
-7. If PyPI publication is authorized and configured, promote the same wheel/sdist through the workflow below. Do not rebuild a different wheel under the same version for a different registry.
+4. Publish all four unchanged assets on the matching `vX.Y.Z` GitHub release.
+5. Consume the real downloaded artifacts in isolated environments outside the checkout and confirm the release-triggered Arch workflow checks that version. Extension download/copy checks must use an isolated destination, not a user's native controller directory. Package/MCP startup checks do not authorize or establish native DAW behavior.
+6. If PyPI publication is authorized and configured, promote the same wheel/sdist through the workflow below. Do not rebuild a different wheel under the same version for a different registry.
 
 ## Release procedure
 
-Prepare the version in its own pull request, after the last change for the release has merged:
+Releases are built locally against a maintainer's licensed Bitwig JAR; public CI does not have that dependency.
 
-1. Choose `X.Y.Z` by [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is `0.y.z`, a `Breaking changes` or `Added` entry under `Unreleased` bumps the minor version; fixes alone bump the patch version.
-2. In [CHANGELOG.md](../CHANGELOG.md), rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` (the release date, ISO 8601) and add an empty `## [Unreleased]` above it. At the bottom, point `[Unreleased]` at `compare/vX.Y.Z...HEAD` and add the `[X.Y.Z]` release link, newest first ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)).
-3. Set `version` in `pyproject.toml` and `pkgver` in `packaging/aur/PKGBUILD`; `.SRCINFO` and the recipe hashes follow once the assets exist (below).
-4. Update the release-scoped support statements, which name the version: `git grep -nF` the previous version (for example `0.6.0`) finds them in the README (warning, badge, supported-versions table), INSTALL, USAGE, VERIFICATION, the docs index, the architecture guide, this guide, the skill's version reference and the bug-report form.
+**Before the command**, in an ordinary pull request merged to `main`:
 
-Releases are built locally against a maintainer's licensed Bitwig JAR; public CI does not have that dependency. The commands are instructions, not evidence that any check ran. Follow [Build once, promote the same artifacts](#build-once-promote-the-same-artifacts), with these specifics:
+- Choose `X.Y.Z` by [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is `0.y.z`, a `Breaking changes` or `Added` entry under `Unreleased` bumps the minor version; fixes alone bump the patch version.
+- Edit the `Unreleased` entries of [CHANGELOG.md](../CHANGELOG.md) into their released form (merge duplicates, move breaking changes), but leave the heading `## [Unreleased]`: the command dates it.
+- Update the release-scoped support statements, which name the version: `git grep -nF` the previous version (for example `0.6.0`) finds them in the README (warning, badge, supported-versions table), INSTALL, USAGE, VERIFICATION, the docs index, the architecture guide, this guide, the skill's version reference and the bug-report form.
+- Run `pixi run capabilities --to-verify` for the latest supported host and verify every listed capability natively on an isolated test instance with the native harness (`pixi run native-*`): during the run, `pixi run native-verdict <capability> pass|fail` (add `--judgement=tester` when a person judged it) records each verdict; after `native-down`, `pixi run native-record <run id>` writes the run's record to `docs/verification/`. Commit it and regenerate the map. Never write a record by hand. A capability left unverified keeps its "not yet verified" status. Nothing ships with a claim the records do not back.
+
+**The command**, from a clean checkout of the updated `main`:
 
 ```sh
 pixi install --locked
-pixi run dist
-BITWIG_HOST_JARS=/path/to/host-jars pixi run python scripts/build.py --release  # 6.1.4.jar, 6.1.7.jar, ...
-sha256sum dist/bitwig_agent-X.Y.Z-py3-none-any.whl dist/bitwig_agent-X.Y.Z.tar.gz build/BitwigAgent.bwextension
+BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z --dry-run   # 6.1.4.jar, 6.1.7.jar, ... ; changes nothing
+BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z
 ```
 
-- `SHA256SUMS` has exactly three unique **bare asset filenames**; strip the local `dist/` and `build/` prefixes.
-- Finalize the [Arch recipe](https://github.com/BANANASJIM/bitwig-agent/tree/main/packaging/aur) and regenerate `.SRCINFO` **before tagging**; validate it in an isolated Arch environment. `packaging/` is excluded from the sdist, so updating its hashes does not require rebuilding it.
-- Publish the recipe through the separate AUR Git repository's `master` branch ([maintenance](#maintaining-the-recipe)); confirm the public package version and maintainer before announcing helper-based installation.
-- Before tagging, run `pixi run capabilities --to-verify` for the latest supported host. Verify every listed capability natively on an isolated test instance with the native harness (`pixi run native-*`) from a checkout at the extension's commit: during the run, `pixi run native-verdict <capability> pass|fail` (add `--judgement=tester` when a person judged it) records each verdict; after `native-down`, `pixi run native-record <run id>` writes the run's record to `docs/verification/`. Commit it and regenerate the map. Never write a record by hand. A capability left unverified keeps its "not yet verified" status; the release notes link to the [capability map](capabilities.md) instead of listing them. Nothing ships with a claim the records do not back.
-- The changelog is the source of the release notes: the GitHub Release body is the release's `X.Y.Z` section of [CHANGELOG.md](../CHANGELOG.md), plus the verification actually run and the `SHA256SUMS` contents. Do not write release notes that are not in the changelog.
-- Create the GitHub Release as a **draft**, attach all four assets, verify them, and only then publish it: publishing the release automatically starts `publish-pypi.yml` (and `aur.yml`), and its publish job waits for the `pypi` environment approval. Approve only when explicitly authorized ([prerequisites](#external-accountenvironment-prerequisites)). A manual `publish=false` run on the tag remains available for validation only.
+`pixi run release` ([`scripts/release`](https://github.com/BANANASJIM/bitwig-agent/tree/main/scripts/release)) stops at the first failed check and prints what it found. In order, it:
+
+1. Checks the tree is clean and `HEAD` is `origin/main` (or the commit `--commit` names), no tag at or above `X.Y.Z` exists, `Unreleased` has entries, and `pyproject.toml`, `PKGBUILD` and `.SRCINFO` agree on the current version.
+2. Renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` under a new empty `Unreleased`, points `[Unreleased]` at `compare/vX.Y.Z...HEAD`, adds the `[X.Y.Z]` release link ([Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/)), sets the version in `pyproject.toml` and the recipe, and commits `Release X.Y.Z` on a new `release-X.Y.Z` branch.
+3. Builds the wheel and sdist (`python -m build`) and the extension (`scripts/build.py --release`) from that commit, and checks each carries `X.Y.Z` and the extension's build names the commit.
+4. Writes `SHA256SUMS` (exactly the three bare asset filenames), records the sdist and extension hashes in `PKGBUILD` and `.SRCINFO` (what `updpkgsums` and `makepkg --printsrcinfo` would write), checks none is the previous release's, and commits the recipe. `packaging/` is excluded from the sdist, so this commit does not change it: the command rebuilds the sdist and requires the same bytes. That relies on the locked hatchling: do not refresh `pixi.lock` between the release commit and the tag (the command also ignores `SOURCE_DATE_EPOCH`).
+5. Tags that commit `vX.Y.Z` (annotated) and checks the tag carries the version and the built hashes.
+6. Writes `build/release/X.Y.Z/notes.md`: the changelog's `X.Y.Z` section, the checks it ran with the extension build, the native verification records added since the previous release, a link to the [capability map](capabilities.md), and `SHA256SUMS`. The changelog is the source of the release notes; do not add notes that are not in it. Add the verification the command cannot see (for example `pixi run check` and the native runs' outcome) by editing the draft.
+
+It pushes nothing. It prints the remaining commands: push the tag and the branch, then `gh release create vX.Y.Z --verify-tag --draft --prerelease` with the four assets, which creates the draft on the pushed tag and never a new tag. `--push` runs them and checks the draft has exactly the four assets. Pushing the tag starts the [release-tag workflow](https://github.com/BANANASJIM/bitwig-agent/blob/main/.github/workflows/release-tag.yml): it rebuilds the sdist from the tag and requires the recipe's hash, requires one version in `pyproject.toml`, `PKGBUILD` and `.SRCINFO`, rejects any recipe hash of the previous release, and diffs `.SRCINFO` against `makepkg --printsrcinfo`. The extension needs the proprietary host JARs and cannot be rebuilt in CI; its hash is checked against the published asset by `aur.yml`'s `makepkg`.
+
+**After the command**, by hand:
+
+- Open a pull request from `release-X.Y.Z` and merge it with a merge commit (not squash), so `main` contains the tagged commit.
+- Check the release-tag workflow passed, download and verify the draft's assets, edit the notes if needed, then publish the release. Publishing starts `publish-pypi.yml` and `aur.yml`; the PyPI publish job waits for the `pypi` environment approval. Approve only when explicitly authorized ([prerequisites](#external-accountenvironment-prerequisites)). A manual `publish=false` run on the tag remains available for validation only.
+- After `aur.yml` passes, publish the recipe through the separate AUR Git repository's `master` branch ([maintenance](#maintaining-the-recipe)); confirm the public package version and maintainer before announcing helper-based installation.
 - Neither a pending PyPI publisher nor an AUR recipe establishes public package availability; retain GitHub release assets as an alternative installation source.
+
+If a step fails before the first commit, the command restores the edited files and removes the new branch. After it, nothing has been pushed: `git checkout -`, delete the `release-X.Y.Z` branch (and the `vX.Y.Z` tag if it was created), fix the cause on `main` and run the command again. If a `--push` command fails, the command prints what was already pushed, the commands that remain, and how to delete what this run pushed (and a draft `gh release create` may have left).
 
 ## PyPI Trusted Publishing
 
