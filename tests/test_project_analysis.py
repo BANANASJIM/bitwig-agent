@@ -227,12 +227,6 @@ class Host:
         }
         return {"notes": rows[name], "complete": self.complete or name != "k"}
 
-    def automation_points_get(self, params):
-        lane = self.lanes[params["target"]["id"]]
-        if isinstance(lane, BridgeError):
-            raise lane
-        return {"points": [], "truncated": True} if lane == "cut" else {"points": lane, "truncated": False}
-
     def devices_list(self, params):
         names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"], "v": [], "m": []}[params["target"]["id"]]
         tid = params["target"]["id"]
@@ -280,6 +274,11 @@ class Host:
         }
 
     def automation_points_get(self, params):
+        if params["target"]["id"] in self.lanes:  # the transport's tempo and time-signature lanes
+            lane = self.lanes[params["target"]["id"]]
+            if isinstance(lane, BridgeError):
+                raise lane
+            return {"points": [], "truncated": True} if lane == "cut" else {"points": lane, "truncated": False}
         if params["target"]["id"] == "gone":
             raise bridge_error("target_not_found", "lane parameter is gone")
         return {
