@@ -34,8 +34,11 @@ class Rule:
 
 
 def _display_value(args: Mapping[str, Any]) -> bool:
-    value = args.get("value")
-    return isinstance(value, Mapping) and "display" in value
+    """A {display} write to a host parameter: a modulator control's refusal names its own form ({label})."""
+    value, target = args.get("value"), args.get("target")
+    owner = target.get("owner") if isinstance(target, Mapping) else None
+    modulator = isinstance(owner, Mapping) and owner.get("kind") == "modulator"
+    return isinstance(value, Mapping) and "display" in value and not modulator
 
 
 def _realtime(args: Mapping[str, Any]) -> bool:
