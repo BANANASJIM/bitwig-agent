@@ -397,8 +397,8 @@ public final class ModulatorEditorTest {
             for (float step : array.data) values.add(new java.math.BigDecimal(Float.toString(step)));
             row.add("values", values);
             row.addProperty("valuesComplete", true);
-            row.addProperty("minimum", -128.0);
-            row.addProperty("maximum", 128.0);
+            row.addProperty("minimum", -1.0);
+            row.addProperty("maximum", 1.0);
             return row;
         }
 

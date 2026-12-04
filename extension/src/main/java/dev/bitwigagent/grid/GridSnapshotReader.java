@@ -19,6 +19,8 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
     static final int STEP_FALLBACK = 64, STEP_FULL = 256;
 
     static final double STEP_MIN = -128.0, STEP_MAX = 128.0;
+    /** The Steps modulator sliders are bipolar -1..1; modulators.steps.set refuses anything outside. */
+    static final double MODULATOR_STEP_LIMIT = 1.0;
 
     public enum Kind {
         MODULE,
@@ -1035,9 +1037,13 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
         else result.addProperty("stepCount", count);
         result.add("values", values);
         result.addProperty("valuesComplete", exposed == length);
-        result.addProperty("minimum", STEP_MIN);
-        result.addProperty("maximum", STEP_MAX);
-        result.addProperty("valueDomain", "finite_sanity_bound_not_a_module_range");
+        // A step array outside a Grid module is a modulator's: its sliders are bipolar.
+        boolean modulatorArray = module == null;
+        result.addProperty("minimum", modulatorArray ? -MODULATOR_STEP_LIMIT : STEP_MIN);
+        result.addProperty("maximum", modulatorArray ? MODULATOR_STEP_LIMIT : STEP_MAX);
+        result.addProperty(
+                "valueDomain",
+                modulatorArray ? "modulator_steps_slider_range" : "finite_sanity_bound_not_a_module_range");
         result.add("display", JsonNull.INSTANCE);
         return result;
     }
