@@ -7,12 +7,19 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded
+from bitwig_agent.project_analysis.metrics.base import rounded, unpack
 from bitwig_agent.project_analysis.metrics.density import bar_rows
 from bitwig_agent.project_analysis.model import Song
 
+NO_BARS = "no whole bar lies in the analyzed span"
+NO_SECTIONS = "no section lies in the analyzed span"
 
-def first(song: Song, bars: list[dict[str, Any]], field: str) -> dict[str, Any]:
+
+def first(
+    song: Song, bars: list[dict[str, Any]], field: str, sections: list[tuple[str | None, float, float]]
+) -> dict[str, Any]:
+    if not bars:
+        return {"value": None, "reason": NO_BARS}
     top = max(row[field] for row in bars)
     row = next(r for r in bars if r[field] == top)
     beat = row["startBeat"]
@@ -22,40 +29,46 @@ def first(song: Song, bars: list[dict[str, Any]], field: str) -> dict[str, Any]:
         "bar": row["bar"],
         "beat": beat,
         "seconds": None if seconds is None else rounded(seconds, 2),
-        "section": next((s.name for s in song.sections if s.start <= beat < s.end), None),
+        "section": next((name for name, start, end in sections if start <= beat < end), None),
     }
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     bars = bar_rows(song)
+    named = [(section.name, start, end) for section, start, end in parts]
     sounding = [n.start for t in song.tracks for n in t.notes] + [r.start for t in song.tracks for r in t.regions]
     means = []
-    for section in song.sections:
-        inside = [r["activeTracks"] for r in bars if section.start <= r["startBeat"] < section.end]
-        means.append((fmean(inside) if inside else 0.0, section))
-    top = max(m for m, _ in means)
-    densest = next(s for m, s in means if m == top)
-    start = min(sounding, default=None)
-    return {
-        "firstSoundBeat": start,
-        "firstMaxActiveTracks": first(song, bars, "activeTracks"),
-        "firstMaxOnsetsPerBeat": first(song, bars, "onsetsPerBeat"),
-        "firstDensestSection": {
-            "name": densest.name,
-            "startBeat": densest.start,
-            "startSeconds": None if song.tempo is None else rounded(song.tempo.seconds(densest.start), 2),
+    for section, start, end in parts:
+        inside = [r["activeTracks"] for r in bars if start <= r["startBeat"] < end]
+        if inside:
+            means.append((fmean(inside), section.name, start))
+    densest: dict[str, Any] = {"name": None, "reason": NO_SECTIONS if not parts else NO_BARS}
+    if means:
+        top = max(m for m, _, _ in means)
+        _, name, start = next(m for m in means if m[0] == top)
+        seconds = song.seconds(start)
+        densest = {
+            "name": name,
+            "startBeat": start,
+            "startSeconds": None if seconds is None else rounded(seconds, 2),
             "activeTracksMean": rounded(top),
-        },
+        }
+    return {
+        "firstSoundBeat": min(sounding, default=None),
+        "firstMaxActiveTracks": first(song, bars, "activeTracks", named),
+        "firstMaxOnsetsPerBeat": first(song, bars, "onsetsPerBeat", named),
+        "firstDensestSection": densest,
     }
 
 
 METRIC = Metric(
     "project.peak",
     ("project",),
-    "The first bar where the count of active tracks (as project.density counts them) reaches its song maximum, the "
-    "first bar where note onsets per beat do, and the first section with the highest mean active tracks; seconds "
-    "follow the project tempo from offsetBeats.",
+    "The first whole bar where the count of active tracks (as project.density counts them) reaches its maximum over "
+    "the analyzed span, the first bar where note onsets per beat do, and the first section (with a whole bar) with the "
+    "highest mean active tracks; seconds follow the project tempo from offsetBeats. Without a whole bar the fields "
+    "are null with a reason.",
     compute,
     scope="whole",
     units={"beat": "beats", "seconds": "seconds"},

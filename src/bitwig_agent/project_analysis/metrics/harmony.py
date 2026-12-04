@@ -1,7 +1,7 @@
 """Harmony from the written notes: the key of the song and of each section, and a chord and Roman numeral per bar.
 
 music21 (BSD-3-Clause, the optional [analysis] extra) does the music theory: Krumhansl-Schmuckler key finding on the
-duration-weighted pitch-class distribution, chord naming and Roman numerals against the song key. Drum tracks are left
+duration-weighted pitch-class distribution, chord naming and Roman numerals against the key of the analyzed span. Drum tracks are left
 out. A bar's chord is an estimate from its pitch classes, not a transcription of a performance.
 """
 
@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span
+from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span, unpack
 from bitwig_agent.project_analysis.model import Song
 
 CHORD_TONE_SHARE = 0.5
@@ -54,7 +54,8 @@ def find_key(classes: list[float]) -> Any:
     return analysis.discrete.KrumhanslSchmuckler().getSolution(notes)
 
 
-def key_row(found: Any) -> dict[str, Any] | None:
+def key_row(found: Any, start: float, end: float) -> dict[str, Any] | None:
+    """The key found over [start, end): the whole song, a cropped span or one section."""
     if found is None:
         return None
     return {
@@ -63,11 +64,13 @@ def key_row(found: Any) -> dict[str, Any] | None:
         "mode": found.mode,
         "correlation": rounded(found.correlationCoefficient),
         "alternatives": [f"{k.tonic.name} {k.mode}" for k in found.alternateInterpretations[:2]],
+        "startBeat": start,
+        "endBeat": end,
     }
 
 
 def chord_row(classes: list[float], pitches: dict[int, float], length: float, song_key: Any) -> dict[str, Any] | None:
-    from music21 import chord, roman  # noqa: PLC0415 - the optional [analysis] extra
+    from music21 import chord, pitch, roman  # noqa: PLC0415 - the optional [analysis] extra
 
     top = max(classes)
     if top <= 0:
@@ -87,6 +90,8 @@ def chord_row(classes: list[float], pitches: dict[int, float], length: float, so
         numeral = roman.romanNumeralFromChord(found, song_key)
         row["roman"] = numeral.figure
         row["degree"] = degree(numeral.figure)
+        step, accidental = song_key.getScaleDegreeAndAccidentalFromPitch(pitch.Pitch(bass % 12))
+        row["bassDegree"] = (accidental.modifier.replace("-", "b") if accidental else "") + str(step)
     return row
 
 
@@ -108,7 +113,7 @@ def runs(labels: list[str | None]) -> list[dict[str, Any]]:
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     song_key = find_key(weights(song, 0.0, song.end)[0])
     bars = []
     for bar in song.bars():
@@ -116,19 +121,21 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         row = chord_row(classes, pitches, bar.end - bar.start, song_key)
         bars.append({**bar.fields(), **(row or {"chord": None})})
     sections = []
-    for section in song.sections:
-        inside = [row for row in bars if section.start <= row["startBeat"] < section.end]
+    for section, start, end in parts:
+        inside = [row for row in bars if start <= row["startBeat"] < end]
         labels = [row.get("degree") or row["chord"] for row in inside]
+        basses = [row.get("bassDegree") for row in inside]
         sections.append(
             {
                 **span(section),
-                "key": key_row(find_key(weights(song, section.start, section.end)[0])),
+                "key": key_row(find_key(weights(song, start, end)[0]), start, end),
                 "progression": runs(labels),
+                "bassProgression": runs(basses),
             }
         )
     named = [row["degree"] for row in bars if row.get("degree")]
     return {
-        "key": key_row(song_key),
+        "key": key_row(song_key, song.start, song.end),
         "pitchedTracks": [t.name for t in song.tracks if t.pitched],
         "degrees": dict(Counter(named).most_common()),
         "sections": sections,
@@ -139,10 +146,12 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
 METRIC = Metric(
     "project.harmony",
     ("project",),
-    "Key: music21 Krumhansl-Schmuckler on the beats each pitch class sounds (drum tracks left out), for the song and "
-    "each section. Per bar: pitch classes sounding at least half as long as the bar's top pitch class are the chord tones and "
-    "the bass is the lowest pitch sounding at least a quarter of the bar; music21 names the chord and its Roman "
-    "numeral (figure, and degree without figures; the section progression merges equal degrees of consecutive bars) in the song key.",
+    "Key: music21 Krumhansl-Schmuckler on the beats each pitch class sounds (drum tracks left out), over the analyzed "
+    "span (the whole song unless a span crops it; the key row names its beats) and over each section. Per bar: pitch "
+    "classes sounding at least half as long as the bar's top pitch class are the chord tones and the bass is the "
+    "lowest pitch sounding at least a quarter of the bar; music21 names the chord, its Roman numeral (figure, and "
+    "degree without figures) and the bass's scale degree in the span's key; each section's progression and bass "
+    "progression merge equal neighbours.",
     compute,
     scope="whole",
     requires="analysis",

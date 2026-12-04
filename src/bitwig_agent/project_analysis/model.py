@@ -2,8 +2,8 @@
 
 Beats are quarter notes from the arrangement start (beat 0). Bars follow one constant meter from beat 0: bar n (1-based)
 spans [(n - 1) * beats_per_bar, n * beats_per_bar). Seconds come from the shared analysis core's tempo map (one constant
-tempo here), or are None when the tempo is unknown. Sections are resolved to beats here; the shared core's
-`analysis.sections.Section` is how a caller names them.
+tempo here), or are None when the tempo is unknown. Sections are the shared core's `analysis.sections.Section`; the
+metrics read them with both bounds in beats (`beat_section`), as project.analyze resolves them once per call.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from bitwig_agent.analysis.sections import Bar, TempoMap, bars
+from bitwig_agent.analysis.sections import Bar, Bound, Section, TempoMap, bars
 
 TrackKind = Literal["instrument", "audio", "other"]
 
@@ -61,22 +61,9 @@ class Track:
 
 
 @dataclass(frozen=True)
-class SongSection:
-    """A section resolved to beats on the song's timeline."""
-
-    name: str
-    start: float
-    end: float
-
-    @property
-    def length(self) -> float:
-        return self.end - self.start
-
-
-@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
-    sections: tuple[SongSection, ...]
+    markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
     beats_per_bar: float
     tempo: TempoMap | None
     end: float  # the end of the last note or region, rounded up to a whole bar
@@ -103,22 +90,35 @@ def song_end(tracks: tuple[Track, ...] | list[Track], beats_per_bar: float) -> f
     return max(1, math.ceil(last / beats_per_bar - 1e-9)) * beats_per_bar
 
 
-def sections_from_markers(markers: list[tuple[str, float]], end: float) -> tuple[SongSection, ...]:
-    """Each cue marker starts a section that runs to the next marker (the last to the song end). Material before the
-    first marker is a section named "(start)"; without markers the whole song is one section named "(song)"."""
-    points = sorted((beat, name) for name, beat in markers if beat < end)
-    if not points:
-        return (SongSection("(song)", 0.0, end),)
-    if points[0][0] > 0:
-        points.insert(0, (0.0, "(start)"))
-    bounds = [beat for beat, _ in points[1:]] + [end]
-    return tuple(
-        SongSection(name, beat, stop) for (beat, name), stop in zip(points, bounds, strict=True) if stop > beat
-    )
+def beat_section(name: str | None, start: float, end: float) -> Section:
+    """A shared-core section with both bounds in beats: the form every project metric reads."""
+    return Section(name, Bound(start, "Beat"), Bound(end, "Beat"))
+
+
+def beats(section: Section) -> tuple[float, float]:
+    """The bounds of a section made by beat_section."""
+    if section.start is None or section.end is None or "Seconds" in (section.start.unit, section.end.unit):
+        raise ValueError(f"{section.label} is not resolved to beats")
+    return section.start.value, section.end.value
+
+
+def marker_sections(song: Song) -> list[Section]:
+    """Each cue marker starts a section that runs to the next marker (the last to the end of the song), clipped to the
+    analyzed stretch. Material before the first marker is "(start)"; without markers the stretch is one "(song)"."""
+    points = sorted((beat, name) for name, beat in song.markers if song.start < beat < song.end)
+    before = [name for beat, name in sorted((b, n) for n, b in song.markers) if beat <= song.start]
+    if before:
+        points.insert(0, (song.start, before[-1]))
+    elif not points:
+        return [beat_section("(song)", song.start, song.end)]
+    elif points[0][0] > song.start:
+        points.insert(0, (song.start, "(start)"))
+    ends = [beat for beat, _ in points[1:]] + [song.end]
+    return [beat_section(name, beat, stop) for (beat, name), stop in zip(points, ends, strict=True) if stop > beat]
 
 
 def crop(song: Song, start: float, end: float) -> Song:
-    """The song inside [start, end): notes that start there (cut at end), regions and sections clipped to it."""
+    """The song inside [start, end): notes that start there (cut at end) and regions clipped to it."""
     tracks = tuple(
         replace(
             t,
@@ -129,9 +129,4 @@ def crop(song: Song, start: float, end: float) -> Song:
         )
         for t in song.tracks
     )
-    sections = tuple(
-        SongSection(s.name, max(s.start, start), min(s.end, end))
-        for s in song.sections
-        if s.start < end and s.end > start
-    )
-    return replace(song, tracks=tracks, sections=sections, start=start, end=end)
+    return replace(song, tracks=tracks, start=start, end=end)

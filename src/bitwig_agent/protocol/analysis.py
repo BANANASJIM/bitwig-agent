@@ -48,7 +48,7 @@ PROJECT_ANALYZE_DESCRIPTION = (
     "every seconds value. metrics (default all): density (active tracks and onsets per beat per bar and section, "
     "layers added/removed at each section boundary), phrases (section length in bars, largest power-of-two "
     "multiple), peak (first bar/section of maximum density: a time-to-peak proxy), harmony (music21 key per song and "
-    "section, chord and Roman numeral per bar; drum tracks left out; needs the optional analysis extra), melody "
+    "section, chord, Roman numeral and bass degree per bar; drum tracks left out; needs the optional analysis extra), melody "
     "(range, step/leap, contour, climax of each pitched track's top line; melodyTracks narrows), velocity (mean, "
     "stdev, extremes, randomized share per track and section). Each metric names its method under provenance. "
     "Values are measurements without targets or genre defaults; compare them against a reference or your intent."

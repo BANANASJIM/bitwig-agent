@@ -19,7 +19,6 @@ from bitwig_agent.project_analysis.model import (
     Song,
     Track,
     TrackKind,
-    sections_from_markers,
     song_end,
 )
 
@@ -106,7 +105,7 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
     meter = beats_per_bar(arranger.get("timeSignature"))
     end = song_end(tracks, meter)
-    markers = [(m["name"], float(m["beat"])) for m in arranger.get("markers", [])]
+    markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
     source: dict[str, Any] = {
         "kind": "project",
         "timeSignature": arranger.get("timeSignature"),
@@ -124,7 +123,7 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         source["partialClips"] = partial
     bpm = arranger.get("tempo")
     tempo = None if bpm is None else ConstantTempo(float(bpm))
-    return Song(tuple(tracks), sections_from_markers(markers, end), meter, tempo, end, source)
+    return Song(tuple(tracks), markers, meter, tempo, end, source)
 
 
 def from_midi(path: str) -> Song:
@@ -154,7 +153,7 @@ def from_midi(path: str) -> Song:
     if len(set(song.tempos)) > 1:
         source["tempoChanges"] = len(song.tempos)
     bpm = song.tempos[0] if song.tempos else midi_file.DEFAULT_BPM
-    return Song(tuple(tracks), sections_from_markers(song.markers, end), meter, ConstantTempo(bpm), end, source)
+    return Song(tuple(tracks), tuple(song.markers), meter, ConstantTempo(bpm), end, source)
 
 
 def _order(note: Note) -> tuple[float, int, int]:

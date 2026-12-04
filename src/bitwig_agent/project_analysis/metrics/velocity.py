@@ -7,8 +7,8 @@ from statistics import fmean, pstdev
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span
-from bitwig_agent.project_analysis.model import Note, Song
+from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.model import Note
 
 
 def stats(notes: list[Note]) -> dict[str, Any]:
@@ -26,11 +26,11 @@ def stats(notes: list[Note]) -> dict[str, Any]:
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     every = [n for t in song.tracks for n in t.notes]
     sections = []
-    for section in song.sections:
-        inside = [n for n in every if section.start <= n.start < section.end]
+    for section, start, end in parts:
+        inside = [n for n in every if start <= n.start < end]
         if inside:
             sections.append({**span(section), **stats(inside)})
     return {

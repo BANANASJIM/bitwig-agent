@@ -7,8 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span
-from bitwig_agent.project_analysis.model import Song
+from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
 
 LARGEST_UNIT = 32
 EPSILON = 1e-6
@@ -25,11 +24,11 @@ def multiple_of(bars: float) -> int | None:
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     sections = []
-    for section in song.sections:
-        bars = section.length / song.beats_per_bar
-        start = song.bar_of(section.start)
+    for section, begin, end in parts:
+        bars = (end - begin) / song.beats_per_bar
+        start = song.bar_of(begin)
         sections.append(
             {
                 **span(section),

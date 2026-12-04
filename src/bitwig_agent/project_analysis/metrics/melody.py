@@ -11,7 +11,8 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span
+from bitwig_agent.analysis.sections import Section
+from bitwig_agent.project_analysis.metrics.base import NAMES, rounded, span, unpack
 from bitwig_agent.project_analysis.model import Note, Song, Track
 
 STEP = 2
@@ -31,7 +32,7 @@ def skyline(notes: tuple[Note, ...]) -> list[Note]:
     return [top[beat] for beat in sorted(top)]
 
 
-def line(song: Song, track: Track) -> dict[str, Any]:
+def line(song: Song, parts: list[tuple[Section, float, float]], track: Track) -> dict[str, Any]:
     notes = skyline(track.notes)
     intervals = [b.pitch - a.pitch for a, b in itertools.pairwise(notes)]
     steps = sum(1 for i in intervals if 0 < abs(i) <= STEP)
@@ -39,8 +40,8 @@ def line(song: Song, track: Track) -> dict[str, Any]:
     climax = max(notes, key=lambda n: (n.pitch, -n.start))
     first, last = notes[0].start, max(n.end for n in notes)
     sections = []
-    for section in song.sections:
-        inside = [n.pitch for n in notes if section.start <= n.start < section.end]
+    for section, start, end in parts:
+        inside = [n.pitch for n in notes if start <= n.start < end]
         if inside:
             sections.append(
                 {
@@ -83,10 +84,10 @@ def line(song: Song, track: Track) -> dict[str, Any]:
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     wanted = params.get("melodyTracks")
     chosen = [t for t in song.tracks if t.pitched and (wanted is None or t.name in wanted)]
-    return {"tracks": [line(song, track) for track in chosen]}
+    return {"tracks": [line(song, parts, track) for track in chosen]}
 
 
 METRIC = Metric(

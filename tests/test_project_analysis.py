@@ -1,19 +1,20 @@
 """project.analyze: the neutral song model, its acquisition from the host and from MIDI, and every project metric."""
 
 import asyncio
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import mido
 import pytest
 from fakes import track_ref, write_midi
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric
-from bitwig_agent.analysis.sections import ConstantTempo
+from bitwig_agent.analysis.sections import ConstantTempo, Section
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX, harmony, melody
-from bitwig_agent.project_analysis.model import Note, Region, Song, SongSection, Track, crop, sections_from_markers
+from bitwig_agent.project_analysis.metrics import peak as peak_module
+from bitwig_agent.project_analysis.model import Note, Region, Song, Track, beat_section, crop, marker_sections
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.analysis import PROJECT_METRICS
 
@@ -28,28 +29,46 @@ def chords(progression, length=4.0, velocity=90):
     return tuple(Note(i * length, length, p, velocity) for i, chord in enumerate(progression) for p in chord)
 
 
+SongSection = beat_section
+
+
+@dataclass
+class Case:
+    song: Song
+    sections: list[Section]
+
+
+def model(tracks, end=16.0, bpm=120.0, markers=()):
+    return Song(tuple(tracks), tuple(markers), 4.0, None if bpm is None else ConstantTempo(bpm), end)
+
+
 def song(tracks, sections=None, end=None, bpm=120.0):
-    tracks = tuple(tracks)
-    end = end or 16.0
-    sections = sections or (SongSection("(song)", 0.0, end),)
-    return Song(tracks, tuple(sections), 4.0, None if bpm is None else ConstantTempo(bpm), end)
+    built = model(tracks, end or 16.0, bpm)
+    return Case(built, list(sections) if sections else marker_sections(built))
 
 
-def run(name, data, **params):
+def run(name, case, **params):
     metric = REGISTRY[PREFIX + name]
-    return analyze.evaluate(metric, {}, [], lambda _section: (data, {}), params)
+    return analyze.evaluate(metric, {}, case.sections, lambda _section: (case.song, {}), params)
 
 
 # The model
 
 
-def test_markers_make_sections_to_the_next_marker_and_the_song_end():
-    assert sections_from_markers([], 16) == (SongSection("(song)", 0, 16),)
-    assert sections_from_markers([("drop", 8), ("intro", 0), ("late", 20)], 16) == (
+def test_markers_make_sections_to_the_next_marker_and_the_end_of_the_analyzed_stretch():
+    assert marker_sections(model([])) == [SongSection("(song)", 0, 16)]
+    assert marker_sections(model([], markers=[("drop", 8), ("intro", 0), ("late", 20)])) == [
         SongSection("intro", 0, 8),
         SongSection("drop", 8, 16),
-    )
-    assert sections_from_markers([("a", 4), ("b", 4)], 16) == (SongSection("(start)", 0, 4), SongSection("b", 4, 16))
+    ]
+    assert marker_sections(model([], markers=[("a", 4), ("b", 4)])) == [
+        SongSection("(start)", 0, 4),
+        SongSection("b", 4, 16),
+    ]
+    cropped = crop(model([], markers=[("intro", 0), ("drop", 8)]), 6, 12)
+    assert marker_sections(cropped) == [SongSection("intro", 6, 8), SongSection("drop", 8, 12)]
+    with pytest.raises(ValueError, match="not resolved to beats"):
+        analyze.beats(Section("x"))
 
 
 def test_a_track_sounds_by_its_notes_or_for_audio_by_its_clips():
@@ -60,13 +79,12 @@ def test_a_track_sounds_by_its_notes_or_for_audio_by_its_clips():
     assert not Track("d", "Drums", "instrument", notes((0, 1, 36, 100)), drums=True).pitched
 
 
-def test_crop_keeps_notes_starting_inside_cut_at_the_end_and_clips_regions_and_sections():
+def test_crop_keeps_notes_starting_inside_cut_at_the_end_and_clips_regions():
     lead = Track("l", "Lead", "instrument", notes((0, 2, 60, 90), (6, 4, 62, 90), (9, 1, 64, 90)))
     pad = Track("p", "Pad", "audio", (), (Region(0, 16),))
-    out = crop(song([lead, pad], (SongSection("a", 0, 8), SongSection("b", 8, 16))), 4, 8)
+    out = crop(model([lead, pad]), 4, 8)
     assert out.tracks[0].notes == notes((6, 2, 62, 90))
     assert out.tracks[1].regions == (Region(4, 8),)
-    assert out.sections == (SongSection("a", 4, 8),)
     assert (out.start, out.end, [b.number for b in out.bars()]) == (4, 8, [2])
 
 
@@ -173,7 +191,7 @@ def test_the_host_arrangement_becomes_the_model_without_muted_tracks_or_writes()
     assert model.tracks[1].notes == (Note(4, 0.25, 36, 100, chance=0.5),)
     assert model.tracks[0].notes[0].velocity_spread == 0.1
     assert (model.beats_per_bar, model.tempo, model.end) == (3, ConstantTempo(150), 12)
-    assert model.sections == (SongSection("(start)", 0, 4), SongSection("verse", 4, 12))
+    assert marker_sections(model) == [SongSection("(start)", 0, 4), SongSection("verse", 4, 12)]
     assert model.source == {
         "kind": "project",
         "timeSignature": "3/4",
@@ -210,7 +228,7 @@ def test_a_midi_file_gives_tracks_markers_drums_and_tempo(tmp_path):
     midi.save(path)
     model = acquire.from_midi(path)
     assert [(t.name, t.drums) for t in model.tracks] == [("Lead", False), ("track 2", True)]
-    assert model.sections == (SongSection("drop", 0, 8),)
+    assert marker_sections(model) == [SongSection("drop", 0, 8)]
     assert isinstance(model.tempo, ConstantTempo)
     assert (round(model.tempo.bpm, 3), model.source["tempoChanges"]) == (140, 2)
 
@@ -314,8 +332,12 @@ def test_harmony_finds_the_key_and_a_chord_and_roman_numeral_per_bar_without_dru
         "chord": "F-major triad",
         "roman": "IV",
         "degree": "IV",
+        "bassDegree": "4",
     }
     assert out["sections"][0]["progression"] == [{"label": d, "bars": 1} for d in ["I", "IV", "V", "I"]]
+    assert out["sections"][0]["bassProgression"] == [{"label": d, "bars": 1} for d in ["1", "4", "5", "1"]]
+    flat_seven = Track("k", "Keys", "instrument", chords([*I_IV_V_I * 2, (46, 58, 62, 65)]))
+    assert run("harmony", song([flat_seven], end=36))["bars"][-1]["bassDegree"] == "b7"
     assert out["sections"][1]["key"]["name"] == "C major"
     assert out["degrees"] == {"I": 4, "IV": 2, "V": 2}
 
@@ -384,17 +406,64 @@ def test_velocity_stats_per_song_track_and_section_with_randomized_shares():
 
 
 def test_view_applies_offset_tracks_sections_and_span():
-    model = song([KEYS, BASS, FX], TWO)
-    assert analyze.view(model, {"offsetBeats": 4}).seconds(4) == 0
-    assert [t.name for t in analyze.view(model, {"tracks": ["Bass"]}).tracks] == ["Bass"]
+    base = model([KEYS, BASS, FX], markers=[("A", 0), ("B", 8)])
+    shifted, _ = analyze.view(base, {"offsetBeats": 4})
+    assert shifted.seconds(4) == 0
+    assert [t.name for t in analyze.view(base, {"tracks": ["Bass"]})[0].tracks] == ["Bass"]
     with pytest.raises(BridgeError, match="No track"):
-        analyze.view(model, {"tracks": ["Nope"]})
-    given = analyze.view(model, {"sections": [{"name": "x", "startBeat": 2, "endSeconds": 5}]})
-    assert given.sections == (SongSection("x", 2, 10),)
-    assert analyze.view(model, {"startBeat": 8}).start == 8
-    assert analyze.view(model, {"endBeat": 8}).end == 8
+        analyze.view(base, {"tracks": ["Nope"]})
+    _, given = analyze.view(base, {"sections": [{"name": "x", "startBeat": 2, "endSeconds": 5}]})
+    assert given == [SongSection("x", 2, 10)]
+    cropped, inside = analyze.view(base, {"startBeat": 6})
+    assert (cropped.start, inside) == (6, [SongSection("A", 6, 8), SongSection("B", 8, 16)])
+    assert analyze.view(base, {"endBeat": 8})[0].end == 8
     with pytest.raises(BridgeError, match="needs a tempo"):
-        analyze.view(replace(model, tempo=None), {"startSeconds": 1})
+        analyze.view(replace(base, tempo=None), {"startSeconds": 1})
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"startBeat": 16},
+        {"startBeat": 20},
+        {"sections": [{"name": "late", "startBeat": 8, "endSeconds": 2}]},
+        {"startSeconds": 3, "endBeat": 6},
+    ],
+)
+def test_an_empty_span_or_section_is_refused_before_any_metric_runs(args):
+    with pytest.raises(BridgeError, match="is empty") as error:
+        analyze.analyze(model([KEYS]), args)
+    assert error.value.error["code"] == "invalid_params"
+
+
+def test_an_unknown_metric_name_is_invalid_params():
+    with pytest.raises(BridgeError, match="Unknown project metrics") as error:
+        analyze.analyze(model([KEYS]), {"metrics": ["density", "taste"]})
+    assert error.value.error["code"] == "invalid_params"
+
+
+@pytest.mark.parametrize(("start", "end"), [(0, 2), (20, 30)])
+def test_spans_without_a_whole_bar_or_outside_the_song_give_null_fields_with_a_reason(start, end):
+    result = analyze.analyze(model([KEYS, FX], markers=[("A", 0)]), {"startBeat": start, "endBeat": end})
+    peak = result["metrics"]["peak"]
+    if end - start < 4:
+        assert peak["firstMaxActiveTracks"] == {"value": None, "reason": peak_module.NO_BARS}
+        assert peak["firstDensestSection"] == {"name": None, "reason": peak_module.NO_BARS}
+        assert result["metrics"]["density"]["bars"] == []
+    else:
+        assert peak["firstMaxActiveTracks"]["value"] == 0
+        assert peak["firstSoundBeat"] is None
+    if start >= 16:
+        assert result["metrics"]["harmony"]["key"] is None
+    empty = run("peak", Case(model([KEYS]), []))
+    assert empty["firstDensestSection"] == {"name": None, "reason": peak_module.NO_SECTIONS}
+
+
+def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
+    keys = Track("k", "Keys", "instrument", chords(I_IV_V_I * 2))
+    result = analyze.analyze(model([keys], end=32), {"startBeat": 16, "metrics": ["harmony"]})
+    key = result["metrics"]["harmony"]["key"]
+    assert (key["name"], key["startBeat"], key["endBeat"]) == ("C major", 16, 32)
 
 
 async def run_call(args, client=None):

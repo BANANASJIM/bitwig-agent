@@ -8,7 +8,7 @@ from statistics import fmean
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span
+from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
 from bitwig_agent.project_analysis.model import Song
 
 
@@ -38,19 +38,19 @@ def bar_rows(song: Song) -> list[dict[str, Any]]:
 
 
 def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
-    song: Song = whole.data
+    song, parts = unpack(whole)
     bars = bar_rows(song)
     sections = []
     previous: list[str] | None = None
-    for section in song.sections:
-        inside = [row for row in bars if section.start <= row["startBeat"] < section.end]
-        layers = active(song, section.start, section.end)
+    for section, start, end in parts:
+        inside = [row for row in bars if start <= row["startBeat"] < end]
+        layers = active(song, start, end)
         row: dict[str, Any] = {
             **span(section),
             "layers": layers,
             "activeTracksMean": rounded(fmean(r["activeTracks"] for r in inside)) if inside else 0,
             "activeTracksMax": max((r["activeTracks"] for r in inside), default=0),
-            "onsetsPerBeat": rounded(onsets(song, section.start, section.end) / section.length),
+            "onsetsPerBeat": rounded(onsets(song, start, end) / (end - start)),
         }
         if previous is not None:
             row["added"] = [name for name in layers if name not in previous]
