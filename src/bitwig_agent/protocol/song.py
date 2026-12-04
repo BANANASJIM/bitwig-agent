@@ -29,9 +29,9 @@ class BarSpan(StrictModel):
 
 class SongViewArgs(StatusArgs):
     timeoutMs: int = long_timeout()
-    level: Literal[0, 1] = omitted(
-        description="0: the song map (tempo, meter, key, sections, tracks); 1 (default): plus the bar grid. Levels are "
-        "cumulative."
+    level: Literal[0, 1, 2] = omitted(
+        description="0: the song map (tempo, meter, key, sections, tracks); 1 (default): plus the bar grid; 2: plus each "
+        "track's notes bar by bar. Levels are cumulative."
     )
     bars: str | BarSpan = omitted(
         description='Song bars to show in the bar grid: "33-48", "7" or {from, to} (bar 1 starts at originBeat). A '
@@ -39,6 +39,12 @@ class SongViewArgs(StatusArgs):
     )
     tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = omitted(
         description="Only these tracks (exact names) in the bar grid's layers; the song map and the chords stay whole."
+    )
+    maxNotes: int = omitted(
+        ge=1,
+        le=100000,
+        description="Level 2: the most notes shown (default 2000). Past it the result is cut at a bar line and "
+        "truncated {shown, total, nextBars} names the bars left out; narrow with bars and tracks.",
     )
     originBeat: Beat = omitted(
         description="The project beat where song bar 1 starts (default 0; 4 for a one-bar 4/4 lead-in, which is then "
@@ -65,7 +71,10 @@ SONG_VIEW_DESCRIPTION = (
     "and power-of-two multiple from project.phrases) and every track (type, group parent, mute, drums). Level 1 adds "
     "the bar grid: equal neighbouring bars merged into ranges with the section, the layers that sound (each with its "
     "track ref and the clip refs that sound in the range) and per bar the chord (name, Roman numeral, bass degree "
-    "from project.harmony) and onsets per beat (project.density). Muted tracks are shown and flagged (mute), while "
+    "from project.harmony) and onsets per beat (project.density). Level 2 adds each track's notes bar by bar "
+    "(beat from the bar start, pitch, duration, velocity, chance and velocitySpread when set) with the clip ref, "
+    "content beat and loop pass each note comes from (alias is unknown: Bitwig lists no pattern identity) and the "
+    "notes off the 1/64 grid under offGrid; maxNotes cuts at a bar line (truncated.nextBars). Muted tracks are shown and flagged (mute), while "
     "the chords and onsets leave them out. Bars come from originBeat and the song's one time signature. Nothing "
     "unreadable is shown as empty: an element that could not be read is {unknown: reason} and listed in "
     "source.unknown with the read, reason and next; source.complete says whether every read was whole. A failing "
@@ -80,7 +89,7 @@ SPECS: dict[str, ToolSpec] = {
         SongViewArgs,
         SONG_VIEW_DESCRIPTION,
         True,
-        examples=({}, {"level": 0}, {"bars": "5-8", "originBeat": 4}),
+        examples=({}, {"level": 0}, {"level": 2, "bars": "5-8", "tracks": ["Lead"], "originBeat": 4}),
         host=False,
         views=("text",),
         summary="The open project as one bar-anchored, deterministic read-only view: song map (tempo, meter, "

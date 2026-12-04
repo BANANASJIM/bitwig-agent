@@ -338,7 +338,7 @@ def test_a_call_goes_through_the_registry_and_the_text_view_is_read_only_and_sta
         ({"bars": "8-5"}, "bars"),
         ({"bars": "x"}, "bars"),
         ({"bars": {"from": 3, "to": 2}}, "bars"),
-        ({"level": 2}, "level"),
+        ({"level": 3}, "level"),
         ({"tracks": []}, "tracks"),
     ):
         with pytest.raises(ValueError, match=field):
@@ -410,3 +410,101 @@ def test_the_text_view_has_a_form_for_every_absent_or_unknown_piece():
     }
     assert song_line(song) == "song: tempo ?  ?/?  D None (declared)  estimated none  2 bars"
     assert key_text("estimated", {"unknown": "no"}) == "estimated unknown (no)"
+
+
+def looped_drums():
+    """Drums as a 4-beat pattern looped over bars 1-4, with a chance note, a spread note and one off the 1/64 grid."""
+    host = SongHost()
+    drums = next(c for c in host.clips if c["name"] == "beat")
+    drums |= {"loopEnabled": True, "loop": {"start": 0, "length": 4}}
+    host.notes["beat"] = [
+        {"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25},
+        {"beat": 1, "pitch": 42, "velocity": 80, "duration": 0.25, "chance": 0.5},
+        {"beat": 2, "pitch": 38, "velocity": 100, "duration": 0.25, "velocitySpread": 0.2},
+        {"beat": 3.0234375, "pitch": 42, "velocity": 100, "duration": 0.25},
+    ]
+    return host
+
+
+def test_level_two_lists_each_tracks_notes_by_bar_with_clip_content_beat_and_pass():
+    out = run(level=2, tracks=["Lead", "Keys"])[1]
+    lead, keys = out["notes"]
+    assert lead["track"] == "Lead"
+    assert lead["ref"] == track_ref("l", "Lead")
+    assert "mute" not in lead
+    assert keys["mute"] is True
+    assert [(e["bar"], len(e["notes"])) for e in lead["bars"]] == [(5, 1)]
+    note = lead["bars"][0]["notes"][0]
+    assert (note["beat"], note["pitch"], note["duration"], note["velocity"], note["channel"]) == (0, 69, 16, 100, 0)
+    assert (note["clip"]["name"], note["contentBeat"], note["pass"], note["alias"]) == ("Lead pre", 0, 0, None)
+    assert out["bars"]
+    assert out["source"]["viewHash"]
+    assert out["offGrid"] == []
+    assert "truncated" not in out
+
+
+def test_a_looped_clip_names_the_pass_each_note_plays_in_and_operators_and_off_grid_notes_show():
+    _, out = run(looped_drums(), level=2, tracks=["Drums"])
+    drums = out["notes"][0]
+    assert [e["bar"] for e in drums["bars"]] == [1, 2, 3, 4]
+    assert [{n["pass"] for n in e["notes"]} for e in drums["bars"]] == [{0}, {1}, {2}, {3}]
+    first = drums["bars"][0]["notes"]
+    assert [(n["beat"], n["pitch"]) for n in first] == [(0, 36), (1, 42), (2, 38), (3.0234375, 42)]
+    assert first[1]["chance"] == 0.5
+    assert first[2]["velocitySpread"] == 0.2
+    assert "chance" not in first[0]
+    assert {n["contentBeat"] for e in drums["bars"] for n in e["notes"]} == {0, 1, 2, 3.0234375}
+    assert [(g["bar"], g["beat"]) for g in out["offGrid"]] == [(b, 3.0234375) for b in (1, 2, 3, 4)]
+
+
+def test_notes_are_cut_at_a_bar_line_past_max_notes_and_say_which_bars_were_left_out():
+    out = run(level=2, tracks=["Pad"], maxNotes=7)[1]
+    assert [e["bar"] for e in out["notes"][0]["bars"]] == [1, 2]
+    assert out["truncated"] == {"shown": 6, "total": 24, "nextBars": "3-8"}
+    one = run(level=2, tracks=["Pad"], maxNotes=1)[1]
+    assert one["truncated"]["shown"] == 3
+    assert one["truncated"]["nextBars"] == "2-8"
+    last = run(level=2, tracks=["Pad"], bars="7-8", maxNotes=3)[1]
+    assert last["truncated"] == {"shown": 3, "total": 6, "nextBars": "8"}
+
+
+def test_an_unreadable_clip_is_listed_on_its_track_at_level_two_never_as_no_notes():
+    host = SongHost()
+    host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "private read", "update the extension")
+    out = run(host, level=2, tracks=["Lead"])[1]
+    lead = out["notes"][0]
+    assert lead["bars"] == []
+    assert lead["unknown"] == [
+        {"clip": lead["unknown"][0]["clip"], "startBeat": 20, "endBeat": 36, "reason": "native_unavailable"}
+    ]
+    assert run(host, level=2, tracks=["Lead"], bars="1-2")[1]["notes"] == []
+
+
+def test_level_two_is_deterministic_under_shuffled_events():
+    first = run(looped_drums(), level=2)[1]
+    for seed in range(3):
+        host = looped_drums()
+        rng = random.Random(seed)
+        rng.shuffle(host.clips)
+        rng.shuffle(host.notes["beat"])
+        assert run(host, level=2)[1]["source"]["viewHash"] == first["source"]["viewHash"]
+
+
+def test_the_text_view_lists_notes_with_names_operators_passes_and_off_grid_onsets():
+    out = run(looped_drums(), level=2, tracks=["Drums", "Lead"], maxNotes=9)[1]
+    text = render(out)
+    assert 'clip "beat" at 4' in text
+    assert "60 = C4" in text
+    assert "|1| C2@1:0.25 F#2@2:0.25!80?0.5 D2@3:0.25~0.2 F#2@4.0234375:0.25" in text
+    assert "|2 pass 1| C2@1:0.25" in text
+    assert "off-grid: Drums bar 1 F#2 at beat 4.0234375 (song beat 7.0234375)" in text
+    assert "truncated: 8 of 17 notes shown; next bars 3-5" in text
+    assert "#L2" not in text
+    assert text.index("# L1") < text.index("# L2")
+    assert "pass" not in render(run(level=2, tracks=["Lead"])[1])
+
+
+def test_level_two_arguments_validate():
+    assert validate_call("song.view", {"level": 2, "maxNotes": 10})[0] == {"level": 2, "maxNotes": 10}
+    with pytest.raises(ValueError, match="maxNotes"):
+        validate_call("song.view", {"maxNotes": 0})

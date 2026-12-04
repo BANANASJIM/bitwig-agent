@@ -21,8 +21,9 @@ from bitwig_agent.analysis.pitch import key_spec, parse_key
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
+from bitwig_agent.song import notes
 
-LEVELS = (0, 1)
+GRID_LEVEL, NOTES_LEVEL = 1, 2
 CHORD_METRICS = ("density", "phrases", "harmony")
 DECIMALS = 9  # beats are multiples of 1/1048576: nine decimals keep every value apart and drop float noise
 
@@ -108,8 +109,8 @@ def build(
         "sections": sections,
         "tracks": track_records(song),
     }
-    if level >= 1:
-        body.update(bar_grid(song, metrics["metrics"], sections, args, set(args.get("tracks", names))))
+    wanted = set(args.get("tracks", names))
+    body.update(deeper_levels(song, metrics["metrics"], sections, args, wanted))
     source = {
         "kind": "project",
         "complete": bool(song.source["complete"] and not gap and not chords_unknown),
@@ -121,6 +122,20 @@ def build(
     body["source"] = source
     source["viewHash"] = hashlib.sha256(canonical(body).encode()).hexdigest()
     return body
+
+
+def deeper_levels(
+    song: Song, metrics: dict[str, Any], sections: list[dict[str, Any]], args: dict[str, Any], wanted: set[str]
+) -> dict[str, Any]:
+    level = args.get("level", 1)
+    out = bar_grid(song, metrics, sections, args, wanted) if level >= GRID_LEVEL else {}
+    return out | (note_view(song, args, wanted) if level >= NOTES_LEVEL else {})
+
+
+def note_view(song: Song, args: dict[str, Any], wanted: set[str]) -> dict[str, Any]:
+    window = parse_bars(args["bars"]) if "bars" in args else None
+    gaps = [g for g in song.source.get("unknown", ()) if g.get("element") == "clipNotes"]
+    return notes.view(song, wanted, window, args.get("maxNotes", notes.MAX_NOTES), gaps)
 
 
 def run_metrics(heard: Song) -> tuple[dict[str, Any], dict[str, Any] | None]:
