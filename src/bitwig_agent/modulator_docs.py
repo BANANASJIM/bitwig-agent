@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from bitwig_agent.grid.docs import DocsUnavailable, _tokens, cached_docs, group_by_prefix, load_localized
+from bitwig_agent.protocol.base import InputError
 
 GENERAL = "modulator_general"
 # Display name -> extra Modulators-resources prefixes, only where the prefix is not `<id>` or `<id>-modulator`.
@@ -116,7 +117,7 @@ def get_docs(root: str | os.PathLike[str] | None = None, lang: str = "en") -> Mo
 def search(docs: ModulatorDocs, query: str) -> list[dict[str, Any]]:
     terms = _tokens(query)
     if not terms:
-        raise ValueError("query needs at least one word")
+        raise InputError("query needs at least one word")
     ranked = []
     for name in docs.names:
         row = docs.entry(name)
@@ -144,7 +145,7 @@ def resolve(docs: ModulatorDocs, value: str) -> str:
         if name == value or name.casefold() == value.casefold() or resource_id(name) == resource_id(value):
             return name
     close = difflib.get_close_matches(value, docs.names, n=5, cutoff=0.5)
-    raise ValueError(
+    raise InputError(
         f"Unknown modulator {value!r}" + (f"; did you mean {close}?" if close else "; use query to search")
     )
 

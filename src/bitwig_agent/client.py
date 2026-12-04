@@ -13,7 +13,7 @@ from typing import Any
 
 from bitwig_agent.errors import BridgeError, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
-from bitwig_agent.protocol.base import PROTOCOL, REASONS
+from bitwig_agent.protocol.base import PROTOCOL, REASONS, InputError
 from bitwig_agent.protocol.limits import (
     DEFAULT_PORT,
     DEFAULT_TIMEOUT_MS,
@@ -84,10 +84,10 @@ def load_json(value: str) -> Any:
 
 
 def configured_port() -> int:
-    value = int(os.environ.get("BITWIG_AGENT_PORT", str(DEFAULT_PORT)))
-    if not 1 <= value <= MAX_PORT:
-        raise ValueError(f"BITWIG_AGENT_PORT must be in 1..{MAX_PORT}")
-    return value
+    text = os.environ.get("BITWIG_AGENT_PORT", str(DEFAULT_PORT))
+    if not text.isdecimal() or not 1 <= int(text) <= MAX_PORT:
+        raise InputError(f"BITWIG_AGENT_PORT must be in 1..{MAX_PORT}")
+    return int(text)
 
 
 def _encode_request(method: str, params: dict[str, Any], timeout_ms: int) -> tuple[str, bytes]:
@@ -95,7 +95,7 @@ def _encode_request(method: str, params: dict[str, Any], timeout_ms: int) -> tup
         raise ValueError("A known method and object params are required")
     limit = TOOLS[method].max_timeout_ms
     if type(timeout_ms) is not int or not MIN_TIMEOUT_MS <= timeout_ms <= limit:
-        raise ValueError(f"timeoutMs must be an integer in {MIN_TIMEOUT_MS}..{limit}")
+        raise InputError(f"timeoutMs must be an integer in {MIN_TIMEOUT_MS}..{limit}")
     if "timeoutMs" in params:
         raise ValueError("Pass timeout_ms separately from host params")
     params, _ = validate_call(method, {**params, "timeoutMs": timeout_ms}, host=True)
@@ -151,7 +151,7 @@ def _transport_failure(exc: Exception, method: str, dispatched: bool) -> dict[st
 class BridgeClient:
     def __init__(self, port: int = DEFAULT_PORT, *, response_grace_seconds: float = RESPONSE_GRACE_MS / 1000):
         if type(port) is not int or not 1 <= port <= MAX_PORT:
-            raise ValueError(f"port must be in 1..{MAX_PORT}")
+            raise InputError(f"port must be in 1..{MAX_PORT}")
         self.port = port
         self.response_grace_seconds = response_grace_seconds
 

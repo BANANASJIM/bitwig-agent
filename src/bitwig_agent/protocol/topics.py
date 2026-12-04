@@ -13,11 +13,13 @@ LOOP = (
 
 OUTCOMES = (
     "A write's outcome is the worst of what it did, best to worst: already_matched (nothing needed writing), "
-    "applied (written and read back), sent (dispatched; there is nothing to observe), not_applied (nothing "
-    "changed; reason says why), unknown (it may or may not have happened). Reads carry no outcome. An error "
-    "means the call was refused before anything changed; its code says what you can do: invalid_params "
-    "(fix the call), stale (re-read the target), conflict, pending (wait or ack), unsafe_state (change the "
-    "state it names, see next), unavailable, refused, incompatible, unknown_method, internal. An error or a "
+    "applied (written and read back), sent (dispatched; there is nothing to observe), not_applied (a single "
+    "write that was refused: nothing changed; reason says why), unknown (it may or may not have happened). "
+    "A batch or composed call (batch, devices.insert with params, ...) reports the worst of its entries, so its "
+    "not_applied may follow entries that were applied: read entries and next before repeating any of it. Reads "
+    "carry no outcome. An error means the call was refused before anything changed; its code says what you can "
+    "do: invalid_params (fix the call), stale (re-read the target), conflict, pending (wait or ack), unsafe_state (change the "
+    "state it names, see next), unavailable, refused, incompatible, unknown_method, internal (the toolkit failed, not your arguments: do not rewrite the call). An error or a "
     "not_applied result may carry alternatives [{methods, steps, cost, verify}]: other paths to the same goal, what "
     "each loses and how its result is confirmed. Taking one is your choice and a new call; unknown carries none."
 )

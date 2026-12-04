@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from bitwig_agent.protocol.base import InputError
+
 Unit = Literal["Beat", "Seconds"]
 SPAN_KEYS = ("startBeat", "endBeat", "startSeconds", "endSeconds")
 
@@ -104,14 +106,14 @@ class Bound:
         if self.unit == "Seconds":
             return self.value
         if tempo is None:
-            raise ValueError("a bound in beats needs a tempo")
+            raise InputError("a bound in beats needs a tempo")
         return tempo.seconds(self.value)
 
     def beat(self, tempo: TempoMap | None) -> float:
         if self.unit == "Beat":
             return self.value
         if tempo is None:
-            raise ValueError("a bound in seconds needs a tempo")
+            raise InputError("a bound in seconds needs a tempo")
         return tempo.beat(self.value)
 
 
@@ -199,7 +201,7 @@ def _bound(item: Mapping[str, Any], side: str) -> Bound | None:
         if item.get(f"{side}{unit}") is not None
     ]
     if len(given) > 1:
-        raise ValueError(f"give {side}Beat or {side}Seconds, not both")
+        raise InputError(f"give {side}Beat or {side}Seconds, not both")
     return given[0] if given else None
 
 

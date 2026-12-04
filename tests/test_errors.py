@@ -1,11 +1,13 @@
 import pytest
 
 from bitwig_agent.core import composed
-from bitwig_agent.core.invoke import Error, Result, invoke, stopped
+from bitwig_agent.core.invoke import Error, Result, invoke, prepare, stopped
 from bitwig_agent.errors import HostChanged, bridge_error, unknown_result
+from bitwig_agent.frontends.cli import exit_code
 from bitwig_agent.protocol import TOOLS, export_bundle
-from bitwig_agent.protocol.base import REASONS, SUCCEEDED, ErrorCode, Outcome, vocabulary
+from bitwig_agent.protocol.base import REASONS, SUCCEEDED, ErrorCode, InputError, Outcome, vocabulary
 from bitwig_agent.protocol.registry import INSPECT, with_inspect
+from bitwig_agent.protocol.topics import OUTCOMES
 
 pytestmark = pytest.mark.anyio
 
@@ -95,3 +97,82 @@ def test_a_write_cut_short_on_the_caller_side_points_at_the_methods_read():
     result = stopped("transport.set", "cancelled", "interrupted")
     assert isinstance(result, Result)
     assert result.result["next"] == "transport.get"
+
+
+async def test_a_toolkit_failure_while_a_valid_call_runs_is_internal_not_invalid_params(monkeypatch):
+    async def broken(client, args, timeout_ms):
+        raise ValueError("Out of range float values are not JSON compliant: -inf")
+
+    monkeypatch.setitem(composed.HANDLERS, "grid.describe", broken)
+    envelope = await invoke("grid.describe", {"query": "filter"})
+    assert isinstance(envelope, Error)
+    assert (envelope.error["code"], envelope.error["reason"], envelope.usage) == ("internal", "internal", False)
+    assert "not JSON compliant" in envelope.error["message"]
+    assert "do not change its arguments" in envelope.error["message"]
+    assert exit_code(envelope) == 1
+
+
+@pytest.mark.parametrize("raised", [TypeError("bad operand"), RecursionError("deep")])
+async def test_other_unexpected_exceptions_are_internal_too(monkeypatch, raised):
+    async def broken(client, args, timeout_ms):
+        raise raised
+
+    monkeypatch.setitem(composed.HANDLERS, "grid.describe", broken)
+    envelope = await invoke("grid.describe", {"query": "filter"})
+    assert isinstance(envelope, Error)
+    assert envelope.error["code"] == "internal"
+
+
+async def test_a_handler_naming_bad_input_stays_invalid_params_with_its_reason(monkeypatch):
+    async def refuses(client, args, timeout_ms):
+        raise InputError("query needs at least one word")
+
+    monkeypatch.setitem(composed.HANDLERS, "grid.describe", refuses)
+    envelope = await invoke("grid.describe", {"query": "filter"})
+    assert isinstance(envelope, Error)
+    assert (envelope.error["code"], envelope.error["message"], envelope.usage) == (
+        "invalid_params",
+        "query needs at least one word",
+        True,
+    )
+    assert exit_code(envelope) == 2
+
+
+TRACK = {"kind": "track", "trackId": "11111111-1111-1111-1111-111111111111", "name": "Bass"}
+
+
+@pytest.mark.parametrize(
+    ("method", "args", "expected"),
+    [
+        (
+            "clips.insert",
+            {"to": TRACK, "name": "x", "length": 4},
+            ["to:", "kind slot", "launcher.list", "got a track ref"],
+        ),
+        (
+            "notes.set",
+            {"target": TRACK, "notes": []},
+            ["clip:launcher", "launcher.list", "clip:arranger", "arranger.list"],
+        ),
+        ("automation.points.get", {"target": TRACK}, ["parameter:track", "tracks.get", "got a track ref"]),
+    ],
+)
+def test_a_ref_of_the_wrong_kind_names_the_expected_kind_and_the_read_that_returns_it(method, args, expected):
+    refused = prepare(method, args)
+    assert isinstance(refused, Error)
+    message = refused.error["message"]
+    assert all(part in message for part in expected)
+    assert "tag" not in message
+    assert "did you mean" not in message
+
+
+def test_the_outcomes_guide_separates_a_refused_write_from_an_aggregate_not_applied():
+    assert "may follow entries that were applied" in OUTCOMES
+    assert "read entries and next before repeating" in OUTCOMES
+
+
+@pytest.mark.parametrize("method", ["grid.describe", "modulators.describe"])
+async def test_a_describe_query_without_a_word_is_invalid_params(method):
+    envelope = await invoke(method, {"query": "!!"})
+    assert isinstance(envelope, Error)
+    assert (envelope.error["code"], envelope.error["message"]) == ("invalid_params", "query needs at least one word")
