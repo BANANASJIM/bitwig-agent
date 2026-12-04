@@ -33,6 +33,7 @@ import dev.bitwigagent.launcher.LauncherSettingsModule;
 import dev.bitwigagent.launcher.NativeNotes;
 import dev.bitwigagent.mix.MixModule;
 import dev.bitwigagent.mix.TrackLifecycleModule;
+import dev.bitwigagent.mix.TrackParents;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.project.KeySignatureModule;
 import dev.bitwigagent.project.MidiExportModule;
@@ -62,6 +63,8 @@ public final class NativePorts {
             port("Exact launcher settings descriptors unavailable: ", NativeLauncherSettingsAccess::new);
     private final PortHandle<TrackLifecycleModule.GroupAccess> trackGroup =
             port("Exact track group descriptors unavailable: ", NativeTrackGroupAccess::new);
+    private final PortHandle<TrackParents.Access> trackParents =
+            port("Exact track parent descriptors unavailable: ", NativeTrackParentsAccess::new);
     private final PortHandle<TrackReshapeModule.Access> trackReshape =
             port("Exact track command descriptors unavailable: ", NativeTrackReshapeAccess::new);
     private final PortHandle<MixModule.Selection> trackSelection =
@@ -154,6 +157,10 @@ public final class NativePorts {
 
     public PortHandle<TrackLifecycleModule.GroupAccess> trackGroup() {
         return trackGroup;
+    }
+
+    public PortHandle<TrackParents.Access> trackParents() {
+        return trackParents;
     }
 
     public PortHandle<TrackReshapeModule.Access> trackReshape() {
@@ -279,6 +286,7 @@ public final class NativePorts {
                 routing,
                 launcherSettings,
                 trackGroup,
+                trackParents,
                 trackReshape,
                 trackSelection,
                 deviceSelection,

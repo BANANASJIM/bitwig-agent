@@ -3,6 +3,7 @@ package dev.bitwigagent.nativehost;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.host.TrackWindow;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.StringJoiner;
@@ -27,7 +28,7 @@ final class NativeTrackResolver {
     }
 
     private final NativeHost.Access a;
-    private final Class<?> track, channel, group, alias;
+    private final Class<?> track, channel, group, alias, root;
     private final Method target, uuid, aliasOf, aliasUuid, parent, owner, slotTrack;
 
     NativeTrackResolver(NativeHost.Access a) throws ReflectiveOperationException {
@@ -37,6 +38,7 @@ final class NativeTrackResolver {
         channel = a.type("track.channel");
         group = a.type("track.group");
         alias = a.type("track.alias");
+        root = a.type("track.root");
         for (Class<?>[] pair : new Class<?>[][] {{track, identity}, {channel, track}, {group, track}})
             if (!pair[1].isAssignableFrom(pair[0]))
                 throw new NoSuchMethodException(
@@ -135,6 +137,13 @@ final class NativeTrackResolver {
 
     UUID aliasUuid(Object channelAlias) {
         return (UUID) a.invoke(aliasUuid, channelAlias);
+    }
+
+    /** The public id of a track's parent: the root's marker, or the parent group's public trackId. */
+    String parentId(Object parent) {
+        return root.isInstance(parent)
+                ? TrackWindow.ROOT_PARENT
+                : identity(parent).toString();
     }
 
     Object parent(Object model) {

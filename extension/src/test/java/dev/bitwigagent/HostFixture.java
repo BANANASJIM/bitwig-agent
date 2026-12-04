@@ -64,6 +64,8 @@ public final class HostFixture {
     public int flushRequests;
     /** The position the last track factory was asked for. */
     public int createPosition;
+    /** The group navigation calls in order: "into" and "out". */
+    public final List<String> navigation = new ArrayList<>();
 
     public Consumer<String> create = type -> {};
     public Runnable addMarker = () -> {};
@@ -267,6 +269,16 @@ public final class HostFixture {
                     create.accept(name);
                     return null;
                 });
+        application.on("navigateIntoTrackGroup", args -> {
+            mutation();
+            navigation.add("into");
+            return null;
+        });
+        application.on("navigateToParentTrackGroup", args -> {
+            mutation();
+            navigation.add("out");
+            return null;
+        });
         host.returns("getHostVersion", "test-only");
         host.on("requestFlush", args -> {
             flushRequests++;

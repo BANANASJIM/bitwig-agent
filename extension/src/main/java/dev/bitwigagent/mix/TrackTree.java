@@ -7,6 +7,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.host.TrackWindow;
 import java.util.*;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 
 /**
@@ -26,6 +27,9 @@ final class TrackTree {
     boolean complete;
 
     boolean groups;
+    /** The parent the native model reported for a group, by group id; see TrackWindow.groupParent. */
+    Function<String, String> nativeParent = id -> null;
+
     String rootParentId, reason;
 
     static final class Node {
@@ -37,6 +41,7 @@ final class TrackTree {
         String parentId;
         int depth = -1;
         boolean topLevel, parentResolved, parentInferred;
+        String parentSource;
 
         Node(int slot, String id, String type, int position, Boolean isGroup, Boolean expanded, String parentRaw) {
             this.slot = slot;
@@ -84,6 +89,7 @@ final class TrackTree {
         }
         tree.nodes.sort(Comparator.comparingInt(n -> n.position));
         tree.windowComplete = unique && offset == 0 && total <= HostLimits.TRACKS && tree.nodes.size() == total;
+        tree.nativeParent = window::groupParent;
         tree.resolve();
         return tree;
     }
@@ -136,15 +142,16 @@ final class TrackTree {
             reason = "parent_not_a_group_in_window";
         }
         for (Node node : unobservable) {
-            // Pre-order: the parent is the previous track or one of its ancestors. It is the root without doubt
-            // only when the group comes first or follows a top-level track that is not a group.
+            // Pre-order: the parent is the previous track (a group's first child) or one of the previous track's
+            // ancestors, the root included.
             int i = ordered.indexOf(node);
             Node previous = i == 0 ? null : ordered.get(i - 1);
             if (previous == null || (previous.topLevel && !previous.group())) {
                 node.topLevel = true;
                 node.parentResolved = true;
                 node.parentInferred = true;
-            } else {
+                node.parentSource = "preorder_inference";
+            } else if (!placeNative(node, previous)) {
                 ok = false;
                 reason = "group_parent_ambiguous";
             }
@@ -170,6 +177,25 @@ final class TrackTree {
             }
         complete = ok;
         if (!ok) for (Node node : ordered) node.depth = -1;
+    }
+
+    /**
+     * Places a group by the parent the native model reported for it, when pre-order allows it: the root, the previous
+     * track when that is a group (the group's first child), or one of the previous track's ancestors.
+     */
+    private boolean placeNative(Node group, Node previous) {
+        String parent = nativeParent.apply(group.id);
+        if (parent == null || !previous.parentResolved) return false;
+        if (parent.equals(TrackWindow.ROOT_PARENT)) group.topLevel = true;
+        else {
+            Node owner = byId.get(parent);
+            if (owner == null || !owner.group() || !(owner == previous || descends(previous, owner))) return false;
+            group.parentId = parent;
+        }
+        group.parentResolved = true;
+        group.parentInferred = true;
+        group.parentSource = "native_parent";
+        return true;
     }
 
     /**
@@ -237,6 +263,21 @@ final class TrackTree {
         return out;
     }
 
+    /** Groups in a complete window whose parent is neither observed nor decided by order. */
+    List<Node> unplaced() {
+        List<Node> out = new ArrayList<>();
+        if (windowComplete)
+            for (Node node : nodes) if (!node.master() && node.group() && !node.parentResolved) out.add(node);
+        return out;
+    }
+
+    /** The tracks directly inside the group {@code parentId}, in flat order. */
+    List<Node> children(String parentId) {
+        List<Node> out = new ArrayList<>();
+        for (Node node : nodes) if (!node.master() && parentId.equals(node.parentId)) out.add(node);
+        return out;
+    }
+
     /** Zero-based index among the root's direct children of the same list (effect vs. main), by flat order. */
     int topLevelOrdinal(Node candidate) {
         boolean effect = "Effect".equals(candidate.type);
@@ -279,7 +320,7 @@ final class TrackTree {
                 node.parentResolved && !node.topLevel ? refOf.apply(byId.get(node.parentId).slot) : JsonNull.INSTANCE);
         row.add("depth", node.depth >= 0 ? new JsonPrimitive(node.depth) : JsonNull.INSTANCE);
         row.addProperty("parentResolved", node.parentResolved);
-        if (node.parentInferred) row.addProperty("parentSource", "preorder_inference");
+        if (node.parentInferred) row.addProperty("parentSource", node.parentSource);
         // The raw proxy value when it did not decide the parent, for diagnosing host behaviour.
         if (groups && (node.parentInferred || !node.parentResolved))
             row.add("parentObserved", node.parentRaw == null ? JsonNull.INSTANCE : new JsonPrimitive(node.parentRaw));
