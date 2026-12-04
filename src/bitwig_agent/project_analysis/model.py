@@ -134,6 +134,43 @@ class TrackChain:
 
 
 @dataclass(frozen=True)
+class Point:
+    beat: float
+    value: float  # normalized 0..1
+    hold: bool  # the segment to the next point holds this value (stepped) instead of ramping linearly
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One arranger automation lane as automation.lanes.list lists it, with its points from automation.points.get
+    (None when the lane maps to no ref or the read failed; reason says why)."""
+
+    track: dict[str, Any]
+    target: dict[str, Any] | None
+    name: str | None
+    count: int | None
+    points_hash: str | None
+    automation_clips: int | None
+    points: tuple[Point, ...] | None
+    reason: str | None = None
+
+    def value(self, beat: float, left: bool = False) -> float:
+        """The lane's value at beat: the first point's before it, the last's after it, held or linear between
+        (a segment's curve is not applied). At a point it is the value from there on; with left, the value arriving
+        at beat (the limit from the left), so a step exactly at beat is not yet taken. Only for a lane with points."""
+        points = self.points
+        assert points  # only lanes with points are measured
+        taken = sum(1 for p in points if (p.beat < beat if left else p.beat <= beat))
+        if taken == 0:
+            return points[0].value
+        a = points[taken - 1]
+        if taken == len(points) or a.hold:
+            return a.value
+        b = points[taken]
+        return a.value + (b.value - a.value) * (beat - a.beat) / (b.beat - a.beat)
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -144,6 +181,8 @@ class Song:
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
     channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
     chains: tuple[TrackChain, ...] | None = None  # devices and routing, when a metric needs them and the input has them
+    lanes: tuple[Lane, ...] | None = None  # arranger automation, when a metric needs it and the input has it
+    lane_tracks: tuple[dict[str, Any], ...] = ()  # per track: its lane count, or null with why its list was not read
     marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
     track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 

@@ -24,8 +24,10 @@ from bitwig_agent.project_analysis.model import (
     Channel,
     Control,
     Device,
+    Lane,
     Note,
     Origin,
+    Point,
     Region,
     Send,
     Song,
@@ -266,6 +268,52 @@ async def chains(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tu
     return tuple(out)
 
 
+def point(row: dict[str, Any]) -> Point:
+    return Point(float(row["beat"]), float(row["value"]), row.get("interpolation") == "hold")
+
+
+CHANGED_BETWEEN = "the lane changed between automation.lanes.list and automation.points.get; read again"
+
+
+async def lanes(
+    client: Any, rows: list[dict[str, Any]], timeout_ms: int
+) -> tuple[tuple[Lane, ...], tuple[dict[str, Any], ...]]:
+    """Every track's arranger automation lanes (automation.lanes.list) with the points of each lane that maps to a
+    ref (automation.points.get, kept only when its pointsHash is the listed one); per track its lane count, or null
+    with the failed read when its list could not be read (unknown, not an empty list)."""
+    out: list[Lane] = []
+    tracks: list[dict[str, Any]] = []
+    for row in rows:
+        failed: list[dict[str, Any]] = []
+        listed = await optional(client, "automation.lanes.list", {"target": row["ref"]}, timeout_ms, failed)
+        if listed is None:
+            tracks.append({"track": row["ref"], "lanes": None, **failed[0]})
+            continue
+        tracks.append({"track": row["ref"], "lanes": len(listed["lanes"])})
+        for lane in listed["lanes"]:
+            points, reason = None, lane.get("reason")
+            if lane.get("target") is not None:
+                lost: list[dict[str, Any]] = []
+                read = await optional(client, "automation.points.get", {"target": lane["target"]}, timeout_ms, lost)
+                if read is not None and read["lane"]["pointsHash"] != lane["pointsHash"]:
+                    read, lost = None, [{"message": CHANGED_BETWEEN}]
+                points = None if read is None else tuple(point(p) for p in read.get("points", []))
+                reason = lost[0]["message"] if lost else None
+            out.append(
+                Lane(
+                    row["ref"],
+                    lane.get("target"),
+                    lane.get("name"),
+                    lane.get("count"),
+                    lane.get("pointsHash"),
+                    lane.get("automationClips"),
+                    points,
+                    reason,
+                )
+            )
+    return tuple(out), tuple(tracks)
+
+
 @dataclass
 class _Tally:
     """What one acquisition set aside: unreadable elements, cut note lists and left-out tracks."""
@@ -336,8 +384,8 @@ async def from_host(
     keep_unreadable: bool = False,
     inputs: frozenset[str] = frozenset(),
 ) -> Song:
-    """With "mixer" in inputs also every track's mixer strip, with "devices" every track's devices and routing.
-    include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
+    """With "mixer" in inputs also every track's mixer strip, with "devices" every track's devices and routing, with
+    "automation" every track's automation lanes. include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
     notes or a track whose devices cannot be read under source.unknown and goes on; otherwise that read's error stands
     (the backbone reads, tracks.list and arranger.list, always do)."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
@@ -384,6 +432,9 @@ async def from_host(
     tempo = tempo_lane or (None if current is None else ConstantTempo(float(current)))
     mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
     rigs = await chains(client, tracks_listed["tracks"], timeout_ms) if "devices" in inputs else None
+    automation, lane_tracks = (
+        await lanes(client, tracks_listed["tracks"], timeout_ms) if "automation" in inputs else (None, ())
+    )
     return Song(
         tuple(tracks),
         markers,
@@ -395,6 +446,8 @@ async def from_host(
         track_rows=tuple(rows.values()),
         channels=mixer,
         chains=rigs,
+        lanes=automation,
+        lane_tracks=lane_tracks,
     )
 
 
