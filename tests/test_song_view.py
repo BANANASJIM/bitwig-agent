@@ -6,7 +6,7 @@ import random
 from copy import deepcopy
 
 import pytest
-from fakes import track_ref
+from fakes import ReadsProject, track_ref
 
 from bitwig_agent.core import views
 from bitwig_agent.core.invoke import Error, Result, invoke
@@ -48,7 +48,7 @@ def bpm_point(beat, bpm):
     return {"beat": beat, "value": (bpm - 20) / 646, "display": f"{bpm:g} bpm", "interpolation": "hold"}
 
 
-class SongHost:
+class SongHost(ReadsProject):
     """An 8-bar project, song bar 1 at beat 4 (a one-bar lead-in): Band group > Pad, Bass, Drums, Lead from bar 5, a
     muted Keys track and a track without clips."""
 
@@ -102,7 +102,7 @@ class SongHost:
             for rows in self.notes.values():
                 rng.shuffle(rows)
 
-    async def call(self, method, params, timeout_ms=5000):
+    async def read(self, method, params, timeout_ms=5000):
         self.calls.append(method)
         if method in self.fails:
             raise self.fails[method]

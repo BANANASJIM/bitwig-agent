@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 
 import mido
 import pytest
-from fakes import track_ref, write_midi
+from fakes import ReadsProject, track_ref, write_midi
 
 from bitwig_agent.analysis.metrics import REGISTRY, Metric
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section
@@ -173,7 +173,7 @@ def point(beat, display, interpolation="hold"):
     return {"beat": beat, "value": 0.5, "display": display, "interpolation": interpolation}
 
 
-class Host:
+class Host(ReadsProject):
     """The read methods project.analyze calls, over a small arrangement."""
 
     def __init__(self, complete=True, lanes=None):
@@ -199,7 +199,7 @@ class Host:
         ]
         self.complete = complete
 
-    async def call(self, method, params, timeout_ms=5000):
+    async def read(self, method, params, timeout_ms=5000):
         self.calls.append(method)
         return getattr(self, method.replace(".", "_"))(params)
 
@@ -1167,3 +1167,107 @@ def test_a_step_exactly_at_a_section_end_belongs_to_the_next_section():
 
 def test_the_automation_of_a_midi_file_is_null_with_a_reason():
     assert run("automation", song([KEYS]))["reason"] == automation_module.NO_AUTOMATION
+
+
+@pytest.mark.parametrize("include_muted", [False, True])
+@pytest.mark.parametrize("keep_unreadable", [False, True])
+@pytest.mark.parametrize("inputs", [frozenset(), frozenset({"mixer", "devices", "automation"})])
+def test_the_one_job_read_gives_the_song_of_the_individual_reads(inputs, keep_unreadable, include_muted):
+    """The old path (each read a call) and the new (one project.read job, replayed) acquire the same song, the
+    unreadable elements included: Host fails routing, sidechain, lanes and a lane's points for some of its tracks."""
+    kept = {"include_muted": include_muted, "keep_unreadable": keep_unreadable, "inputs": inputs}
+    individually = asyncio.run(acquire.acquire(Host(), 5000, **kept))
+    one_job = asyncio.run(acquire.from_host(Host(), 5000, **kept))
+    assert one_job == individually
+    assert one_job.source.get("unknown") == individually.source.get("unknown")
+
+
+def test_the_job_is_read_page_by_page_and_the_first_answer_of_a_read_stands():
+    pages = [
+        {
+            "reads": [
+                {"method": "tracks.list", "result": {"n": 1}},
+                {"method": "tracks.get", "target": 1, "result": 1},
+            ],
+            "truncated": {"shown": 1, "total": 2, "nextOffset": 1},
+        },
+        {
+            "reads": [
+                {"method": "tracks.list", "result": {"n": 2}},
+                {"method": "tracks.get", "target": 2, "result": 2},
+            ],
+        },
+    ]
+    asked = []
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            asked.append((method, params, timeout_ms))
+            return pages[len(asked) - 1]
+
+    replay = asyncio.run(acquire.read_project(Client(), True, frozenset({"mixer", "automation", "notes"})))
+    assert asked == [
+        ("project.read", {"include": ["automation", "mixer"], "offset": 0, "includeMuted": True}, 60000),
+        ("project.read", {"include": ["automation", "mixer"], "offset": 1, "includeMuted": True}, 60000),
+    ]
+    assert asyncio.run(replay.call("tracks.list", {}, 5000)) == {"n": 1}
+    assert [asyncio.run(replay.call("tracks.get", {"target": t}, 5000)) for t in (1, 2)] == [1, 2]
+    assert replay.served == {"tracks.list": 1, "tracks.get": 2}
+
+
+def test_an_error_entry_is_raised_as_the_error_of_the_call_it_stands_for():
+    refusal = bridge_error("native_unavailable", "no binding", "read X").error
+    replay = acquire.Replay([{"method": "tracks.routing.get", "target": {"id": "t"}, "error": refusal}])
+    with pytest.raises(BridgeError) as raised:
+        asyncio.run(replay.call("tracks.routing.get", {"target": {"id": "t"}}, 5000))
+    assert raised.value.error == refusal
+
+
+def test_a_later_page_without_its_backbone_is_the_error_it_answered():
+    busy = bridge_error("busy", "Another native arranger operation is pending.", "wait").error
+    pages = [
+        {
+            "reads": [{"method": "tracks.list", "result": {}}, {"method": "arranger.list", "result": {}}],
+            "truncated": {"shown": 1, "total": 2, "nextOffset": 1},
+        },
+        {"reads": [{"method": "tracks.list", "result": {}}, {"method": "arranger.list", "error": busy}]},
+    ]
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            return pages.pop(0)
+
+    with pytest.raises(BridgeError) as raised:
+        asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert raised.value.error == busy
+
+
+def test_a_result_left_out_for_the_size_of_the_response_is_read_by_itself():
+    left_out = bridge_error("limit_reached", "too large", "read it").error
+    asked = []
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            asked.append((method, params))
+            return (
+                {"reads": [{"method": "notes.get", "target": {"id": "c"}, "error": left_out}]}
+                if method == "project.read"
+                else {"notes": []}
+            )
+
+    replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert asyncio.run(replay.call("notes.get", {"target": {"id": "c"}}, 5000)) == {"notes": []}
+    assert asked[-1] == ("notes.get", {"target": {"id": "c"}})
+
+
+def test_a_backbone_read_left_out_for_size_is_read_by_itself():
+    left_out = bridge_error("limit_reached", "too large", "read it").error
+
+    class Client:
+        async def call(self, method, params, timeout_ms):
+            if method == "project.read":
+                return {"reads": [{"method": "tracks.list", "error": left_out}]}
+            return {"tracks": []}
+
+    replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
+    assert asyncio.run(replay.call("tracks.list", {}, 5000)) == {"tracks": []}

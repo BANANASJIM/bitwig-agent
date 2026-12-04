@@ -871,3 +871,94 @@ def assert_display_rejected(module, param, text):
 
 
 INVALID_NAMES: list[Any] = [None, True, 1, [], {}, "𝄞" * 513, "x" * 1023 + "𝄞"]
+
+
+class _ProjectRead:
+    """One page of what the extension's project.read does, over a host that answers the individual reads through
+    call: the same reads in the same order, each entry holding that read's result or its error."""
+
+    def __init__(self, call, params, page):
+        self.call, self.page = call, page
+        self.include = set(params.get("include", ()))
+        self.muted = params.get("includeMuted")
+        self.offset = params.get("offset", 0)
+        self.reads: list[dict[str, Any]] = []
+        self.devices: set[str] = set()
+
+    async def read(self, method, target=None):
+        entry: dict[str, Any] = {"method": method} | ({} if target is None else {"target": target})
+        self.reads.append(entry)
+        try:
+            entry["result"] = await self.call(method, {} if target is None else {"target": target})
+        except BridgeError as exc:
+            entry["error"] = exc.error
+        return entry.get("result")
+
+    async def devices_of(self, row):
+        if row["ref"]["id"] in self.devices:
+            return
+        self.devices.add(row["ref"]["id"])
+        listed = await self.read("devices.list", row["ref"])
+        for device in (listed or {}).get("devices", []) if "devices" in self.include else []:
+            await self.read("modulators.list", device["ref"])
+            await self.read("devices.sidechain.get", device["ref"])
+
+    async def lanes_of(self, row):
+        for lane in ((await self.read("automation.lanes.list", row["ref"])) or {}).get("lanes", []):
+            if lane.get("target") is not None:
+                await self.read("automation.points.get", lane["target"])
+
+    async def notes_of(self, shown, clips):
+        wanted = {r["ref"]["id"] for r in shown if self.muted or not r.get("mute")}
+        sounding: set[str] = set()
+        for clip in clips:
+            if clip["ref"]["track"]["id"] in wanted and clip.get("kind") == "instrument":
+                notes = await self.read("notes.get", clip["ref"])
+                if notes and notes["notes"]:
+                    sounding.add(clip["ref"]["track"]["id"])
+        for row in shown:
+            if row["ref"]["id"] in sounding:
+                await self.devices_of(row)
+
+    async def run(self):
+        listed = await self.read("tracks.list")
+        arranged = await self.read("arranger.list") if listed else None
+        if not arranged:
+            return {"reads": self.reads}
+        rows = listed["tracks"]
+        shown = rows[self.offset : self.offset + self.page]
+        if self.offset == 0:
+            for lane in ("tempo", "timeSignature"):
+                await self.read(
+                    "automation.points.get", {"kind": "parameter", "owner": {"kind": "transport"}, "id": lane}
+                )
+        for row in shown:
+            if "mixer" in self.include:
+                await self.read("tracks.get", row["ref"])
+            if "devices" in self.include:
+                await self.devices_of(row)
+        for row in shown:
+            if "devices" in self.include:
+                await self.read("tracks.routing.get", row["ref"])
+            if "automation" in self.include:
+                await self.lanes_of(row)
+        await self.notes_of(shown, arranged["clips"])
+        out: dict[str, Any] = {"reads": self.reads}
+        if self.offset + self.page < len(rows):
+            out["truncated"] = {"shown": len(shown), "total": len(rows), "nextOffset": self.offset + self.page}
+        return out
+
+
+async def project_read(call, params, page=50):
+    return await _ProjectRead(call, params, page).run()
+
+
+class ReadsProject:
+    """A host fake that answers project.read over its own read method (read(method, params, timeout_ms))."""
+
+    read: Any
+
+    async def call(self, method, params, timeout_ms=5000):
+        if method == "project.read":
+            return await project_read(self.read, params)
+        return await self.read(method, params, timeout_ms)
