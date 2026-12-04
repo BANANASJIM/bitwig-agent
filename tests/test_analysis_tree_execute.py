@@ -22,7 +22,7 @@ from bitwig_agent.analysis_tree.taxonomy import Classified, categories
 from bitwig_agent.core.invoke import Result, invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
 from bitwig_agent.project_analysis.model import Note, Song, Track, TrackChain
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
 
@@ -65,9 +65,11 @@ class TreeHost:
         self.answer = answer
         self.calls: list[str] = []
         self.exports: list[dict] = []
+        self.waits: dict[str, int] = {}
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
+        self.waits[method] = timeout_ms
         return getattr(self, method.replace(".", "_"))(params)
 
     def status(self, params):
@@ -190,6 +192,17 @@ def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_c
     cost = result["cost"]
     assert cost["renderedSeconds"] == 6.0  # 12 beats at 120 bpm, once
     assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
+
+
+def test_the_render_waits_as_long_as_asked_and_a_read_keeps_its_own_ceiling(tmp_path):
+    host = TreeHost(tmp_path)
+    params, _ = validate_call(
+        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 600000}
+    )
+    asyncio.run(execute.analyze_tree(host, params, 600000))
+    assert host.waits["export.audio"] == 600000
+    reads = {m: w for m, w in host.waits.items() if m != "export.audio"}
+    assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
 
 
 def test_the_tree_file_holds_every_node_with_its_values_and_the_file_it_was_measured_from(tmp_path):

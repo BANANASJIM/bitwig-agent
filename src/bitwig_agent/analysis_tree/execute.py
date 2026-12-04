@@ -31,6 +31,7 @@ from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
+from bitwig_agent.protocol import TOOLS
 
 DEFAULT_MODES = ["loudness", "spectrum"]
 FILE_TYPE = "flac"
@@ -38,7 +39,8 @@ BIT_DEPTH = 24
 
 
 class Host:
-    """The bridge client, counting what the run reads and renders."""
+    """The bridge client, counting what the run reads and renders. Each call waits as long as the call allows: the
+    request's timeoutMs is for the render, a read keeps its method's own ceiling."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -49,7 +51,7 @@ class Host:
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         if method != "export.audio":
             self.reads += 1
-            return await self.client.call(method, params, timeout_ms)
+            return await self.client.call(method, params, min(timeout_ms, TOOLS[method].max_timeout_ms))
         self.renders += 1
         began = time.monotonic()
         try:
