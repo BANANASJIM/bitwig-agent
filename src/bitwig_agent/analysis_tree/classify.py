@@ -25,7 +25,8 @@ BASS_BELOW = 48  # median pitch (MIDI) below which a monophonic track is bass
 LEAD_FROM = 60  # median pitch from which a monophonic track is a lead
 MONOPHONIC = 1.5  # polyphony up to this counts as one voice
 CHORDAL = 2.5  # polyphony from this counts as harmony
-TREE_TYPES = frozenset({"instrument", "audio", "hybrid", "group"})  # effect tracks and the master carry no role
+GROUP = "Group"  # tracks.list type of a group
+TREE_TYPES = frozenset({"Instrument", "Audio", "Hybrid", GROUP})  # effect tracks and the master carry no role
 
 
 @dataclass(frozen=True)
@@ -150,7 +151,7 @@ def members(song: Song) -> list[Member]:
             Member(
                 chain.ref["id"],
                 chain.ref.get("name", ""),
-                chain.type == "group",
+                chain.type == GROUP,
                 (chain.parent or {}).get("id"),
                 (entry.get("track") or {}).get("id"),
                 (track is not None and track.drums) or DRUM_DEVICE in names,

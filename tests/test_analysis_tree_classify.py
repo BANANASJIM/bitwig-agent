@@ -157,7 +157,7 @@ def test_the_fallback_goes_device_then_name_then_notes_and_never_beyond_medium()
 # The song adapter
 
 
-def chain(i, kind="instrument", parent=None, output=None, devices=()):
+def chain(i, kind="Instrument", parent=None, output=None, devices=()):
     return TrackChain(
         ref(i),
         kind,
@@ -177,13 +177,13 @@ def test_members_read_groups_routing_devices_and_register_from_a_song():
         Track("audio", "Vox", "audio", ()),
     )
     chains = (
-        chain("grp", "group"),
+        chain("grp", "Group"),
         chain("bass", parent="grp", output={"entry": {"track": ref("grp")}}),
         chain("keys", output={"entry": {"track": ref("grp")}}),
         chain("dm", devices=("Drum Machine",)),
-        chain("audio", "audio", output={"name": "Master"}),
-        chain("ret", "effect"),
-        chain("mst", "master"),
+        chain("audio", "Audio", output={"name": "Master"}),
+        chain("ret", "Effect"),
+        chain("mst", "Master"),
     )
     song = Song(tracks, (), ConstantMeter(4.0), None, 4.0, chains=chains)
     got = {m.id: m for m in classify.members(song)}
