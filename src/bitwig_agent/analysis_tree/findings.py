@@ -62,9 +62,10 @@ def summary(per_node: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
 VERDICTS = ("closed", "improved", "worsened", "moved", *compare.QUIET)
 
 
-def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str]) -> list[dict[str, Any]]:
+def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str], exact: bool) -> list[dict[str, Any]]:
     """The fields of one node that moved past their noise (the range findings carry theirs inline, the others are in
-    `deltas`), each with its change, the noise, how many times over the noise it is, and the unit."""
+    `deltas`), each with its change, the noise, how many times over the noise it is, the unit and whether the node's
+    two renders were identical (`noiseExact`: a zero noise is then measured, else one pair that happened to agree)."""
     moved = [
         {"field": d["field"], **{k: d[k] for k in ("before", "after", "noise", "verdict")}} for d in done["deltas"]
     ]
@@ -85,15 +86,23 @@ def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str])
                 **m,
                 "change": change,
                 "overNoise": over,
+                "noiseExact": exact,
             }
         )
     return rows
 
 
 def rank_changes(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Most times over the noise first (a change with no noise at all, an exact repeat, ranks above any ratio), then
-    by id: deterministic."""
-    return sorted(rows, key=lambda r: (-(math.inf if r["overNoise"] is None else r["overNoise"]), r["id"]))
+    """Most times over the noise first, then by id: deterministic. A change with no noise at all ranks first when the
+    node's renders were identical (any change is real) and after every measured ratio when they were not (one pair
+    that agreed says little)."""
+
+    def score(r: Mapping[str, Any]) -> float:
+        if r["overNoise"] is None:
+            return math.inf if r["noiseExact"] else -1.0
+        return float(r["overNoise"])
+
+    return sorted(rows, key=lambda r: (-score(r), r["id"]))
 
 
 def verdict_counts(per_node: Mapping[str, Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> dict[str, int]:

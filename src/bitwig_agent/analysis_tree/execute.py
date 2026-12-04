@@ -204,18 +204,21 @@ def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
 
 
 def since_runs(
-    earlier: dict[str, Any] | None, measured: dict[str, compare.Measured], thresholds: dict[str, dict[str, float]]
-) -> dict[str, compare.Runs]:
-    """For each node of both runs: its earlier measurements and the noise floors its change is judged by: this run's
-    own calibration, else the earlier run's."""
+    earlier: dict[str, Any] | None, stems: Stems, measured: dict[str, compare.Measured]
+) -> tuple[dict[str, compare.Runs], dict[str, bool]]:
+    """For each node of both runs: its earlier measurements and the noise floors its change is judged by (this run's
+    own calibration, else the earlier run's), and whether the renders those floors come from were identical."""
     if earlier is None:
-        return {}
+        return {}, {}
     rows = {r["id"]: r for r in earlier["nodes"]}
-    return {
+    thresholds = stems.thresholds
+    runs = {
         n: compare.Runs(compare.measurements(rows[n]["metrics"]), floors=thresholds.get(n, rows[n].get("thresholds")))
         for n in measured
         if n in rows
     }
+    exact = {n: (stems.noise.get(n) or rows[n].get("noise") or {}).get("exact", False) for n in runs}
+    return runs, exact
 
 
 def comparison(
@@ -379,12 +382,13 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         )
         shutil.rmtree(run / "repeat")
     label = reference.source.label if reference is not None else "none"
-    sinces = since_runs(earlier, measured, thresholds)
+    stems = Stems(files, envelopes, noise, thresholds)
+    sinces, exact = since_runs(earlier, stems, measured)
     done = {n.id: findings.node_result(n, measured[n.id], reference, label, sinces.get(n.id)) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
-    moved = {n: findings.changed_fields(n, done[n], measured[n].units) for n in sinces}
+    moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}
     changes = findings.rank_changes([row for rows in moved.values() for row in rows])
-    rows = tree_rows(planned.nodes, Stems(files, envelopes, noise, thresholds), done, moved)
+    rows = tree_rows(planned.nodes, stems, done, moved)
     span = {"start": start, "end": end, "tailBeats": tail}
     tap = args.get("tap", "post_fader")
     (run / TREE).write_text(

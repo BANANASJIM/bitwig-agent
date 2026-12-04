@@ -15,7 +15,7 @@ from audio_support import RATE, tone
 from fakes import project_read, track_ref
 
 from bitwig_agent.analysis.sections import ConstantMeter
-from bitwig_agent.analysis_tree import cache, classify, execute, noise, plan, reference
+from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
 from bitwig_agent.analysis_tree.reference import Reference, Source, Stat
 from bitwig_agent.analysis_tree.taxonomy import Classified, categories
 from bitwig_agent.core.invoke import Result, invoke
@@ -681,3 +681,11 @@ def test_two_renders_of_a_source_differ_by_their_null_residual(tmp_path):
     assert -35 < close["nullDb"] < -25
     assert close["residualDb"] < -40
     assert noise.null_residual(str(silent), str(b))["nullDb"] is None
+
+
+def test_a_zero_noise_ranks_first_on_an_exact_node_and_last_on_one_whose_pair_merely_agreed():
+    row = lambda node, over, exact: {"id": f"{node}.f", "overNoise": over, "noiseExact": exact}  # noqa: E731
+    ranked = findings.rank_changes(
+        [row("b-pair", None, False), row("c-small", 2.0, False), row("a-exact", None, True), row("d-big", 90.0, False)]
+    )
+    assert [r["id"].split(".")[0] for r in ranked] == ["a-exact", "d-big", "c-small", "b-pair"]
