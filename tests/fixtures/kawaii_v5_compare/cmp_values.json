@@ -1,0 +1,88 @@
+{
+ "v4": {
+  "audio": {
+   "loudness": {
+    "integrated_lufs": -10.45,
+    "lra_lu": 8.44,
+    "plr_db": 8.91,
+    "psr_db": 5.19,
+    "max_short_term_lufs": -6.72
+   },
+   "spectrum": {
+    "tilt_db_per_oct_100_10k": 0.4
+   },
+   "structure": {
+    "first_drop_fraction": 0.32,
+    "high_energy_4bar_fraction": 0.448
+   },
+   "duration_s": 164.13,
+   "stereo_by_band": {
+    "low_120_500": {
+     "side_fraction": 0.146
+    },
+    "mid_500_2k": {
+     "side_fraction": 0.206
+    },
+    "himid_2k_6k": {
+     "side_fraction": 0.212
+    },
+    "high_6k_16k": {
+     "side_fraction": 0.208
+    }
+   }
+  },
+  "rhythm": {
+   "tempo_bpm": 152.0,
+   "beats": 397,
+   "onsets_per_bar": 6.34,
+   "offbeat16_share": 0.202,
+   "offbeat8_share": 0.251,
+   "sync_index": 0.328,
+   "micro_ms_sd": 15.08,
+   "swing_ratio": 0.889
+  }
+ },
+ "v5": {
+  "audio": {
+   "loudness": {
+    "integrated_lufs": -11.04,
+    "lra_lu": 5.96,
+    "plr_db": 9.72,
+    "psr_db": 5.94,
+    "max_short_term_lufs": -7.26
+   },
+   "spectrum": {
+    "tilt_db_per_oct_100_10k": -1.36
+   },
+   "structure": {
+    "first_drop_fraction": 0.349,
+    "high_energy_4bar_fraction": 0.582
+   },
+   "duration_s": 164.13,
+   "stereo_by_band": {
+    "low_120_500": {
+     "side_fraction": 0.139
+    },
+    "mid_500_2k": {
+     "side_fraction": 0.132
+    },
+    "himid_2k_6k": {
+     "side_fraction": 0.165
+    },
+    "high_6k_16k": {
+     "side_fraction": 0.15
+    }
+   }
+  },
+  "rhythm": {
+   "tempo_bpm": 156.61,
+   "beats": 412,
+   "onsets_per_bar": 7.53,
+   "offbeat16_share": 0.179,
+   "offbeat8_share": 0.264,
+   "sync_index": 0.311,
+   "micro_ms_sd": 11.97,
+   "swing_ratio": 1.063
+  }
+ }
+}

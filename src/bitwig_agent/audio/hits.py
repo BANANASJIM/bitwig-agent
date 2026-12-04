@@ -59,6 +59,21 @@ UNITS = {
     "thirdOctaveCentersHz": "Hz",
     "bandShares": "fraction of window power",
 }
+RESOLUTION = {
+    "offsetMs": 0.01,
+    "windowMs": 0.1,
+    "peakDb": 0.01,
+    "rmsDb": 0.01,
+    "preDb": 0.01,
+    "residueDb": 0.1,
+    "centroidHz": 0.01,
+    "flatness": 0.01,
+    "attackMs": 0.01,
+    "decayMs": 0.01,
+    "thirdOctaveDb": 0.1,
+    "bandShares": 0.0001,
+}
+"""The coarsest rounding a field has in a hit row or in a pad's medians."""
 METHOD = (
     "note times refined to the audio's onset (largest 1 ms log-envelope rise within refineMs, then the first sample at "
     f"{ONSET_FRACTION:.0%} of the frame peak); window to the next present hit, the decay to -decayDb of a "
@@ -388,5 +403,12 @@ def _row(stem: Stem, hit: Hit, given: Mapping[str, Any]) -> dict[str, Any]:
 
 
 METRIC = Metric(
-    "audio.hits", ("audio",), METHOD, hits_metric, UNITS, shared=("params", "thirdOctaveCentersHz"), requires="audio"
+    "audio.hits",
+    ("audio",),
+    METHOD,
+    hits_metric,
+    UNITS,
+    shared=("params", "thirdOctaveCentersHz"),
+    requires="audio",
+    resolution=RESOLUTION,
 )

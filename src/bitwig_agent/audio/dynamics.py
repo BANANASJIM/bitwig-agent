@@ -35,6 +35,20 @@ UNITS = {
     "downbeatPunchDbP25": "dB",
     "downbeatPunchDbP75": "dB",
 }
+RESOLUTION = {
+    "crestFactorDb": 0.01,
+    "peakDbfs": 0.01,
+    "rmsDbfs": 0.01,
+    "integratedLufs": 0.01,
+    "truePeakDbtp": 0.01,
+    "shortTermMaxLufs": 0.01,
+    "plrLu": 0.01,
+    "psrLu": 0.01,
+    "nearPeakRatio": 0.00001,
+    "downbeatPunchMedianDb": 0.01,
+    "downbeatPunchDbP25": 0.01,
+    "downbeatPunchDbP75": 0.01,
+}
 METHOD = (
     "crest factor = sample peak over RMS; PLR = BS.1770-4 true-peak estimate minus integrated loudness, PSR = the same "
     "peak minus the highest short-term (3 s) loudness (ITU-R BS.1770-4, EBU Tech 3342); near-peak ratio = share of "
@@ -132,4 +146,4 @@ def dynamics_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-METRIC = Metric("audio.dynamics", ("audio",), METHOD, dynamics_metric, UNITS, requires="audio")
+METRIC = Metric("audio.dynamics", ("audio",), METHOD, dynamics_metric, UNITS, requires="audio", resolution=RESOLUTION)

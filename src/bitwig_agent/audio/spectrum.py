@@ -47,6 +47,15 @@ UNITS = {
     "t": "s",
     "excessDb": "dB over the local median",
 }
+RESOLUTION = {
+    "ltasDb": 0.01,
+    "tiltDbPerOctave": 0.001,
+    "hfP50Db": 0.01,
+    "hfP99Db": 0.01,
+    "hfP99MinusP50Db": 0.01,
+    "hfSpikesPerMinute": 0.01,
+    "excessDb": 0.1,
+}
 METHOD = (
     f"Welch averaged periodogram ({FFT_SIZE}-point Hann segments) summed into 1/3-octave bands in dB re total power; "
     "tilt = least-squares slope of the band levels over log2(frequency); high-band envelope = "
@@ -140,5 +149,12 @@ def spectrum_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 METRIC = Metric(
-    "audio.spectrum", ("audio",), METHOD, spectrum_metric, UNITS, shared=("ltasCentersHz",), requires="audio"
+    "audio.spectrum",
+    ("audio",),
+    METHOD,
+    spectrum_metric,
+    UNITS,
+    shared=("ltasCentersHz",),
+    requires="audio",
+    resolution=RESOLUTION,
 )

@@ -6,6 +6,7 @@ import asyncio
 from typing import Any
 
 from bitwig_agent import configured_insert, file_import, modulator_docs, presets
+from bitwig_agent.analysis_tree import audio_compare
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import batch
 from bitwig_agent.diagnostics import diagnostics
@@ -58,6 +59,8 @@ HANDLERS = {
     "audio.route": audio_route,
     "audio.capture": pipewire.capture,
     "audio.analyze": audio_analyze,
+    "audio.compare": audio_compare.compare_runs,
+    "audio.exportReference": audio_compare.export_reference,
     "project.analyze": project_analysis.handle,
     "song.view": song_view.handle,
     "diagnostics.get": diagnostics,

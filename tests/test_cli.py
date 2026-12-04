@@ -841,8 +841,8 @@ async def test_help_layers_are_plain_text_on_stdout_and_exit_zero(monkeypatch):
         assert "\x1b" not in out.stdout
     overview = (await cli.execute(["--help"])).stdout
     assert (
-        len(overview.encode()) < 8800
-    )  # grows with the method table (8522 B with the seven devices.sampler methods and dialog.answer, 8718 B with project.analyze, 8755 B with automation.lanes.list): loop text plus a usage line per method
+        len(overview.encode()) < 8900
+    )  # grows with the method table (8522 B with the seven devices.sampler methods and dialog.answer, 8718 B with project.analyze, 8755 B with automation.lanes.list, plus audio.exportReference): loop text plus a usage line per method
     assert all(f"  {name} " in overview for name in {n.split(".")[0] for n in TOOLS})
     for name in views.names():  # one generated line per exposed method, from the registry; batch reads JSON Lines
         assert f"\n    {cli.BATCH_USAGE if name == 'batch' else views.usage(name)}\n" in overview, name
