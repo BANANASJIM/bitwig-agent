@@ -1,32 +1,34 @@
-"""Audio file analysis for audio.analyze: level, onsets, monophonic pitch, 10 ms probe, spectral bands.
+"""audio.analyze metrics (level, onsets, monophonic pitch, 10 ms probe, loudness, spectral bands) and the call.
 
-numpy, scipy and soundfile are the optional [audio] extra; the caller imports this module only on first use.
+Each mode is a Metric of the shared core (bitwig_agent.analysis) registered as audio.<mode>; its compute takes a
+Clip (audio.spans) of the signal audio.source derived. analyze() only loads, cuts and wraps the result in the
+core's envelope. numpy, scipy and soundfile are the optional [audio] extra; the caller imports this module only on
+first use.
 """
 
 from __future__ import annotations
 
-import io
 import math
-import os
 import struct
 import zlib
+from collections.abc import Mapping
 from functools import cache
 from itertools import pairwise
 from statistics import fmean, median
 from typing import Any
 
 import numpy as np
-import soundfile as sf
 from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_poly
 
+from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
+from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
 from bitwig_agent.audio import loudness
+from bitwig_agent.audio.source import Signal, WavError, load
+from bitwig_agent.audio.spans import Clip, cut, span_fields
 
-Signal = NDArray[np.float64]
-
-MAX_BYTES = 256 * 1024 * 1024
 FFT_SIZE = 4096
 HOP_SECONDS = 0.005
 SILENT_PEAK = 0.01  # below this the whole file is reported silent (about -40 dBFS)
@@ -36,62 +38,11 @@ MAX_PROBE = 2000
 MAX_WINDOWS = 600
 
 
-MIN_SAMPLE_RATE = 8000
 QUIET_RMS = 0.001
 LEAP_SEMITONES = 5
 STEP_SEMITONES = 2
 SEMITONE_CENTS = 100
 MIN_ENERGY = 1e-12
-STREAMED_SIZE = b"\xff\xff\xff\xff"
-
-
-class WavError(ValueError):
-    pass
-
-
-HEADER_BYTES = 65536  # a WAV's data chunk header lies well within this
-
-
-def _streamed_wav(path: str) -> io.BytesIO | None:
-    """pw-record/parec can leave data size 0 in a WAV header they never finalized. libsndfile reads such a file as
-    empty but reads 0xFFFFFFFF as "to the end of the file": for that file only, a copy with the second size."""
-    with open(path, "rb") as handle:
-        head = handle.read(HEADER_BYTES)
-        if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
-            return None
-        pos = 12
-        while pos + 8 <= len(head):
-            size = int.from_bytes(head[pos + 4 : pos + 8], "little")
-            if head[pos : pos + 4] == b"data":
-                if size:
-                    return None
-                handle.seek(0)
-                data = bytearray(handle.read())
-                data[pos + 4 : pos + 8] = STREAMED_SIZE
-                return io.BytesIO(data)
-            pos += 8 + size + (size & 1)
-    return None
-
-
-def read_wav(path: str, all_channels: bool = False) -> tuple[int, int, Any]:
-    """Return (sampleRate, channels, first-channel samples as floats in -1..1), or a list of every channel's samples
-    with all_channels=True. Reads every format libsndfile reads (WAV, RF64, FLAC, ...); tolerates streamed headers."""
-    try:
-        if os.path.getsize(path) > MAX_BYTES:
-            raise WavError("Audio file exceeds 256 MiB")
-        source = _streamed_wav(path) or path
-    except OSError as exc:
-        raise WavError(f"Cannot read {path}: {exc.strerror}") from exc
-    try:
-        samples, rate = sf.read(source, dtype="float64", always_2d=True)
-    except sf.SoundFileError as exc:
-        raise WavError(f"Cannot decode {path}: {exc}") from exc
-    channels = samples.shape[1]
-    if rate < MIN_SAMPLE_RATE:
-        raise WavError("Unsupported sample rate")
-    if all_channels:
-        return rate, channels, [np.ascontiguousarray(samples[:, c]) for c in range(channels)]
-    return rate, channels, np.ascontiguousarray(samples[:, 0])
 
 
 def _peak(x: Signal) -> float:
@@ -108,14 +59,21 @@ def _rms(seg: Signal) -> float:
     return float(np.sqrt(np.mean(seg * seg))) if len(seg) else 0.0
 
 
+def window_bounds(frames: int, rate: int, seconds: float) -> list[tuple[int, int]]:
+    """[begin, end) of consecutive windows of seconds, each starting at the nearest sample to its exact multiple so
+    a long file does not drift off a beat grid; the last one may be shorter."""
+    step = max(1.0, seconds * rate)
+    bounds = ((round(i * step), min(frames, round((i + 1) * step))) for i in range(math.ceil(frames / step)))
+    return [(begin, end) for begin, end in bounds if begin < end]
+
+
 def level(x: Signal, rate: int, window_seconds: float) -> dict[str, Any]:
+    """Peak and RMS over x and per window_seconds."""
     peak = _peak(x)
     rms = _rms(x)
-    window_seconds = max(window_seconds, len(x) / rate / MAX_WINDOWS)
-    size = max(1, int(window_seconds * rate))
     rows: list[dict[str, Any]] = []
-    for i in range(0, len(x), size):
-        seg = x[i : i + size]
+    for i, end in window_bounds(len(x), rate, window_seconds):
+        seg = x[i:end]
         r = _rms(seg)
         rows.append(
             {"t": round(i / rate, 3), "peak": round(_peak(seg), 4), "rms": round(r, 4), "rmsDb": loudness.db(r)}
@@ -448,7 +406,7 @@ def spectral_peaks(power: ArrayLike, rate: int) -> list[dict[str, Any]]:
 
 
 def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: float) -> dict[str, Any]:
-    """Per-window band energy relative to the window's total power (dB), spectral centroid and RMS; optional in-key chroma."""
+    """window_seconds holds at least FFT_SIZE samples. Per-window band energy relative to the window's total power (dB), spectral centroid and RMS; optional in-key chroma."""
     nyquist = rate / 2
     edges = [
         (
@@ -463,13 +421,10 @@ def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: f
     if key:
         tonic, mode = parse_key(key)
         scale = {(tonic + i) % 12 for i in MODES[mode]}
-    window_seconds = max(window_seconds, len(x) / rate / MAX_WINDOWS)
-    size = max(FFT_SIZE, int(window_seconds * rate))
     freqs = np.arange(FFT_SIZE // 2 + 1) * rate / FFT_SIZE
     rows, all_chroma = [], np.zeros(12)
     all_power = np.zeros(FFT_SIZE // 2 + 1)
-    for begin in range(0, len(x), size):
-        end = min(len(x), begin + size)
+    for begin, end in window_bounds(len(x), rate, window_seconds):
         if end - begin < FFT_SIZE:
             break
         hop = max(FFT_SIZE, (end - begin - FFT_SIZE) // (FRAMES_PER_WINDOW - 1))
@@ -507,11 +462,11 @@ def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: f
     return out
 
 
-def stereo_correlation(left: Signal, right: Signal | None, skip: int) -> float | None:
-    """Pearson correlation of the two channels over the whole (skipped) file; None for mono or a silent channel."""
-    if right is None or len(left) <= skip:
+def stereo_correlation(channels: list[Signal]) -> float | None:
+    """Pearson correlation of the two channels; None for mono or a silent channel."""
+    if len(channels) < 2:  # noqa: PLR2004 - left and right
         return None
-    a, b = left[skip:] - left[skip:].mean(), right[skip:] - right[skip:].mean()
+    a, b = channels[0] - channels[0].mean(), channels[1] - channels[1].mean()
     saa, sbb = float(a @ a), float(b @ b)
     return round(float(a @ b) / math.sqrt(saa * sbb), 3) if saa > MIN_ENERGY and sbb > MIN_ENERGY else None
 
@@ -579,72 +534,27 @@ def spectrogram(x: Signal, rate: int, path: str) -> dict[str, Any]:
     }
 
 
-def analyze(args: dict[str, Any]) -> dict[str, Any]:
-    if args["mode"] == "loudness":
-        return loudness_mode(args)
-    if args["mode"] == "bands":
-        return analyze_bands(args)
-    rate, channels, x = read_wav(args["path"])
-    skip = args.get("skipSeconds", 0.0)
-    mode = args["mode"]
-    if skip >= len(x) / rate:
-        raise WavError("skipSeconds is beyond the end of the file")
-    base = {
-        "path": args["path"],
-        "mode": mode,
-        "sampleRate": rate,
-        "channels": channels,
-        "durationSeconds": round(len(x) / rate, 3),
-        "analyzedChannel": 0,
-    }
-    body = x[int(skip * rate) :]
-    shift = int(skip * rate) / rate
-    if mode == "level":
-        seconds = max(_window_seconds(args, 0.5), len(body) / rate / MAX_WINDOWS)
-        out = level(body, rate, seconds)
-        for row in out["windows"]:
-            row["t"] = round(row["t"] + shift, 3)
-        if "reference" in args:
-            _compare(out, args["reference"], skip, len(body) / rate, seconds)
-        if "windowBeats" in args:
-            _beat_windows(out, args["bpm"])
-        return {**base, **out}
-    if mode == "probe":
-        return {**base, **probe(x, rate, skip)}
-    threshold = args.get("threshold", 0.15)
-    if mode == "onsets":
-        times, info = find_onsets(x, rate, threshold, skip, args.get("method", "flux"))
-        return {
-            **base,
-            **info,
-            "count": len(times),
-            "onsets": times[:MAX_ONSETS],
-            "truncated": len(times) > MAX_ONSETS,
-            "intervals": [round(b - a, 4) for a, b in pairwise(times)][:MAX_ONSETS],
-        }
-    return {
-        **base,
-        **mono_pitch(x, rate, find_onsets(x, rate, threshold, skip, args.get("method", "flux")), args.get("bpm")),
-    }
+# ---- metrics: one compute function per mode, (clip, args) -> result fields; times are seconds from file start ---
 
 
-def _window_seconds(args: dict[str, Any], default: float) -> float:
+def _window_seconds(args: Mapping[str, Any], default: float) -> float:
     if "windowBeats" in args:
         return float(args["windowBeats"] * 60 / args["bpm"])
     return float(args.get("windowSeconds", default))
 
 
-def _beat_windows(out: dict[str, Any], bpm: float) -> None:
-    out["windowBeats"] = round(out["windowSeconds"] * bpm / 60, 3)
-    for row in out["windows"]:
-        row["beat"] = round(row["t"] * bpm / 60, 3)
+def _beat_windows(out: dict[str, Any], clip: Clip, seconds: float) -> None:
+    """windowBeats and each window's beat, from the exact window grid of window_bounds starting at the clip start."""
+    start = clip.start / clip.rate
+    out["windowBeats"] = round(clip.beat(start + seconds) - clip.beat(start), 3)
+    for i, row in enumerate(out["windows"]):
+        row["beat"] = round(clip.beat(start + i * seconds), 3)
 
 
-def _compare(out: dict[str, Any], path: str, skip: float, seconds: float, window_seconds: float) -> None:
-    """Per-window RMS difference against the same span of a reference WAV, in dB."""
-    rate, _, ref = read_wav(path)
-    begin = int(skip * rate)
-    other = level(ref[begin : begin + int(seconds * rate)], rate, window_seconds)["windows"]
+def _compare(out: dict[str, Any], reference: tuple[int, Signal], path: str, window_seconds: float) -> None:
+    """Per-window RMS difference against the same span of a reference file, in dB."""
+    rate, ref = reference
+    other = level(ref, rate, window_seconds)["windows"]
     deltas = []
     for i, row in enumerate(out["windows"]):
         row["referenceRmsDb"] = other[i]["rmsDb"] if i < len(other) else None
@@ -660,51 +570,165 @@ def _compare(out: dict[str, Any], path: str, skip: float, seconds: float, window
     )
 
 
-def loudness_mode(args: dict[str, Any]) -> dict[str, Any]:
-    """BS.1770 loudness over every channel (the other modes read channel 0 only)."""
-    rate, count, data = read_wav(args["path"], all_channels=True)
-    skip = args.get("skipSeconds", 0.0)
-    frames = len(data[0])
-    if skip >= frames / rate:
-        raise WavError("skipSeconds is beyond the end of the file")
-    begin = int(skip * rate)
-    body = [ch[begin:] for ch in data]
+def level_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    body, rate = clip.body, clip.rate
+    seconds = max(_window_seconds(args, 0.5), len(body) / rate / MAX_WINDOWS)
+    out = level(body, rate, seconds)
+    for row in out["windows"]:
+        row["t"] = round(row["t"] + clip.start / rate, 3)
+    if clip.reference is not None:
+        _compare(out, clip.reference, args["reference"], seconds)
+    if "windowBeats" in args:
+        _beat_windows(out, clip, seconds)
+    return out
+
+
+def _onsets(clip: Clip, args: Mapping[str, Any]) -> tuple[list[float], dict[str, Any]]:
+    return find_onsets(
+        clip.head, clip.rate, args.get("threshold", 0.15), clip.start_seconds, args.get("method", "flux")
+    )
+
+
+def onsets_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    times, info = _onsets(clip, args)
+    return {
+        **info,
+        "count": len(times),
+        "onsets": times[:MAX_ONSETS],
+        "truncated": len(times) > MAX_ONSETS,
+        "intervals": [round(b - a, 4) for a, b in pairwise(times)][:MAX_ONSETS],
+    }
+
+
+def mono_pitch_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    return mono_pitch(clip.head, clip.rate, _onsets(clip, args), args.get("bpm"))
+
+
+def probe_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    return probe(clip.head, clip.rate, clip.start_seconds)
+
+
+def loudness_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    """BS.1770 over every channel, or over the one derived signal `channel` names (as mono); with bars, the
+    integrated loudness of every full bar inside the clip."""
+    rate = clip.rate
+    channels = [clip.body] if "channel" in args else clip.channels
     try:
-        measured = loudness.analyze(body, rate)
+        out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate)}
     except ValueError as exc:
         raise WavError(str(exc)) from exc
-    return {
-        "path": args["path"],
-        "mode": "loudness",
-        "sampleRate": rate,
-        "channels": count,
-        "durationSeconds": round(frames / rate, 3),
-        "analyzedChannel": "all",
-        "startSeconds": round(begin / rate, 3),
-        **measured,
-    }
+    if args.get("bars"):
+        out["bars"] = [
+            {**bar.fields(), "integratedLufs": loudness.integrated_lufs([ch[begin:end] for ch in channels], rate)}
+            for bar, begin, end in _bar_bounds(clip, args.get("beatsPerBar", 4.0))
+        ]
+        out["limits"] = [*out["limits"], BAR_LIMIT]
+    return out
 
 
-def analyze_bands(args: dict[str, Any]) -> dict[str, Any]:
-    rate, channels, data = read_wav(args["path"], all_channels=True)
-    left, right = data[0], data[1] if channels > 1 else None
-    skip = args.get("skipSeconds", 0.0)
-    if skip >= len(left) / rate:
-        raise WavError("skipSeconds is beyond the end of the file")
-    start = int(skip * rate)
-    body = left[start:]
-    out: dict[str, Any] = {
-        "path": args["path"],
-        "mode": "bands",
-        "sampleRate": rate,
-        "channels": channels,
-        "durationSeconds": round(len(left) / rate, 3),
-        "analyzedChannel": 0,
-    }
-    out.update(bands(body, rate, _window_seconds(args, 8.0), args.get("key"), start / rate))
+BAR_LIMIT = (
+    "Each bar is measured on its own: the K-weighting filter restarts at the bar start, so its first milliseconds carry "
+    "the filter's startup transient (negligible for a bar of music, as when measuring a bar cut out of the file)."
+)
+
+
+def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
+    """Every full bar inside the clip with its sample range relative to the clip body."""
+    tempo, rate = clip.tempo, clip.rate
+    assert tempo is not None  # the schema requires bpm with bars
+    found = bars(tempo.beat(clip.start / rate), tempo.beat(clip.end / rate), beats_per_bar)
+
+    def sample(beat: float) -> int:  # the same truncation as audio.spans.cut
+        return min(clip.end, max(clip.start, int(tempo.seconds(beat) * rate))) - clip.start
+
+    return [(bar, sample(bar.start), sample(bar.end)) for bar in found]
+
+
+def bands_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
+    body, rate = clip.body, clip.rate
+    seconds = max(_window_seconds(args, 8.0), len(body) / rate / MAX_WINDOWS, FFT_SIZE / rate)
+    out = bands(body, rate, seconds, args.get("key"), clip.start / rate)
     if "windowBeats" in args:
-        _beat_windows(out, args["bpm"])
-    out["stereoCorrelation"] = stereo_correlation(left, right, start)
+        _beat_windows(out, clip, seconds)
+    out["stereoCorrelation"] = stereo_correlation(clip.channels)
     if args.get("spectrogramPath"):
         out["spectrogram"] = spectrogram(body, rate, args["spectrogramPath"])
     return out
+
+
+LOUDNESS_UNITS = {
+    "integratedLufs": "LUFS",
+    "momentaryMaxLufs": "LUFS",
+    "shortTermMaxLufs": "LUFS",
+    "loudnessRangeLu": "LU",
+    "truePeakDbtp": "dBTP",
+    "samplePeakDbfs": "dBFS",
+}
+
+
+def _register(mode: str, method: str, compute: Any, units: dict[str, str], shared: tuple[str, ...] = ()) -> None:
+    REGISTRY.register(Metric(f"audio.{mode}", ("audio",), method, compute, units, shared, requires="audio"))
+
+
+_register(
+    "level",
+    "peak and RMS of the samples, whole span and per window",
+    level_metric,
+    {"peak": "FS", "rms": "FS", "peakDb": "dBFS", "rmsDb": "dBFS", "deltaDb": "dB", "t": "s"},
+)
+_register(
+    "onsets",
+    "spectral-flux peak picking (Bello et al. 2005, A Tutorial on Onset Detection in Music Signals) or a 5 ms peak-envelope threshold",
+    onsets_metric,
+    {"onsets": "s", "intervals": "s"},
+)
+_register(
+    "mono_pitch",
+    "onsets plus the dominant FFT peak 10 ms later, parabolic interpolation",
+    mono_pitch_metric,
+    {"t": "s", "midi": "MIDI note"},
+)
+_register("probe", "signed means over 10 ms windows", probe_metric, {"means": "FS"})
+_register(
+    "loudness",
+    "ITU-R BS.1770-4 K-weighting and gating; EBU Tech 3342 loudness range; BS.1770-4 Annex 2 4x true peak",
+    loudness_metric,
+    LOUDNESS_UNITS,
+    ("limits", "channelWeights", "channelLayout"),
+)
+_register(
+    "bands",
+    "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
+    bands_metric,
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    ("note", "bandEdgesHz", "peakResolutionHz"),
+)
+
+
+# ---- one call ---------------------------------------------------------------------------------------------
+def analyze(args: dict[str, Any]) -> dict[str, Any]:
+    """Load, then let the shared core cut the requested sections, run the mode's metric and wrap the result."""
+    source = load(args["path"])
+    channel = args.get("channel", "mid")
+    signal = source.signal(channel)
+    reference = None
+    if "reference" in args:
+        other = load(args["reference"])
+        reference = (other.rate, other.signal(channel))
+    tempo = ConstantTempo(args["bpm"], args.get("offsetBeats", 0.0)) if "bpm" in args else None
+    metric = REGISTRY[f"audio.{args['mode']}"]
+    base: dict[str, Any] = {
+        "path": args["path"],
+        "mode": args["mode"],
+        "sampleRate": source.rate,
+        "channels": len(source.channels),
+        "durationSeconds": round(source.frames / source.rate, 3),
+        "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
+    }
+    whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
+
+    def piece(section: Section | None) -> tuple[Clip, dict[str, Any]]:
+        clip = cut(source, signal, section or whole, tempo, reference)
+        return clip, {} if section is None else span_fields(section, clip)
+
+    return evaluate(metric, base, sections_from_args(args), piece, args)
