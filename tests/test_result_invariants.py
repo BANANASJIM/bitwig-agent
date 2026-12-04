@@ -5,6 +5,7 @@ from collections.abc import Callable
 
 import pytest
 import test_analysis_tree_compare
+import test_analysis_tree_execute
 import test_audio_pipewire
 import test_batch
 import test_configured_insert
@@ -65,6 +66,7 @@ CHECKED: dict[str, Callable[..., object]] = {
     "audio.capture": test_audio_pipewire.test_capture_from_start_orders_transport_and_reports_levels,
     "audio.route": test_audio_pipewire.test_route_outcomes,
     "audio.exportReference": test_analysis_tree_compare.test_audio_compare_writes_nothing_and_export_reference_writes_the_ranges,
+    "project.analyzeTree": test_analysis_tree_execute.test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_compared_with_its_level,
     "devices.insert": test_configured_insert.test_a_later_failure_keeps_the_ref_and_says_how_to_finish_without_reinserting,
     "modulators.insert": test_configured_insert.test_modulators_insert_sets_controls_then_maps_from_the_new_modulator,
     "chains.insert": test_configured_insert.test_chains_insert_fills_the_new_pad_chain_with_the_sample,

@@ -1,0 +1,558 @@
+"""project.analyzeTree: the plan, the findings and the run, over a fake host that renders synthetic tones.
+
+The fake encodes only what the host does: export.audio writes one file per source in `sources` order
+(`<baseName>-NN.<type>`) and reports each with its source ref; a group renders its own channel; a render of a source
+with a random element differs from the next. Reads are the ones project.analyze makes."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+import soundfile as sf
+from audio_support import RATE, tone
+from fakes import track_ref
+
+from bitwig_agent.analysis.sections import ConstantMeter
+from bitwig_agent.analysis_tree import cache, classify, execute, noise, plan, reference
+from bitwig_agent.analysis_tree.reference import Reference, Source, Stat
+from bitwig_agent.analysis_tree.taxonomy import Classified, categories
+from bitwig_agent.core.invoke import Result, invoke
+from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
+from bitwig_agent.project_analysis.model import Note, Song, Track, TrackChain
+from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
+from bitwig_agent.protocol.base import leaf_rule_holds
+
+
+def uuid(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+BUS, KICK, HAT, BASS, IDLE, MUTED = (
+    track_ref(uuid(1), "Drums"),
+    track_ref(uuid(2), "Kick"),
+    track_ref(uuid(3), "Hat"),
+    track_ref(uuid(4), "Bass"),
+    track_ref(uuid(5), "Idle"),
+    track_ref(uuid(6), "Muted Pad"),
+)
+LEVELS = {BUS["id"]: -14.0, KICK["id"]: -20.0, HAT["id"]: -26.0, BASS["id"]: -18.0, "master": -10.0}
+
+
+def clip(track, start, length=8):
+    ref = {"kind": "clip", "track": track, "start": start, "name": track["id"]}
+    return {"ref": ref, "name": track["id"], "start": start, "length": length, "kind": "instrument", "playStart": 0}
+
+
+ARRANGER = {
+    "clips": [clip(KICK, 0), clip(HAT, 0), clip(BASS, 0), clip(IDLE, 64, 4), clip(MUTED, 0)],
+    "markers": [],
+    "markersComplete": True,
+    "tempo": 120,
+    "timeSignature": "4/4",
+    "window": {"complete": True},
+}
+
+
+class TreeHost:
+    """tracks.list, arranger.list, notes, devices and routing of a small grouped project, and export.audio."""
+
+    def __init__(self, folder: Path, answer=None):
+        self.folder = folder
+        self.answer = answer
+        self.calls: list[str] = []
+        self.exports: list[dict] = []
+        self.waits: dict[str, int] = {}
+
+    async def call(self, method, params, timeout_ms=5000):
+        self.calls.append(method)
+        self.waits[method] = timeout_ms
+        return getattr(self, method.replace(".", "_"))(params)
+
+    def status(self, params):
+        return {"projectName": "Tree Test"}
+
+    def tracks_list(self, params):
+        row = {"mute": False, "parent": None}
+        return {
+            "window": {"complete": True},
+            "tracks": [
+                {**row, "ref": BUS, "name": "Drums", "type": "Group"},
+                {**row, "ref": KICK, "name": "Kick", "type": "Instrument", "parent": BUS},
+                {**row, "ref": HAT, "name": "Hat", "type": "Instrument", "parent": BUS},
+                {**row, "ref": BASS, "name": "Bass", "type": "Instrument"},
+                {**row, "ref": IDLE, "name": "Idle", "type": "Instrument"},
+                {**row, "ref": MUTED, "name": "Muted Pad", "type": "Instrument", "mute": True},
+            ],
+        }
+
+    def arranger_list(self, params):
+        return ARRANGER
+
+    def notes_get(self, params):
+        pitch = {KICK["id"]: 36, HAT["id"]: 42, BASS["id"]: 36}.get(params["target"]["track"]["id"], 60)
+        return {"notes": [{"beat": 0, "pitch": pitch, "velocity": 90, "duration": 1}], "complete": True}
+
+    def project_key_get(self, params):
+        return {"root": {"label": "F"}, "scale": {"label": "Major"}, "scaleName": None}
+
+    def automation_points_get(self, params):
+        return {"points": [], "truncated": False}
+
+    def devices_list(self, params):
+        return {"devices": []}
+
+    def tracks_routing_get(self, params):
+        return {"output": {"entry": {"kind": "master"}, "name": "Master"}}
+
+    def export_audio(self, params):
+        if self.answer is not None:
+            return self.answer
+        self.exports.append(params)
+        seconds = (params["end"] - params["start"]) * 0.5
+        count = len(self.exports)
+        files = []
+        for i, source in enumerate(params["sources"]):
+            key = "master" if source == "master" else source["id"]
+            signal = tone(seconds, LEVELS[key])
+            if key == HAT["id"]:  # a random element: every render differs
+                signal = signal + np.random.default_rng(count).normal(0, 0.003, signal.shape)
+            path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
+            sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
+            files.append({"source": source, "file": str(path)})
+        return {"outcome": "applied", "files": files}
+
+
+def reference_file(folder: Path) -> str:
+    stat = lambda low, high: Stat(min=low, max=high, median=(low + high) / 2, n=1)  # noqa: E731
+    built = Reference(
+        source=Source(kind="external", label="fixture"),
+        levels={
+            "mix": {"loudness.integratedLufs": stat(-30, -20)},
+            "group:drums": {"loudness.integratedLufs": stat(-20, -10)},
+            "cat:kick": {"loudness.integratedLufs": stat(-40, -30)},
+            "cat:hats": {"loudness.integratedLufs": stat(-40, -10)},
+            "track:bass": {"loudness.integratedLufs": stat(-25, -15)},
+        },
+    )
+    path = folder / "ref.json"
+    path.write_text(reference.dump(built), encoding="utf-8")
+    return str(path)
+
+
+def run(tmp_path, host=None, **args):
+    host = host or TreeHost(tmp_path)
+    params, _ = validate_call("project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, **args})
+    return host, asyncio.run(execute.analyze_tree(host, params, 5000))
+
+
+def by_id(result):
+    return {n["id"]: n for n in result["tree"]["nodes"]}
+
+
+# The run
+
+
+def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_compared_with_its_level(tmp_path):
+    host, result = run(tmp_path, reference=reference_file(tmp_path))
+    (export,) = host.exports
+    assert [s if s == "master" else s["name"] for s in export["sources"]] == ["master", "Drums", "Kick", "Hat", "Bass"]
+    assert (export["start"], export["end"], export["fileType"], export["bitDepth"]) == (0, 12.0, "flac", 24)  # +1 bar
+    nodes = by_id(result)
+    assert {k: (n["kind"], n["parent"], n["level"]) for k, n in nodes.items()} == {
+        "mix": ("mix", None, "mix"),
+        "group:Drums": ("group", "mix", "group:drums"),
+        "track:Kick": ("track", "group:Drums", "cat:kick"),
+        "track:Hat": ("track", "group:Drums", "cat:hats"),
+        "track:Bass": ("track", "mix", "track:bass"),
+    }
+    assert nodes["group:Drums"]["children"] == ["track:Kick", "track:Hat"]
+    assert nodes["track:Kick"]["role"] == {"role": "drums", "confidence": "high", "source": "group", "group": BUS["id"]}
+    assert nodes["track:Bass"]["role"]["source"] == "name"
+    assert result["skipped"] == [
+        {"node": "track:Idle", "reason": "plays nothing in the span"},
+        {"node": "track:Muted Pad", "reason": "muted"},
+    ]
+    hit = {f["node"]: f for f in result["findings"]}
+    assert set(hit) == {"mix", "track:Kick"}  # the others are inside their ranges
+    kick = hit["track:Kick"]
+    assert (kick["verdict"], kick["method"], kick["level"], kick["confidence"]) == ("high", "stem", "cat:kick", "high")
+    assert kick["attribution"] == {"parent": "group:Drums"}
+    assert kick["refs"] == {"track": KICK}
+    assert hit["mix"]["refs"] == {"source": "master"}
+    assert hit["mix"]["attribution"] is None
+    assert result["summary"]["compared"] == 5
+    assert result["summary"]["skipped"] == 2
+    assert leaf_rule_holds(result)
+    assert result["outcome"] == "applied"
+    assert result["cost"]["jobs"] == 1
+    assert result["cost"]["writes"] == 0
+    assert result["cost"]["cacheHits"] == 0
+    assert result["cost"]["reads"] == len(host.calls) - 1  # every call but the export
+    cost = result["cost"]
+    assert cost["renderedSeconds"] == 6.0  # 12 beats at 120 bpm, once
+    assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
+
+
+def test_the_render_waits_as_long_as_asked_and_a_read_keeps_its_own_ceiling(tmp_path):
+    host = TreeHost(tmp_path)
+    params, _ = validate_call(
+        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 600000}
+    )
+    asyncio.run(execute.analyze_tree(host, params, 600000))
+    assert host.waits["export.audio"] == 600000
+    reads = {m: w for m, w in host.waits.items() if m != "export.audio"}
+    assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
+
+
+def test_a_cached_measurement_is_bound_to_the_file_of_this_run(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host)[1]
+    second = run(tmp_path, host)[1]
+    assert second["cost"]["cacheHits"] > 0
+    paths: dict[str, set[str]] = {}
+    for result in (first, second):
+        for row in json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]:
+            assert {e["path"] for e in row["metrics"].values()} == {row["file"]}
+            paths.setdefault(row["id"], set()).add(row["file"])
+    assert all(len(files) == 2 for files in paths.values())  # each run names its own render
+
+
+def test_the_tree_file_holds_every_node_with_its_values_and_the_file_it_was_measured_from(tmp_path):
+    _, result = run(tmp_path, reference=reference_file(tmp_path))
+    saved = json.loads(Path(result["tree"]["path"]).read_text(encoding="utf-8"))
+    assert saved["runId"] == result["runId"]
+    assert saved["reference"] == "fixture"
+    assert saved["span"] == {"start": 0.0, "end": 8.0, "tailBeats": 4.0}
+    kick = next(n for n in saved["nodes"] if n["id"] == "track:Kick")
+    assert Path(kick["file"]).exists()
+    assert "values" in kick
+    assert kick["values"]["loudness.integratedLufs"] == pytest.approx(-20.0, abs=0.1)
+    assert not {"values", "metrics"} & by_id(result)["track:Kick"].keys()  # the result pages the rows without them
+    assert kick["metrics"]["loudness"]["units"]["integratedLufs"] == "LUFS"  # the envelope as audio.analyze gave it
+    assert set(kick["metrics"]) == {"loudness", "spectrum"}
+    assert "provenance" in kick["metrics"]["loudness"]
+    assert len(saved["viewHash"]) == 64
+    assert saved["viewHash"] == result["viewHash"]
+
+
+def test_a_second_run_takes_the_measurements_from_the_cache_but_renders_again(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host)[1]
+    second = run(tmp_path, host)[1]
+    assert (first["cost"]["cacheHits"], second["cost"]["cacheHits"]) == (0, 4)  # the Hat render is random
+    assert len(host.exports) == 2
+    assert first["runId"] != second["runId"]
+    assert first["fingerprint"] == second["fingerprint"]
+    assert "truncated" not in second  # nothing was cut
+
+
+def test_findings_page_with_truncated_naming_the_next_offset(tmp_path):
+    host = TreeHost(tmp_path)
+    ref = reference_file(tmp_path)
+    everything = run(tmp_path, host, reference=ref, limit=10)[1]["findings"]
+    first = run(tmp_path, host, reference=ref, limit=1)[1]
+    assert len(first["findings"]) == 1
+    assert first["findings"][0]["id"] == everything[0]["id"]
+    assert first["truncated"] == {"shown": 1, "total": len(everything), "nextOffset": 1}
+    last = run(tmp_path, host, reference=ref, offset=len(everything) - 1)[1]
+    assert last["truncated"] == {"shown": 1, "total": len(everything)}  # earlier ones skipped, none follow
+    assert last["findings"][0]["id"] == everything[-1]["id"]
+    nodes = run(tmp_path, host, nodeLimit=2, nodeOffset=1)[1]["tree"]
+    assert [n["id"] for n in nodes["nodes"]] == ["group:Drums", "track:Kick"]
+    assert nodes["total"] == 5
+    assert nodes["truncated"] == {"shown": 2, "total": 5, "nextOffset": 3}
+
+
+def test_the_next_page_is_read_from_the_stored_run_and_nothing_is_rendered_or_re_ranked(tmp_path):
+    host = TreeHost(tmp_path)
+    ref = reference_file(tmp_path)
+    page1 = run(tmp_path, host, reference=ref, limit=1)[1]
+    exports, calls = len(host.exports), len(host.calls)
+    again = TreeHost(tmp_path)
+    params, _ = validate_call(
+        "project.analyzeTree", {"run": page1["runId"], "offset": 1, "limit": 1, "cacheDir": str(tmp_path / "cache")}
+    )
+    page2 = asyncio.run(execute.analyze_tree(again, params, 5000))
+    assert again.calls == []
+    assert (len(host.exports), len(host.calls)) == (exports, calls)
+    assert page2["stored"] is True
+    assert page2["runId"] == page1["runId"]
+    full = run(tmp_path, host, reference=ref, limit=10)[1]["findings"]  # a new run: random Hat, but ranking stays
+    assert page1["truncated"]["nextOffset"] == 1
+    assert page2["truncated"]["total"] == page1["truncated"]["total"]
+    stored = json.loads((Path(page1["tree"]["path"]).parent / "result.json").read_text(encoding="utf-8"))["ranked"]
+    assert [f["id"] for f in page1["findings"] + page2["findings"]] == [f["id"] for f in stored[:2]]
+    assert len(full) == len(stored)
+    nodes = asyncio.run(
+        execute.analyze_tree(
+            again,
+            validate_call(
+                "project.analyzeTree", {"run": page1["runId"], "nodeLimit": 2, "cacheDir": str(tmp_path / "cache")}
+            )[0],
+            5000,
+        )
+    )["tree"]
+    assert [n["id"] for n in nodes["nodes"]] == ["mix", "group:Drums"]
+
+
+def test_a_stored_run_that_is_gone_is_refused_and_a_run_takes_only_paging_arguments(tmp_path):
+    params, _ = validate_call(
+        "project.analyzeTree", {"run": "20261204T000000000000Z-deadbeef", "cacheDir": str(tmp_path / "none")}
+    )
+    with pytest.raises(BridgeError, match="No stored run"):
+        asyncio.run(execute.analyze_tree(TreeHost(tmp_path), params, 5000))
+    for extra in ({"calibrate": True}, {"start": 0}, {"modes": ["loudness"]}):
+        with pytest.raises(ValueError, match="start a new analysis"):
+            validate_call("project.analyzeTree", {"run": "20261204T000000000000Z-deadbeef", **extra})
+    with pytest.raises(ValueError, match="validation error"):
+        validate_call("project.analyzeTree", {"run": "../../etc"})
+
+
+def test_inline_targets_judge_the_mix_and_without_ranges_nodes_are_only_measured(tmp_path):
+    _, result = run(tmp_path, targets={"loudness.integratedLufs": {"min": -9, "max": -8}})
+    assert [f["node"] for f in result["findings"]] == ["mix"]
+    assert result["findings"][0]["range"]["source"] == "request"
+    _, plain = run(tmp_path)
+    assert plain["findings"] == []
+    assert plain["summary"]["compared"] == 0
+    assert plain["summary"]["fields"] == {"in": 0, "low": 0, "high": 0, "unknown": 0}
+
+
+def test_overrides_and_a_track_list_decide_roles_categories_and_which_stems_render(tmp_path):
+    host, result = run(
+        tmp_path,
+        tracks=[HAT, BASS],
+        overrides=[{"track": HAT, "category": "toms"}, {"track": BASS, "role": "lead"}],
+    )
+    assert [s if s == "master" else s["name"] for s in host.exports[0]["sources"]] == ["master", "Drums", "Hat", "Bass"]
+    nodes = by_id(result)
+    assert nodes["track:Hat"]["level"] == "cat:toms"
+    assert nodes["track:Hat"]["category"]["confidence"] == "medium"  # the name says hats
+    assert nodes["track:Bass"]["level"] == "track:lead"
+    assert nodes["track:Bass"]["role"]["source"] == "override"
+
+
+def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_two_renders(tmp_path):
+    host, result = run(tmp_path, calibrate=True)
+    assert len(host.exports) == 3
+    assert result["cost"]["jobs"] == 3
+    run_folder = Path(result["tree"]["path"]).parent
+    assert sorted(p.name for p in run_folder.iterdir() if p.is_dir()) == ["render"]
+    noisy, steady = result["noise"]["track:Hat"], result["noise"]["track:Kick"]
+    assert steady == {"exact": True, "nullDb": None, "residualDb": None}
+    assert noisy["exact"] is False
+    assert -60 < noisy["nullDb"] < 0
+    assert by_id(result)["track:Hat"]["noise"] == noisy
+    assert Path(host.exports[0]["directory"]).name == "warmup"
+    assert not Path(host.exports[0]["directory"]).exists()
+
+
+def test_a_render_that_does_not_complete_is_an_unknown_result_and_is_never_retried(tmp_path):
+    answer = {
+        "outcome": "unknown",
+        "reason": "deadline",
+        "job": "render:1",
+        "message": "still running",
+        "next": "Follow job render:1 with jobs.get.",
+    }
+    host = TreeHost(tmp_path, answer)
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    assert stopped.value.result["job"] == "render:1"
+    assert stopped.value.result["outcome"] == "unknown"
+    assert host.calls.count("export.audio") == 1
+
+
+def test_the_audio_extra_missing_is_refused_before_anything_is_read(tmp_path, monkeypatch):
+    def missing():
+        raise bridge_error("unsupported_platform", "needs numpy")
+
+    monkeypatch.setattr(execute.pipewire, "load_analysis", missing)
+    host = TreeHost(tmp_path)
+    with pytest.raises(BridgeError):
+        run(tmp_path, host)
+    assert host.calls == []
+
+
+def test_a_bad_reference_is_invalid_params_and_a_project_without_tempo_is_refused(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    missing = tmp_path / "none.json"
+    with pytest.raises(BridgeError, match="reference"):
+        run(tmp_path, host, reference=str(missing))
+    monkeypatch.setattr(TreeHost, "arranger_list", lambda self, params: {**ARRANGER, "tempo": None})
+    with pytest.raises(BridgeError, match="tempo"):
+        run(tmp_path, host)
+    assert host.exports == []
+
+
+def test_the_handler_is_reachable_through_invoke_with_its_arguments_checked(tmp_path):
+    host = TreeHost(tmp_path)
+    envelope = asyncio.run(invoke("project.analyzeTree", {"cacheDir": str(tmp_path / "c"), "end": 8, "limit": 3}, host))  # type: ignore[arg-type]
+    assert isinstance(envelope, Result)
+    assert envelope.result["outcome"] == "applied"
+    refused = asyncio.run(invoke("project.analyzeTree", {"calibrate": "yes"}, host))  # type: ignore[arg-type]
+    assert refused.failed
+
+
+# Arguments
+
+
+def test_the_role_and_category_words_of_the_protocol_are_the_data_files_words():
+    assert set(TREE_ROLES) == set(classify.taxonomy.data("role_tokens.json"))
+    assert set(DRUM_CATEGORIES) == set(categories())
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"start": 8, "end": 4},
+        {"overrides": [{"track": KICK}]},
+        {"targets": {"dynamics.crestDb": {"min": 1, "max": 2}}},
+        {"targets": {"loudness.integratedLufs": {"min": 2, "max": 1}}},
+        {"reference": "ref.csv"},
+        {"modes": ["hits"]},
+    ],
+)
+def test_bad_tree_arguments_are_refused(args):
+    with pytest.raises(ValueError, match="validation error"):
+        validate_call("project.analyzeTree", args)
+
+
+# Plan, findings, cache and noise
+
+
+def inventory(*rows):
+    """A Song of chains and tracks: rows (id, name, type, parent, mute)."""
+    chains = tuple(TrackChain(track_ref(i, n), t, track_ref(p) if p else None, None, ()) for i, n, t, p, _ in rows)
+    tracks = tuple(Track(i, n, "instrument", (Note(0, 1, 36, 90),)) for i, n, t, _, _ in rows if t != "Group")
+    mix = tuple({"ref": track_ref(i, n), "mute": m} for i, n, _, _, m in rows)
+    return Song(tracks, (), ConstantMeter(4.0), None, 8.0, chains=chains, track_rows=mix)
+
+
+def test_a_repeated_name_is_numbered_a_muted_group_is_skipped_and_its_tracks_move_up():
+    song = inventory(
+        ("g", "Bus", "Group", None, True),
+        ("a", "Lead", "Instrument", "g", False),
+        ("b", "Lead", "Instrument", None, False),
+        ("c", "Pad", "Instrument", "g", False),
+    )
+    members = classify.members(song)
+    roles = classify.classify(members)
+    planned = plan.plan(song, roles, {}, (0, 8), only=frozenset({"a", "b"}))
+    assert [(n.id, n.parent) for n in planned.nodes] == [("mix", None), ("track:Lead", "mix"), ("track:Lead#2", "mix")]
+    assert planned.skipped == ({"node": "group:Bus", "reason": "muted"},)
+    assert plan.level_of("track", roles["a"], None) == "track:lead"
+    assert plan.level_of("group", roles["g"], None) is None
+    assert plan.level_of("track", roles["a"], Classified("unclassified", "low", None)) == "track:lead"
+
+
+def test_node_ids_are_unique_even_when_a_track_is_named_like_a_suffixed_one():
+    ids = plan.unique([("a", "track:Lead"), ("b", "track:Lead"), ("c", "track:Lead#2"), ("d", "track:Lead#2")])
+    assert ids == {"a": "track:Lead", "b": "track:Lead#2", "c": "track:Lead#2#2", "d": "track:Lead#2#3"}
+    assert len(set(ids.values())) == 4
+
+
+def test_tracks_named_lead_lead_and_lead_2_are_three_nodes_with_their_own_refs():
+    song = inventory(
+        ("a", "Lead", "Instrument", None, False),
+        ("b", "Lead", "Instrument", None, False),
+        ("c", "Lead#2", "Instrument", None, False),
+    )
+    planned = plan.plan(song, classify.classify(classify.members(song)), {}, (0, 8))
+    assert [n.id for n in planned.nodes] == ["mix", "track:Lead", "track:Lead#2", "track:Lead#2#2"]
+    assert [n.ref["id"] for n in planned.nodes[1:] if n.ref] == ["a", "b", "c"]
+
+
+def routed(in_folder, overrides=None):
+    """Sub (inside the unclassified Folder, or ungrouped) routed into the empty Bass group."""
+    bass, folder = track_ref("g", "Bass"), track_ref("f", "Folder")
+    chains = (
+        TrackChain(bass, "Group", None, None, ()),
+        TrackChain(folder, "Group", None, None, ()),
+        TrackChain(track_ref("s", "Sub"), "Instrument", folder if in_folder else None, {"entry": {"track": bass}}, ()),
+    )
+    song = Song(
+        (Track("s", "Sub", "instrument", (Note(0, 1, 36, 90),)),),
+        (),
+        ConstantMeter(4.0),
+        None,
+        8.0,
+        chains=chains,
+        track_rows=tuple({"ref": c.ref, "mute": False} for c in chains),
+    )
+    roles = classify.classify(classify.members(song), overrides)
+    return roles, plan.plan(song, roles, {}, (0, 8))
+
+
+@pytest.mark.parametrize(
+    ("in_folder", "overrides"),
+    [(False, None), (False, {"s": "bass"}), (True, None), (True, {"s": "bass"})],
+    ids=["ungrouped", "override", "folder", "folder and override"],
+)
+def test_a_track_routed_into_a_bus_belongs_to_it_whatever_its_role_evidence_or_folder(in_folder, overrides):
+    roles, planned = routed(in_folder, overrides)
+    assert roles["s"].source == ("override" if overrides else "routing")
+    assert [(n.id, n.parent) for n in planned.nodes] == [
+        ("mix", None),
+        ("group:Bass", "mix"),
+        ("track:Sub", "group:Bass"),
+    ]
+    assert planned.skipped == ({"node": "group:Folder", "reason": "plays nothing in the span"},)
+
+
+def test_a_group_plays_when_a_track_inside_it_does_and_not_otherwise():
+    song = inventory(("g", "Drums", "Group", None, False), ("a", "Kick", "Instrument", "g", False))
+    roles = classify.classify(classify.members(song))
+    assert [n.id for n in plan.plan(song, roles, {}, (0, 8)).nodes] == ["mix", "group:Drums", "track:Kick"]
+    nothing = plan.plan(song, roles, {}, (100, 104))
+    assert [n.id for n in nothing.nodes] == ["mix"]
+    assert len(nothing.skipped) == 2
+
+
+def test_cache_runs_metrics_and_the_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    assert cache.root() == tmp_path / "xdg" / "bitwig-agent" / "analyze-tree"
+    assert cache.root("/custom") == Path("/custom")
+    project = cache.project_dir(tmp_path, "My Song: v2/draft")
+    assert project.name == "My_Song_v2_draft"
+    assert cache.project_dir(tmp_path, "...").name == "project"
+    project.mkdir()
+    old, _ = cache.new_run(project, "abcdef123456")
+    (project / old / "x.bin").write_bytes(b"x" * 100)
+    newer = project / "z-newer"
+    newer.mkdir()
+    (newer / "y.bin").write_bytes(b"y" * 100)
+    measured = {"loudness": {"integratedLufs": -9.0, "units": {"integratedLufs": "LUFS"}}}
+    key = cache.metric_key(cache.sha256(newer / "y.bin"), ["loudness"], {"bpm": 120})
+    assert cache.load_metric(project, key) is None
+    cache.store_metric(project, key, measured)
+    assert cache.load_metric(project, key) == measured
+    assert cache.prune(project, newer, cap=10**9) == []
+    assert cache.prune(project, newer, cap=150) == [old]
+    assert not (project / old).exists()
+    assert newer.exists()
+    assert (project / cache.METRICS).exists()
+
+
+def test_a_measurement_is_cached_under_the_analyzer_that_made_it(tmp_path, monkeypatch):
+    assert len(cache.analyzer_version()) == 64  # the package version, schema and analysis code, hashed
+    key = cache.metric_key("sha", ["loudness"], {"bpm": 120})
+    assert key == cache.metric_key("sha", ["loudness"], {"bpm": 120})
+    monkeypatch.setattr(cache, "analyzer_version", lambda: "another analyzer")
+    assert cache.metric_key("sha", ["loudness"], {"bpm": 120}) != key
+
+
+def test_two_renders_of_a_source_differ_by_their_null_residual(tmp_path):
+    a, b, silent = tmp_path / "a.wav", tmp_path / "b.wav", tmp_path / "s.wav"
+    x = tone(1.0, -10)
+    for path, signal in ((a, x), (b, x + 0.01 * np.sin(np.arange(len(x)))), (silent, 0 * x)):
+        sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="FLOAT")
+    assert noise.null_residual(str(a), str(a)) == {"exact": True, "nullDb": None, "residualDb": None}
+    close = noise.null_residual(str(a), str(b))
+    assert close["exact"] is False
+    assert -35 < close["nullDb"] < -25
+    assert close["residualDb"] < -40
+    assert noise.null_residual(str(silent), str(b))["nullDb"] is None

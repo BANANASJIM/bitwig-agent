@@ -161,3 +161,11 @@ def members(song: Song) -> list[Member]:
             )
         )
     return out
+
+
+def drum_categories(
+    found: Iterable[Member], roles: Mapping[str, Role], overrides: Mapping[str, str] | None = None
+) -> dict[str, Classified]:
+    """The category of every drum track (a group has none), by member id."""
+    overrides = overrides or {}
+    return {m.id: drum_category(m, overrides.get(m.id)) for m in found if not m.group and roles[m.id].role == "drums"}
