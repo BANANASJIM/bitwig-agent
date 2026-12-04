@@ -986,11 +986,11 @@ def test_a_step_exactly_at_a_section_end_belongs_to_the_next_section():
         track_ref("k"), None, None, 3, None, 0, (Point(0, 0.0, False), Point(8, 0.5, False), Point(8, 1.0, False))
     )
     model_ = song([]).song
-    for lane, arriving in ((held, 0.2), (stepped, 0.5)):
+    for lane, arriving, after in ((held, 0.2, 0.9), (stepped, 0.5, 1.0)):
         (a,) = automation_module.section_rows(model_, [lane], 0, 8)
         (b,) = automation_module.section_rows(model_, [lane], 8, 16)
         assert (a["end"], a["max"]) == (arriving, arriving)
-        assert b["start"] == lane.points[-1].value
+        assert b["start"] == after
 
 
 def test_the_automation_of_a_midi_file_is_null_with_a_reason():
