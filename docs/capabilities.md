@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 92 of 121 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 93 of 121 common tasks (77%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 92 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 93 |
+| ◔ Available, not yet verified | 0 |
 | ◑ Partial | 28 |
 | ○ Not supported | 0 |
 
@@ -33,7 +33,7 @@ Tasks marked † are less common and not counted above.
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
-| [Automation](#automation) | 7 | 3 | 1 | 3 | 0 | `●●●●●●●●●◔◔◑◑◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
@@ -175,7 +175,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ◔ not yet | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ● 6.1.10 | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Draw and replace arranger automation, linear and hold | ● 6.1.10 · 6.1.7 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Automate any device or Remote Controls parameter | ◑ 6.1.10 · 6.1.7 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
