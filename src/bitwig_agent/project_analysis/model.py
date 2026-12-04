@@ -38,7 +38,7 @@ class Note:
     channel: int = 0
     chance: float | None = None  # probability the note plays (Bitwig rolls it per pass); None = always
     velocity_spread: float | None = None  # random velocity range 0..1 around velocity; None = none
-    origin: Origin | None = field(default=None, compare=False)  # None for a MIDI file
+    origin: Origin | None = field(default=None, compare=False)  # None for a note read from a MIDI file
 
     @property
     def end(self) -> float:

@@ -70,7 +70,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
                     int(note.get("channel", 0)),
                     note.get("chance"),
                     note.get("velocitySpread"),
-                    Origin(clip["ref"], beat, loop_pass) if "ref" in clip else None,
+                    Origin(clip["ref"], beat, loop_pass),
                 )
             )
     return out
@@ -130,7 +130,7 @@ async def from_host(client: Any, timeout_ms: int, include_muted: bool = False) -
         source["partialClips"] = partial
     bpm = arranger.get("tempo")
     tempo = None if bpm is None else ConstantTempo(float(bpm))
-    marker_refs = tuple(m["ref"] for m in arranger.get("markers", []) if "ref" in m)
+    marker_refs = tuple(m["ref"] for m in arranger.get("markers", []))
     return Song(tuple(tracks), markers, meter, tempo, end, source, marker_refs=marker_refs)
 
 

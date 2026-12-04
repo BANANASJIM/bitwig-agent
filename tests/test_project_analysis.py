@@ -91,12 +91,21 @@ def test_crop_keeps_notes_starting_inside_cut_at_the_end_and_clips_regions():
 
 # Acquisition
 
+CLIP = {"kind": "clip", "name": "c"}
+
 
 def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_loop_end():
     content = [{"beat": b, "pitch": 60 + i, "velocity": 90, "duration": 1} for i, b in enumerate([0, 1, 2, 3])]
-    plain = {"start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
+    plain = {"ref": CLIP, "start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
     assert [(n.start, n.pitch) for n in acquire.placed(plain, content)] == [(16, 61), (17, 62)]
-    looped = {"start": 8, "length": 6, "playStart": 3, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    looped = {
+        "ref": CLIP,
+        "start": 8,
+        "length": 6,
+        "playStart": 3,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 2},
+    }
     placed = acquire.placed(looped, content)
     # a play start past the loop end: the clip plays the loop from its start (no pre-roll segment)
     assert [(n.start, n.pitch, n.duration) for n in placed] == [
@@ -107,13 +116,20 @@ def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_lo
         (12, 60, 1),
         (13, 61, 1),
     ]
-    into = {"start": 0, "length": 5, "playStart": 1, "loopEnabled": True, "loop": {"start": 0, "length": 3}}
+    into = {
+        "ref": CLIP,
+        "start": 0,
+        "length": 5,
+        "playStart": 1,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 3},
+    }
     assert [(n.start, n.pitch) for n in acquire.placed(into, content)] == [(0, 61), (1, 62), (2, 60), (3, 61), (4, 62)]
     long_note = [
         {"beat": 0, "pitch": 60, "velocity": 90, "duration": 8},
         {"beat": 1, "pitch": 61, "velocity": 1, "duration": 1, "muted": True},
     ]
-    cut = {"start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    cut = {"ref": CLIP, "start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
     assert [(n.start, n.duration) for n in acquire.placed(cut, long_note)] == [(0, 2), (2, 2)]
 
 
@@ -233,7 +249,6 @@ def test_a_looped_note_names_the_content_beat_and_the_pass_it_plays_in():
         (12, 2.0, 1),
         (13, 0.0, 2),
     ]
-    assert acquire.placed({"start": 0, "length": 1, "playStart": 0}, content)[0].origin is None
 
 
 def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
@@ -630,6 +645,8 @@ async def test_project_analyze_reads_the_host_when_no_file_is_given():
     host = Host()
     envelope = await run_call({"metrics": ["density"]}, host)
     assert list(envelope.result["metrics"]) == ["density"]
+    assert [t["name"] for t in envelope.result["song"]["tracks"]] == ["Keys", "Drums", "Vox"]  # muted Muted stays out
+    assert envelope.result["song"]["source"]["excluded"] == [{"track": "Muted", "reason": "muted"}]
     assert envelope.result["song"]["sections"][1] == {"name": "verse", "startBeat": 4, "endBeat": 12}
 
 
