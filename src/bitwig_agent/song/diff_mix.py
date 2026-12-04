@@ -23,7 +23,7 @@ from bitwig_agent.protocol.limits import DEVICE_WINDOW, POINT_BEAT_DIVISOR
 from bitwig_agent.song import suggest
 from bitwig_agent.song.diff_notes import withhold
 from bitwig_agent.song.findings import Context, finding, span, within
-from bitwig_agent.song.mix import ref_key
+from bitwig_agent.song.mix import ref_key, source_name
 
 LEVEL_MIX = 3
 POINT_TICK = 1 / POINT_BEAT_DIVISOR
@@ -157,7 +157,7 @@ def sidechain_findings(c: Context, at: At, want: dict[str, Any]) -> None:
         c.add(finding(id0, 3, "unknown", **base, reason=candidates[0]["sidechains"]["unknown"]))
         return
     actual = [
-        {"device": d["index"], "sources": [comp.get("sourceName") for comp in d["sidechains"] if is_set(comp)]}
+        {"device": d["index"], "sources": [source_name(comp) for comp in d["sidechains"] if is_set(comp)]}
         for d in readable
     ]
     kind = "different" if any(a["sources"] for a in actual) else "missing"
@@ -388,5 +388,6 @@ def build_suggestion(
         ],
         "song.diff again",
         [f"bars {want['bars']}"],
+        f"points outside bars {want['bars']} stay, so the lane's segments next to the written points now run to them",
     )
     return None

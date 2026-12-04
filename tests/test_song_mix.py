@@ -114,7 +114,7 @@ class MixHost(Host):
             "kinds": ["none", "pre_fader", "post_fader"],
             "writable": True,
             "source": source,
-            "sourceName": self.tref(feeder)["name"] if feeder else None,
+            "sourceName": "Post-Fader" if feeder else None,  # the chooser's own name, not the track's
         }
         return {"components": [component]}
 
@@ -568,6 +568,7 @@ def test_a_different_lane_is_rewritten_over_the_bars_with_the_points_of_the_rang
     assert params["range"] == {"start": 20.0, "end": 36.0 - 1 / 1048576}
     assert params["expect"]["pointsHash"] == MixHost.hash(MixHost().cutoff)
     assert found["suggestion"]["affects"] == ["bars 5-8"]
+    assert "outside bars 5-8 stay" in found["suggestion"]["cost"]
     valid(found)
 
 
@@ -732,3 +733,13 @@ def test_registry_accepts_level_three_and_the_help_names_the_mix():
     assert validate_call("song.diff", {"intent": {"intent": 1}, "levels": [3]})[0]["levels"] == [3]
     assert "mix" in song_intent.render(seen(MixHost(), 3)[1])
     assert mix.DIRECTIONS["up"] == "rise"
+
+
+def test_a_sidechain_source_without_a_track_is_named_by_the_chooser():
+    host = MixHost()
+    host.patch["devices.sidechain.get"] = edit_component(source={"kind": "all_ins"}, sourceName="All ins")
+    _, out = mixed(host)
+    assert "Compressor+[sidechain: All ins]" in render(out)
+    found = only(diff3(sidechain(), host), "L3.Pad.sidechain")
+    assert found["actual"] == [{"device": 1, "sources": ["All ins"]}]
+    assert "sidechain" not in song_intent.export(out)["mix"]["Pad"]

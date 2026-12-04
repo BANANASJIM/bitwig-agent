@@ -48,6 +48,11 @@ def unread_reason(unread: tuple[dict[str, Any], ...], method: str) -> str | None
     return next((str(u["reason"]) for u in unread if u["method"] == method), None)
 
 
+def source_name(component: dict[str, Any]) -> Any:
+    """What feeds a sidechain component: its source track's name, else the chooser's own name."""
+    return ((component.get("source") or {}).get("track") or {}).get("name") or component.get("sourceName")
+
+
 def sidechain_row(component: dict[str, Any]) -> dict[str, Any]:
     keys = ("ref", "label", "kind", "kinds", "writable", "source", "sourceName")
     return {k: component[k] for k in keys if k in component}

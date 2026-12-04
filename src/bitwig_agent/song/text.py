@@ -9,6 +9,7 @@ from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name
 from bitwig_agent.core import text_cells as cells
+from bitwig_agent.song.mix import source_name
 
 GUIDANCE = (
     "read-only: write with notes.set, clips.insert, automation.points.set, markers.insert and the refs in the JSON; "
@@ -166,7 +167,7 @@ def device_text(device: dict[str, Any]) -> str:
         flags += "[sidechain ?]"
     for component in [] if isinstance(device["sidechains"], dict) else device["sidechains"]:
         if (component.get("source") or {}).get("kind", "none") != "none":
-            flags += f"[sidechain: {component.get('sourceName')}]"
+            flags += f"[sidechain: {source_name(component)}]"
     return str(device["name"]) + flags
 
 
