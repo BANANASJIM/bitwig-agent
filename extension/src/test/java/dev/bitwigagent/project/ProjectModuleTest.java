@@ -471,6 +471,67 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void anOpenIsAppliedOnceBitwigReportsItAndTheControllerFollowsTheProject() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Song");
+        Path other = sim.root.resolve("Other/Other.bwproject");
+        Files.createDirectories(other.getParent());
+        Files.write(other, new byte[] {1});
+        JsonObject result = assertOutcome("applied", sim.open(other, 5000));
+        assertTrue(
+                sim.dispatched.equals(other)
+                        && result.get("projectName").getAsString().equals("Other")
+                        && result.get("expectedProjectName").getAsString().equals("Other")
+                        && result.get("file").getAsString().equals(other.toString()),
+                "the controller reads the opened project's name: " + result);
+        assertEquals(other.toString(), result.get("selectedFile").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertOutcome("already_matched", sim.open(sim.file, 5000));
+        assertEquals(1, sim.dispatches, "the open project's own file sends nothing");
+    }
+
+    @Test
+    void anOpenIsAppliedOnlyWhenTheSelectedProjectIsTheFileNotOneOfTheSameName() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Song");
+        Path same = sim.root.resolve("Elsewhere/Song.bwproject");
+        Files.createDirectories(same.getParent());
+        Files.write(same, new byte[] {1});
+        sim.selects = false;
+        JsonObject result = assertUnknown("readback_mismatch", sim.open(same, 5000));
+        assertEquals(sim.file.toString(), result.get("selectedFile").getAsString(), "the project still selected");
+        sim.selects = true;
+        assertOutcome("applied", sim.open(same, 5000));
+        assertEquals(2, sim.dispatches);
+    }
+
+    @Test
+    void anOpenThatIsRefusedFailsOrIsNotSeenIsReportedAndNeverRetried() throws IOException {
+        Sim sim = new Sim();
+        Path other = Files.write(sim.root.resolve("Other.bwproject"), new byte[] {1});
+        assertRpcError("invalid_target", sim.open(sim.root.resolve("Missing.bwproject"), 5000));
+        sim.refusal = "Application is about to quit";
+        assertRpcError("host_refused", sim.open(other, 5000));
+        sim.refusal = null;
+        sim.failure = "IOException: unreadable";
+        assertUnknown("job_failed", sim.open(other, 5000));
+        sim.failure = null;
+        sim.renames = false;
+        sim.selects = false;
+        assertUnknown("not_observed", sim.open(other, 150));
+        sim.renames = true;
+        sim.silent = true;
+        assertTrue(
+                assertUnknown("not_observed", sim.open(other, 150))
+                        .get("message")
+                        .getAsString()
+                        .contains("has not reported"),
+                "no callback by the deadline is unknown");
+        assertEquals(4, sim.dispatches, "each open dispatched once");
+        assertRpcError("invalid_params", () -> ProjectModule.validateParams("project.open", params("/tmp/Song.wav")));
+    }
+
+    @Test
     void saveAndActivateReportOutcomes() throws IOException {
         Sim sim = new Sim();
         boolean[] works = {true};
@@ -530,6 +591,9 @@ public final class ProjectModuleTest {
         boolean[] collected;
         int dispatches;
         boolean renames = true, silent, executeFails, throwAfter;
+        /** Whether an open selects the opened project (its file becomes the selected project's file), as natively. */
+        boolean selects = true;
+
         String refusal, failure;
         ProjectModule.Completion late;
 
@@ -598,6 +662,28 @@ public final class ProjectModuleTest {
                                 .emit(path.getFileName().toString().replace(".bwproject", ""));
                     done.completed();
                 }
+
+                /** Open as observed natively: the callback reports the project, the controller follows the new tab. */
+                public void open(Path path, Runnable beforeDispatch, ProjectModule.Completion done) {
+                    beforeDispatch.run();
+                    dispatches++;
+                    dispatched = path;
+                    if (refusal != null) {
+                        done.failed(refusal, true);
+                        return;
+                    }
+                    if (failure != null) {
+                        done.failed(failure, false);
+                        return;
+                    }
+                    if (renames)
+                        fixture.application
+                                .child("projectName")
+                                .emit(path.getFileName().toString().replace(".bwproject", ""));
+                    if (selects) file = path;
+                    if (silent) late = done;
+                    else done.completed();
+                }
             });
             jobs = new JobsModule(module);
         }
@@ -628,6 +714,13 @@ public final class ProjectModuleTest {
             JsonObject p = new JsonObject();
             p.add("collect", com.google.gson.JsonParser.parseString(collect));
             HostOperation op = fixture.submit(module, "project.save", p, fixture.tasks.after(5000));
+            drainUntil(op);
+            return op;
+        }
+
+        HostOperation open(Path path, long timeoutMs) {
+            HostOperation op =
+                    fixture.submit(module, "project.open", params(path.toString()), fixture.tasks.after(timeoutMs));
             drainUntil(op);
             return op;
         }

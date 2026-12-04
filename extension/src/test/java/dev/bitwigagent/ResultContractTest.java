@@ -187,6 +187,7 @@ final class ResultContractTest {
             "notes.get",
             "parameters.set",
             "project.activateEngine",
+            "project.open",
             "project.save",
             "project.saveAs",
             "scenes.delete",

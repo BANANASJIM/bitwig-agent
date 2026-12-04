@@ -23,6 +23,7 @@ import dev.bitwigagent.host.RequestSnapshot;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
+import java.text.Normalizer;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -255,7 +256,12 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
      */
     private void nativeSet(HostOperation op, JsonObject ref, ValueInput input, JsonObject expect) {
         JsonObject owner = ref.getAsJsonObject("owner");
-        if (input.form == ValueInput.Form.DISPLAY)
+        if (input.form == ValueInput.Form.DISPLAY && DisplayScale.quantity(input.text) == null)
+            chains.run(op, owner, walk -> {
+                double value = option(walk, walk.parameter(ref), input.text);
+                return write(walk, ref, value, display(input.text), expect, true);
+            });
+        else if (input.form == ValueInput.Form.DISPLAY)
             solve(
                     op,
                     ref,
@@ -263,7 +269,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     expect,
                     safety ->
                             new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
-        else chains.run(op, owner, walk -> write(walk, ref, input, expect, true));
+        else chains.run(op, owner, walk -> write(walk, ref, input.normalized("value"), input.bare, expect, true));
     }
 
     /**
@@ -317,7 +323,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     op,
                     owner,
                     walk -> {
-                        JsonObject result = write(walk, ref, input, expect, false);
+                        JsonObject result = write(walk, ref, input.normalized("value"), input.bare, expect, false);
                         scheduler.schedule(op, () -> withDisplay(op, source, shown, reported, result), 0);
                     },
                     op::fail);
@@ -386,15 +392,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
 
     /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */
     private static JsonObject write(
-            NativeChains.Walk walk, JsonObject ref, ValueInput input, JsonObject expect, boolean display) {
-        double applied = step(input.normalized("value"));
+            NativeChains.Walk walk,
+            JsonObject ref,
+            double requested,
+            JsonElement asked,
+            JsonObject expect,
+            boolean display) {
+        double applied = step(requested);
         Object parameter = walk.parameter(ref);
         double before = walk.a.value(parameter);
         requireExpected(expect, before);
         if (Math.abs(before - applied) <= TOLERANCE)
             return result(
                     ref,
-                    input.bare,
+                    asked,
                     before,
                     display ? walk.a.display(parameter) : null,
                     Outcome.ALREADY_MATCHED,
@@ -408,7 +419,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         boolean ok = Math.abs(seen - applied) <= TOLERANCE;
         JsonObject result = result(
                 ref,
-                input.bare,
+                asked,
                 seen,
                 display ? walk.a.display(parameter) : null,
                 ok ? Outcome.APPLIED : Outcome.UNKNOWN,
@@ -416,6 +427,55 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 Verification.NATIVE_READBACK);
         if (ok) walk.a.provenance(result);
         return result;
+    }
+
+    /**
+     * {display: "Low-cut 4ᴾ"} on an option parameter: the value of the option with that label, as the host lists it, or
+     * else of the one option it matches ignoring case, spacing and compatibility forms (NFKC: "Low-cut 4P"). Text that
+     * is no option's or several options' (a label two options share), or a parameter without options, is
+     * unsupported_unit.
+     */
+    static double option(NativeChains.Walk walk, Object parameter, String text) {
+        List<Map.Entry<String, Double>> options = walk.a.options(parameter);
+        if (options == null)
+            throw DisplaySolver.unsupportedUnit(
+                    unparsed(text),
+                    new JsonPrimitive(walk.a.value(parameter)),
+                    walk.a.display(parameter) == null ? null : new JsonPrimitive(walk.a.display(parameter)));
+        List<Double> hits = matches(options, text, false);
+        if (hits.isEmpty()) hits = matches(options, text, true);
+        if (hits.size() != 1) {
+            List<String> labels = new ArrayList<>();
+            for (Map.Entry<String, Double> entry : options) labels.add(entry.getKey());
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_UNIT,
+                    (hits.isEmpty() ? "No option is labelled \"" : "Several options match \"") + text
+                            + "\"; the options are " + labels + ".");
+        }
+        return hits.get(0);
+    }
+
+    /** The values of the options whose label is the text, exactly or folded. */
+    private static List<Double> matches(List<Map.Entry<String, Double>> options, String text, boolean folded) {
+        List<Double> hits = new ArrayList<>();
+        for (Map.Entry<String, Double> entry : options)
+            if (folded
+                    ? fold(entry.getKey()).equals(fold(text))
+                    : entry.getKey().equals(text)) hits.add(entry.getValue());
+        return hits;
+    }
+
+    private static String fold(String text) {
+        return Normalizer.normalize(text, Normalizer.Form.NFKC)
+                .trim()
+                .replaceAll("\\s+", " ")
+                .toLowerCase(Locale.ROOT);
+    }
+
+    private static JsonObject display(String text) {
+        JsonObject asked = new JsonObject();
+        asked.addProperty("display", text);
+        return asked;
     }
 
     /** The value as the host stores it: the nearest of its fixed steps. */
@@ -490,8 +550,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             DisplaySolver.Result solved,
             Verification how,
             Consumer<JsonObject> provenance) {
-        JsonObject asked = new JsonObject();
-        asked.addProperty("display", text);
+        JsonObject asked = display(text);
         Outcome outcome = solved.ok
                 ? solved.dispatched ? Outcome.APPLIED : Outcome.ALREADY_MATCHED
                 : !solved.dispatched || solved.restored ? Outcome.NOT_APPLIED : Outcome.UNKNOWN;

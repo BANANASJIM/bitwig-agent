@@ -177,6 +177,7 @@ TAXONOMY = (
     Capability("project.status", "Read the project state and whether it has unsaved changes"),
     Capability("project.save", "Save the project"),
     Capability("project.save-as", "Save the project as a new file"),
+    Capability("project.open", "Open a saved project"),
     Capability(
         "project.collect-and-save", "Collect and Save: copy the samples a project uses into its folder", tier="medium"
     ),
@@ -213,6 +214,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "context.get": ("project.status",),
     "project.save": ("project.save", "project.collect-and-save"),
     "project.saveAs": ("project.save-as",),
+    "project.open": ("project.open",),
     "project.activateEngine": ("project.engine",),
     "project.key.get": ("project.key-signature",),
     "project.key.set": ("project.key-signature",),
