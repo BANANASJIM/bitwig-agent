@@ -106,7 +106,8 @@ def section_findings(c: Context) -> None:
             found = finding(id, 0, "unknown", **base, reason="beyond_song_end")
         elif not same:
             found = finding(id, 0, "missing", **base)
-            suggest.offer(found, [insert], "markers.list")
+            if not any(x["startBeat"] == beat for x in sections):  # a marker already at the beat refuses the insert
+                suggest.offer(found, [insert], "markers.list")
         else:
             found = finding(id, 0, "different", **base, actual=[s["startBar"] for s in same])
             ref = same[0]["marker"]

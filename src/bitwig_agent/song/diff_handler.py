@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bitwig_agent.analysis_tree.findings import page  # the one paging shape: truncated {shown, total, nextOffset?}
+from bitwig_agent.analysis.paging import page
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, view

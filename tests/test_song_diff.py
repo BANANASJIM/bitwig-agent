@@ -176,6 +176,13 @@ def test_a_missing_section_suggests_markers_insert_at_its_bar_and_a_moved_one_re
     )
 
 
+def test_no_marker_is_suggested_at_a_beat_where_another_section_already_starts():
+    found = only(run({"intent": 1, "sections": [{"name": "chorus", "bars": "5"}]}), "L0.section.chorus@5")
+    assert found["kind"] == "missing"
+    assert found["suggestion"] is None
+    assert "suggestionNote" not in found
+
+
 def test_a_section_after_the_end_of_the_song_is_unknown_because_the_view_lists_only_sections_inside_it():
     found = only(run({"intent": 1, "sections": [{"name": "coda", "bars": "9-10"}]}), "L0.section.coda@9")
     assert (found["kind"], found["reason"], found["suggestion"]) == ("unknown", "beyond_song_end", None)
