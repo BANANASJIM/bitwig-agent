@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "date": "2026-12-04",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "099088ba",
+    "build": "099088ba+66e638aca03c"
+  },
+  "checks": [
+    {
+      "capability": "devices.modulator-steps",
+      "methods": {
+        "modulators.list": "sha256:ba0ca6a97d92eac39d58e4d6510db2ab5d5b792bd7bcd63523b5a5603e969f57",
+        "modulators.get": "sha256:6c3ec6b2c8bf103a8170b8e0cbd5bf3092d146f73671a43f69dbefb2d6b3225a",
+        "modulators.steps.set": "sha256:231a385edb6a21d1474e95fbced66b597d754310d39bac34c14a9eb7216b7cf9"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:2227de9fe7c6f01d"
+}

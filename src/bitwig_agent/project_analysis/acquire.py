@@ -1,6 +1,7 @@
 """Reading a song into the neutral model: from the host (bridge read methods only) or from a Standard MIDI File.
 
-From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
+From the host: one project.read job answers every read below (the host runs them in one request; Replay serves each
+back as the call it stands for, an error entry as that call's error). tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
 under source.excluded, unless the caller asks for it (include_muted), when it is kept with mute set. Every track, clip
@@ -13,7 +14,11 @@ keeps its tempo events (a piecewise tempo map) and reports meter changes it does
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +41,7 @@ from bitwig_agent.project_analysis.model import (
     TrackKind,
     song_end,
 )
+from bitwig_agent.protocol import TOOLS
 
 DRUM_DEVICE = "Drum Machine"
 MIDI_DRUM_CHANNEL = 9  # General MIDI channel 10, zero-based
@@ -150,27 +156,34 @@ def signature_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) ->
     return first
 
 
-def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
-    """The notes of an arranger clip on the timeline: content from playStart, wrapping at the loop end when the loop is
-    on; a note keeps its onset only where the clip plays it and is cut where the clip or the loop pass ends."""
-    start, length = float(clip["start"]), float(clip["length"])
+def segments(clip: dict[str, Any]) -> list[tuple[float, float, float]]:
+    """The passes of an arranger clip: timeline offset, content start and content end; the content plays from
+    playStart and wraps at the loop end when the loop is on."""
+    length = float(clip["length"])
     play = float(clip.get("playStart") or 0.0)
-    segments: list[tuple[float, float, float]] = []  # timeline offset, content start, content end; index = pass
+    out: list[tuple[float, float, float]] = []
     loop = clip.get("loop") or {}
     loop_start, loop_length = float(loop.get("start", 0.0)), float(loop.get("length", 0.0))
     if clip.get("loopEnabled") and loop_length > 0:
         loop_end = loop_start + loop_length
         offset = 0.0
         if play < loop_end:
-            segments.append((0.0, play, min(loop_end, play + length)))
+            out.append((0.0, play, min(loop_end, play + length)))
             offset = loop_end - play
         while offset < length:
-            segments.append((offset, loop_start, loop_start + min(loop_length, length - offset)))
+            out.append((offset, loop_start, loop_start + min(loop_length, length - offset)))
             offset += loop_length
     else:
-        segments.append((0.0, play, play + length))
+        out.append((0.0, play, play + length))
+    return out
+
+
+def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
+    """The notes of an arranger clip on the timeline: content from playStart, wrapping at the loop end when the loop is
+    on; a note keeps its onset only where the clip plays it and is cut where the clip or the loop pass ends."""
+    start = float(clip["start"])
     out = []
-    for loop_pass, (offset, content_start, content_end) in enumerate(segments):
+    for loop_pass, (offset, content_start, content_end) in enumerate(segments(clip)):
         for note in notes:
             beat = float(note["beat"])
             if note.get("muted") or not content_start <= beat < content_end:
@@ -345,6 +358,8 @@ async def _track(
     track_id = ref["id"]
     name = row.get("name") or ref.get("name") or track_id
     notes: list[Note] = []
+    contents: dict[str, str] = {}
+    slots: dict[str, tuple[tuple[float, int], ...]] = {}
     for clip in clips:
         if clip.get("kind") != "instrument":
             continue
@@ -364,6 +379,12 @@ async def _track(
         if read.get("complete") is False:
             tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
         notes += placed(clip, read.get("notes", []))
+        slots[json.dumps(clip["ref"], sort_keys=True)] = tuple(
+            (float(n["beat"]), int(n["pitch"])) for n in read.get("notes", [])
+        )
+        contents[json.dumps(clip["ref"], sort_keys=True)] = hashlib.sha256(
+            json.dumps(sorted(json.dumps(n, sort_keys=True) for n in read.get("notes", []))).encode()
+        ).hexdigest()
     drums = False
     if notes:
         devices = await tally.read(
@@ -372,12 +393,86 @@ async def _track(
         drums = devices is not None and any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
     kinds = {c.get("kind") for c in clips}
     kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
-    regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"]), c["ref"]) for c in clips)
+    regions = tuple(
+        Region(
+            float(c["start"]),
+            float(c["start"]) + float(c["length"]),
+            c["ref"],
+            tuple(segments(c)) if c.get("kind") == "instrument" else (),
+            slots.get(json.dumps(c["ref"], sort_keys=True), ()),
+            contents.get(json.dumps(c["ref"], sort_keys=True)),
+        )
+        for c in clips
+    )
     ordered = tuple(sorted(notes, key=_order))
     return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
 
 
+HOST_READS = frozenset({"mixer", "devices", "automation"})  # the inputs project.read reads more for
+
+
+BACKBONE = ("tracks.list", "arranger.list")
+
+
+def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
+    return method, json.dumps(params.get("target"), sort_keys=True)
+
+
+class Replay:
+    """The entries of project.read, each answering the read it records: its result, or its error raised as the call's;
+    `served` counts the reads answered, by method."""
+
+    def __init__(self, entries: Iterable[dict[str, Any]], client: Any = None):
+        self._client = client
+        self._entries: dict[tuple[str, str], dict[str, Any]] = {}
+        self.served: Counter[str] = Counter()
+        for entry in entries:
+            self._entries.setdefault(_key(entry["method"], entry), entry)
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        self.served[method] += 1
+        entry = self._entries[_key(method, params)]
+        if "error" in entry:
+            if entry["error"]["reason"] == "limit_reached":  # left out of the page for its size: read it by itself
+                result: dict[str, Any] = await self._client.call(method, params, timeout_ms)
+                return result
+            raise BridgeError(entry["error"])
+        read: dict[str, Any] = entry["result"]
+        return read
+
+
+async def read_project(client: Any, include_muted: bool, inputs: frozenset[str]) -> Replay:
+    """Every page of one project.read (its per-track reads cover a page of track rows each)."""
+    entries: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        params: dict[str, Any] = {"include": sorted(inputs & HOST_READS), "offset": offset}
+        if include_muted:
+            params["includeMuted"] = True
+        page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
+        for entry in page["reads"]:
+            if entry["method"] in BACKBONE and entry.get("error", {}).get("reason") not in (None, "limit_reached"):
+                raise BridgeError(entry["error"])  # a page without its tracks or clips cannot be read from
+        entries += page["reads"]
+        if "truncated" not in page:
+            return Replay(entries, client)
+        offset = page["truncated"]["nextOffset"]
+
+
 async def from_host(
+    client: Any,
+    timeout_ms: int,
+    include_muted: bool = False,
+    keep_unreadable: bool = False,
+    inputs: frozenset[str] = frozenset(),
+) -> Song:
+    """The song of one project.read job, read as the individual host reads it stands for (see acquire)."""
+    return await acquire(
+        await read_project(client, include_muted, inputs), timeout_ms, include_muted, keep_unreadable, inputs
+    )
+
+
+async def acquire(
     client: Any,
     timeout_ms: int,
     include_muted: bool = False,

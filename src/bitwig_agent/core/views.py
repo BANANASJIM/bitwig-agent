@@ -299,19 +299,32 @@ def help(topic: str | None = None) -> dict[str, Any]:
 STRING_UNION = "string_union"
 
 
+class StringUnion(str):
+    """The kind of a union with a string member; scalars are the JSON types its other members take."""
+
+    scalars: frozenset[str]
+
+    def __new__(cls, members: list[dict[str, Any]]) -> StringUnion:
+        kind = super().__new__(cls, STRING_UNION)
+        kind.scalars = frozenset(m["type"] for m in members if m.get("type") in ("boolean", "integer", "number"))
+        return kind
+
+    def admits(self, value: Any) -> bool:
+        """Whether a decoded JSON scalar is of a type this union takes (a number takes integers too)."""
+        kind = {bool: "boolean", int: "integer", float: "number"}[type(value)]
+        return kind in self.scalars or (kind == "integer" and "number" in self.scalars)
+
+
 def field_types(name: str) -> dict[str, Any]:
-    """Field name to its JSON schema type: STRING_UNION for a union with a string member, None for other unions."""
+    """Field name to its JSON schema type: a StringUnion for a union with a string member, None for other unions."""
     if not exists(name):
         raise ValueError(unknown_method_message(name))
-    return {
-        key: prop.get("type")
-        or (
-            STRING_UNION
-            if any(member.get("type") == "string" for member in [*prop.get("anyOf", ()), *prop.get("oneOf", ())])
-            else None
-        )
-        for key, prop in TOOLS[name].model.model_json_schema()["properties"].items()
-    }
+    kinds: dict[str, Any] = {}
+    for key, prop in TOOLS[name].model.model_json_schema()["properties"].items():
+        members = [*prop.get("anyOf", ()), *prop.get("oneOf", ())]
+        has_string = any(member.get("type") == "string" for member in members)
+        kinds[key] = prop.get("type") or (StringUnion(members) if has_string else None)
+    return kinds
 
 
 def unknown_field_message(name: str, key: str) -> str:

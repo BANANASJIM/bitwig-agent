@@ -25,6 +25,23 @@ MIN_PROJECT_PATH_PARTS = 3
 
 PROJECT_EXTENSION = ".bwproject"
 
+PROJECT_READ_TRACKS = 50
+"""How many tracks one project.read page covers by default."""
+
+
+class ProjectReadArgs(StrictModel):
+    timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
+    include: list[Literal["mixer", "devices", "automation"]] = Field(
+        default_factory=list,
+        description="Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, "
+        "modulators.list, devices.sidechain.get), automation (automation.lanes.list, automation.points.get).",
+    )
+    includeMuted: bool = omitted(description="Also read the notes of muted tracks (they are left out by default).")
+    offset: int = Field(default=0, ge=0, le=TRACK_WINDOW - 1, description="First track row of this page.")
+    limit: int = Field(
+        default=PROJECT_READ_TRACKS, ge=1, le=TRACK_WINDOW, description="Track rows one page covers (the paging unit)."
+    )
+
 
 class CollectArgs(StrictModel):
     external: bool = omitted(description="Copy samples from outside any project folder or installed package.")
@@ -159,10 +176,29 @@ PROJECT_KEY_GET_DESCRIPTION = "Read the project Key Signature (the transport bar
 PROJECT_KEY_SET_DESCRIPTION = "Set the project Key Signature: root and/or scale, each an option label from project.key.get (case-insensitive, e.g. root 'D', scale 'Minor') or its integer value. A choice outside Bitwig's own list is invalid_params before anything is written. Changed fields are written in one native transaction, one Undo step ('Set Key Signature'), then read back from the model: per-field outcome applied/already_matched with verification native_readback, or unknown with readback_mismatch (inspect project.key.get, never retry; further key writes are refused until ack). Recording or automation write blocks it (unsafe_state); playback may run. native_unavailable without the native gate."
 EXPORT_MIDI_DESCRIPTION = "Write the notes of the Arranger timeline to a standard MIDI file through Bitwig's own Export MIDI job (the call its dialog makes; version-gated), changing no setting: type 1, 960 ticks per beat, one MIDI track per track that has content, named after it, the project tempo and time signature in the first. Launcher clips are not exported (Bitwig's rule): put them on the arranger with clips.copy first. Refused right before the job starts (an error, nothing written): an existing path (target_exists), a missing or read-only folder (invalid_target); Bitwig's writer overwrites, so a file created at that path in the milliseconds before it writes is replaced. outcome applied when Bitwig reported completion and the file reads back as MIDI: tracks [{name, notes}], notes, tempo, ticksPerBeat, bytes, verification file_readback; an arranger without notes still writes a file and adds a warning. Completed without a file: outcome unknown, reason job_failed (Bitwig shows an error dialog: ask the user to press OK, then inspect the folder). Not completed in time (deadline), or a file that does not read as MIDI (readback_mismatch): outcome unknown; inspect the file, never retry."
 
+PROJECT_READ_DESCRIPTION = (
+    "The reads a project acquisition makes, in one host job: tracks.list, arranger.list, notes.get of each arranger "
+    "instrument clip (one native job), devices.list of each track with notes, and the transport tempo and "
+    "timeSignature lanes (automation.points.get); with include also tracks.get, tracks.routing.get, devices.list, "
+    "modulators.list, devices.sidechain.get, automation.lanes.list and automation.points.get. Returns reads "
+    "[{method, target?, result | error}] where result is what that method returns for target and error is the "
+    "error it would answer ({code, reason, message, next?}); an unreadable element is an error entry, never "
+    "omitted or empty. The per-track reads cover the page of limit track rows from offset; truncated {shown, total, "
+    "nextOffset} is present when more rows follow (call again with offset = nextOffset). Read-only; no selection."
+)
+
 
 SPECS: dict[str, ToolSpec] = {
     "status": ToolSpec(StatusDetailArgs, STATUS_DESCRIPTION, True, examples=({}, {"detail": "full"})),
     "context.get": ToolSpec(StatusArgs, CONTEXT_GET_DESCRIPTION, True),
+    "project.read": ToolSpec(
+        ProjectReadArgs,
+        PROJECT_READ_DESCRIPTION,
+        True,
+        examples=({}, {"include": ["mixer", "devices", "automation"], "offset": 50}),
+        summary="Read tracks, arranger clips, every instrument clip's notes and the transport lanes in one host job; include adds mixer, devices (routing, modulators, sidechains) and automation. Each entry of reads holds one method's result or its error; page with offset from truncated.nextOffset.",
+        records="reads",
+    ),
     "project.save": ToolSpec(
         ProjectSaveArgs,
         PROJECT_SAVE_DESCRIPTION,

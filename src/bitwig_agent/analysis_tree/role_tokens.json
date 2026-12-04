@@ -1,0 +1,47 @@
+{
+  "drums": [
+    "drums",
+    "drum",
+    "beat",
+    "beats",
+    "kit"
+  ],
+  "bass": [
+    "bass",
+    "sub"
+  ],
+  "harmony": [
+    "harmony",
+    "keys",
+    "chords",
+    "chord",
+    "pad",
+    "pads",
+    "piano",
+    "strings"
+  ],
+  "lead": [
+    "lead",
+    "melody",
+    "topline"
+  ],
+  "vocals": [
+    "vocals",
+    "vocal",
+    "vox",
+    "choir",
+    "voice"
+  ],
+  "fx": [
+    "fx",
+    "sfx",
+    "riser",
+    "risers",
+    "impact",
+    "impacts",
+    "sweep",
+    "sweeps",
+    "transition",
+    "transitions"
+  ]
+}

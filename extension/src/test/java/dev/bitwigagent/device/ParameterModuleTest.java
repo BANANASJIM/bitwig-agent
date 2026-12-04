@@ -277,6 +277,73 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void anOptionParameterIsListedWithItsLabelsAndOthersWithNone() {
+        Fixture f = new Fixture();
+        f.mode.options = new ArrayList<>(List.of(Map.entry("Bypass", 0.0), Map.entry("Low-cut 4ᴾ", .5)));
+        f.synth.params.get("cutoff").options = new ArrayList<>(List.of(Map.entry("Off", 0.0), Map.entry("On", 1.0)));
+        JsonObject root = f.run("parameters.list", list(eq));
+        assertFalse(root.has("optionsNote"));
+        JsonArray rows = root.getAsJsonArray("parameters");
+        assertEquals(
+                List.of("Bypass", "Low-cut 4ᴾ"),
+                labels(rows.get(2).getAsJsonObject()),
+                "a root built-in device's option parameter lists its labels in the host's order");
+        assertFalse(rows.get(0).getAsJsonObject().has("options"), "a continuous parameter has none");
+        JsonObject nested = f.run("parameters.list", list(synth))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(List.of("Off", "On"), labels(nested), "a device inside a chain too");
+    }
+
+    @Test
+    void aListWithoutNativeAccessSaysItsOptionLabelsAreNotListed() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        JsonObject root = f.run("parameters.list", list(eq));
+        assertTrue(root.get("optionsNote").getAsString().contains("no native access"), root.toString());
+        for (JsonElement row : root.getAsJsonArray("parameters"))
+            assertFalse(row.getAsJsonObject().has("options"));
+    }
+
+    private static List<String> labels(JsonObject row) {
+        List<String> out = new ArrayList<>();
+        for (JsonElement label : row.getAsJsonArray("options")) out.add(label.getAsString());
+        return out;
+    }
+
+    @Test
+    void trueAndFalseWriteAnOnOffParameterAs1And0WithReadbackAndAnyOtherParameterRefusesThem() {
+        Fixture f = new Fixture();
+        f.mode.bool = true;
+        JsonObject on = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "true"));
+        assertEquals("applied", on.get("outcome").getAsString());
+        assertEquals("native_readback", on.get("verification").getAsString());
+        assertEquals(1, f.mode.value, 1e-9);
+        assertEquals(1, observed(on).get("value").getAsDouble(), 1e-9);
+        assertEquals(
+                "already_matched",
+                f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "true"))
+                        .get("outcome")
+                        .getAsString());
+        f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "false"));
+        assertEquals(0, f.mode.value, 1e-9);
+        assertEquals(2, f.mode.writes);
+        RpcException number =
+                f.refused("invalid_params", "parameters.set", params(Refs.parameter(eq, "gain", null), "true"));
+        assertTrue(number.getMessage().contains("not an on/off parameter"), number.getMessage());
+        assertEquals(0, f.gain.writes);
+    }
+
+    @Test
+    void trueIsNotWrittenWithoutNativeAccessWhereTheHostCannotSayWhichParametersAreOnOff() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        RpcException refused =
+                f.refused("native_unavailable", "parameters.set", params(Refs.parameter(eq, "mode", null), "true"));
+        assertTrue(refused.getMessage().contains("write 0 or 1"), refused.getMessage());
+        assertEquals(0, f.eqParameters.writes);
+    }
+
+    @Test
     void aDeviceInsideAChainIsListedAndWrittenLikeARootDevice() {
         Fixture f = new Fixture();
         JsonObject listed = f.run("parameters.list", list(synth));

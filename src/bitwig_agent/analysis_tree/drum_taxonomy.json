@@ -1,0 +1,20 @@
+{
+  "categories": ["kick", "snare_clap", "hats", "cymbals", "toms", "perc"],
+  "unclassified": "unclassified",
+  "fallback": "perc",
+  "tokens": {
+    "kick": ["kick", "bd", "bassdrum", "stomp", "kik"],
+    "snare_clap": ["snare", "sd", "clap", "rim", "rimshot", "snap", "cp"],
+    "hats": ["hat", "hihat", "hh", "shaker", "cabasa", "maracas", "oh", "ch"],
+    "cymbals": ["crash", "ride", "cymbal", "splash", "china"],
+    "toms": ["tom"],
+    "perc": ["perc", "percussion", "conga", "bongo", "marimba", "cowbell", "tambourine", "tamb", "clave"]
+  },
+  "gm": {
+    "kick": [35, 36],
+    "snare_clap": [37, 38, 39, 40],
+    "hats": [42, 44, 46],
+    "cymbals": [49, 51, 52, 53, 55, 57, 59],
+    "toms": [41, 43, 45, 47, 48, 50]
+  }
+}

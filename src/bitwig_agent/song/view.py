@@ -1,6 +1,6 @@
 """song.view levels 0 and 1: the open project as a bar-anchored, deterministic, fail-closed view.
 
-One acquisition (`project_analysis.acquire.from_host` keeps the refs and the muted tracks) and the shared metrics
+One acquisition (`project_analysis.acquire`, fed by one `project.read` job, keeps the refs and the muted tracks) and the shared metrics
 (`project.density`, `project.phrases`, `project.harmony`, run through `project_analysis.analyze`) feed the records;
 nothing is measured here. Every read is counted, an element that cannot be read is `{unknown: reason}` and listed
 under `source.unknown` (never empty, zero or false), a failing backbone read is the error it answered, and
@@ -15,43 +15,54 @@ import json
 from collections import Counter
 from contextlib import suppress
 from dataclasses import replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from bitwig_agent.analysis.pitch import key_spec, parse_key
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
-from bitwig_agent.song import notes
+from bitwig_agent.song import mix, notes
 
-GRID_LEVEL, NOTES_LEVEL = 1, 2
+GRID_LEVEL, NOTES_LEVEL, MIX_LEVEL = 1, 2, 3
 CHORD_METRICS = ("density", "phrases", "harmony")
+MIX_METRICS = ("mixer", "automation")
 DECIMALS = 9  # beats are multiples of 1/1048576: nine decimals keep every value apart and drop float noise
 
 
-class Reads:
-    """The host client with every read counted, for source.reads."""
-
-    def __init__(self, client: Any):
-        self.client = client
-        self.counts: Counter[str] = Counter()
-
-    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
-        self.counts[method] += 1
-        return await self.client.call(method, params, timeout_ms)
-
-    def summary(self) -> dict[str, Any]:
-        return {"total": sum(self.counts.values()), "byMethod": dict(sorted(self.counts.items()))}
+def summary(counts: Counter[str]) -> dict[str, Any]:
+    return {"total": sum(counts.values()), "byMethod": dict(sorted(counts.items()))}
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    reads = Reads(client)
-    song = await acquire.from_host(reads, timeout_ms, include_muted=True, keep_unreadable=True)
+class Reading(NamedTuple):
+    """What one acquisition gave: the song, the declared key (and its gap), the read counts and, at level 3, which
+    root devices are enabled."""
+
+    song: Song
+    declared: dict[str, Any]
+    gap: dict[str, Any] | None
+    reads: dict[str, Any]
+    enabled: dict[str, Any]
+
+
+async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
+    """The one acquisition behind a view; with_mix also reads the mixer, devices and automation (level 3)."""
+    inputs = frozenset(acquire.HOST_READS) if with_mix else frozenset()
+    replay = await acquire.read_project(client, include_muted=True, inputs=inputs)
+    song = await acquire.acquire(replay, timeout_ms, include_muted=True, keep_unreadable=True, inputs=inputs)
+    reads = replay.served  # the reads the acquisition made, which the one host job answered
+    enabled = await mix.read_enabled(client, song, timeout_ms, reads) if with_mix else {}
+    reads["project.key.get"] += 1
     try:
-        declared: dict[str, Any] = declared_key(await reads.call("project.key.get", {}, timeout_ms))
+        declared: dict[str, Any] = declared_key(await client.call("project.key.get", {}, timeout_ms))
         gap = None
     except BridgeError as exc:
         declared, gap = {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)
-    return build(song, declared, gap, reads.summary(), args)
+    return Reading(song, declared, gap, summary(reads), enabled)
+
+
+async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    reading = await read(client, timeout_ms, args.get("level", 1) >= MIX_LEVEL)
+    return build(reading, args)
 
 
 def unread(element: str, method: str, exc: BridgeError) -> dict[str, Any]:
@@ -74,9 +85,8 @@ def declared_key(read: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def build(
-    song: Song, declared: dict[str, Any], gap: dict[str, Any] | None, reads: dict[str, Any], args: dict[str, Any]
-) -> dict[str, Any]:
+def build(reading: Reading, args: dict[str, Any]) -> dict[str, Any]:
+    song, declared, gap, reads, enabled = reading
     level = args.get("level", 1)
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
     names = [row["ref"]["name"] for row in song.track_rows]
@@ -85,7 +95,7 @@ def build(
         raise bridge_error("invalid_params", f"No track named {unknown_tracks}.", tracks=names)
     unknown: list[dict[str, Any]] = list(song.source.get("unknown", ())) + ([gap] if gap else [])
     heard = replace(song, tracks=tuple(t for t in song.tracks if not t.mute))
-    metrics, chords_unknown = run_metrics(heard)
+    metrics, chords_unknown = run_metrics(heard, level >= MIX_LEVEL)
     if chords_unknown:
         unknown.append(chords_unknown)
     summary = metrics["song"]
@@ -107,13 +117,18 @@ def build(
             },
         },
         "sections": sections,
+        "markers": marker_records(song),
         "tracks": track_records(song),
     }
     wanted = set(args.get("tracks", names))
     body.update(deeper_levels(song, metrics["metrics"], sections, args, wanted))
+    mix_gaps: list[dict[str, Any]] = []
+    if level >= MIX_LEVEL:
+        body["mix"], mix_gaps = mix.records(song, metrics["metrics"], enabled, wanted)
+        unknown += mix_gaps
     source = {
         "kind": "project",
-        "complete": bool(song.source["complete"] and not gap and not chords_unknown),
+        "complete": bool(song.source["complete"] and not gap and not chords_unknown and not mix_gaps),
         "unknown": unknown,
         **{k: song.source[k] for k in ("partialClips",) if k in song.source},
         "excluded": [{"track": t.name, "reason": "muted", "from": "metrics"} for t in song.tracks if t.mute],
@@ -138,10 +153,12 @@ def note_view(song: Song, args: dict[str, Any], wanted: set[str]) -> dict[str, A
     return notes.view(song, wanted, window, args.get("maxNotes", notes.MAX_NOTES), gaps)
 
 
-def run_metrics(heard: Song) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """The shared metrics over the sounding tracks; harmony is unknown without the analysis extra."""
+def run_metrics(heard: Song, with_mix: bool = False) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The shared metrics over the sounding tracks (and, at level 3, the mixer and automation); harmony is unknown
+    without the analysis extra."""
+    extra = list(MIX_METRICS) if with_mix else []
     try:
-        return analyze.analyze(heard, {"metrics": list(CHORD_METRICS)}), None
+        return analyze.analyze(heard, {"metrics": [*CHORD_METRICS, *extra]}), None
     except BridgeError as exc:
         if exc.error["reason"] != "unsupported_platform":
             raise
@@ -151,7 +168,7 @@ def run_metrics(heard: Song) -> tuple[dict[str, Any], dict[str, Any] | None]:
             "reason": "unsupported_platform",
             "message": exc.error["message"],
         }
-        return analyze.analyze(heard, {"metrics": list(CHORD_METRICS[:2])}), gap
+        return analyze.analyze(heard, {"metrics": [*CHORD_METRICS[:2], *extra]}), gap
 
 
 def estimated_key(harmony: dict[str, Any] | None, gap: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -171,6 +188,15 @@ def section_records(song: Song, rows: list[dict[str, Any]]) -> list[dict[str, An
             "marker": refs.get((row["name"], row["startBeat"])),
         }
         for row in rows
+    ]
+
+
+def marker_records(song: Song) -> list[dict[str, Any]]:
+    """Every cue marker, also one that is no section (an End marker, one at or after the song end)."""
+    refs = song.marker_refs if len(song.markers) == len(song.marker_refs) else (None,) * len(song.markers)
+    return [
+        {"name": name, "startBeat": beat, "marker": ref}
+        for (name, beat), ref in sorted(zip(song.markers, refs, strict=True), key=lambda row: row[0][1])
     ]
 
 

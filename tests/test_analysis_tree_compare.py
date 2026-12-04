@@ -683,3 +683,32 @@ async def test_a_tempo_map_gives_the_same_grid_and_a_range_that_needs_a_grid_is_
     assert "need a beat grid" in message
     with_tempo = await run({"a": renders["flat"], "reference": str(path), "modes": ["dynamics"], "bpm": BPM})
     assert with_tempo["summary"]["in"] + with_tempo["summary"]["low"] + with_tempo["summary"]["high"] == 1
+
+
+# Noise floors of an A/A calibration
+
+
+def measured(**fields):
+    return compare.Measured({None: dict(fields)}, {}, {"x": 0.5})
+
+
+def test_noise_floors_are_twice_the_difference_of_two_renders_or_the_resolution_per_field():
+    first, again = measured(x=-10.0, y=1.0, only_first=3.0), measured(x=-10.2, y=1.0, only_again=4.0)
+    assert compare.noise_floors([first, again]) == {"x": 0.5, "y": 0.0}  # x: 0.4 is under the resolution 0.5
+
+
+def test_noise_floors_take_the_largest_difference_over_all_pairs_of_renders():
+    renders = [measured(x=-10.0, y=1.0), measured(x=-10.4, y=1.0), measured(x=-11.0, y=1.0)]
+    # x: the pairs differ by 0.4, 1.0 and 0.6, so the floor is 2.0 (the last pair does not set it alone)
+    assert compare.noise_floors(renders) == {"x": 2.0, "y": 0.0}
+
+
+def test_a_calibrations_floors_judge_the_change_in_place_of_a_repeat_render():
+    before, after = measured(x=-10.0, y=1.0, z=5.0), measured(x=-8.0, y=1.0, z=7.0)
+    found = compare.changes(before, after, None, {}, {"x": 3.0, "y": 0.0})
+    assert {k: v["verdict"] for k, v in found.items()} == {
+        (None, "x"): "within_noise",  # 2.0 moved, floor 3.0
+        (None, "y"): "unchanged",
+        (None, "z"): "unknown_noise",  # no floor was measured for z
+    }
+    assert found[(None, "x")]["noise"] == 3.0

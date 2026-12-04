@@ -45,7 +45,7 @@ public final class NativeChainAccess implements NativeChains.Access {
 
     private final NativeHost.Access a;
     private final DeviceSources.Native roots;
-    private final Class<?> container, parameterType, displayed;
+    private final Class<?> container, parameterType, displayed, booleanType;
     private final Method chainsOf, listed, chainList, chainDevices, chainId, chainName, chainIndex, value;
     private final Method deviceName, deviceType, enumId, enabled;
     private final Method read, write, writable, display;
@@ -89,6 +89,7 @@ public final class NativeChainAccess implements NativeChains.Access {
         write = a.exactMethod("parameter.target.write", void.class, false, double.class);
         writable = a.exactMethod("parameter.target.writable", boolean.class, false);
         displayed = a.type("parameter.controller");
+        booleanType = a.type("parameter.booleanController");
         display = a.exactMethod("parameter.controller.display", String.class, false);
         // Delete: the document's own transaction, as BitwigStudioHost.doDeleteObjects runs it.
         Class<?> doc = a.type("document");
@@ -255,6 +256,11 @@ public final class NativeChainAccess implements NativeChains.Access {
             out.add(Map.entry((String) a.invoke(o.optionLabel, option), (Double)
                     a.invoke(o.normalizedOf, range, (Integer) a.invoke(o.optionValue, option))));
         return out;
+    }
+
+    @Override
+    public boolean isBoolean(Object parameter) {
+        return booleanType.isInstance(parameter);
     }
 
     @Override

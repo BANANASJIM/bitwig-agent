@@ -98,6 +98,8 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
         int steps;
         /** An option parameter's labels and normalized values, as its automation value range lists them; else null. */
         List<Map.Entry<String, Double>> options;
+        /** An on/off parameter. */
+        boolean bool;
         /**
          * What the controller API learns of each write: the value a plug-in's display text is made from when the API
          * is next asked for it; it pushes no new text while observed (6.1.10).
@@ -243,6 +245,11 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
     @Override
     public List<Map.Entry<String, Double>> options(Object parameter) {
         return ((Param) parameter).options;
+    }
+
+    @Override
+    public boolean isBoolean(Object parameter) {
+        return ((Param) parameter).bool;
     }
 
     @Override

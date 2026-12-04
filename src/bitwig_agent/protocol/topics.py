@@ -1,6 +1,7 @@
 """Help topics: guidance that spans methods; each method's own long text is its doc."""
 
 from bitwig_agent.protocol.recipes import RECIPES
+from bitwig_agent.protocol.song import INTENT_HELP
 
 LOOP = (
     "Discover with status and tracks.list; indices are zero-based; use exact discovered targets. "
@@ -77,4 +78,5 @@ TOPICS: dict[str, str] = {
     "refs": REFS,
     "values": VALUES,
     "recipes": RECIPES,
+    "song.intent": INTENT_HELP,
 }

@@ -119,7 +119,8 @@ def test_a_steps_modulator_is_written_with_modulators_steps_set():
     [
         {"values": []},
         {"values": [0.5] * 257},
-        {"values": [129]},
+        {"values": [1.0001]},
+        {"values": [0.5, -2]},
         {"values": [True]},
         {"values": 0.5},
         {"values": [0.5], "expect": {"values": []}},
