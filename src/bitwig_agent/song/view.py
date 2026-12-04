@@ -78,7 +78,7 @@ def build(
 ) -> dict[str, Any]:
     level = args.get("level", 1)
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
-    names = [row["name"] for row in song.track_rows]
+    names = [row["ref"]["name"] for row in song.track_rows]
     unknown_tracks = [n for n in args.get("tracks", []) if n not in names]
     if unknown_tracks:
         raise bridge_error("invalid_params", f"No track named {unknown_tracks}.", tracks=names)
@@ -168,10 +168,10 @@ def track_records(song: Song) -> list[dict[str, Any]]:
         found = parsed.get(row["ref"]["id"])
         out.append(
             {
-                "name": row["name"],
+                "name": row["ref"]["name"],
                 "type": row.get("type"),
                 "ref": row["ref"],
-                "parent": by_id[parent["id"]]["name"] if parent and parent.get("id") in by_id else None,
+                "parent": by_id[parent["id"]]["ref"]["name"] if parent and parent.get("id") in by_id else None,
                 "mute": bool(row.get("mute")),
                 **({"drums": found.drums} if found and found.notes else {}),
             }
