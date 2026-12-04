@@ -17,16 +17,14 @@ from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, welch
 
 from bitwig_agent.analysis.metrics import Metric
-from bitwig_agent.audio import bandsplit
+from bitwig_agent.audio import bandsplit, thirdoctave
 from bitwig_agent.audio.source import Signal, WavError
 from bitwig_agent.audio.spans import Clip
 
 FFT_SIZE = 8192
-THIRD_OCTAVE_EDGE = 2 ** (1 / 6)
 LTAS_RANGE_HZ = (25.0, 16000.0)  # centres kept
 LTAS_FLOOR_DB = -100.0  # a band below this (re total) does not count towards the tilt
 MIN_SAMPLES = 1024
-SILENT_POWER = 1e-20
 DEFAULT_HF_BAND = (4000.0, 12000.0)
 DEFAULT_SPIKE_DB = 8.0
 DEFAULT_MAX_SPIKES = 10
@@ -58,22 +56,12 @@ METHOD = (
 )
 
 
-def third_octave_centers(top_hz: float) -> list[float]:
-    """ISO 266 base-ten 1/3-octave centres (1000 * 2^(k/3)) inside LTAS_RANGE_HZ and below top_hz."""
-    lo, hi = LTAS_RANGE_HZ
-    return [c for c in (1000 * 2.0 ** (k / 3) for k in range(-16, 15)) if lo <= c <= min(hi, top_hz)]
-
-
 def ltas(x: Signal, rate: int) -> tuple[list[float], list[float]]:
     """1/3-octave levels in dB re the summed power of the bands, and their centres."""
     freqs, power = welch(x, rate, nperseg=min(FFT_SIZE, len(x)))
-    centers = third_octave_centers(rate / 2 / THIRD_OCTAVE_EDGE)
-    bands = np.array([power[(freqs >= c / THIRD_OCTAVE_EDGE) & (freqs < c * THIRD_OCTAVE_EDGE)].sum() for c in centers])
-    total = float(bands.sum())
-    if total < SILENT_POWER:
-        return [], centers
-    levels = 10 * np.log10(np.maximum(bands, SILENT_POWER) / total)
-    return [round(float(v), 2) for v in levels], centers
+    band_centers = thirdoctave.centers(LTAS_RANGE_HZ[0], min(LTAS_RANGE_HZ[1], rate / 2 / thirdoctave.EDGE_RATIO))
+    levels = thirdoctave.levels_db(thirdoctave.band_power(freqs, power, band_centers))
+    return ([] if levels is None else [round(float(v), 2) for v in levels]), band_centers
 
 
 def tilt(levels: list[float], centers: list[float]) -> float | None:
@@ -85,12 +73,11 @@ def tilt(levels: list[float], centers: list[float]) -> float | None:
     return round(float(np.polyfit(octaves, db, 1)[0]), 3)
 
 
-def hf_envelope_db(clip: Clip, band: bandsplit.Band) -> Signal:
-    """dBFS of the band's RMS over HOP_SECONDS hops of the clip body."""
+def hf_envelope_db(clip: Clip, band: bandsplit.Band, hop: int) -> Signal:
+    """dBFS of the band's RMS over hops of hop samples of the clip body."""
     rate = clip.rate
     lead = bandsplit.lead_samples([band], rate)
     filtered = bandsplit.bandpass_span(clip.signal, rate, band, (clip.start, clip.end), lead)
-    hop = round(HOP_SECONDS * rate)
     frames = len(filtered) // hop
     rms = np.sqrt(np.mean(filtered[: frames * hop].reshape(frames, hop) ** 2, axis=1))
     return 20 * np.log10(np.maximum(rms, 1e-12))
@@ -100,18 +87,20 @@ def hf_spikes(
     clip: Clip, band: bandsplit.Band, spike_db: float, max_spikes: int, beats_per_bar: float
 ) -> dict[str, Any]:
     """p50, p99 and their difference of the band's envelope, and its spikes: count, rate and the strongest ones."""
-    env = hf_envelope_db(clip, band)
+    hop = max(1, round(HOP_SECONDS * clip.rate))
+    hop_seconds = hop / clip.rate  # the frames are whole samples, so times and rates follow the actual hop
+    env = hf_envelope_db(clip, band, hop)
     if len(env) < MIN_ENVELOPE_FRAMES:
         return {"hfNote": f"the span is too short for the {HOP_SECONDS * 1000:g} ms high-band envelope"}
     p50, p99 = (float(v) for v in np.percentile(env, [50, 99]))
-    size = max(3, round(BASELINE_SECONDS / HOP_SECONDS)) | 1
+    size = max(3, round(BASELINE_SECONDS / hop_seconds)) | 1
     excess = env - median_filter(env, size=size, mode="nearest")
-    peaks, _ = find_peaks(excess, height=spike_db, distance=max(1, round(MIN_SPIKE_GAP_SECONDS / HOP_SECONDS)))
-    minutes = len(env) * HOP_SECONDS / 60
+    peaks, _ = find_peaks(excess, height=spike_db, distance=max(1, round(MIN_SPIKE_GAP_SECONDS / hop_seconds)))
+    minutes = len(env) * hop_seconds / 60
     strongest = sorted(peaks, key=lambda i: -excess[i])[:max_spikes]
     rows = []
     for i in sorted(int(p) for p in strongest):
-        t = float(clip.start_seconds + (i + 0.5) * HOP_SECONDS)
+        t = clip.start / clip.rate + (i + 0.5) * hop_seconds
         row: dict[str, Any] = {"t": round(t, 3), "excessDb": round(float(excess[i]), 1)}
         if clip.tempo is not None:
             beat = clip.beat(t)

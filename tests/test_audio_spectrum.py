@@ -5,9 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from audio_support import BPM, RATE, run, tone, write
 from pydantic import ValidationError
 from scipy.signal import butter, sosfilt
-from test_audio_sections import BPM, RATE, run, tone, write
 
 from bitwig_agent.audio import spectrum
 from bitwig_agent.errors import BridgeError
@@ -30,13 +30,13 @@ def pink(seconds, db=-20.0):
     return x / np.std(x) * 10 ** (db / 20)
 
 
-def hf_bursts(seconds, times, burst_db=-10.0, bed_db=-45.0):
-    """A quiet 4-12 kHz noise bed with 20 ms louder bursts starting at the given times."""
-    sos = butter(4, [4000, 12000], "bp", fs=RATE, output="sos")
-    x = sosfilt(sos, white(seconds, bed_db + 4))
+def hf_bursts(seconds, times, burst_db=-10.0, bed_db=-45.0, rate=RATE, band=(4000, 12000)):
+    """A quiet noise bed in the band with 20 ms louder bursts starting at the given times."""
+    sos = butter(4, band, "bp", fs=rate, output="sos")
+    x = sosfilt(sos, white(seconds, bed_db + 4, rate))
     for t in times:
-        i = int(t * RATE)
-        x[i : i + int(0.02 * RATE)] += sosfilt(sos, white(0.02, burst_db + 4))
+        i = int(t * rate)
+        x[i : i + int(0.02 * rate)] += sosfilt(sos, white(0.02, burst_db + 4, rate))
     return x
 
 
@@ -79,6 +79,23 @@ def test_bursts_over_a_quiet_bed_are_counted_and_placed_on_their_bar(tmp_path):
     assert all(s["excessDb"] > 25 for s in out["spikes"])
     assert out["hfP99MinusP50Db"] < 5  # four 20 ms bursts are under 1 % of the frames, so p99 stays on the bed
     assert out["spikes"][1]["beat"] == pytest.approx(5.0, abs=0.1)
+
+
+def test_times_and_rate_follow_the_actual_hop_at_11025_hz(tmp_path):
+    times = [10.0, 150.0, 290.0]  # a 10 ms hop is 110.25 samples there: an assumed hop would drift 0.7 s by the last
+    x = hf_bursts(300, times, rate=11025, band=(4000, 5400))
+    out = run(write(tmp_path / "r.wav", x, x, rate=11025), mode="spectrum")
+    assert out["hfSpikes"] == 3
+    assert [s["t"] for s in out["spikes"]] == pytest.approx([t + 0.01 for t in times], abs=0.03)
+    assert out["hfSpikesPerMinute"] == pytest.approx(3 / 5, rel=0.01)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_non_finite_samples_are_refused_not_measured(tmp_path, bad):
+    x = white(1)
+    x[100] = bad
+    with pytest.raises(BridgeError, match="NaN or infinite"):
+        run(write(tmp_path / "n.wav", x, x), mode="spectrum")
 
 
 def test_frequent_bursts_widen_p99_over_p50(tmp_path):
