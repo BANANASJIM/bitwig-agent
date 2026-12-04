@@ -103,7 +103,7 @@ def _encode_request(method: str, params: dict[str, Any], timeout_ms: int) -> tup
     request = {"id": request_id, "method": method, "params": params, "timeoutMs": timeout_ms, "protocol": PROTOCOL}
     payload = (json.dumps(request, allow_nan=False, separators=(",", ":")) + "\n").encode("utf-8")
     if len(payload) > MAX_MESSAGE_BYTES:
-        raise ValueError(f"Request exceeds {mebibytes(MAX_MESSAGE_BYTES)}")
+        raise InputError(f"Request payload is too large: it exceeds {mebibytes(MAX_MESSAGE_BYTES)}; send less data")
     return request_id, payload
 
 

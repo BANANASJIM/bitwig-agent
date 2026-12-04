@@ -1,13 +1,14 @@
 import pytest
 
+from bitwig_agent.analysis_tree.audio_compare import analyze_params
 from bitwig_agent.core import composed
 from bitwig_agent.core.invoke import Error, Result, invoke, prepare, stopped
-from bitwig_agent.errors import HostChanged, bridge_error, unknown_result
+from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.frontends.cli import exit_code
 from bitwig_agent.protocol import TOOLS, export_bundle
 from bitwig_agent.protocol.base import REASONS, SUCCEEDED, ErrorCode, InputError, Outcome, vocabulary
 from bitwig_agent.protocol.registry import INSPECT, with_inspect
-from bitwig_agent.protocol.topics import OUTCOMES
+from bitwig_agent.protocol.topics import LOOP, OUTCOMES
 
 pytestmark = pytest.mark.anyio
 
@@ -147,7 +148,7 @@ TRACK = {"kind": "track", "trackId": "11111111-1111-1111-1111-111111111111", "na
         (
             "clips.insert",
             {"to": TRACK, "name": "x", "length": 4},
-            ["to:", "kind slot", "launcher.list", "got a track ref"],
+            ["to:", "kind slot", "launcher.list", "object with track, start", "got a track ref"],
         ),
         (
             "notes.set",
@@ -176,3 +177,16 @@ async def test_a_describe_query_without_a_word_is_invalid_params(method):
     envelope = await invoke(method, {"query": "!!"})
     assert isinstance(envelope, Error)
     assert (envelope.error["code"], envelope.error["message"]) == ("invalid_params", "query needs at least one word")
+
+
+def test_audio_analyze_arguments_built_from_the_callers_stay_invalid_params():
+    with pytest.raises(BridgeError) as caught:
+        analyze_params({"path": "/tmp/a.wav", "mode": "loudness", "bogusField": 1})
+    assert caught.value.error["code"] == "invalid_params"
+    assert "bogusField" in caught.value.error["message"]
+    assert analyze_params({"path": "/tmp/a.wav", "mode": "loudness"})["mode"] == "loudness"
+
+
+def test_the_guides_carve_internal_out_of_nothing_changed():
+    assert "Every error but internal means nothing changed" in LOOP
+    assert "write may have partly applied" in OUTCOMES

@@ -34,8 +34,8 @@ def _models_in(annotation: Any) -> list[type[BaseModel]]:
     return [m for arg in typing.get_args(annotation) for m in _models_in(arg)]
 
 
-def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
-    """Accepted field names of the model(s) found by walking `parent` (a pydantic loc minus its last key) from the tool's args."""
+def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
+    """The model(s) found by walking `parent` (a pydantic loc minus its last key) from the tool's args."""
     models = [TOOLS[method].model]
     for part in parent:
         if isinstance(part, int):
@@ -49,6 +49,12 @@ def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
             ]
         else:  # a union member appears in the loc by its class name
             models = [model for model in models if model.__name__ == part] or models
+    return models
+
+
+def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
+    """Accepted field names of the model(s) found by walking `parent` from the tool's args."""
+    models = _models_at(method, parent)
     return list(dict.fromkeys(name for model in models for name in model.model_fields if name != "timeoutMs"))
 
 
@@ -100,6 +106,12 @@ def _kinds(tags: Sequence[str]) -> str:
     return " or ".join(f"{tag} (read with {READS[tag]})" for tag in tags)
 
 
+def _or_fields(method: str, field: tuple[Any, ...]) -> str:
+    """The other shapes a field takes besides a ref (clips.insert to: an arranger {track, start})."""
+    others = [m for m in _models_at(method, field) if "kind" not in m.model_fields]
+    return "".join(f", or an object with {', '.join(m.model_fields)}" for m in others)
+
+
 def _wrong_ref(method: str, error: Any) -> tuple[tuple[Any, ...], str] | None:
     """A ref of the wrong kind: the field it was passed in and a message naming the kind it takes and the read that
     returns it. The loc is the field's own (union-member names dropped) so the member errors under it are replaced."""
@@ -107,12 +119,15 @@ def _wrong_ref(method: str, error: Any) -> tuple[tuple[Any, ...], str] | None:
     if error["type"] == "union_tag_invalid":
         tags = re.findall(r"'([^']+)'", ctx.get("expected_tags", ""))
         if loc and tags and all(tag in READS for tag in tags) and ctx.get("tag"):
-            return loc, f"{_path(loc)}: expected a ref of kind {_kinds(tags)}, got a {ctx['tag']} ref"
+            return loc, f"{_path(loc)}: expected a ref of kind {_kinds(tags)}; got a {ctx['tag']} ref"
     elif error["type"] == "literal_error" and loc[-1:] == ("kind",) and len(loc) > 1 and "input" in error:
         tag = str(ctx.get("expected", "")).strip("'")
         field = loc[:-1] if loc[-2] in _fields_at(method, loc[:-2]) else loc[:-2]
         if tag in READS and field:
-            return field, f"{_path(field)}: expected a ref of kind {_kinds([tag])}, got a {error['input']} ref"
+            return (
+                field,
+                f"{_path(field)}: expected a ref of kind {_kinds([tag])}{_or_fields(method, field)}; got a {error['input']} ref",
+            )
     return None
 
 

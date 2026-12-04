@@ -16,11 +16,19 @@ from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.reference import Reference, Stat
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
-from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol import invalid_params_message, validate_call
 from bitwig_agent.protocol.audio import needs_grid
 
 COMPARE_KEYS = frozenset({"a", "b", "repeat", "modes", "reference", "level", "targets", "limit"})
 EXPORT_KEYS = frozenset({"paths", "outPath", "overwrite", "modes", "level"})
+
+
+def analyze_params(args: Mapping[str, Any]) -> dict[str, Any]:
+    """The validated audio.analyze arguments built from the caller's: a refusal is invalid_params, the caller's to fix."""
+    try:
+        return validate_call("audio.analyze", dict(args))[0]
+    except ValueError as exc:
+        raise bridge_error("invalid_params", invalid_params_message("audio.analyze", exc)) from exc
 
 
 async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, Any]) -> compare.Measured:
@@ -28,8 +36,7 @@ async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, A
     results = {}
     for mode in modes:
         shared = {k: v for k, v in analyze_args.items() if mode == "hits" or k != "hits"}
-        params, _ = validate_call("audio.analyze", {**shared, "path": path, "mode": mode})
-        results[mode] = await pipewire.analyze(params)
+        results[mode] = await pipewire.analyze(analyze_params({**shared, "path": path, "mode": mode}))
     return compare.measurements(results)
 
 
