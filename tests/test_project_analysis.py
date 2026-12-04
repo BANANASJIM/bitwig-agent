@@ -98,6 +98,19 @@ def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_lo
     assert [(n.start, n.duration) for n in acquire.placed(cut, long_note)] == [(0, 2), (2, 2)]
 
 
+def arranger_clip(track, name, start, length, kind="instrument"):
+    ref = {"kind": "clip", "track": track, "start": start, "name": name}
+    return {
+        "ref": ref,
+        "name": name,
+        "start": start,
+        "length": length,
+        "kind": kind,
+        "loopEnabled": False,
+        "playStart": 0,
+    }
+
+
 class Host:
     """The read methods project.analyze calls, over a small arrangement."""
 
@@ -115,39 +128,12 @@ class Host:
             {"ref": vox, "name": "Vox", "mute": False},
             {"ref": muted, "name": "Muted", "mute": True},
         ]
-        clip = {"loopEnabled": False, "playStart": 0}
         self.clips = [
-            {
-                "ref": {"kind": "clip", "track": keys, "start": 0, "name": "k"},
-                "start": 0,
-                "length": 8,
-                "kind": "instrument",
-                **clip,
-            },
-            {
-                "ref": {"kind": "clip", "track": drums, "start": 4, "name": "d"},
-                "start": 4,
-                "length": 4,
-                "kind": "instrument",
-                **clip,
-            },
-            {
-                "ref": {"kind": "clip", "track": vox, "start": 8, "name": "v"},
-                "start": 8,
-                "length": 4,
-                "kind": "audio",
-                **clip,
-            },
-            {
-                "ref": {"kind": "clip", "track": muted, "start": 0, "name": "m"},
-                "start": 0,
-                "length": 4,
-                "kind": "instrument",
-                **clip,
-            },
+            arranger_clip(keys, "k", 0, 8),
+            arranger_clip(drums, "d", 4, 4),
+            arranger_clip(vox, "v", 8, 4, "audio"),
+            arranger_clip(muted, "m", 0, 4),
         ]
-        for row in self.clips:
-            row["name"] = row["ref"]["name"]
         self.complete = complete
 
     async def call(self, method, params, timeout_ms=5000):
@@ -225,6 +211,7 @@ def test_a_midi_file_gives_tracks_markers_drums_and_tempo(tmp_path):
     model = acquire.from_midi(path)
     assert [(t.name, t.drums) for t in model.tracks] == [("Lead", False), ("track 2", True)]
     assert model.sections == (SongSection("drop", 0, 8),)
+    assert isinstance(model.tempo, ConstantTempo)
     assert (round(model.tempo.bpm, 3), model.source["tempoChanges"]) == (140, 2)
 
 
