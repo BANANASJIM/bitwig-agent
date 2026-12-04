@@ -23,6 +23,7 @@ public final class MethodSpecsTest {
             "modulators.delete",
             "parameters.set",
             "modulators.map",
+            "modulators.steps.set",
             "modulators.unmap");
 
     public static JsonObject bundle() {

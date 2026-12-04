@@ -753,9 +753,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         String kind = a.kind(parameter);
         if (kind == null)
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "This modulator control family is not writable here.");
-        if (kind.equals("steps")) return setSteps(op, s, bound, ref, input, expect, check, dispatch);
-        if (input.form == ValueInput.Form.STEPS)
-            throw Errors.invalid("A list of step values is only for a modulator's Steps control.");
+        if (kind.equals("steps"))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "A step array is written with modulators.steps.set.");
         JsonObject before = a.value(parameter, check, new ArrayList<>());
         if (expect != null) {
             JsonElement now = before.get("value");
@@ -814,23 +813,25 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     }
 
     /**
-     * Writes a Steps modulator's step array: the same prefix semantics as grid.steps (the list is written from step 0,
-     * steps beyond it stay), an optional expect compared with the live prefix of its own length, and exact readback of
-     * the whole array.
+     * Writes a Steps modulator's step array (modulators.steps.set): the same prefix semantics as grid.steps (the list is
+     * written from step 0, steps beyond it stay), an optional expect compared with the live prefix of its own length,
+     * and exact readback of the whole array.
      */
-    private JsonObject setSteps(
+    JsonObject setSteps(
             HostOperation op,
-            Scope s,
-            ParameterResolver.NativeParameter bound,
+            ParameterResolver.ModuleParameter target,
+            JsonObject deviceRef,
             JsonObject ref,
-            ValueInput input,
-            JsonObject expect,
+            JsonArray values,
+            JsonArray expect,
             Runnable check,
             Runnable dispatch) {
+        Scope s = new Scope(target.device, deviceRef, check);
+        ParameterResolver.NativeParameter bound = target.bind(this, a.natives(), check);
         Object modulator = bound.owner, parameter = bound.parameter;
-        if (input.form != ValueInput.Form.STEPS)
-            throw Errors.invalid("A Steps control takes a list of step values, as modulators.list reads them.");
-        float[] wanted = floats(input.steps);
+        if (!"steps".equals(a.kind(parameter)))
+            throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The target is not a step array.");
+        float[] wanted = floats(values);
         float[] live = a.steps(parameter);
         requireWritableSteps(expect, live, wanted.length);
         a.requireParameterWritable(s.device, s.collection, modulator, parameter, check);
@@ -866,8 +867,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
         fields.add(
                 "value",
                 Results.field(
-                        input.steps,
-                        input.steps,
+                        values,
+                        values,
                         changed ? Outcome.APPLIED : Outcome.ALREADY_MATCHED,
                         null,
                         Verification.NATIVE_READBACK));
@@ -882,12 +883,12 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     }
 
     /** The list must fit the array, and an expect must equal the live prefix of its own length. */
-    private static void requireWritableSteps(JsonObject expect, float[] live, int count) {
+    private static void requireWritableSteps(JsonArray expect, float[] live, int count) {
         if (count > live.length)
             throw Errors.notApplied(
                     Reason.OUT_OF_BOUNDS, "The list has more steps than the modulator's array (" + live.length + ").");
         if (expect == null) return;
-        float[] prefix = floats(expect.getAsJsonArray("value"));
+        float[] prefix = floats(expect);
         if (prefix.length > live.length) stale("expect.value is longer than the modulator's step array.");
         if (!GridStepArrayWriter.same(prefix, Arrays.copyOf(live, prefix.length))) {
             JsonObject observed = new JsonObject();

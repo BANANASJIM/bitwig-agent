@@ -221,16 +221,6 @@ public final class ParameterModuleTest {
     }
 
     @Test
-    void aListOfStepValuesIsOnlyForAModulatorControl() {
-        Fixture f = new Fixture();
-        JsonObject params = new JsonObject();
-        params.add("target", Refs.parameter(eq, "CONTENTS/GAIN", null));
-        params.add("value", JsonParser.parseString("[0.5]"));
-        RpcException refused = assertThrows(RpcException.class, () -> f.parameters.validate("parameters.set", params));
-        assertTrue(refused.getMessage().contains("modulator's Steps control"), refused.getMessage());
-    }
-
-    @Test
     void listingGivesEveryParameterItsRefNameAndValueAndNoDisplayUntilTheHostReportsOne() {
         Fixture f = new Fixture();
         f.eqParameters.displays.clear();

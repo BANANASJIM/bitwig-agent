@@ -48,6 +48,11 @@ def _streamed_wav(path: str) -> io.BytesIO | None:
     return None
 
 
+def rms(x: Signal) -> float:
+    """Root mean square of x; 0 for an empty signal."""
+    return float(np.sqrt(np.mean(x * x))) if len(x) else 0.0
+
+
 @dataclass(frozen=True)
 class Source:
     """A decoded file: every channel as floats in -1..1."""

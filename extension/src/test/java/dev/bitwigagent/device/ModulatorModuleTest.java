@@ -545,6 +545,45 @@ public final class ModulatorModuleTest {
         assertTrue(op.dispatched());
     }
 
+    private static JsonObject stepsSet(JsonObject target, String values, String expect) {
+        JsonObject p = new JsonObject();
+        p.add("target", target);
+        p.add("values", JsonParser.parseString(values));
+        if (expect != null) p.add("expect", HostFixture.json("{\"values\":" + expect + "}"));
+        return p;
+    }
+
+    @Test
+    void stepValuesAreWrittenThroughModulatorsStepsSetAndMayPlayButNotRecord() {
+        Fixture f = new Fixture();
+        JsonObject target = ModulatorEditorTest.addSteps(f.model, f.ref);
+        HostOperation op = f.finish(f.start(f.edits, "modulators.steps.set", stepsSet(target, "[1,-1]", "[0,0.5]")));
+        JsonObject result = op.result.join();
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertEquals("native_readback", result.get("verification").getAsString());
+        assertEquals(target, result.get("ref"));
+        assertTrue(op.dispatched());
+        HostOperation stale = f.finish(f.start(f.edits, "modulators.steps.set", stepsSet(target, "[0]", "[5]")));
+        assertRpcError("target_changed", stale);
+        Fixture playing = new Fixture();
+        playing.host.transport.child("isPlaying").emit(true);
+        JsonObject other = ModulatorEditorTest.addSteps(playing.model, playing.ref);
+        assertEquals(
+                "applied",
+                playing.finish(playing.start(playing.edits, "modulators.steps.set", stepsSet(other, "[1]", null)))
+                        .result
+                        .join()
+                        .get("outcome")
+                        .getAsString());
+        Fixture recording = new Fixture();
+        recording.host.transport.child("isArrangerRecordEnabled").emit(true);
+        JsonObject third = ModulatorEditorTest.addSteps(recording.model, recording.ref);
+        HostOperation refused = recording.finish(
+                recording.start(recording.edits, "modulators.steps.set", stepsSet(third, "[1]", null)));
+        assertRpcError("unsafe_state", refused);
+        assertFalse(refused.dispatched());
+    }
+
     @Test
     void anExpectMismatchOnAModulatorControlWritesNothing() {
         Fixture f = new Fixture();
@@ -715,7 +754,12 @@ public final class ModulatorModuleTest {
                 "primary_modulators_on_root_device_or_track_controls",
                 section.get("scope").getAsString());
         assertEquals(
-                List.of("modulators.delete", "modulators.insert", "modulators.map", "modulators.unmap"),
+                List.of(
+                        "modulators.delete",
+                        "modulators.insert",
+                        "modulators.map",
+                        "modulators.steps.set",
+                        "modulators.unmap"),
                 section.getAsJsonArray("editMethods").asList().stream()
                         .map(JsonElement::getAsString)
                         .collect(java.util.stream.Collectors.toList()));

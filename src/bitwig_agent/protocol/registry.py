@@ -25,6 +25,7 @@ from bitwig_agent.protocol import (
     routing,
     sampler,
     scenes,
+    song,
     tracks,
     transport,
 )
@@ -35,6 +36,7 @@ from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, check_capa
 _DOMAINS = (
     project,
     analysis,
+    song,
     diagnostics,
     recovery,
     tracks,
@@ -117,6 +119,7 @@ INSPECT: dict[str, str] = {
     "modulators.delete": "modulators.list",
     "modulators.map": "modulators.get",
     "modulators.unmap": "modulators.get",
+    "modulators.steps.set": "modulators.get",
     "launcher.stop": "launcher.list",
     "launcher.returnToArrangement": "launcher.list",
     "clips.insert": "launcher.list",

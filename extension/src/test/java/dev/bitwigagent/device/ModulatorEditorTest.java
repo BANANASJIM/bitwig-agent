@@ -695,6 +695,23 @@ public final class ModulatorEditorTest {
             return runMap(map(from, to, more, true), d);
         }
 
+        /** setSteps with the list and an optional expected prefix; result, or the thrown error. */
+        JsonObject steps(JsonObject ref, String valuesJson, String expectJson, int[] d) {
+            ParameterResolver.ModuleParameter target = new ParameterResolver.ModuleParameter(ref, source);
+            JsonArray expect = expectJson == null
+                    ? null
+                    : JsonParser.parseString(expectJson).getAsJsonArray();
+            return editor.setSteps(
+                    new HostOperation(Long.MAX_VALUE),
+                    target,
+                    device,
+                    ref,
+                    JsonParser.parseString(valuesJson).getAsJsonArray(),
+                    expect,
+                    OK,
+                    () -> d[0]++);
+        }
+
         /** setValue with the bare or object value; result, or the thrown error. */
         JsonObject set(JsonObject ref, String valueJson, String expectJson, int[] d) {
             ParameterResolver.ModuleParameter target = new ParameterResolver.ModuleParameter(ref, source);
@@ -1472,11 +1489,15 @@ public final class ModulatorEditorTest {
 
     /** A Steps modulator with an output and an eight-entry array, as the kawaii v6 run's modulators list showed it. */
     static JsonObject addSteps(Env e) {
+        return addSteps(e.f, e.device);
+    }
+
+    static JsonObject addSteps(Fake f, JsonObject device) {
         Modulator steps = new Modulator(STEPS, new UUID(8, 3), "Steps");
         steps.children.add(new Source("OUT", steps));
         steps.children.add(new StepArray("DATA", steps, 0, 0.5f, -0.5f, 0.25f, 0, 0, 0, 1));
-        e.f.members.add(steps);
-        return Refs.parameter(Refs.modulator(e.device, STEPS.toString(), "Steps"), "DATA", null);
+        f.members.add(steps);
+        return Refs.parameter(Refs.modulator(device, STEPS.toString(), "Steps"), "DATA", null);
     }
 
     static StepArray data(Env e) {
@@ -1508,7 +1529,7 @@ public final class ModulatorEditorTest {
         Env e = new Env();
         JsonObject ref = addSteps(e);
         int[] d = {0};
-        JsonObject result = e.set(ref, "[1,-1,0.75]", "{\"value\":[0,0.5,-0.5]}", d);
+        JsonObject result = e.steps(ref, "[1,-1,0.75]", "[0,0.5,-0.5]", d);
         assertEquals("applied", result.get("outcome").getAsString());
         assertEquals(1, d[0]);
         assertArrayEquals(new float[] {1, -1, 0.75f, 0.25f, 0, 0, 0, 1}, data(e).data);
@@ -1530,7 +1551,7 @@ public final class ModulatorEditorTest {
         Env e = new Env();
         JsonObject ref = addSteps(e);
         int[] d = {0};
-        JsonObject result = e.set(ref, "[-0.0,0.5,-0.5]", null, d);
+        JsonObject result = e.steps(ref, "[-0.0,0.5,-0.5]", null, d);
         assertEquals("already_matched", result.get("outcome").getAsString());
         assertEquals(0, d[0]);
         assertFalse(result.get("mutationDispatched").getAsBoolean());
@@ -1541,11 +1562,11 @@ public final class ModulatorEditorTest {
         Env e = new Env();
         JsonObject ref = addSteps(e);
         int[] d = {0};
-        RpcException stale = assertRpcError("target_changed", () -> e.set(ref, "[1]", "{\"value\":[0,0.25]}", d));
+        RpcException stale = assertRpcError("target_changed", () -> e.steps(ref, "[1]", "[0,0.25]", d));
         assertEquals(HostFixture.json("{\"value\":[0,0.5,-0.5,0.25,0,0,0,1]}"), stale.observed);
         assertEquals(0, d[0]);
         assertEquals(0, data(e).data[0]);
-        assertRpcError("target_changed", () -> e.set(ref, "[1]", "{\"value\":[0,0,0,0,0,0,0,0,0]}", d));
+        assertRpcError("target_changed", () -> e.steps(ref, "[1]", "[0,0,0,0,0,0,0,0,0]", d));
     }
 
     @Test
@@ -1553,11 +1574,11 @@ public final class ModulatorEditorTest {
         Env e = new Env();
         JsonObject ref = addSteps(e);
         int[] d = {0};
-        assertRpcError("out_of_bounds", () -> e.set(ref, "[0,0,0,0,0,0,0,0,0]", null, d));
-        assertRpcError("invalid_params", () -> e.set(ref, "0.5", null, d));
-        assertRpcError("invalid_params", () -> e.set(e.rate, "[0.5]", null, d));
+        assertRpcError("out_of_bounds", () -> e.steps(ref, "[0,0,0,0,0,0,0,0,0]", null, d));
+        assertRpcError("unsupported_scope", () -> e.steps(e.rate, "[0.5]", null, d));
+        assertRpcError("unsupported_scope", () -> e.set(ref, "0.5", null, d));
         data(e).writable = false;
-        assertRpcError("unsafe_state", () -> e.set(ref, "[1]", null, d));
+        assertRpcError("unsafe_state", () -> e.steps(ref, "[1]", null, d));
         assertEquals(0, d[0]);
     }
 
@@ -1567,7 +1588,7 @@ public final class ModulatorEditorTest {
         JsonObject ref = addSteps(e);
         int[] d = {0};
         e.f.ignoreWrites = true;
-        RpcException lost = assertThrows(RpcException.class, () -> e.set(ref, "[1]", null, d));
+        RpcException lost = assertThrows(RpcException.class, () -> e.steps(ref, "[1]", null, d));
         assertEquals("readback_mismatch", lost.reason.wire());
         assertTrue(lost.unknown, "a lost step array write is unknown");
         assertEquals(1, d[0]);

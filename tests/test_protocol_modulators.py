@@ -103,33 +103,40 @@ def test_a_modulator_control_is_written_with_parameters_set():
         assert params["value"] == value
 
 
-def test_a_steps_modulator_takes_a_step_list_with_a_list_expect():
-    target = {"kind": "parameter", "owner": MODULATOR, "id": "DATA"}
+STEPS_TARGET = {"kind": "parameter", "owner": MODULATOR, "id": "DATA"}
+
+
+def test_a_steps_modulator_is_written_with_modulators_steps_set():
     params, _ = validate_call(
-        "parameters.set", {"target": target, "value": [0.5, -1, 0], "expect": {"value": [0, 0.25]}}
+        "modulators.steps.set", {"target": STEPS_TARGET, "values": [0.5, -1, 0], "expect": {"values": [0, 0.25]}}
     )
-    assert params["value"] == [0.5, -1, 0]
-    validate_call("parameters.set", {"target": target, "value": [0.5] * 256})
+    assert params["values"] == [0.5, -1, 0]
+    validate_call("modulators.steps.set", {"target": STEPS_TARGET, "values": [0.5] * 256})
 
 
 @pytest.mark.parametrize(
     "call",
     [
-        {"value": []},
-        {"value": [0.5] * 257},
-        {"value": [129]},
-        {"value": [True]},
-        {"value": [0.5], "expect": {"value": 0.5}},
-        {"value": 0.5, "expect": {"value": [0.5]}},
+        {"values": []},
+        {"values": [0.5] * 257},
+        {"values": [129]},
+        {"values": [True]},
+        {"values": 0.5},
+        {"values": [0.5], "expect": {"values": []}},
+        {"values": [0.5], "expect": {"value": [0.5]}},
     ],
 )
-def test_a_step_list_is_bounded_and_pairs_only_with_a_list_expect(call):
-    target = {"kind": "parameter", "owner": MODULATOR, "id": "DATA"}
+def test_a_step_list_is_bounded(call):
     with pytest.raises(ValidationError):
-        validate_call("parameters.set", {"target": target, **call})
+        validate_call("modulators.steps.set", {"target": STEPS_TARGET, **call})
 
 
-def test_a_step_list_is_only_for_a_modulator_control():
+def test_steps_set_takes_a_modulator_parameter_ref_only():
     device_target = {"kind": "parameter", "owner": DEVICE, "id": "CONTENTS/GAIN"}
-    with pytest.raises(ValidationError, match="only for a modulator"):
-        validate_call("parameters.set", {"target": device_target, "value": [0.5]})
+    with pytest.raises(ValidationError):
+        validate_call("modulators.steps.set", {"target": device_target, "values": [0.5]})
+
+
+def test_parameters_set_stays_scalar():
+    with pytest.raises(ValidationError):
+        validate_call("parameters.set", {"target": STEPS_TARGET, "value": [0.5]})

@@ -183,6 +183,7 @@ final class ResultContractTest {
             "modulators.delete",
             "modulators.insert",
             "modulators.map",
+            "modulators.steps.set",
             "modulators.unmap",
             "notes.get",
             "parameters.set",
