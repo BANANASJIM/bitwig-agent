@@ -3,17 +3,21 @@
 From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
-under source.excluded. The host path assumes one meter and tempo (the time-signature and tempo lanes are not read yet);
-a MIDI file keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
+under source.excluded. The tempo lane and the time-signature lane of the transport are read with automation.points.get
+(client side, existing reads): tempo steps make a piecewise tempo map, the first time signature is the one meter; tempo
+ramps (held at their start value) and meter changes (not followed) are listed under source.unknown, and a lane that
+cannot be read leaves the arranger's current tempo or time signature in place and is listed there too. A MIDI file
+keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
     Note,
     Region,
@@ -29,8 +33,75 @@ DEFAULT_TIME_SIGNATURE = "4/4"
 
 
 def meter_of(signature: str | None) -> ConstantMeter:
+    """A signature "7/8" or "3+3+2/8" (the groups add up to the bar) as a bar of quarter-note beats."""
     numerator, denominator = (signature or DEFAULT_TIME_SIGNATURE).split("/")
-    return ConstantMeter(int(numerator) * 4 / int(denominator))
+    return ConstantMeter(sum(int(n) for n in numerator.split("+")) * 4 / int(denominator))
+
+
+TRANSPORT = {"kind": "parameter", "owner": {"kind": "transport"}}
+BPM = re.compile(r"\s*(\d+(?:\.\d+)?)")
+
+
+async def _lane(client: Any, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The points of a transport lane; empty (and listed under unknown with the read's reason) when unreadable or cut."""
+    try:
+        read = await client.call("automation.points.get", {"target": {**TRANSPORT, "id": lane}}, timeout_ms)
+    except BridgeError as exc:
+        error = exc.error
+        entry = {"element": lane + "Lane", "method": "automation.points.get", "reason": error["reason"]}
+        unknown.append(entry | ({"next": error["next"]} if "next" in error else {}))
+        return []
+    if read.get("truncated"):
+        unknown.append({"element": lane + "Lane", "method": "automation.points.get", "reason": "truncated"})
+        return []
+    return list(read.get("points", []))
+
+
+def tempo_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) -> TempoMap | None:
+    """The tempo lane as a piecewise tempo map: each point's bpm holds to the next (a step is two points at one beat,
+    the later one wins). A linear ramp between two bpm values is held at its start value and listed under unknown."""
+    bpms = [BPM.match(str(p.get("display", ""))) for p in points]
+    if not points or not all(bpms):
+        if points:
+            unknown.append({"element": "tempoLane", "method": "automation.points.get", "reason": "unreadable_display"})
+        return None
+    values = [
+        (float(p["beat"]), float(m.group(1)), p.get("interpolation")) for p, m in zip(points, bpms, strict=True) if m
+    ]
+    changes: list[tuple[float, float]] = []
+    ramps = []
+    for i, (beat, bpm, interpolation) in enumerate(values):
+        following = values[i + 1] if i + 1 < len(values) else None
+        if following and following[0] == beat:
+            continue  # superseded at the same beat
+        if following and interpolation == "linear" and following[1] != bpm:
+            ramps.append({"beat": beat, "endBeat": following[0], "from": bpm, "to": following[1]})
+        if not changes or changes[-1][1] != bpm:
+            changes.append((beat, bpm))
+    if ramps:
+        unknown.append(
+            {"element": "tempoLane", "method": "automation.points.get", "reason": "ramps_not_followed", "ramps": ramps}
+        )
+    return PiecewiseTempo(tuple(changes)) if len(changes) > 1 else ConstantTempo(changes[0][1])
+
+
+def signature_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) -> str | None:
+    """The first time signature of the lane, the one meter; the changes after it are listed under unknown."""
+    shown = [(float(p["beat"]), str(p.get("display", ""))) for p in points]
+    if not shown:
+        return None
+    first = shown[0][1]
+    later = [{"beat": beat, "timeSignature": sig} for beat, sig in shown[1:] if sig != first]
+    if later:
+        unknown.append(
+            {
+                "element": "timeSignatureLane",
+                "method": "automation.points.get",
+                "reason": "meter_changes_not_followed",
+                "changes": later,
+            }
+        )
+    return first
 
 
 def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
@@ -104,15 +175,21 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
         regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
         tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
-    meter = meter_of(arranger.get("timeSignature"))
+    unknown: list[dict[str, Any]] = []
+    tempo_lane = tempo_of(await _lane(client, "tempo", timeout_ms, unknown), unknown)
+    signature = signature_of(await _lane(client, "timeSignature", timeout_ms, unknown), unknown) or arranger.get(
+        "timeSignature"
+    )
+    meter = meter_of(signature)
     end = song_end(tracks, meter)
     markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
     source: dict[str, Any] = {
         "kind": "project",
-        "timeSignature": arranger.get("timeSignature"),
+        "timeSignature": signature,
         "markers": len(markers),
         "complete": bool(
-            tracks_listed.get("window", {}).get("complete", True)
+            not unknown
+            and tracks_listed.get("window", {}).get("complete", True)
             and arranger.get("window", {}).get("complete", True)
             and arranger.get("markersComplete", True)
             and not partial
@@ -120,10 +197,12 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
     }
     if excluded:
         source["excluded"] = excluded
+    if unknown:
+        source["unknown"] = unknown
     if partial:
         source["partialClips"] = partial
     bpm = arranger.get("tempo")
-    tempo = None if bpm is None else ConstantTempo(float(bpm))
+    tempo = tempo_lane or (None if bpm is None else ConstantTempo(float(bpm)))
     return Song(tuple(tracks), markers, meter, tempo, end, source)
 
 

@@ -50,8 +50,8 @@ class ProjectAnalyzeArgs(SpanArgs):
 
 PROJECT_ANALYZE_DESCRIPTION = (
     "Objective metrics from project data, not audio: the arrangement's notes and clips (tracks.list, arranger.list, "
-    "notes.get of each arranger instrument clip, devices.list; nothing is written or selected), or an absolute MIDI "
-    "file with midiPath (offline). Launcher clips and muted tracks are left out; one tempo and meter are assumed. "
+    "notes.get of each arranger instrument clip, devices.list, the transport tempo and time-signature lanes; nothing is written or selected), or an absolute MIDI "
+    "file with midiPath (offline). Launcher clips and muted tracks are left out; the transport's tempo lane gives the tempo (ramps held at their start, listed under song.source.unknown), its first time signature the one meter. "
     "Sections are the cue markers (material before the first is '(start)'; none: one '(song)' section), or "
     "sections=[{name, startBeat, endBeat}]; startBeat/endBeat crop the song; originBeat is where song bar 1 starts; offsetBeats is the beat at second 0 for "
     "every seconds value. metrics (default all): density (active tracks and onsets per beat per bar and section, "
