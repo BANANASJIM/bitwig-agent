@@ -1205,7 +1205,7 @@ def test_the_job_is_read_page_by_page_and_the_first_answer_of_a_read_stands():
             asked.append((method, params, timeout_ms))
             return pages[len(asked) - 1]
 
-    replay = asyncio.run(acquire.read_project(Client(), True, frozenset({"mixer", "automation"})))
+    replay = asyncio.run(acquire.read_project(Client(), True, frozenset({"mixer", "automation", "notes"})))
     assert asked == [
         ("project.read", {"include": ["automation", "mixer"], "offset": 0, "includeMuted": True}, 60000),
         ("project.read", {"include": ["automation", "mixer"], "offset": 1, "includeMuted": True}, 60000),

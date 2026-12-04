@@ -382,6 +382,9 @@ async def _track(
     return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
 
 
+HOST_READS = frozenset({"mixer", "devices", "automation"})  # the inputs project.read reads more for
+
+
 def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
     return method, json.dumps(params.get("target"), sort_keys=True)
 
@@ -410,7 +413,7 @@ async def read_project(client: Any, include_muted: bool, inputs: frozenset[str])
     entries: list[dict[str, Any]] = []
     offset = 0
     while True:
-        params: dict[str, Any] = {"include": sorted(inputs), "offset": offset}
+        params: dict[str, Any] = {"include": sorted(inputs & HOST_READS), "offset": offset}
         if include_muted:
             params["includeMuted"] = True
         page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
