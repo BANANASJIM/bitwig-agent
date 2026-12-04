@@ -3,7 +3,8 @@
 From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
-under source.excluded. One constant meter and tempo are assumed (time-signature and tempo automation are not read).
+under source.excluded. The host path assumes one meter and tempo (the time-signature and tempo lanes are not read yet);
+a MIDI file keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from bitwig_agent import midi_file
-from bitwig_agent.analysis.sections import ConstantTempo
+from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis.model import (
     Note,
@@ -27,9 +28,9 @@ MIDI_DRUM_CHANNEL = 9  # General MIDI channel 10, zero-based
 DEFAULT_TIME_SIGNATURE = "4/4"
 
 
-def beats_per_bar(signature: str | None) -> float:
+def meter_of(signature: str | None) -> ConstantMeter:
     numerator, denominator = (signature or DEFAULT_TIME_SIGNATURE).split("/")
-    return int(numerator) * 4 / int(denominator)
+    return ConstantMeter(int(numerator) * 4 / int(denominator))
 
 
 def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
@@ -103,7 +104,7 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
         regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
         tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
-    meter = beats_per_bar(arranger.get("timeSignature"))
+    meter = meter_of(arranger.get("timeSignature"))
     end = song_end(tracks, meter)
     markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
     source: dict[str, Any] = {
@@ -142,7 +143,7 @@ def from_midi(path: str) -> Song:
         tracks.append(Track(str(t.index), name, "instrument", notes, (), drums))
     if not tracks:
         raise bridge_error("invalid_file", "The MIDI file has no notes.")
-    meter = song.meter[0] * 4 / song.meter[1]
+    meter = ConstantMeter(song.meter[0] * 4 / song.meter[1])
     end = song_end(tracks, meter)
     source: dict[str, Any] = {
         "kind": "midi",
@@ -150,10 +151,15 @@ def from_midi(path: str) -> Song:
         "timeSignature": f"{song.meter[0]}/{song.meter[1]}",
         "markers": len(song.markers),
     }
-    if len(set(song.tempos)) > 1:
-        source["tempoChanges"] = len(song.tempos)
-    bpm = song.tempos[0] if song.tempos else midi_file.DEFAULT_BPM
-    return Song(tuple(tracks), tuple(song.markers), meter, ConstantTempo(bpm), end, source)
+    tempo: TempoMap = ConstantTempo(song.tempos[0] if song.tempos else midi_file.DEFAULT_BPM)
+    changes = [(beat, bpm) for i, (beat, bpm) in enumerate(song.tempo_changes) if i == 0 or bpm != song.tempos[i - 1]]
+    if len(changes) > 1:
+        tempo = PiecewiseTempo(tuple(changes))
+        source["tempoChanges"] = len(changes)
+    ignored = [beat for beat, sig in song.meters if sig != song.meter]
+    if ignored:
+        source["meterChangesIgnored"] = {"beats": ignored, "note": f"bars follow {source['timeSignature']} throughout"}
+    return Song(tuple(tracks), tuple(song.markers), meter, tempo, end, source)
 
 
 def _order(note: Note) -> tuple[float, int, int]:

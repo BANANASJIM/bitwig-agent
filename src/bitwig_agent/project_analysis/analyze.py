@@ -11,7 +11,7 @@ from dataclasses import replace
 from typing import Any
 
 from bitwig_agent.analysis.metrics import REGISTRY, MissingExtra, evaluate
-from bitwig_agent.analysis.sections import ConstantTempo, Section, sections_from_args
+from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section, sections_from_args
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX
@@ -38,8 +38,10 @@ def resolve(song: Song, section: Section) -> Section:
 def view(song: Song, args: dict[str, Any]) -> tuple[Song, list[Section], dict[str, bool]]:
     """The song as the call asks to see it (offsetBeats, the named tracks, a top-level span), its sections, and the
     clamp flags of a top-level span (given sections carry their own)."""
-    if isinstance(song.tempo, ConstantTempo) and "offsetBeats" in args:
-        song = replace(song, tempo=ConstantTempo(song.tempo.bpm, float(args["offsetBeats"])))
+    if "offsetBeats" in args:
+        if not isinstance(song.tempo, ConstantTempo | PiecewiseTempo):
+            raise bridge_error("invalid_params", "offsetBeats needs the project tempo, which was not observed.")
+        song = replace(song, tempo=replace(song.tempo, offset_beats=float(args["offsetBeats"])))
     if "tracks" in args:
         names = [t.name for t in song.tracks]
         unknown = [name for name in args["tracks"] if name not in names]
@@ -61,10 +63,11 @@ def summary(song: Song, sections: list[Section], span_flags: dict[str, bool]) ->
         "span": {"startBeat": song.start, "endBeat": song.end, **span_flags},
         "source": song.source,
         "bpm": song.tempo.bpm if isinstance(song.tempo, ConstantTempo) else None,
-        "beatsPerBar": song.beats_per_bar,
+        **({"tempoChanges": [list(c) for c in song.tempo.changes]} if isinstance(song.tempo, PiecewiseTempo) else {}),
+        "beatsPerBar": song.meter.beats_per_bar if isinstance(song.meter, ConstantMeter) else None,
         "startBeat": song.start,
         "endBeat": song.end,
-        "bars": rounded((song.end - song.start) / song.beats_per_bar),
+        "bars": rounded(song.bar_of(song.end) - song.bar_of(song.start)),
         "endSeconds": None if seconds is None else rounded(seconds, 2),
         "sections": [s.fields() for s in sections],
         "tracks": [

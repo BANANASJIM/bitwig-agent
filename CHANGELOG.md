@@ -29,6 +29,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- `project.analyze` on a MIDI file follows every tempo event (seconds are integrated over a piecewise tempo map; `song.tempoChanges` lists them and `bpm` is null), and lists time-signature changes it does not follow under `song.source.meterChangesIgnored` (bars keep the first meter). `offsetBeats` applies under either tempo and is `invalid_params` when the project tempo was not observed. The project path still reads one tempo and meter.
 - `audio.analyze` and `project.analyze` share one rule for spans and sections: past either end of the input a span is clamped and says so (`startClamped`/`endClamped`, now also on every `project.analyze` metric's section rows), outside the input or empty it is `invalid_params`. An `audio.analyze` span that starts before the file (a lead-in beat with `offsetBeats`) is now clamped with `startClamped` instead of refused; the refusal messages are worded the same in both tools.
 - `project.analyze` spells pitch names with flats (`Db`, `Gb` where it wrote `C#`, `F#`), and its harmony key carries `spec` (such as `Eb:ionian`), the key format `audio.analyze key` takes; music21's `E-` spelling no longer reaches the result.
 - `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.

@@ -27,7 +27,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     song, parts = unpack(whole)
     sections = []
     for section, begin, end in parts:
-        bars = (end - begin) / song.beats_per_bar
+        bars = song.bar_of(end) - song.bar_of(begin)
         start = song.bar_of(begin)
         sections.append(
             {

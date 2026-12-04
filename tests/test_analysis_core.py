@@ -4,7 +4,16 @@ import pytest
 from pydantic import ValidationError
 
 from bitwig_agent.analysis.metrics import Metric, MissingExtra, Registry, envelope, evaluate
-from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
+from bitwig_agent.analysis.sections import (
+    Bar,
+    Bound,
+    ConstantMeter,
+    ConstantTempo,
+    PiecewiseTempo,
+    Section,
+    bars,
+    sections_from_args,
+)
 from bitwig_agent.protocol.sections import SpanArgs
 
 
@@ -174,3 +183,17 @@ def test_resolve_is_the_one_clamping_rule_every_tool_uses():
         Section(None, Bound(1, "Seconds")).resolve(0, 16, "Beat", None)
     with pytest.raises(ValueError, match="not resolved to seconds"):
         inside.values("Seconds")
+
+
+def test_a_piecewise_tempo_integrates_its_changes_both_ways():
+    tempo = PiecewiseTempo(((0, 120), (8, 60)))
+    assert [tempo.seconds(b) for b in (-2, 0, 4, 8, 10)] == [-1, 0, 2, 4, 6]
+    assert [tempo.beat(s) for s in (-1, 2, 4, 6)] == [-2, 4, 8, 10]
+    late = PiecewiseTempo(((4, 120), (8, 60)), offset_beats=4)  # first change after beat 0 holds before it too
+    assert (late.seconds(4), late.seconds(10), late.beat(4.0)) == (0, 4, 10)
+    assert late.beat(late.seconds(1)) == pytest.approx(1)
+
+
+def test_a_constant_meter_is_the_bar_grid():
+    meter = ConstantMeter(3)
+    assert (meter.bar_of(6), meter.beat_of(3), [b.number for b in meter.bars(0, 9)]) == (3, 6, [1, 2, 3])

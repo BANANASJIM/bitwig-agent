@@ -32,6 +32,69 @@ class ConstantTempo:
 
 
 @dataclass(frozen=True)
+class PiecewiseTempo:
+    """Tempo changes [(beat, bpm)] in beat order, each holding until the next (the first also before it);
+    offset_beats is the beat at second 0, as for ConstantTempo."""
+
+    changes: tuple[tuple[float, float], ...]
+    offset_beats: float = 0.0
+
+    def _elapsed(self, beat: float) -> float:
+        """Seconds from beat 0 to beat (negative before it)."""
+        first_beat, first_bpm = self.changes[0]
+        if beat <= first_beat:
+            return beat * 60 / first_bpm
+        total = first_beat * 60 / first_bpm
+        bounds = [b for b, _ in self.changes[1:]] + [math.inf]
+        for (start, bpm), stop in zip(self.changes, bounds, strict=True):
+            total += (min(beat, stop) - start) * 60 / bpm
+            if beat <= stop:
+                break
+        return total
+
+    def seconds(self, beat: float) -> float:
+        return self._elapsed(beat) - self._elapsed(self.offset_beats)
+
+    def beat(self, seconds: float) -> float:
+        target = seconds + self._elapsed(self.offset_beats)
+        first_beat, first_bpm = self.changes[0]
+        if target <= self._elapsed(first_beat):
+            return target * first_bpm / 60
+        bounds = [b for b, _ in self.changes[1:]] + [math.inf]
+        for (start, bpm), stop in zip(self.changes, bounds, strict=True):
+            if target <= self._elapsed(stop):
+                return start + (target - self._elapsed(start)) * bpm / 60
+        raise AssertionError("unreachable: the last segment is open-ended")  # pragma: no cover
+
+
+class Meter(Protocol):
+    """Where bars fall: the bar grid every per-bar row uses (one meter today; a meter map can implement it later)."""
+
+    def bars(self, start: float, end: float) -> list[Bar]: ...
+
+    def bar_of(self, beat: float) -> float: ...
+
+    def beat_of(self, bar: float) -> float: ...
+
+
+@dataclass(frozen=True)
+class ConstantMeter:
+    """One time signature throughout, bar 1 at beat 0."""
+
+    beats_per_bar: float = 4.0
+
+    def bars(self, start: float, end: float) -> list[Bar]:
+        return bars(start, end, self.beats_per_bar)
+
+    def bar_of(self, beat: float) -> float:
+        """The 1-based bar position of a beat; fractional inside a bar."""
+        return 1 + beat / self.beats_per_bar
+
+    def beat_of(self, bar: float) -> float:
+        return (bar - 1) * self.beats_per_bar
+
+
+@dataclass(frozen=True)
 class Bound:
     value: float
     unit: Unit
