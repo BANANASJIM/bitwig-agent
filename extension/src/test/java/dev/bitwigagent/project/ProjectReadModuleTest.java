@@ -294,7 +294,7 @@ public final class ProjectReadModuleTest {
         HostOperation op = new HostOperation(tasks.after(1000));
         JsonObject p = json("{\"limit\":50,\"include\":[\"mixer\"]}");
         scheduler.schedule(op, () -> module.dispatch(op, "project.read", p), 0);
-        tasks.take().run();
+        while (!calls.contains("tracks.get lead")) tasks.take().run();
         tasks.advance(5_000_000_000L); // a stalled controller: the request is past its deadline when the watchdog runs
         while (!tasks.isEmpty() && !op.result.isDone()) tasks.take().run();
         JsonObject out = op.result.join();
