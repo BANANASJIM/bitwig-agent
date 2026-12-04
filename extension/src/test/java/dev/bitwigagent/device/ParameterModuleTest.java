@@ -277,6 +277,41 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void anOptionParameterIsListedWithItsLabelsAndOthersWithNone() {
+        Fixture f = new Fixture();
+        f.mode.options = new ArrayList<>(List.of(Map.entry("Bypass", 0.0), Map.entry("Low-cut 4ᴾ", .5)));
+        f.synth.params.get("cutoff").options = new ArrayList<>(List.of(Map.entry("Off", 0.0), Map.entry("On", 1.0)));
+        JsonObject root = f.run("parameters.list", list(eq));
+        assertFalse(root.has("optionsNote"));
+        JsonArray rows = root.getAsJsonArray("parameters");
+        assertEquals(
+                List.of("Bypass", "Low-cut 4ᴾ"),
+                labels(rows.get(2).getAsJsonObject()),
+                "a root built-in device's option parameter lists its labels in the host's order");
+        assertFalse(rows.get(0).getAsJsonObject().has("options"), "a continuous parameter has none");
+        JsonObject nested = f.run("parameters.list", list(synth))
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertEquals(List.of("Off", "On"), labels(nested), "a device inside a chain too");
+    }
+
+    @Test
+    void aListWithoutNativeAccessSaysItsOptionLabelsAreNotListed() {
+        Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+        JsonObject root = f.run("parameters.list", list(eq));
+        assertTrue(root.get("optionsNote").getAsString().contains("no native access"), root.toString());
+        for (JsonElement row : root.getAsJsonArray("parameters"))
+            assertFalse(row.getAsJsonObject().has("options"));
+    }
+
+    private static List<String> labels(JsonObject row) {
+        List<String> out = new ArrayList<>();
+        for (JsonElement label : row.getAsJsonArray("options")) out.add(label.getAsString());
+        return out;
+    }
+
+    @Test
     void aDeviceInsideAChainIsListedAndWrittenLikeARootDevice() {
         Fixture f = new Fixture();
         JsonObject listed = f.run("parameters.list", list(synth));

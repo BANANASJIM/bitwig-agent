@@ -172,11 +172,15 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     }
 
     /**
-     * Completes a listing; a plug-in's values are read natively first, because the proxy never reports a plug-in
-     * parameter's new value (its display it does).
+     * Completes a listing. A plug-in's values are read natively first, because the proxy never reports a plug-in
+     * parameter's new value (its display it does); where the host has native access every row also gets the option
+     * labels of an option parameter, which the proxy does not report. Without native access a built-in device's rows
+     * have no option labels and the result says so.
      */
     private void finish(HostOperation op, DeviceSources.Source device, JsonObject listed) {
-        if (!device.plugin()) {
+        boolean plugin = device.plugin();
+        if (!plugin && !chains.bound(op)) {
+            listed.addProperty("optionsNote", OPTIONS_UNAVAILABLE);
             op.result.complete(listed);
             return;
         }
@@ -187,11 +191,27 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 JsonObject row = element.getAsJsonObject();
                 Object parameter = walk.a.parameter(
                         root, row.getAsJsonObject("ref").get("id").getAsString());
-                Double value = parameter == null ? null : finite(walk.a.value(parameter));
-                row.getAsJsonObject("value").add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+                if (plugin) {
+                    Double value = parameter == null ? null : finite(walk.a.value(parameter));
+                    row.getAsJsonObject("value")
+                            .add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+                }
+                if (parameter != null) addOptions(row, walk, parameter);
             }
             return listed;
         });
+    }
+
+    private static final String OPTIONS_UNAVAILABLE =
+            "Option labels are read natively; this host has no native access, so none are listed.";
+
+    /** An option parameter's labels in the host's order, as {display} takes them; none for a parameter without options. */
+    private static void addOptions(JsonObject row, NativeChains.Walk walk, Object parameter) {
+        List<Map.Entry<String, Double>> options = walk.a.options(parameter);
+        if (options == null) return;
+        JsonArray labels = new JsonArray();
+        for (Map.Entry<String, Double> option : options) labels.add(option.getKey());
+        row.add("options", labels);
     }
 
     private void claimDisplays(HostOperation op, ParameterSource source) {
@@ -743,6 +763,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 item.add("ref", Refs.parameter(device.ref, id, name == null || name.isEmpty() ? null : name));
                 item.addProperty("name", name == null ? "" : name);
                 item.add("value", unit(finite(walk.a.value(parameter)), walk.a.display(parameter)));
+                addOptions(item, walk, parameter);
                 rows.add(item);
             }
             JsonObject result = new JsonObject();
