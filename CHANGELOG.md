@@ -15,6 +15,10 @@ The Python package and the Java extension are released as a matched pair: update
 - An arranger `clips.insert` takes notes with operators and expressions (`chance`, `velocitySpread`, `repeat`, `timbre`, ...), as a launcher insert does; they were refused as `unsupported_scope`. They are written in the clip's one Undo step and read back natively with the notes.
 - `clips.gain` takes an arranger audio clip: each audio event's gain curve gets the change Bitwig's Gain commands make, by the whole `deltaDb` in one Undo step, with no selection or focus, and is read back natively (`gainDb {before, after}`). It was refused for arranger clips.
 
+### Changed
+
+- The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
+
 ### Fixed
 
 - `project.saveAs` into a plain folder whose name is not the project's states Bitwig's rule and the path that works: Bitwig names a new project's folder after the project, so `<dir>/<Name>/<Name>.bwproject` (or a file inside an existing project folder) is the target. The `path` help and PROTOCOL.md say so.

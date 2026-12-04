@@ -3,6 +3,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -63,12 +64,11 @@ def test_the_first_map_claims_nothing_verified_and_keeps_maintainer_figures_out(
         sum(int(rows.get(label, 0)) for label in ("◔ Available, not yet verified", "◑ Partial", "○ Not supported"))
         == common
     )
-    assert "| Duplicate a track | ◔ Available, not yet verified | [`tracks.duplicate`](../PROTOCOL.md#" in text
+    assert "| Duplicate a track | ◔ not yet | [`tracks.duplicate`](../PROTOCOL.md#" in text
     assert (
-        f"| Make a time selection or clip selection | ◑ Partial, not yet verified: {PARTIAL['arrange.time-selection'].missing} |"
-        in text
+        f"| Make a time selection or clip selection | ◑ not yet — {PARTIAL['arrange.time-selection'].missing} |" in text
     )
-    assert f"◑ Partial, not yet verified: {PARTIAL['project.export-audio'].missing} |" in text
+    assert f"◑ not yet — {PARTIAL['project.export-audio'].missing} |" in text
     for internal in ("sha256", "evidence", "148", "audit", "records"):
         assert internal not in text.lower()
 
@@ -184,7 +184,7 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
     claimed = []
     for line in render(records).splitlines():
         cells = line.split(" | ")
-        if len(cells) == 3 and f"erified on {VERSION} Linux" in cells[1]:
+        if len(cells) == 3 and re.match(rf"[●◑] {re.escape(VERSION)}( |$)", cells[1]):
             claimed.append(TITLES[cells[0].removeprefix("| ").removesuffix(" †")])
     assert not ({*NOT_VERIFIED_ON_HEADLINE, "arrange.markers"} & set(claimed))
     assert len(claimed) > 90
@@ -202,9 +202,9 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
 
 def test_rows_name_other_hosts_and_partial_rows_their_verification():
     text = render([record([check("project.save"), check("project.export-audio")], version="6.1.4")])
-    assert "| Save the project | ◔ Available, not yet verified (also verified on 6.1.4 Linux) |" in text
+    assert "| Save the project | ◔ 6.1.4 only |" in text
     text = render([record([check("project.export-audio")])])
-    assert f"◑ Partial, verified on {VERSION} Linux: {PARTIAL['project.export-audio'].missing} |" in text
+    assert f"◑ {VERSION} — {PARTIAL['project.export-audio'].missing} |" in text
 
 
 def test_protocol_anchors_skip_code_blocks_number_repeated_headings_and_rank_headings_rows_then_paragraphs():
@@ -277,3 +277,12 @@ def test_json_alone_is_refused(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["capabilities.py", "--json"])
     with pytest.raises(SystemExit):
         generator.main()
+
+
+def test_status_cell_names_a_none_row_and_another_platform():
+    def cell(coverage, verified_on):
+        standing = SimpleNamespace(coverage=coverage, verified_on=verified_on, partial=None)
+        return generator.status_cell(standing, "6.1.10 linux")
+
+    assert cell("none", []) == "○ no"
+    assert cell("full", ["6.1.4 macos", "6.1.10 linux"]) == "● 6.1.10 · 6.1.4 macOS"
