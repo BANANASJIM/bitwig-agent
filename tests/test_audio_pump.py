@@ -192,7 +192,9 @@ def test_bands_above_nyquist_are_listed_as_skipped(tmp_path):
 
 def test_a_span_shorter_than_the_filter_can_run_has_no_beats_instead_of_failing(tmp_path):
     x = ducked(200)
-    out = run(write(tmp_path / "h.wav", x, x), mode="pump", bpm=BPM, bands=[[100, 400]], startSeconds=1, endSeconds=1.002)
+    out = run(
+        write(tmp_path / "h.wav", x, x), mode="pump", bpm=BPM, bands=[[100, 400]], startSeconds=1, endSeconds=1.002
+    )
     assert out["bands"][0]["beats"] == 0
 
 
