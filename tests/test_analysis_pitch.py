@@ -35,6 +35,7 @@ def test_a_project_key_spec_is_an_audio_key(pcs, expected):
     for pc, weight in zip(pcs, (4, 2, 2), strict=True):
         classes[pc] = weight
     row = harmony.key_row(harmony.find_key(classes), 0, 4)
+    assert row is not None
     assert row["spec"] == expected
     assert "-" not in row["tonic"] + row["name"] + "".join(row["alternatives"])
     assert parse_key(row["spec"]) == pitch.parse_key(expected)
