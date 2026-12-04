@@ -685,7 +685,7 @@ _register(
     "bands",
     "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
     bands_metric,
-    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "stereoCorrelation": "Pearson r", "t": "s"},
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
 REGISTRY.register(stereo.METRIC)
