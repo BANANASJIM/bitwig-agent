@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag whose recipe to build, for example v0.6.0 (default is the selected ref)
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -19,18 +24,31 @@ jobs:
     container:
       image: archlinux:base-devel@sha256:3cbf69d2d5958d6a294f3722c5668e6187c4df8e00fa27f72352f0bf83e495e1
     steps:
-      - name: Install distro build and check dependencies inside the disposable container
-        run: >-
-          pacman -Syu --noconfirm --needed
-          git python-build python-hatchling python-installer python-mcp python-pydantic
-          python-pytest python-numpy python-scipy python-soundfile namcap
+      - name: Install checkout and parsing tools inside the disposable container
+        run: pacman -Syu --noconfirm --needed git python namcap
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
+      - name: Install the recipe's own depends, makedepends and checkdepends
+        run: |
+          # makepkg runs unprivileged and cannot install; .SRCINFO is the recipe's list.
+          python - <<'PY' | xargs pacman -S --noconfirm --needed
+          import re
+          from pathlib import Path
+
+          keys = ("depends", "makedepends", "checkdepends")
+          names = set()
+          for line in Path("packaging/aur/.SRCINFO").read_text().splitlines():
+              key, _, value = line.strip().partition(" = ")
+              if key in keys:
+                  names.add(re.split(r"[<>=]", value)[0])
+          print(*sorted(names))
+          PY
       - name: Require matching release, Python and Arch versions
         id: version
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
           python - <<'PY'
           import os
