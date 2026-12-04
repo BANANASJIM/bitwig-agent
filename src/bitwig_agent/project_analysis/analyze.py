@@ -15,7 +15,6 @@ from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, Piecewi
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX
-from bitwig_agent.project_analysis.metrics.base import rounded
 from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
 
 
@@ -67,8 +66,8 @@ def summary(song: Song, sections: list[Section], span_flags: dict[str, bool]) ->
         "beatsPerBar": song.meter.beats_per_bar if isinstance(song.meter, ConstantMeter) else None,
         "startBeat": song.start,
         "endBeat": song.end,
-        "bars": rounded(song.bar_of(song.end) - song.bar_of(song.start)),
-        "endSeconds": None if seconds is None else rounded(seconds, 2),
+        "bars": round(song.bar_of(song.end) - song.bar_of(song.start), 3),
+        "endSeconds": None if seconds is None else round(seconds, 2),
         "sections": [s.fields() for s in sections],
         "tracks": [
             {"name": t.name, "kind": t.kind, "notes": len(t.notes), "clips": len(t.regions), "drums": t.drums}

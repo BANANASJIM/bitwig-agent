@@ -13,7 +13,7 @@ from typing import Any
 from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.analysis.pitch import FLAT_NAMES, note_name
 from bitwig_agent.analysis.sections import Section
-from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 from bitwig_agent.project_analysis.model import Note, Song, Track
 
 STEP = 2
@@ -45,11 +45,11 @@ def line(song: Song, parts: list[tuple[Section, float, float]], track: Track) ->
         if inside:
             sections.append(
                 {
-                    **span(section),
+                    **section.fields(),
                     "notes": len(inside),
                     "low": name(min(inside)),
                     "high": name(max(inside)),
-                    "meanPitch": rounded(fmean(inside), 2),
+                    "meanPitch": round(fmean(inside), 2),
                 }
             )
     return {
@@ -64,8 +64,8 @@ def line(song: Song, parts: list[tuple[Section, float, float]], track: Track) ->
             "steps": steps,
             "leaps": leaps,
             "repeats": len(intervals) - steps - leaps,
-            "stepShare": rounded(steps / (steps + leaps)) if steps + leaps else None,
-            "meanAbsSemitones": rounded(fmean(abs(i) for i in intervals)) if intervals else None,
+            "stepShare": round(steps / (steps + leaps), 3) if steps + leaps else None,
+            "meanAbsSemitones": round(fmean(abs(i) for i in intervals), 3) if intervals else None,
             "largestLeap": max((abs(i) for i in intervals), default=0),
         },
         "contour": {
@@ -76,8 +76,8 @@ def line(song: Song, parts: list[tuple[Section, float, float]], track: Track) ->
         "climax": {
             "pitch": name(climax.pitch),
             "beat": climax.start,
-            "bar": rounded(song.bar_of(climax.start)),
-            "position": rounded((climax.start - first) / (last - first)) if last > first else 0.0,
+            "bar": round(song.bar_of(climax.start), 3),
+            "position": round((climax.start - first) / (last - first), 3) if last > first else 0.0,
         },
         "sections": sections,
     }

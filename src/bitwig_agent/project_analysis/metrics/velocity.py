@@ -7,7 +7,7 @@ from statistics import fmean, pstdev
 from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
-from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 from bitwig_agent.project_analysis.model import Note
 
 
@@ -15,13 +15,13 @@ def stats(notes: list[Note]) -> dict[str, Any]:
     values = [n.velocity for n in notes]
     return {
         "notes": len(values),
-        "mean": rounded(fmean(values), 2),
-        "stdev": rounded(pstdev(values), 2),
+        "mean": round(fmean(values), 2),
+        "stdev": round(pstdev(values), 2),
         "min": min(values),
         "max": max(values),
         "distinct": len(set(values)),
-        "spreadShare": rounded(sum(1 for n in notes if n.velocity_spread) / len(notes)),
-        "chanceShare": rounded(sum(1 for n in notes if n.chance is not None and n.chance < 1) / len(notes)),
+        "spreadShare": round(sum(1 for n in notes if n.velocity_spread) / len(notes), 3),
+        "chanceShare": round(sum(1 for n in notes if n.chance is not None and n.chance < 1) / len(notes), 3),
     }
 
 
@@ -32,7 +32,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     for section, start, end in parts:
         inside = [n for n in every if start <= n.start < end]
         if inside:
-            sections.append({**span(section), **stats(inside)})
+            sections.append({**section.fields(), **stats(inside)})
     return {
         **(stats(every) if every else {"notes": 0}),
         "tracks": [{"track": t.name, **stats(list(t.notes))} for t in song.tracks if t.notes],
