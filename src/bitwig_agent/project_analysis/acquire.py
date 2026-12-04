@@ -3,12 +3,18 @@
 From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
-under source.excluded. The host path assumes one meter and tempo (the time-signature and tempo lanes are not read yet);
-a MIDI file keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
+under source.excluded, unless the caller asks for it (include_muted), when it is kept with mute set. Every track, clip
+region, marker and placed note keeps the ref a write call would address it by. The tempo lane and the time-signature lane of the transport are read with automation.points.get
+(client side, existing reads): tempo steps make a piecewise tempo map, the first time signature is the one meter; tempo
+ramps (held at their start value) and meter changes (not followed) are listed under source.unknown, and a lane that
+cannot be read leaves the arranger's current tempo or time signature in place and is listed there too. A MIDI file
+keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
 """
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from bitwig_agent import midi_file
@@ -21,6 +27,7 @@ from bitwig_agent.project_analysis.model import (
     Lane,
     Note,
     Point,
+    Origin,
     Region,
     Send,
     Song,
@@ -36,8 +43,111 @@ DEFAULT_TIME_SIGNATURE = "4/4"
 
 
 def meter_of(signature: str | None) -> ConstantMeter:
+    """A signature "7/8" or "3+3+2/8" (the groups add up to the bar) as a bar of quarter-note beats."""
     numerator, denominator = (signature or DEFAULT_TIME_SIGNATURE).split("/")
-    return ConstantMeter(int(numerator) * 4 / int(denominator))
+    return ConstantMeter(sum(int(n) for n in numerator.split("+")) * 4 / int(denominator))
+
+
+TRANSPORT = {"kind": "parameter", "owner": {"kind": "transport"}}
+BPM = re.compile(r"\s*(\d+(?:\.\d+)?)")
+TEMPO_RANGE = (
+    20.0,
+    666.0,
+)  # the bpm the tempo lane's normalized value spans (native 6.1.10: linear, display "128.40 BPM")
+BPM_DECIMALS = (
+    6  # the lane value has nine decimals (6.1.10: 128.4 bpm reads 0.167801858): six keep the bpm exact to 1e-6
+)
+DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a value it disagrees with by more is not read
+
+
+async def _lane(client: Any, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The points of a transport lane; empty (and listed under unknown with the read's reason) when unreadable or cut."""
+    try:
+        read = await client.call("automation.points.get", {"target": {**TRANSPORT, "id": lane}}, timeout_ms)
+    except BridgeError as exc:
+        error = exc.error
+        entry = {"element": lane + "Lane", "method": "automation.points.get", "reason": error["reason"]}
+        unknown.append(entry | ({"next": error["next"]} if "next" in error else {}))
+        return []
+    if read.get("truncated"):
+        unknown.append({"element": lane + "Lane", "method": "automation.points.get", "reason": "truncated"})
+        return []
+    return list(read.get("points", []))
+
+
+def _gap(reason: str, **detail: Any) -> dict[str, Any]:
+    return {"element": "tempoLane", "method": "automation.points.get", "reason": reason, **detail}
+
+
+def _tempo_points(
+    points: list[dict[str, Any]], current: float | None, unknown: list[dict[str, Any]]
+) -> list[tuple[float, float, str]] | None:
+    """(beat, bpm, interpolation) of each tempo point, or None (listed under unknown) when one cannot be trusted: the
+    bpm is the point's normalized value on the lane's 20-666 range, confirmed by the point's own display text within
+    its rounding, and an interpolation other than linear or hold is not read. A lane that starts after beat 0 gets the
+    current transport tempo at beat 0."""
+    low, high = TEMPO_RANGE
+    out: list[tuple[float, float, str]] = []
+    for point in points:
+        bpm = round(low + float(point["value"]) * (high - low), BPM_DECIMALS)
+        shown = BPM.match(str(point.get("display", "")))
+        if not shown or abs(float(shown.group(1)) - bpm) > DISPLAY_ROUNDING:
+            unknown.append(
+                _gap("unreadable_bpm", beat=float(point["beat"]), value=point["value"], display=point.get("display"))
+            )
+            return None
+        if point.get("interpolation") not in ("linear", "hold"):
+            unknown.append(
+                _gap("unknown_interpolation", beat=float(point["beat"]), interpolation=point.get("interpolation"))
+            )
+            return None
+        out.append((float(point["beat"]), bpm, point["interpolation"]))
+    if out[0][0] > 0:
+        if current is None:
+            unknown.append(_gap("no_tempo_at_start", firstBeat=out[0][0]))
+            return None
+        out.insert(0, (0.0, current, "hold"))
+    return out
+
+
+def tempo_of(points: list[dict[str, Any]], current: float | None, unknown: list[dict[str, Any]]) -> TempoMap | None:
+    """The tempo lane as a piecewise tempo map: each point's bpm holds to the next (a step is two points at one beat,
+    the later one wins). A linear ramp between two bpm values is held at its start value and listed under unknown."""
+    values = _tempo_points(points, current, unknown) if points else None
+    if values is None:
+        return None
+    changes: list[tuple[float, float]] = []
+    ramps = []
+    for i, (beat, bpm, interpolation) in enumerate(values):
+        following = values[i + 1] if i + 1 < len(values) else None
+        if following and following[0] == beat:
+            continue  # superseded at the same beat
+        if following and interpolation == "linear" and following[1] != bpm:
+            ramps.append({"beat": beat, "endBeat": following[0], "from": bpm, "to": following[1]})
+        if not changes or changes[-1][1] != bpm:
+            changes.append((beat, bpm))
+    if ramps:
+        unknown.append(_gap("ramps_not_followed", ramps=ramps))
+    return PiecewiseTempo(tuple(changes)) if len(changes) > 1 else ConstantTempo(changes[0][1])
+
+
+def signature_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) -> str | None:
+    """The first time signature of the lane, the one meter; the changes after it are listed under unknown."""
+    shown = [(float(p["beat"]), str(p.get("display", ""))) for p in points]
+    if not shown:
+        return None
+    first = shown[0][1]
+    later = [{"beat": beat, "timeSignature": sig} for beat, sig in shown[1:] if sig != first]
+    if later:
+        unknown.append(
+            {
+                "element": "timeSignatureLane",
+                "method": "automation.points.get",
+                "reason": "meter_changes_not_followed",
+                "changes": later,
+            }
+        )
+    return first
 
 
 def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
@@ -45,7 +155,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     on; a note keeps its onset only where the clip plays it and is cut where the clip or the loop pass ends."""
     start, length = float(clip["start"]), float(clip["length"])
     play = float(clip.get("playStart") or 0.0)
-    segments: list[tuple[float, float, float]] = []  # timeline offset, content start, content end
+    segments: list[tuple[float, float, float]] = []  # timeline offset, content start, content end; index = pass
     loop = clip.get("loop") or {}
     loop_start, loop_length = float(loop.get("start", 0.0)), float(loop.get("length", 0.0))
     if clip.get("loopEnabled") and loop_length > 0:
@@ -60,7 +170,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     else:
         segments.append((0.0, play, play + length))
     out = []
-    for offset, content_start, content_end in segments:
+    for loop_pass, (offset, content_start, content_end) in enumerate(segments):
         for note in notes:
             beat = float(note["beat"])
             if note.get("muted") or not content_start <= beat < content_end:
@@ -75,6 +185,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
                     int(note.get("channel", 0)),
                     note.get("chance"),
                     note.get("velocitySpread"),
+                    Origin(clip["ref"], beat, loop_pass),
                 )
             )
     return out
@@ -203,59 +314,122 @@ async def lanes(
     return tuple(out), tuple(tracks)
 
 
-async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = frozenset()) -> Song:
-    """The arrangement; with "mixer" in inputs also every track's mixer strip, with "devices" every track's devices
-    and routing."""
+@dataclass
+class _Tally:
+    """What one acquisition set aside: unreadable elements, cut note lists and left-out tracks."""
+
+    keep_unreadable: bool
+    unknown: list[dict[str, Any]] = field(default_factory=list)
+    partial: list[dict[str, Any]] = field(default_factory=list)
+    excluded: list[dict[str, Any]] = field(default_factory=list)
+
+    async def read(self, client: Any, method: str, params: dict[str, Any], timeout_ms: int, **where: Any) -> Any:
+        """The read's result, or None when keep_unreadable lists it under unknown (with where, the reason and next)."""
+        try:
+            return await client.call(method, params, timeout_ms)
+        except BridgeError as exc:
+            if not self.keep_unreadable:
+                raise
+            refusal = exc.error
+            self.unknown.append(
+                {**where, "method": method, "reason": refusal["reason"]}
+                | ({"next": refusal["next"]} if "next" in refusal else {})
+            )
+            return None
+
+
+async def _track(
+    client: Any, timeout_ms: int, tally: _Tally, clips: list[dict[str, Any]], row: dict[str, Any]
+) -> Track:
+    ref = clips[0]["ref"]["track"]
+    track_id = ref["id"]
+    name = row.get("name") or ref.get("name") or track_id
+    notes: list[Note] = []
+    for clip in clips:
+        if clip.get("kind") != "instrument":
+            continue
+        span = {"startBeat": float(clip["start"]), "endBeat": float(clip["start"]) + float(clip["length"])}
+        read = await tally.read(
+            client,
+            "notes.get",
+            {"target": clip["ref"]},
+            timeout_ms,
+            element="clipNotes",
+            track=name,
+            clip=clip["ref"],
+            **span,
+        )
+        if read is None:
+            continue
+        if read.get("complete") is False:
+            tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
+        notes += placed(clip, read.get("notes", []))
+    drums = False
+    if notes:
+        devices = await tally.read(
+            client, "devices.list", {"target": row.get("ref", ref)}, timeout_ms, element="drums", track=name
+        )
+        drums = devices is not None and any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
+    kinds = {c.get("kind") for c in clips}
+    kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
+    regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"]), c["ref"]) for c in clips)
+    ordered = tuple(sorted(notes, key=_order))
+    return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
+
+
+async def from_host(
+    client: Any,
+    timeout_ms: int,
+    include_muted: bool = False,
+    keep_unreadable: bool = False,
+    inputs: frozenset[str] = frozenset(),
+) -> Song:
+    """With "mixer" in inputs also every track's mixer strip, with "devices" every track's devices and routing, with
+    "automation" every track's automation lanes. include_muted keeps muted tracks (flagged mute) instead of leaving them out. keep_unreadable lists a clip whose
+    notes or a track whose devices cannot be read under source.unknown and goes on; otherwise that read's error stands
+    (the backbone reads, tracks.list and arranger.list, always do)."""
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
     arranger = await client.call("arranger.list", {}, timeout_ms)
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
     by_track: dict[str, list[dict[str, Any]]] = {}
-    for clip in arranger["clips"]:
+    for clip in sorted(arranger["clips"], key=lambda c: (float(c["start"]), str(c.get("name")))):
         by_track.setdefault(clip["ref"]["track"]["id"], []).append(clip)
-    tracks, excluded, partial = [], [], []
-    for track_id, clips in by_track.items():
+    order = [i for i in rows if i in by_track] + [i for i in by_track if i not in rows]  # track-window order
+    tally = _Tally(keep_unreadable)
+    tracks = []
+    for track_id in order:
         row = rows.get(track_id, {})
-        ref = clips[0]["ref"]["track"]
-        name = row.get("name") or ref.get("name") or track_id
-        if row.get("mute"):
-            excluded.append({"track": name, "reason": "muted"})
+        if row.get("mute") and not include_muted:
+            name = row.get("name") or by_track[track_id][0]["ref"]["track"].get("name") or track_id
+            tally.excluded.append({"track": name, "reason": "muted"})
             continue
-        notes: list[Note] = []
-        for clip in clips:
-            if clip.get("kind") != "instrument":
-                continue
-            read = await client.call("notes.get", {"target": clip["ref"]}, timeout_ms)
-            if read.get("complete") is False:
-                partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
-            notes += placed(clip, read.get("notes", []))
-        drums = False
-        if notes:
-            devices = await client.call("devices.list", {"target": row.get("ref", ref)}, timeout_ms)
-            drums = any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
-        kinds = {c.get("kind") for c in clips}
-        kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
-        regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
-        tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
-    meter = meter_of(arranger.get("timeSignature"))
-    end = song_end(tracks, meter)
+        tracks.append(await _track(client, timeout_ms, tally, by_track[track_id], row))
+    current = arranger.get("tempo")
+    lane = await _lane(client, "tempo", timeout_ms, tally.unknown)
+    tempo_lane = tempo_of(lane, None if current is None else float(current), tally.unknown)
+    signature = signature_of(
+        await _lane(client, "timeSignature", timeout_ms, tally.unknown), tally.unknown
+    ) or arranger.get("timeSignature")
+    meter = meter_of(signature)
     markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
     source: dict[str, Any] = {
         "kind": "project",
-        "timeSignature": arranger.get("timeSignature"),
+        "timeSignature": signature,
         "markers": len(markers),
         "complete": bool(
-            tracks_listed.get("window", {}).get("complete", True)
+            not tally.unknown
+            and tracks_listed.get("window", {}).get("complete", True)
             and arranger.get("window", {}).get("complete", True)
             and arranger.get("markersComplete", True)
-            and not partial
+            and not tally.partial
         ),
+        **{
+            k: v
+            for k, v in (("excluded", tally.excluded), ("unknown", tally.unknown), ("partialClips", tally.partial))
+            if v
+        },
     }
-    if excluded:
-        source["excluded"] = excluded
-    if partial:
-        source["partialClips"] = partial
-    bpm = arranger.get("tempo")
-    tempo = None if bpm is None else ConstantTempo(float(bpm))
+    tempo = tempo_lane or (None if current is None else ConstantTempo(float(current)))
     mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
     rigs = await chains(client, tracks_listed["tracks"], timeout_ms) if "devices" in inputs else None
     automation, lane_tracks = (
@@ -266,8 +440,10 @@ async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = froze
         markers,
         meter,
         tempo,
-        end,
+        song_end(tracks, meter),
         source,
+        marker_refs=tuple(m["ref"] for m in arranger.get("markers", [])),
+        track_rows=tuple(rows.values()),
         channels=mixer,
         chains=rigs,
         lanes=automation,

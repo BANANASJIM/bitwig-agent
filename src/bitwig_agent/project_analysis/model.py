@@ -18,6 +18,18 @@ TrackKind = Literal["instrument", "audio", "other"]
 
 
 @dataclass(frozen=True)
+class Origin:
+    """Where a placed note comes from: the arranger clip's ref as arranger.list read it, the note's beat inside the
+    clip content (what notes.set addresses), the loop pass it plays in (0 = the first pass from the play start), and
+    whether the clip is an alias. Bitwig lists no pattern identity, so alias is None (unknown), never False."""
+
+    clip: dict[str, Any]
+    content_beat: float
+    loop_pass: int = 0
+    alias: bool | None = None
+
+
+@dataclass(frozen=True)
 class Note:
     start: float
     duration: float
@@ -26,6 +38,7 @@ class Note:
     channel: int = 0
     chance: float | None = None  # probability the note plays (Bitwig rolls it per pass); None = always
     velocity_spread: float | None = None  # random velocity range 0..1 around velocity; None = none
+    origin: Origin | None = field(default=None, compare=False)  # None for a note read from a MIDI file
 
     @property
     def end(self) -> float:
@@ -38,6 +51,7 @@ class Region:
 
     start: float
     end: float
+    ref: dict[str, Any] | None = field(default=None, compare=False)  # the arranger clip ref; None for a MIDI file
 
 
 @dataclass(frozen=True)
@@ -48,6 +62,8 @@ class Track:
     notes: tuple[Note, ...] = ()
     regions: tuple[Region, ...] = ()
     drums: bool = False  # notes are drum hits, not pitches (a Drum Machine on the track, or MIDI channel 10)
+    ref: dict[str, Any] | None = field(default=None, compare=False)  # the track ref tracks.list read
+    mute: bool = False  # kept only when the acquisition was asked to include muted tracks
 
     @property
     def pitched(self) -> bool:
@@ -167,6 +183,8 @@ class Song:
     chains: tuple[TrackChain, ...] | None = None  # devices and routing, when a metric needs them and the input has them
     lanes: tuple[Lane, ...] | None = None  # arranger automation, when a metric needs it and the input has it
     lane_tracks: tuple[dict[str, Any], ...] = ()  # per track: its lane count, or null with why its list was not read
+    marker_refs: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # refs of markers, in the same order
+    track_rows: tuple[dict[str, Any], ...] = field(default=(), compare=False)  # the tracks.list rows of every track
 
     def bars(self) -> list[Bar]:
         """The whole bars inside [start, end) on the meter's grid."""
