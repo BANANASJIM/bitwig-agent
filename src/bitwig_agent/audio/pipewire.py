@@ -562,7 +562,9 @@ async def _record(
             solo_block.update(await restore_solo(bridge, previous_solo, changed, timeout_ms))
             writes.restore_failed = solo_block.get("restoreFailed", [])
     analysis = load_analysis()
-    stats = await asyncio.to_thread(analysis.analyze, {"path": path, "mode": "level", "windowSeconds": 60})
+    stats = await asyncio.to_thread(
+        analysis.analyze, {"path": path, "mode": "level", "windowSeconds": 60, "channel": "left"}
+    )
     if solo_block.get("restoreFailed") and not unsettled:
         unsettled = unknown_result(
             "job_failed",
