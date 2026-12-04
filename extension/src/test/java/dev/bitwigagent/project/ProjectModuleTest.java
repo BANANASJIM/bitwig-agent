@@ -92,6 +92,8 @@ public final class ProjectModuleTest {
         JsonObject job = sim.job("saveAs:1");
         assertEquals("unknown", job.get("outcome").getAsString());
         assertEquals("job_failed", job.get("reason").getAsString());
+        sim.throwAfter = false;
+        sim.openProject("Other");
         HostOperation save = sim.call("project.save", 5000);
         assertFalse(save.result.isCompletedExceptionally(), "project.save is admitted again");
     }
@@ -107,9 +109,11 @@ public final class ProjectModuleTest {
         assertUnknown("deadline", running);
         silent.fixture.services.holds.ack("project.saveAs");
         assertTrue(silent.holds().isEmpty(), "ack released the save hold");
+        assertEquals("running", silent.job("saveAs:1").get("state").getAsString(), "jobs.get still follows it");
+        silent.silent = false;
+        silent.openProject("Other");
         HostOperation save = silent.call("project.save", 5000);
         assertFalse(save.result.isCompletedExceptionally(), "project.save is no longer busy");
-        assertEquals("running", silent.job("saveAs:1").get("state").getAsString(), "jobs.get still follows it");
     }
 
     @Test
@@ -400,6 +404,40 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void saveWithNothingMarkedModifiedWritesTheOwnFileThroughThePipeline() throws IOException {
+        Sim sim = new Sim();
+        sim.openProject("Song");
+        JsonObject result = assertOutcome("applied", sim.call("project.save", 5000));
+        assertTrue(
+                sim.dispatches == 1 && sim.dispatched.equals(sim.file) && !sim.collected[0] && !sim.collected[1],
+                "Bitwig leaves isModified false after a track's arm: the own file is saved without collecting");
+        assertTrue(
+                result.get("verification").getAsString().equals("file_readback")
+                        && result.get("fileWritten").getAsBoolean()
+                        && !result.get("projectModified").getAsBoolean()
+                        && !result.has("collect")
+                        && !result.has("copied"),
+                "confirmed by the callback and the rewritten file, with no collect fields");
+        Sim untitled = new Sim();
+        JsonObject nothing = assertOutcome("already_matched", untitled.call("project.save", 5000));
+        assertTrue(
+                untitled.dispatches == 0 && untitled.holds().isEmpty() && !nothing.has("warnings"),
+                "an untitled project has no file to write: already_matched, nothing dispatched or held");
+        Sim backup = new Sim();
+        Path folder = backup.openProject("Song");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song")).resolve("Song [1].bwproject"),
+                new byte[] {1});
+        JsonObject warned = assertOutcome("already_matched", backup.call("project.save", 5000));
+        assertTrue(
+                warned.get("warnings").toString().contains("may not be saved")
+                        && warned.get("warnings").toString().contains("auto-backups")
+                        && backup.dispatches == 0
+                        && backup.holds().isEmpty(),
+                "a file the pipeline cannot save in place stays already_matched with a warning");
+    }
+
+    @Test
     void collectRefusesWhatWouldOpenADialogOrMoveTheProject() throws IOException {
         Sim untitled = new Sim();
         RpcException error = assertRpcError("invalid_target", untitled.collect("{\"external\":true}"));
@@ -548,7 +586,6 @@ public final class ProjectModuleTest {
             });
             return action.proxy(com.bitwig.extension.controller.api.Action.class);
         });
-        assertOutcome("already_matched", sim.call("project.save", 5000));
         sim.fixture.project.child("isModified").emit(true);
         assertTrue(
                 !assertOutcome("applied", sim.call("project.save", 5000))
@@ -644,7 +681,7 @@ public final class ProjectModuleTest {
                         return;
                     }
                     try {
-                        if (external || packaged) collectInPlace(path, external);
+                        if (external || packaged || path.equals(file)) collectInPlace(path, external);
                         else {
                             Path folder = path.getParent()
                                     .resolve(path.getFileName().toString().replace(".bwproject", ""));

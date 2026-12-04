@@ -10,6 +10,7 @@ from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.annotations import ADD, resolve
 from bitwig_agent.protocol.base import ReasonError, StrictModel
 from bitwig_agent.protocol.limits import NORMALIZED_TOLERANCE, PARAMETER_RESOLUTION, bundle_limits
+from bitwig_agent.protocol.parameters import PARAMETER_REF
 from bitwig_agent.protocol.values import EXACT, NORMALIZED, Display, Expect, Normalized, raw
 
 
@@ -81,3 +82,8 @@ def test_copy_is_an_add_verb_and_help_explains_refs_and_values():
         text = views.help(topic)["text"]
         assert all(word in text for word in words), topic
     assert "status" in TOOLS
+
+
+def test_a_label_on_a_host_parameter_points_to_display():
+    with pytest.raises(ValidationError, match=r"label as \{display\}"):
+        validate_call("parameters.set", {"target": PARAMETER_REF, "value": {"label": "Low-cut 4"}})

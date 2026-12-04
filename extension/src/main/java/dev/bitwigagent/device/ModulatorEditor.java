@@ -822,15 +822,35 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 break;
             case DISPLAY:
                 if (!kind.equals("float"))
-                    throw Errors.notApplied(
-                            Reason.UNSUPPORTED_UNIT,
-                            "Only a float control shows a number to write by display; write the value you read.");
+                    throw Errors.notApplied(Reason.UNSUPPORTED_UNIT, notByDisplay(kind, before, input.text));
                 request.addProperty("display", input.text);
                 break;
             default:
                 request.addProperty("value", optionValue(before, input.text));
         }
         return request;
+    }
+
+    /** Why a non-float control refuses {display}, and the form it takes: {label} for one with options. */
+    static String notByDisplay(String kind, JsonObject row, String text) {
+        JsonElement options = row.get("options");
+        if (options == null || !options.isJsonArray())
+            return "Only a float control is written by display; write this " + kind + " control's value ("
+                    + (kind.equals("boolean") ? "true or false" : "a whole number") + ").";
+        Set<String> labels = new LinkedHashSet<>();
+        int count = 0, matches = 0;
+        for (JsonElement option : options.getAsJsonArray()) {
+            String each = option.getAsJsonObject().get("label").getAsString();
+            labels.add(each);
+            count++;
+            if (each.equals(text)) matches++;
+        }
+        JsonObject label = new JsonObject();
+        label.addProperty("label", text);
+        String shared = labels.size() < count ? " (a label several options share is ambiguous: write its value)" : "";
+        if (matches > 1) return "\"" + text + "\" labels several options of this control: write the value you read.";
+        return "A modulator option control is written by {label}, not {display}: "
+                + (matches == 1 ? "write " + label : "one of " + labels + shared) + ".";
     }
 
     /** The integer token of the one option with this label; a label that is none or several is refused. */
