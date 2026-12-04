@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator
 
 from bitwig_agent.protocol.base import Nonempty, ToolSpec, long_timeout, omitted, validate_local_path
-from bitwig_agent.protocol.sections import SpanArgs
+from bitwig_agent.protocol.sections import SECTIONS_FIELD, SpanArgs
 
 PROJECT_METRICS = ("density", "phrases", "peak", "harmony", "melody", "velocity")
 """The metrics project.analyze runs (bitwig_agent.project_analysis.metrics registers each as project.<name>)."""
@@ -15,6 +15,11 @@ TrackName = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class ProjectAnalyzeArgs(SpanArgs):
+    sections: SECTIONS_FIELD = omitted(
+        description="Sections [{name, startBeat|startSeconds, endBeat|endSeconds}] in place of the cue markers; every "
+        "metric reports each in its sections[] (name, startBeat, endBeat, startClamped/endClamped where the song "
+        "clamped it)."
+    )
     timeoutMs: int = long_timeout()
     midiPath: Nonempty = omitted(
         description="Analyze this absolute .mid/.midi file offline instead of the open project (no Bitwig needed); "
