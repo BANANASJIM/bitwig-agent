@@ -8,6 +8,7 @@ metrics read them with both bounds in beats (`beat_section`), as project.analyze
 
 from __future__ import annotations
 
+import itertools
 import math
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -122,6 +123,43 @@ class TrackChain:
 
 
 @dataclass(frozen=True)
+class Point:
+    beat: float
+    value: float  # normalized 0..1
+    hold: bool  # the segment to the next point holds this value (stepped) instead of ramping linearly
+
+
+@dataclass(frozen=True)
+class Lane:
+    """One arranger automation lane as automation.lanes.list lists it, with its points from automation.points.get
+    (None when the lane maps to no ref or the read failed; reason says why)."""
+
+    track: dict[str, Any]
+    target: dict[str, Any] | None
+    name: str | None
+    count: int | None
+    points_hash: str | None
+    automation_clips: int | None
+    points: tuple[Point, ...] | None
+    reason: str | None = None
+
+    def value(self, beat: float) -> float | None:
+        """The lane's value at beat: the first point's before it, the last's after it, held or linear between
+        (a segment's curve is not applied)."""
+        points = self.points
+        if not points:
+            return None
+        if beat <= points[0].beat:
+            return points[0].value
+        for a, b in itertools.pairwise(points):
+            if a.beat <= beat < b.beat:
+                if a.hold or b.beat == a.beat:
+                    return a.value
+                return a.value + (b.value - a.value) * (beat - a.beat) / (b.beat - a.beat)
+        return points[-1].value
+
+
+@dataclass(frozen=True)
 class Song:
     tracks: tuple[Track, ...]
     markers: tuple[tuple[str, float], ...]  # cue markers as (name, beat)
@@ -132,6 +170,8 @@ class Song:
     start: float = 0.0  # where the analyzed stretch begins (a span crops the song)
     channels: tuple[Channel, ...] | None = None  # the mixer, when a metric needs it and the input has one
     chains: tuple[TrackChain, ...] | None = None  # devices and routing, when a metric needs them and the input has them
+    lanes: tuple[Lane, ...] | None = None  # arranger automation, when a metric needs it and the input has it
+    lanes_unread: tuple[dict[str, Any], ...] = ()  # tracks whose lane list could not be read
 
     def bars(self) -> list[Bar]:
         """The whole bars inside [start, end) on the meter's grid."""

@@ -13,6 +13,7 @@ from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX, harmony, melody
+from bitwig_agent.project_analysis.metrics import automation as automation_module
 from bitwig_agent.project_analysis.metrics import density as density_module
 from bitwig_agent.project_analysis.metrics import devices as devices_module
 from bitwig_agent.project_analysis.metrics import mixer as mixer_module
@@ -20,7 +21,9 @@ from bitwig_agent.project_analysis.metrics import peak as peak_module
 from bitwig_agent.project_analysis.model import (
     Channel,
     Control,
+    Lane,
     Note,
+    Point,
     Region,
     Send,
     Song,
@@ -200,6 +203,45 @@ class Host:
             "devices": [
                 {"ref": {"kind": "device", "track": tid, "index": i}, "name": n, "type": "x"}
                 for i, n in enumerate(names)
+            ]
+        }
+
+    def automation_lanes_list(self, params):
+        tid = params["target"]["id"]
+        if tid == "v":
+            raise bridge_error("native_unavailable", "no lane binding")
+        if tid != "k":
+            return {"ref": params["target"], "lanes": []}
+        volume = {"kind": "parameter", "owner": track_ref("k", "Keys"), "id": "volume"}
+        return {
+            "ref": params["target"],
+            "lanes": [
+                {"target": volume, "name": "Volume", "count": 2, "pointsHash": "h", "automationClips": 0},
+                {
+                    "target": {"kind": "parameter", "id": "gone"},
+                    "name": "Cutoff",
+                    "count": 1,
+                    "pointsHash": "g",
+                    "automationClips": 0,
+                },
+                {
+                    "target": None,
+                    "name": "Nested",
+                    "count": 1,
+                    "pointsHash": "n",
+                    "automationClips": 0,
+                    "reason": "inside a chain",
+                },
+            ],
+        }
+
+    def automation_points_get(self, params):
+        if params["target"]["id"] == "gone":
+            raise bridge_error("target_not_found", "lane parameter is gone")
+        return {
+            "points": [
+                {"beat": 0, "value": 0.2, "interpolation": "linear"},
+                {"beat": 8, "value": 0.6, "interpolation": "hold"},
             ]
         }
 
@@ -865,3 +907,56 @@ def test_roles_give_register_and_polyphony_without_labels():
             "polyphony": 1,
         },
     ]
+
+
+@pytest.mark.anyio
+async def test_automation_lanes_with_refs_and_movement_per_section_from_the_host():
+    host = Host()
+    result = (await run_call({"metrics": ["automation"]}, host)).result["metrics"]["automation"]
+    lanes = result["lanes"]
+    assert [(lane["name"], lane["target"] is not None, lane.get("reason")) for lane in lanes] == [
+        ("Volume", True, None),
+        ("Cutoff", True, "lane parameter is gone"),
+        ("Nested", False, "inside a chain"),
+    ]
+    assert result["unread"] == [
+        {
+            "track": track_ref("v", "Vox"),
+            "method": "automation.lanes.list",
+            "reason": "native_unavailable",
+            "message": "no lane binding",
+        }
+    ]
+    start, verse = result["sections"]  # (start) 0-4 and verse 4-12 in 3/4
+    assert start["lanes"] == [
+        {
+            "track": track_ref("k", "Keys"),
+            "target": lanes[0]["target"],
+            "start": 0.2,
+            "end": 0.4,
+            "min": 0.2,
+            "max": 0.4,
+            "travel": 0.2,
+            "direction": "up",
+            "travelPerBar": round(0.2 / (4 / 3), 4),
+            "rampIntoEnd": round(0.4 - (0.2 + 0.4 * 1 / 8), 4),
+        }
+    ]
+    assert (verse["lanes"][0]["end"], verse["lanes"][0]["max"], verse["lanes"][0]["direction"]) == (0.6, 0.6, "up")
+
+
+def test_a_lane_value_holds_ramps_and_extends_past_its_points():
+    lane = Lane(
+        track_ref("k"), None, None, 3, None, 0, (Point(4, 0.0, True), Point(8, 1.0, False), Point(12, 0.5, False))
+    )
+    assert [lane.value(b) for b in (0, 6, 8, 10, 20)] == [0.0, 0.0, 1.0, 0.75, 0.5]
+    assert Lane(track_ref("k"), None, None, 0, None, 0, ()).value(3) is None
+    falling = Lane(track_ref("k"), None, None, 2, None, 0, (Point(0, 1.0, False), Point(16, 0.0, False)))
+    rows = automation_module.section_rows(song([]).song, [falling], 0, 16)
+    assert (rows[0]["direction"], rows[0]["rampIntoEnd"]) == ("down", -0.25)
+    flat = Lane(track_ref("k"), None, None, 1, None, 0, (Point(0, 0.5, False),))
+    assert automation_module.section_rows(song([]).song, [flat], 0, 4)[0]["direction"] == "flat"
+
+
+def test_the_automation_of_a_midi_file_is_null_with_a_reason():
+    assert run("automation", song([KEYS]))["reason"] == automation_module.NO_AUTOMATION

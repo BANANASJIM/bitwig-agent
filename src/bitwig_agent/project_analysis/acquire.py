@@ -18,7 +18,9 @@ from bitwig_agent.project_analysis.model import (
     Channel,
     Control,
     Device,
+    Lane,
     Note,
+    Point,
     Region,
     Send,
     Song,
@@ -155,6 +157,43 @@ async def chains(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tu
     return tuple(out)
 
 
+def point(row: dict[str, Any]) -> Point:
+    return Point(float(row["beat"]), float(row["value"]), row.get("interpolation") == "hold")
+
+
+async def lanes(
+    client: Any, rows: list[dict[str, Any]], timeout_ms: int
+) -> tuple[tuple[Lane, ...], tuple[dict[str, Any], ...]]:
+    """Every track's arranger automation lanes (automation.lanes.list) with the points of each lane that maps to a
+    ref (automation.points.get); the tracks whose list could not be read."""
+    out: list[Lane] = []
+    unread: list[dict[str, Any]] = []
+    for row in rows:
+        failed: list[dict[str, Any]] = []
+        listed = await optional(client, "automation.lanes.list", {"target": row["ref"]}, timeout_ms, failed)
+        unread += [{"track": row["ref"], **f} for f in failed]
+        for lane in (listed or {}).get("lanes", []):
+            points, reason = None, lane.get("reason")
+            if lane.get("target") is not None:
+                lost: list[dict[str, Any]] = []
+                read = await optional(client, "automation.points.get", {"target": lane["target"]}, timeout_ms, lost)
+                points = None if read is None else tuple(point(p) for p in read.get("points", []))
+                reason = lost[0]["message"] if lost else None
+            out.append(
+                Lane(
+                    row["ref"],
+                    lane.get("target"),
+                    lane.get("name"),
+                    lane.get("count"),
+                    lane.get("pointsHash"),
+                    lane.get("automationClips"),
+                    points,
+                    reason,
+                )
+            )
+    return tuple(out), tuple(unread)
+
+
 async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = frozenset()) -> Song:
     """The arrangement; with "mixer" in inputs also every track's mixer strip, with "devices" every track's devices
     and routing."""
@@ -210,7 +249,21 @@ async def from_host(client: Any, timeout_ms: int, inputs: frozenset[str] = froze
     tempo = None if bpm is None else ConstantTempo(float(bpm))
     mixer = await channels(client, tracks_listed["tracks"], timeout_ms) if "mixer" in inputs else None
     rigs = await chains(client, tracks_listed["tracks"], timeout_ms) if "devices" in inputs else None
-    return Song(tuple(tracks), markers, meter, tempo, end, source, channels=mixer, chains=rigs)
+    automation, lanes_unread = (
+        await lanes(client, tracks_listed["tracks"], timeout_ms) if "automation" in inputs else (None, ())
+    )
+    return Song(
+        tuple(tracks),
+        markers,
+        meter,
+        tempo,
+        end,
+        source,
+        channels=mixer,
+        chains=rigs,
+        lanes=automation,
+        lanes_unread=lanes_unread,
+    )
 
 
 def from_midi(path: str) -> Song:
