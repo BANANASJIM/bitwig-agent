@@ -6,18 +6,22 @@ from bitwig_agent.protocol.song import INTENT_HELP
 LOOP = (
     "Discover with status and tracks.list; indices are zero-based; use exact discovered targets. "
     "Every write returns outcome: applied, already_matched, sent (dispatched, nothing to observe), "
-    "not_applied, or unknown. An error always means nothing changed. On unknown stop: inspect the state, "
+    "not_applied, or unknown. Every error but internal means nothing changed; after internal read the state before repeating (see outcomes). On unknown stop: inspect the state, "
     "then ack the hold that status.holds or the next refusal names; never retry an unknown write, by API or "
     "GUI. A long job returns unknown with job=<id>: follow it with jobs.get. No automatic retries."
 )
 
 OUTCOMES = (
     "A write's outcome is the worst of what it did, best to worst: already_matched (nothing needed writing), "
-    "applied (written and read back), sent (dispatched; there is nothing to observe), not_applied (nothing "
-    "changed; reason says why), unknown (it may or may not have happened). Reads carry no outcome. An error "
-    "means the call was refused before anything changed; its code says what you can do: invalid_params "
-    "(fix the call), stale (re-read the target), conflict, pending (wait or ack), unsafe_state (change the "
-    "state it names, see next), unavailable, refused, incompatible, unknown_method, internal. An error or a "
+    "applied (written and read back), sent (dispatched; there is nothing to observe), not_applied (a single "
+    "write that was refused: nothing changed; reason says why), unknown (it may or may not have happened). "
+    "A batch or composed call (batch, devices.insert with params, ...) reports the worst of its entries, so its "
+    "not_applied may follow entries that were applied: read entries and next before repeating any of it. Reads "
+    "carry no outcome. An error means the call was refused before anything changed; its code says what you "
+    "can do: invalid_params (fix the call), stale (re-read the target), conflict, pending (wait or ack), "
+    "unsafe_state (change the state it names, see next), unavailable, refused, incompatible, unknown_method. "
+    "internal is the exception: the call was valid but the toolkit failed, so do not rewrite the call, and a "
+    "write may have partly applied: read the state before repeating. An error or a "
     "not_applied result may carry alternatives [{methods, steps, cost, verify}]: other paths to the same goal, what "
     "each loses and how its result is confirmed. Taking one is your choice and a new call; unknown carries none."
 )

@@ -149,7 +149,14 @@ REASONS: dict[str, ErrorCode] = {reason: code for code, names in _REASONS_BY_COD
 """The closed reason list: each reason belongs to one error code and also explains a result entry."""
 
 
-class ReasonError(ValueError):
+class InputError(ValueError):
+    """A call's own input is wrong: the one ValueError a handler raises that is invalid_params, not a toolkit failure."""
+
+    reason = "invalid_params"
+    next: str | None = None
+
+
+class ReasonError(InputError):
     """A validator's refusal with an invalid_params reason more specific than invalid_params, and maybe a next."""
 
     def __init__(self, reason: str, message: str, next: str | None = None):

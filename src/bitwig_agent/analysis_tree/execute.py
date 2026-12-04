@@ -25,7 +25,7 @@ from typing import Any
 
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
-from bitwig_agent.analysis_tree import cache, classify, compare, findings, plan
+from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
@@ -34,7 +34,7 @@ from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
-from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
@@ -140,8 +140,7 @@ async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) 
     """The audio.analyze envelope of each mode (the one measurement path), unchanged."""
     results = {}
     for mode in modes:
-        params, _ = validate_call("audio.analyze", {**measuring, "path": path, "mode": mode})
-        results[mode] = await pipewire.analyze(params)
+        results[mode] = await pipewire.analyze(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
     return results
 
 
