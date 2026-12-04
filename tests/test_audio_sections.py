@@ -77,7 +77,8 @@ def test_sections_in_beats_give_one_result_each_with_their_bounds(tmp_path):
     assert (loud["startSeconds"], loud["endSeconds"]) == (4.0, 6.0)
     assert quiet["integratedLufs"] == pytest.approx(-30.0, abs=0.05)
     assert loud["integratedLufs"] == pytest.approx(-10.0, abs=0.05)
-    assert "limits" in out and "limits" not in quiet  # shared fields are stated once
+    assert "limits" in out  # shared fields are stated once
+    assert "limits" not in quiet
     assert out["channelLayout"] == "stereo"
     assert "channelLayout" not in loud
     assert out["provenance"]["metric"] == "audio.loudness"
@@ -92,26 +93,34 @@ def test_offset_beats_is_the_beat_at_the_first_sample(tmp_path):
     assert out["windows"][0]["t"] == 2.0
 
 
-def test_per_bar_loudness_uses_full_windows_on_the_beat_grid(tmp_path):
+def test_bars_give_the_loudness_of_every_full_bar_on_the_beat_grid(tmp_path):
     x = np.concatenate([steps(-30, -20, -10), tone(0.5, -10)])  # half a bar left over at the end
     path = write(tmp_path / "b.wav", x, x)
-    out = run(path, mode="loudness", bpm=BPM, windowBeats=4, offsetBeats=8)
-    assert out["windowBeats"] == 4
-    assert [w["beat"] for w in out["windows"]] == [8, 12, 16]
-    assert [w["t"] for w in out["windows"]] == [0, 2, 4]
-    assert [w["integratedLufs"] for w in out["windows"]] == pytest.approx([-30, -20, -10], abs=0.05)
+    out = run(path, mode="loudness", bpm=BPM, bars=True, offsetBeats=8)  # the file starts on bar 3
+    assert [(b["bar"], b["startBeat"], b["endBeat"]) for b in out["bars"]] == [(3, 8, 12), (4, 12, 16), (5, 16, 20)]
+    assert [b["integratedLufs"] for b in out["bars"]] == pytest.approx([-30, -20, -10], abs=0.05)
+    three = run(path, mode="loudness", bpm=BPM, bars=True, beatsPerBar=3, offsetBeats=8)["bars"]
+    assert [(b["bar"], b["startBeat"]) for b in three] == [(4, 9), (5, 12), (6, 15), (7, 18)]  # bar 1 at beat 0
 
 
-def test_per_bar_loudness_agrees_with_pyloudnorm(tmp_path):
+def test_bars_are_cut_per_section_and_only_full_bars_count(tmp_path):
+    x = steps(-30, -20, -10)
+    path = write(tmp_path / "b.wav", x, x)
+    sections = [{"name": "a", "startBeat": 2, "endBeat": 12}]  # bar 1 is only half inside
+    (row,) = run(path, mode="loudness", bpm=BPM, bars=True, sections=sections)["sections"]
+    assert [b["bar"] for b in row["bars"]] == [2, 3]
+
+
+def test_bar_loudness_agrees_with_pyloudnorm(tmp_path):
     pyloudnorm = pytest.importorskip("pyloudnorm")
     rng = np.random.default_rng(3)
     x = rng.normal(0, 0.1, 6 * RATE) * np.repeat([0.3, 1.0, 0.6], 2 * RATE)
     path = write(tmp_path / "n.wav", x, 0.7 * x)
-    windows = run(path, mode="loudness", windowSeconds=2.0)["windows"]
+    rows = run(path, mode="loudness", bpm=BPM, bars=True)["bars"]
     meter = pyloudnorm.Meter(RATE)
     data = np.stack([x, 0.7 * x], axis=1)
     expected = [meter.integrated_loudness(data[i * 2 * RATE : (i + 1) * 2 * RATE]) for i in range(3)]
-    assert [w["integratedLufs"] for w in windows] == pytest.approx(expected, abs=0.1)
+    assert [b["integratedLufs"] for b in rows] == pytest.approx(expected, abs=0.1)
 
 
 def test_a_seconds_span_reports_its_bounds_and_clamps_an_end_past_the_file(tmp_path):
@@ -129,9 +138,11 @@ def test_every_mode_honours_the_span(tmp_path):
         clicks[start : start + 2400] = 0.8 * np.exp(-np.arange(2400) / 400) * np.sin(np.arange(2400) * 0.13)
     path = write(tmp_path / "k.wav", clicks, clicks)
     onsets = run(path, mode="onsets", startSeconds=1, endSeconds=2)["onsets"]
-    assert onsets and all(1 <= t < 2 for t in onsets)
+    assert onsets
+    assert all(1 <= t < 2 for t in onsets)
     pitch = run(path, mode="mono_pitch", startSeconds=1, endSeconds=3)
-    assert pitch["notes"] and all(1 <= n["t"] < 3 for n in pitch["notes"])
+    assert pitch["notes"]
+    assert all(1 <= n["t"] < 3 for n in pitch["notes"])
     probe = run(path, mode="probe", startSeconds=1, endSeconds=1.5)
     assert (probe["startSeconds"], probe["count"]) == (1.0, 50)
     bands = run(path, mode="bands", startSeconds=1, endSeconds=3, windowSeconds=1.0)
@@ -177,6 +188,9 @@ def test_window_bounds_stay_on_the_exact_grid():
         ({"startSeconds": 2, "endSeconds": 1}, "must be after"),
         ({"sections": [{"name": "a", "startSeconds": 0}]}, "needs a start"),
         ({"sections": [{"name": "a", "startSeconds": 1, "endSeconds": 1}]}, "must be after"),
+        ({"bars": True}, "apply to mode=loudness"),
+        ({"bars": True, "mode": "loudness"}, "need bpm"),
+        ({"beatsPerBar": 3, "mode": "loudness", "bpm": 120}, None),
     ],
 )
 def test_span_arguments_are_validated(tmp_path, args, message):
@@ -231,7 +245,7 @@ def test_section_and_bar_loudness_match_the_dogfood_measurement():
     out = run(V3, mode="loudness", bpm=155, sections=sections)
     for row in out["sections"]:
         assert row["integratedLufs"] == pytest.approx(V3_SECTIONS[row["name"]][2], abs=0.1), row["name"]
-    bars = run(V3, mode="loudness", bpm=155, windowBeats=4)["windows"]
+    bars = run(V3, mode="loudness", bpm=155, bars=True)["bars"]
     for index, lufs in V3_BARS.items():
-        assert bars[index]["beat"] == index * 4
+        assert bars[index]["bar"] == index + 1
         assert bars[index]["integratedLufs"] == pytest.approx(lufs, abs=0.15), index

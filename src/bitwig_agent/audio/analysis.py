@@ -23,8 +23,8 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks, firwin, get_window, kaiserord, resample_poly
 
-from bitwig_agent.analysis.metrics import REGISTRY, Metric, envelope
-from bitwig_agent.analysis.sections import Bound, ConstantTempo, Section, sections_from_args
+from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
+from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
 from bitwig_agent.audio import loudness
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
@@ -609,30 +609,32 @@ def probe_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def loudness_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
-    """BS.1770 over every channel, or over the one derived signal `channel` names (as mono). With windowSeconds or
-    windowBeats, the integrated loudness of every full window too (windowBeats 4 = per-bar loudness in 4/4)."""
+    """BS.1770 over every channel, or over the one derived signal `channel` names (as mono); with bars, the
+    integrated loudness of every full bar inside the clip."""
     rate = clip.rate
     channels = [clip.body] if "channel" in args else clip.channels
     try:
         out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate)}
     except ValueError as exc:
         raise WavError(str(exc)) from exc
-    if "windowSeconds" in args or "windowBeats" in args:
-        frames = clip.end - clip.start
-        seconds = max(_window_seconds(args, 0.0), frames / rate / MAX_WINDOWS)
-        full = int(seconds * rate)
-        out["windowSeconds"] = round(seconds, 3)
-        out["windows"] = [
-            {
-                "t": round((clip.start + begin) / rate, 3),
-                "integratedLufs": loudness.integrated_lufs([ch[begin:end] for ch in channels], rate),
-            }
-            for begin, end in window_bounds(frames, rate, seconds)
-            if end - begin >= full
+    if args.get("bars"):
+        out["bars"] = [
+            {**bar.fields(), "integratedLufs": loudness.integrated_lufs([ch[begin:end] for ch in channels], rate)}
+            for bar, begin, end in _bar_bounds(clip, args.get("beatsPerBar", 4.0))
         ]
-        if "windowBeats" in args:
-            _beat_windows(out, clip, seconds)
     return out
+
+
+def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
+    """Every full bar inside the clip with its sample range relative to the clip body."""
+    tempo, rate = clip.tempo, clip.rate
+    assert tempo is not None  # the schema requires bpm with bars
+    found = bars(tempo.beat(clip.start / rate), tempo.beat(clip.end / rate), beats_per_bar)
+
+    def sample(beat: float) -> int:
+        return min(clip.end, max(clip.start, round(tempo.seconds(beat) * rate))) - clip.start
+
+    return [(bar, sample(bar.start), sample(bar.end)) for bar in found]
 
 
 def bands_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -647,7 +649,6 @@ def bands_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-AUDIO = ("audio",)
 LOUDNESS_UNITS = {
     "integratedLufs": "LUFS",
     "momentaryMaxLufs": "LUFS",
@@ -656,52 +657,50 @@ LOUDNESS_UNITS = {
     "truePeakDbtp": "dBTP",
     "samplePeakDbfs": "dBFS",
 }
-for _metric in (
-    Metric(
-        "audio.level",
-        AUDIO,
-        "peak and RMS of the samples, whole span and per window",
-        level_metric,
-        {"peak": "FS", "rms": "FS", "peakDb": "dBFS", "rmsDb": "dBFS", "deltaDb": "dB", "t": "s"},
-    ),
-    Metric(
-        "audio.onsets",
-        AUDIO,
-        "spectral-flux peak picking (Bello et al. 2005, A Tutorial on Onset Detection in Music Signals) or a 5 ms peak-envelope threshold",
-        onsets_metric,
-        {"onsets": "s", "intervals": "s"},
-    ),
-    Metric(
-        "audio.mono_pitch",
-        AUDIO,
-        "onsets plus the dominant FFT peak 10 ms later, parabolic interpolation",
-        mono_pitch_metric,
-        {"t": "s", "midi": "MIDI note"},
-    ),
-    Metric("audio.probe", AUDIO, "signed means over 10 ms windows", probe_metric, {"means": "FS"}),
-    Metric(
-        "audio.loudness",
-        AUDIO,
-        "ITU-R BS.1770-4 K-weighting and gating; EBU Tech 3342 loudness range; BS.1770-4 Annex 2 4x true peak",
-        loudness_metric,
-        LOUDNESS_UNITS,
-        ("limits", "channelWeights", "channelLayout"),
-    ),
-    Metric(
-        "audio.bands",
-        AUDIO,
-        "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
-        bands_metric,
-        {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
-        ("note", "bandEdgesHz", "peakResolutionHz"),
-    ),
-):
-    REGISTRY.register(_metric)
+
+
+def _register(mode: str, method: str, compute: Any, units: dict[str, str], shared: tuple[str, ...] = ()) -> None:
+    REGISTRY.register(Metric(f"audio.{mode}", ("audio",), method, compute, units, shared, requires="audio"))
+
+
+_register(
+    "level",
+    "peak and RMS of the samples, whole span and per window",
+    level_metric,
+    {"peak": "FS", "rms": "FS", "peakDb": "dBFS", "rmsDb": "dBFS", "deltaDb": "dB", "t": "s"},
+)
+_register(
+    "onsets",
+    "spectral-flux peak picking (Bello et al. 2005, A Tutorial on Onset Detection in Music Signals) or a 5 ms peak-envelope threshold",
+    onsets_metric,
+    {"onsets": "s", "intervals": "s"},
+)
+_register(
+    "mono_pitch",
+    "onsets plus the dominant FFT peak 10 ms later, parabolic interpolation",
+    mono_pitch_metric,
+    {"t": "s", "midi": "MIDI note"},
+)
+_register("probe", "signed means over 10 ms windows", probe_metric, {"means": "FS"})
+_register(
+    "loudness",
+    "ITU-R BS.1770-4 K-weighting and gating; EBU Tech 3342 loudness range; BS.1770-4 Annex 2 4x true peak",
+    loudness_metric,
+    LOUDNESS_UNITS,
+    ("limits", "channelWeights", "channelLayout"),
+)
+_register(
+    "bands",
+    "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
+    bands_metric,
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    ("note", "bandEdgesHz", "peakResolutionHz"),
+)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
 def analyze(args: dict[str, Any]) -> dict[str, Any]:
-    """Load, cut the requested sections, run the mode's metric on each and wrap the result in the shared envelope."""
+    """Load, then let the shared core cut the requested sections, run the mode's metric and wrap the result."""
     source = load(args["path"])
     channel = args.get("channel", "mid")
     signal = source.signal(channel)
@@ -719,12 +718,10 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         "durationSeconds": round(source.frames / source.rate, 3),
         "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
     }
-    sections = sections_from_args(args)
-    if not sections:  # the whole file after skipSeconds; no bounds echoed
-        whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))
-        return envelope(base, metric, [metric.compute(cut(source, signal, whole, tempo, reference), args)], False)
-    rows = []
-    for section in sections:
-        clip = cut(source, signal, section, tempo, reference)
-        rows.append({**span_fields(section, clip), **metric.compute(clip, args)})
-    return envelope(base, metric, rows, "sections" in args)
+    whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
+
+    def piece(section: Section | None) -> tuple[Clip, dict[str, Any]]:
+        clip = cut(source, signal, section or whole, tempo, reference)
+        return clip, {} if section is None else span_fields(section, clip)
+
+    return evaluate(metric, base, sections_from_args(args), piece, args)
