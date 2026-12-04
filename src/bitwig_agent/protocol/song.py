@@ -270,6 +270,14 @@ class IntentTolerance(StrictModel):
     parameter: float | None = omitted(ge=0, le=1)
 
 
+class IntentTruncated(StrictModel):
+    """Set by song.view format=intent when the view was cut at a bar line (maxNotes): the lock is partial."""
+
+    shown: int = Field(ge=0, description="Notes locked.")
+    total: int = Field(ge=0, description="Notes in the view's span.")
+    nextBars: str = Field(max_length=16, description="The bars left out of notes.exact: no expectation there.")
+
+
 class Intent(StrictModel):
     """An intent document: every field but `intent` is optional, and an absent field is no expectation."""
 
@@ -287,6 +295,10 @@ class Intent(StrictModel):
         description="Needs a render: relative loudness between sections."
     )
     tolerance: IntentTolerance | None = omitted(description="Defaults for this document; the code holds none.")
+    truncated: IntentTruncated | None = omitted(
+        description="A partial lock: the export was cut at a bar line, so the bars in nextBars are not expected "
+        "(absent means no expectation; the diff ignores this field). Export again with bars/maxNotes to lock them."
+    )
 
 
 def intent_schema() -> dict[str, Any]:

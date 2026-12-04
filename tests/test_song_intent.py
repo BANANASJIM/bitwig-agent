@@ -164,3 +164,20 @@ def test_a_chord_music21_cannot_name_back_to_the_same_tones_is_not_locked():
         }
     ]
     assert intent.bar_intents(rows) == {"1": {"layers": []}}
+
+
+def test_an_export_cut_at_maxnotes_carries_the_cut_and_every_bar_in_it_is_whole():
+    _, whole = run(level=2)
+    _, cut = run(level=2, maxNotes=8)
+    doc = intent.export(cut)
+    assert doc["truncated"] == cut["truncated"]
+    assert "truncated" not in intent.export(whole)
+    shown = {int(b) for v in doc["notes"].values() for b in v["exact"]}
+    first_left_out = int(cut["truncated"]["nextBars"].split("-")[0])
+    assert shown
+    assert max(shown) < first_left_out
+    full = {t["track"]: {b["bar"]: len(b["notes"]) for b in t["bars"]} for t in whole["notes"]}
+    for track, bars in doc["notes"].items():
+        for bar, notes in bars["exact"].items():
+            assert len(notes) == full[track][int(bar)]  # a bar is all of its notes or absent
+    assert Intent.model_validate(doc).truncated.nextBars == cut["truncated"]["nextBars"]

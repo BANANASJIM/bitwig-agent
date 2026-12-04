@@ -59,6 +59,8 @@ def export(view: dict[str, Any]) -> dict[str, Any]:
         out["bars"] = bar_intents(view["bars"])
     if view["level"] >= NOTES_LEVEL:
         out["notes"] = note_intents(view["notes"], ambiguous)
+        if "truncated" in view:  # the view stops at a bar line, so every bar listed is whole; later ones are absent
+            out["truncated"] = view["truncated"]
     return out
 
 
