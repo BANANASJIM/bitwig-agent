@@ -300,6 +300,6 @@ SPECS: dict[str, ToolSpec] = {
             {"path": "/tmp/ducked.wav", "mode": "level", "bpm": 128, "windowBeats": 1, "reference": "/tmp/dry.wav"},
         ),
         host=False,
-        summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness (LUFS, LRA, true peak), bands (band energy, centroid, key), stereo (per-band L/R correlation, mono-fold LU), pump (per-band dip, recovery ms), dynamics (crest, PLR, PSR, punch) spectrum (LTAS, tilt, high-band spikes) or hits (per note-aligned hit level, spectrum, clean-hit pads). channel picks mid (default), left, right or side; sections or startBeat/endBeat slice any mode; pump, punch and beat hits need bpm or tempoChanges.",
+        summary="Offline analysis of one absolute .wav or .flac (no Bitwig needed; optional audio extra). mode: level, onsets, mono_pitch, probe, loudness, bands, stereo, pump, dynamics, spectrum or hits (per note-aligned hit: level, spectrum, clean-hit pads). channel picks mid (default), left, right or side; sections or startBeat/endBeat slice any mode; beat modes need bpm or tempoChanges.",
     ),
 }
