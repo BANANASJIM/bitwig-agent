@@ -187,6 +187,9 @@ def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_c
     assert result["cost"]["writes"] == 0
     assert result["cost"]["cacheHits"] == 0
     assert result["cost"]["reads"] == len(host.calls) - 1  # every call but the export
+    cost = result["cost"]
+    assert cost["renderedSeconds"] == 6.0  # 12 beats at 120 bpm, once
+    assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
 
 
 def test_the_tree_file_holds_every_node_with_its_values_and_the_file_it_was_measured_from(tmp_path):
@@ -229,6 +232,31 @@ def test_findings_page_with_truncated_naming_the_next_offset(tmp_path):
     assert [n["id"] for n in nodes["nodes"]] == ["group:Drums", "track:Kick"]
     assert nodes["total"] == 5
     assert nodes["truncated"] == {"shown": 2, "total": 5, "nextOffset": 3}
+
+
+def test_a_reference_file_and_inline_targets_merge_with_the_inline_range_winning(tmp_path):
+    _, result = run(
+        tmp_path,
+        reference=reference_file(tmp_path),
+        targets={"loudness.integratedLufs": {"min": -9, "max": -8}},
+        limit=50,
+    )
+    mix = [f for f in result["findings"] if f["level"] == "mix"]
+    assert [(f["range"]["lo"], f["range"]["hi"]) for f in mix] == [(-9, -8)]  # not the file's -30..-20
+
+
+def test_a_tempo_change_in_the_project_reaches_the_measurement_as_a_tempo_map(tmp_path, monkeypatch):
+    def lane(beat, bpm):
+        return {"beat": beat, "value": (bpm - 20) / 646, "display": f"{bpm:g} bpm", "interpolation": "hold"}
+
+    points = {"points": [lane(0, 100), lane(4, 120)], "truncated": False}
+    monkeypatch.setattr(
+        TreeHost,
+        "automation_points_get",
+        lambda self, params: points if params["target"]["id"] == "tempo" else {"points": []},
+    )
+    _, result = run(tmp_path)
+    assert result["cost"]["renderedSeconds"] == 6.4  # 4 beats at 100 bpm, then 8 at 120
 
 
 def test_inline_targets_judge_the_mix_and_without_ranges_nodes_are_only_measured(tmp_path):

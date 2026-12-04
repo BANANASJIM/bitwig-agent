@@ -155,7 +155,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "Roles come from groups first (a group named Drums, Bass, Harmony/Keys, Lead, Vocals or FX, or overrides, gives its "
     "tracks that role at high confidence); a track outside a role group uses routing into one, a Drum Machine, a name "
     "token, then its register and polyphony, at most medium confidence. Result: runId, fingerprint, span, summary, cost "
-    "{jobs, renderedSeconds, wallSeconds, reads, cacheHits, writes}, findings ranked by range widths outside (limit/offset; "
+    "{jobs, renderedSeconds, renderWallSeconds, wallSeconds, reads, cacheHits, writes}, findings ranked by range widths outside (limit/offset; "
     "truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution "
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "

@@ -44,13 +44,18 @@ class Host:
         self.client = client
         self.reads = 0
         self.renders = 0
+        self.render_seconds = 0.0
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
-        if method == "export.audio":
-            self.renders += 1
-        else:
+        if method != "export.audio":
             self.reads += 1
-        return await self.client.call(method, params, timeout_ms)
+            return await self.client.call(method, params, timeout_ms)
+        self.renders += 1
+        began = time.monotonic()
+        try:
+            return await self.client.call(method, params, timeout_ms)
+        finally:
+            self.render_seconds += time.monotonic() - began
 
 
 def tempo_args(song: Song) -> dict[str, Any]:
@@ -256,6 +261,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         "cost": {
             "jobs": host.renders,
             "renderedSeconds": round(host.renders * seconds, 1),
+            "renderWallSeconds": round(host.render_seconds, 1),
             "wallSeconds": round(time.monotonic() - started, 1),
             "reads": host.reads,
             "cacheHits": hits,
