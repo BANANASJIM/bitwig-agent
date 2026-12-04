@@ -3,7 +3,8 @@
 From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
-under source.excluded. The host path assumes one meter and tempo (the time-signature and tempo lanes are not read yet);
+under source.excluded, unless the caller asks for it (include_muted), when it is kept with mute set. Every track, clip
+region, marker and placed note keeps the ref a write call would address it by. The host path assumes one meter and tempo (the time-signature and tempo lanes are not read yet);
 a MIDI file keeps its tempo events (a piecewise tempo map) and reports meter changes it does not follow.
 """
 
@@ -16,6 +17,7 @@ from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, Piecewi
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis.model import (
     Note,
+    Origin,
     Region,
     Song,
     Track,
@@ -38,7 +40,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     on; a note keeps its onset only where the clip plays it and is cut where the clip or the loop pass ends."""
     start, length = float(clip["start"]), float(clip["length"])
     play = float(clip.get("playStart") or 0.0)
-    segments: list[tuple[float, float, float]] = []  # timeline offset, content start, content end
+    segments: list[tuple[float, float, float]] = []  # timeline offset, content start, content end; index = pass
     loop = clip.get("loop") or {}
     loop_start, loop_length = float(loop.get("start", 0.0)), float(loop.get("length", 0.0))
     if clip.get("loopEnabled") and loop_length > 0:
@@ -53,7 +55,7 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
     else:
         segments.append((0.0, play, play + length))
     out = []
-    for offset, content_start, content_end in segments:
+    for loop_pass, (offset, content_start, content_end) in enumerate(segments):
         for note in notes:
             beat = float(note["beat"])
             if note.get("muted") or not content_start <= beat < content_end:
@@ -68,12 +70,13 @@ def placed(clip: dict[str, Any], notes: list[dict[str, Any]]) -> list[Note]:
                     int(note.get("channel", 0)),
                     note.get("chance"),
                     note.get("velocitySpread"),
+                    Origin(clip["ref"], beat, loop_pass),
                 )
             )
     return out
 
 
-async def from_host(client: Any, timeout_ms: int) -> Song:
+async def from_host(client: Any, timeout_ms: int, include_muted: bool = False) -> Song:
     tracks_listed = await client.call("tracks.list", {}, timeout_ms)
     arranger = await client.call("arranger.list", {}, timeout_ms)
     rows = {row["ref"]["id"]: row for row in tracks_listed["tracks"]}
@@ -85,7 +88,8 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         row = rows.get(track_id, {})
         ref = clips[0]["ref"]["track"]
         name = row.get("name") or ref.get("name") or track_id
-        if row.get("mute"):
+        muted = bool(row.get("mute"))
+        if muted and not include_muted:
             excluded.append({"track": name, "reason": "muted"})
             continue
         notes: list[Note] = []
@@ -102,8 +106,10 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
             drums = any(d.get("name") == DRUM_DEVICE for d in devices.get("devices", []))
         kinds = {c.get("kind") for c in clips}
         kind: TrackKind = "instrument" if "instrument" in kinds else "audio" if "audio" in kinds else "other"
-        regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"])) for c in clips)
-        tracks.append(Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums))
+        regions = tuple(Region(float(c["start"]), float(c["start"]) + float(c["length"]), c["ref"]) for c in clips)
+        tracks.append(
+            Track(track_id, name, kind, tuple(sorted(notes, key=_order)), regions, drums, row.get("ref", ref), muted)
+        )
     meter = meter_of(arranger.get("timeSignature"))
     end = song_end(tracks, meter)
     markers = tuple((m["name"], float(m["beat"])) for m in arranger.get("markers", []))
@@ -124,7 +130,8 @@ async def from_host(client: Any, timeout_ms: int) -> Song:
         source["partialClips"] = partial
     bpm = arranger.get("tempo")
     tempo = None if bpm is None else ConstantTempo(float(bpm))
-    return Song(tuple(tracks), markers, meter, tempo, end, source)
+    marker_refs = tuple(m["ref"] for m in arranger.get("markers", []))
+    return Song(tuple(tracks), markers, meter, tempo, end, source, marker_refs=marker_refs)
 
 
 def from_midi(path: str) -> Song:
