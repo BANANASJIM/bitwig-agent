@@ -253,8 +253,7 @@ def test_the_tempo_lane_makes_a_piecewise_tempo_and_a_step_is_two_points_at_one_
 
 def test_the_bpm_is_the_normalized_value_so_a_display_rounded_to_whole_bpm_loses_nothing():
     song = read_lanes(tempo=[bpm_point(0, 128.4, display="128 bpm")])
-    assert isinstance(song.tempo, ConstantTempo)
-    assert song.tempo.bpm == pytest.approx(128.4)
+    assert song.tempo == ConstantTempo(128.4)
 
 
 def test_a_tempo_the_display_does_not_confirm_is_unknown_and_the_arranger_tempo_stays():

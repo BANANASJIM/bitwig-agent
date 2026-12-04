@@ -43,7 +43,13 @@ def meter_of(signature: str | None) -> ConstantMeter:
 
 TRANSPORT = {"kind": "parameter", "owner": {"kind": "transport"}}
 BPM = re.compile(r"\s*(\d+(?:\.\d+)?)")
-TEMPO_RANGE = (20.0, 666.0)  # the bpm the tempo lane's normalized 0..1 value spans (PROTOCOL: transport lanes)
+TEMPO_RANGE = (
+    20.0,
+    666.0,
+)  # the bpm the tempo lane's normalized value spans (native 6.1.10: linear, display "128.40 BPM")
+BPM_DECIMALS = (
+    6  # the lane value has nine decimals (6.1.10: 128.4 bpm reads 0.167801858): six keep the bpm exact to 1e-6
+)
 DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a value it disagrees with by more is not read
 
 
@@ -76,7 +82,7 @@ def _tempo_points(
     low, high = TEMPO_RANGE
     out: list[tuple[float, float, str]] = []
     for point in points:
-        bpm = low + float(point["value"]) * (high - low)
+        bpm = round(low + float(point["value"]) * (high - low), BPM_DECIMALS)
         shown = BPM.match(str(point.get("display", "")))
         if not shown or abs(float(shown.group(1)) - bpm) > DISPLAY_ROUNDING:
             unknown.append(

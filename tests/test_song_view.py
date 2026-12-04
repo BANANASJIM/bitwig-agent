@@ -65,13 +65,13 @@ class SongHost:
         self.calls = []
         self.fails = {}
         self.rows = [
-            {"ref": group, "name": "Band", "type": "group", "isGroup": True, "parent": None, "mute": False},
-            {"ref": pad, "name": "Pad", "type": "instrument", "parent": group, "mute": False},
-            {"ref": bass, "name": "Bass", "type": "instrument", "parent": group, "mute": False},
-            {"ref": drums, "name": "Drums", "type": "instrument", "parent": group, "mute": False},
-            {"ref": lead, "name": "Lead", "type": "instrument", "parent": None, "mute": False},
-            {"ref": keys, "name": "Keys", "type": "instrument", "parent": None, "mute": True},
-            {"ref": fx, "name": "FX", "type": "effect", "parent": None, "mute": False},
+            {"ref": group, "type": "Group", "isGroup": True, "parent": None, "mute": False},
+            {"ref": pad, "type": "Instrument", "parent": group, "mute": False},
+            {"ref": bass, "type": "Instrument", "parent": group, "mute": False},
+            {"ref": drums, "type": "Instrument", "parent": group, "mute": False},
+            {"ref": lead, "type": "Instrument", "parent": None, "mute": False},
+            {"ref": keys, "type": "Instrument", "parent": None, "mute": True},
+            {"ref": fx, "type": "Effect", "parent": None, "mute": False},
         ]
         self.clips = [
             clip(pad, "Pad", 4, 32),
@@ -165,13 +165,13 @@ def test_the_song_map_reads_tempo_meter_keys_sections_and_every_track():
     ]
     assert out["sections"][2]["marker"]["name"] == "pre"
     assert [(t["name"], t["type"], t["parent"], t["mute"], t.get("drums")) for t in out["tracks"]] == [
-        ("Band", "group", None, False, None),
-        ("Pad", "instrument", "Band", False, False),
-        ("Bass", "instrument", "Band", False, False),
-        ("Drums", "instrument", "Band", False, True),
-        ("Lead", "instrument", None, False, False),
-        ("Keys", "instrument", None, True, False),
-        ("FX", "effect", None, False, None),
+        ("Band", "Group", None, False, None),
+        ("Pad", "Instrument", "Band", False, False),
+        ("Bass", "Instrument", "Band", False, False),
+        ("Drums", "Instrument", "Band", False, True),
+        ("Lead", "Instrument", None, False, False),
+        ("Keys", "Instrument", None, True, False),
+        ("FX", "Effect", None, False, None),
     ]
 
 
@@ -361,8 +361,8 @@ def test_the_text_view_is_a_stable_read_only_rendering_of_the_records():
     assert lines[1] == "song: 150 bpm  4/4  F:ionian (declared)  F:ionian (estimated)  8 bars"
     assert lines[2] == "sections: (start) 0-0 (1 bars, x1) · verse 1-4 (4 bars, x4) · pre 5-8 (4 bars, x4)"
     assert lines[3] == (
-        "tracks: Band group · Pad instrument in Band · Bass instrument in Band · Drums instrument drums in Band"
-        " · Lead instrument · Keys instrument muted · FX effect"
+        "tracks: Band Group · Pad Instrument in Band · Bass Instrument in Band · Drums Instrument drums in Band"
+        " · Lead Instrument · Keys Instrument muted · FX Effect"
     )
     assert lines[4] == "# L1  bars | section | chords (bar by bar) | layers | onsets/beat"
     assert lines[5].startswith("1-4  verse  F-major triad (I)  D-minor triad (vi)")
