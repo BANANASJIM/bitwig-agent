@@ -71,8 +71,13 @@ def stereo_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
         raise WavError("stereo needs a file with two channels")
     left, right = clip.channels[:2]
     fitted, skipped = bandsplit.fit(args.get("bands"), clip.rate)
+    lead = bandsplit.lead_samples(fitted, clip.rate) if fitted else 0
+    whole = clip.source.channels[:2]  # the filters start before the span, where the file has audio
     rows = [
-        {**bandsplit.band_fields(band), **balance(*(bandsplit.bandpass(ch, clip.rate, band) for ch in (left, right)))}
+        {
+            **bandsplit.band_fields(band),
+            **balance(*(bandsplit.bandpass_span(ch, clip.rate, band, (clip.start, clip.end), lead) for ch in whole)),
+        }
         for band in fitted
     ]
     out: dict[str, Any] = {**balance(left, right), **mono_fold(left, right, clip.rate), "bands": rows}

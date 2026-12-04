@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 from test_audio_sections import BPM, RATE, V3, run, write
 
+from bitwig_agent.audio import pump
 from bitwig_agent.protocol import validate_call
 
 BEAT = 60 / BPM  # 0.5 s
@@ -63,7 +64,10 @@ def test_a_steady_band_does_not_dip_and_the_default_bands_are_measured(tmp_path)
     by_band = rows(out)
     assert list(by_band) == ["0-120", "120-500", "500-2000", "2000-6000", "6000-16000"]
     assert by_band["500-2000"]["medianDipDb"] == pytest.approx(0, abs=0.2)
-    assert by_band["500-2000"]["medianRecoveryMs"] == pytest.approx(0, abs=5)
+    assert by_band["500-2000"]["medianDipMs"] is None  # nothing to recover from
+    assert by_band["500-2000"]["medianRecoveryMs"] is None
+    assert "no dip" in by_band["500-2000"]["reason"]
+    assert "reason" not in by_band["120-500"]
     assert by_band["120-500"]["medianDipDb"] < -9  # the 1.6 kHz tone does not leak into the band
 
 
@@ -184,3 +188,18 @@ def test_bands_above_nyquist_are_listed_as_skipped(tmp_path):
     out = run(write(tmp_path / "k.wav", x, x, rate=16000), mode="pump", bpm=BPM, bands=[[100, 400], [9000, 12000]])
     assert [row["band"] for row in out["bands"]] == ["100-400"]
     assert out["skippedBands"] == ["9000-12000"]
+
+
+def test_a_span_shorter_than_the_filter_can_run_has_no_beats_instead_of_failing(tmp_path):
+    x = ducked(200)
+    out = run(write(tmp_path / "h.wav", x, x), mode="pump", bpm=BPM, bands=[[100, 400]], startSeconds=1, endSeconds=1.002)
+    assert out["bands"][0]["beats"] == 0
+
+
+def test_beat_windows_are_measured_in_chunks_with_the_same_result(tmp_path, monkeypatch):
+    x = ducked(200)
+    path = write(tmp_path / "c.wav", x, x)
+    whole = run(path, mode="pump", bpm=BPM, bands=[[100, 400]])
+    monkeypatch.setattr(pump, "CHUNK_SAMPLES", 3 * 24000)  # three beat windows at a time
+    chunked = run(path, mode="pump", bpm=BPM, bands=[[100, 400]])
+    assert chunked["bands"] == whole["bands"]

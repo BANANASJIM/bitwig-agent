@@ -7,7 +7,7 @@ from pydantic import Field, field_validator, model_validator
 from bitwig_agent.protocol.annotations import EDIT, SET
 from bitwig_agent.protocol.base import Nonempty, OnlyTrue, StatusArgs, ToolSpec, omitted, validate_local_path
 from bitwig_agent.protocol.refs import TrackRef
-from bitwig_agent.protocol.sections import SpanArgs
+from bitwig_agent.protocol.sections import SECTIONS_FIELD, SpanArgs
 
 
 class AudioRouteArgs(StatusArgs):
@@ -56,6 +56,9 @@ HzBand = Annotated[list[Annotated[float, Field(ge=0, le=96000)]], Field(min_leng
 
 
 class AudioAnalyzeArgs(SpanArgs):
+    sections: SECTIONS_FIELD = omitted(
+        description="Analyze each [{name, startBeat|startSeconds, endBeat|endSeconds}] separately; the result lists sections[] with name, the requested bounds, startSeconds/endSeconds analyzed, startClamped/endClamped where the file clamped it, and the fields of one result."
+    )
     path: Nonempty
     mode: Literal["level", "onsets", "mono_pitch", "probe", "loudness", "bands", "stereo", "pump", "dynamics"]
     bpm: Annotated[float, Field(ge=20, le=666)] = omitted(
