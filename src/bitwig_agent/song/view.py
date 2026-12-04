@@ -104,6 +104,7 @@ def build(
             },
         },
         "sections": sections,
+        "markers": marker_records(song),
         "tracks": track_records(song),
     }
     wanted = set(args.get("tracks", names))
@@ -168,6 +169,15 @@ def section_records(song: Song, rows: list[dict[str, Any]]) -> list[dict[str, An
             "marker": refs.get((row["name"], row["startBeat"])),
         }
         for row in rows
+    ]
+
+
+def marker_records(song: Song) -> list[dict[str, Any]]:
+    """Every cue marker, also one that is no section (an End marker, one at or after the song end)."""
+    refs = song.marker_refs if len(song.markers) == len(song.marker_refs) else (None,) * len(song.markers)
+    return [
+        {"name": name, "startBeat": beat, "marker": ref}
+        for (name, beat), ref in sorted(zip(song.markers, refs, strict=True), key=lambda row: row[0][1])
     ]
 
 
