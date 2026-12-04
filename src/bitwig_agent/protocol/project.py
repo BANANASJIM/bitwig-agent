@@ -56,7 +56,7 @@ class ProjectSaveAsArgs(StrictModel):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     path: str = Field(
         max_length=4096,
-        description="Final project file: <dir>/<Name>/<Name>.bwproject for a new project folder (Bitwig creates <Name>/), or any .bwproject inside an existing project folder. Absolute; no ~ expansion.",
+        description="Final project file: <dir>/<Name>/<Name>.bwproject for a new project folder (Bitwig names a new project's folder after it, so a plain folder of another name cannot hold it), or any .bwproject inside an existing project folder (one holding .bitwig-project). Absolute; no ~ expansion.",
     )
     overwrite: bool = omitted(
         description="Allow replacing an existing file at path (Bitwig keeps the old one in the project's auto-backups folder)."

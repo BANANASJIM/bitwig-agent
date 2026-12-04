@@ -186,6 +186,14 @@ def test_notes_longer_than_a_clip_are_refused(tmp_path):
     assert refused(Host(), {"to": SLOT_REF, "path": path})["reason"] == "limit_reached"
 
 
+def test_a_long_import_timeout_is_cut_to_each_step_method_ceiling(song):
+    host = Host(**{"clips.insert": {**NATIVE, "ref": ARRANGER_CLIP_REF}})
+    result = call(
+        host, {"to": {"track": TRACK_REF, "start": 8}, "path": song, "track": 2, "tempo": True, "timeoutMs": 60000}
+    )
+    assert [(e["step"], e["outcome"]) for e in result["entries"]] == [("clip", "applied"), ("tempo", "applied")]
+
+
 def test_a_write_error_is_the_call_error(song):
     host = Host(**{"clips.insert": bridge_error("target_exists", "The slot is occupied.")})
     assert failed(host, {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})["reason"] == "target_exists"

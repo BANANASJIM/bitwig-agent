@@ -470,6 +470,7 @@
   "audio.event.stretchMode": {"owner": "audio.event", "name": "jTs", "desc": "()Lj2X;"},
   "audio.event.warpMap": {"owner": "audio.event", "name": "Ml2", "desc": "()LMZX;"},
   "audio.eventExpressions.gain": {"owner": "audio.eventExpressions", "name": "JrT", "desc": "()LJiN;"},
+  "audio.gainCurve.changeDb": {"owner": "audio.gainCurve", "name": "iFu", "desc": "(D)V"},
   "audio.lane.events": {"owner": "audio.lane", "name": "beI", "desc": "()Ljava/util/List;"},
   "audio.quantizeSettings.create": {"owner": "audio.quantizeSettings", "name": "mEL", "desc": "()LbYA;"},
   "audio.quantizeSettingsBase.keepBeatMarkers": {"owner": "audio.quantizeSettingsBase", "name": "MgQ", "desc": "()Lcom/bitwig/ramona/core/Pv;"},

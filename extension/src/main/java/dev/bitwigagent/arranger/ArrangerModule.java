@@ -23,9 +23,6 @@ import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.LauncherState;
 import dev.bitwigagent.launcher.Note;
-import dev.bitwigagent.launcher.NoteFeatures;
-import dev.bitwigagent.launcher.NoteModule;
-import java.math.BigDecimal;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Consumer;
@@ -50,7 +47,7 @@ public final class ArrangerModule implements HostModule {
                 double clipStart,
                 double clipLength,
                 String name,
-                List<double[]> notes,
+                List<Note> notes,
                 Runnable check,
                 Runnable beforeWrite);
 
@@ -129,25 +126,6 @@ public final class ArrangerModule implements HostModule {
 
     @Override
     public void validate(String method, JsonObject p) {}
-
-    /**
-     * Notes are {beat, pitch, velocity, duration, channel}, canonical; beats are relative to the clip start. Operators
-     * and expressions are not written into arranger clips in this version.
-     */
-    public static List<double[]> notes(JsonArray array, double length) {
-        List<double[]> out = new ArrayList<>();
-        List<Note> notes = NoteModule.insertNotes(array, BigDecimal.valueOf(length));
-        for (JsonElement n : array)
-            if (NoteFeatures.named(n.getAsJsonObject()))
-                throw Errors.notApplied(
-                        Reason.UNSUPPORTED_SCOPE,
-                        "notes on an arranger clip take beat, pitch, velocity, duration and channel only: operators"
-                                + " and expressions are written into launcher clips in this version");
-        for (Note n : notes) {
-            out.add(new double[] {n.beatValue(), n.pitch, n.velocity, n.durationValue(), n.channel});
-        }
-        return out;
-    }
 
     /** The track window's slots whose tracks have a main clip lane (audio, instrument, hybrid), in order. */
     List<Integer> laneSlots() {
@@ -290,21 +268,20 @@ public final class ArrangerModule implements HostModule {
         return out;
     }
 
-    /** A new arranger MIDI clip; the track is resolved here. */
+    /** A new arranger MIDI clip with {@code notes} (beats from the clip start); the track is resolved here. */
     public void create(
             HostOperation op,
             JsonObject trackRef,
             double clipStart,
             double clipLength,
             String name,
-            JsonArray notes,
+            List<Note> notes,
             Consumer<JsonObject> done) {
         int index = trackRefs.resolve(trackRef, false);
         if (!"Instrument".equals(window.at(index).trackType().get()))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "clips.insert makes MIDI note clips and needs an instrument track; use clips.copy for audio.");
-        List<double[]> list = notes == null ? List.of() : notes(notes, clipLength);
         JsonObject current = trackRefs.ref(index);
         run(
                 op,
@@ -312,7 +289,7 @@ public final class ArrangerModule implements HostModule {
                 -1,
                 true,
                 (bridge, track, id, check, beforeWrite) ->
-                        bridge.create(track, id, clipStart, clipLength, name, list, check, beforeWrite),
+                        bridge.create(track, id, clipStart, clipLength, name, notes, check, beforeWrite),
                 results -> done.accept(shaped(results.get(0), current)));
     }
 

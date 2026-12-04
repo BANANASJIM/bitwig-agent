@@ -89,8 +89,12 @@ public final class ProjectSaveAsPlan {
             if (!parent.getFileName().toString().equals(name))
                 throw Errors.notApplied(
                         Reason.INVALID_TARGET,
-                        "A new project must be <dir>/" + name + "/" + name + EXTENSION + " (Bitwig creates the " + name
-                                + " project folder), or a file inside an existing project folder.");
+                        "Bitwig names a new project's folder after the project, so " + parent
+                                + " cannot hold it as a plain folder: save to "
+                                + parent.resolve(name).resolve(name + EXTENSION)
+                                + " (Bitwig creates the " + name
+                                + " project folder), or to a file inside an existing project"
+                                + " folder (one holding " + MARKER + ").");
             Path container = parent.getParent();
             if (!Files.isDirectory(container))
                 throw Errors.notApplied(Reason.INVALID_TARGET, "Folder " + container + " does not exist.");

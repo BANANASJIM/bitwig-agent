@@ -136,9 +136,9 @@ public final class ArrangerEdits {
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
     /** Bitwig's Consolidate prints operators into fixed notes (User Guide, Operator Functions); the result says which. */
     static final String BAKED =
-            "Bitwig's Consolidate printed these note operators into fixed notes (a clip with a fixed Seed prints Chance and"
-                    + " Spread; Recurrence and Occurrence results are flattened); notes.set the source notes back to keep"
-                    + " them: ";
+            "Bitwig's Consolidate printed at least these note operators into fixed notes (a clip with a fixed Seed prints"
+                    + " Chance and Spread; Recurrence and Occurrence results are flattened); an operator some new notes still"
+                    + " carry is not listed; notes.set the source notes back to keep them: ";
 
     private static final long RESTORE_NANOS = ArrangerRestore.NANOS;
     private static final double EPS = ArrangerNotes.EPS;
