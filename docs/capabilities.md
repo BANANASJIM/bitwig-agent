@@ -48,7 +48,7 @@ Tasks marked † are less common and not counted above.
 | Set tempo, time signature, position, metronome, pre-roll and record buttons | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Set the global groove: shuffle and accent | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Undo and redo | ● 6.1.10 · 6.1.7 | [`actions.invoke`](../PROTOCOL.md#host-actions) |
-| Run any Bitwig command † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`actions.list`](../PROTOCOL.md#host-actions), [`actions.invoke`](../PROTOCOL.md#host-actions) |
+| Run any Bitwig command † | ● 6.1.10 | [`actions.list`](../PROTOCOL.md#host-actions), [`actions.invoke`](../PROTOCOL.md#host-actions) |
 
 ## Arrange view and tracks
 
