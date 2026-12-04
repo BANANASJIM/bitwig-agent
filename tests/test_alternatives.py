@@ -11,7 +11,7 @@ from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.alternatives import RULES, alternatives_for
 from bitwig_agent.protocol.base import REASONS
-from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF
+from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF
 from bitwig_agent.protocol.parameters import PARAMETER_REF
 
 RECIPES = (Path(__file__).parents[1] / "docs" / "recipes.md").read_text(encoding="utf-8")
@@ -77,6 +77,8 @@ def test_a_refused_call_that_asks_for_a_missing_capability_names_the_path_that_h
     ("method", "args"),
     [
         ("export.audio", example("export.audio", bitDepth=12)),
+        ("export.audio", example("export.audio", realTime=True)),
+        ("clips.set", {"target": CLIP_REF, "start": 4}),
         ("clips.set", {"target": ARRANGER_CLIP_REF, "colour": "#ff0000"}),
         ("arranger.time", example("arranger.time", op="cut")),
         ("devices.sampler.zones.set", example("devices.sampler.zones.set", lowKey=200)),
@@ -108,9 +110,11 @@ def test_only_a_refusal_that_changed_nothing_offers_alternatives():
     assert "alternatives" not in bare.result
 
 
-def test_a_sampler_without_a_multisample_offers_slicing_one():
+def test_a_sampler_without_a_multisample_offers_slicing_one_and_another_device_nothing():
     refusal = BridgeError(bridge_error("invalid_target", "The Sampler does not play a multisample.").error)
     assert offered(call("devices.sampler.zones.set", example("devices.sampler.zones.set"), refusal))[0] == "clips.slice"
+    eq = BridgeError(bridge_error("invalid_target", "EQ+ is not a Sampler.").error)
+    assert offered(call("devices.sampler.zones.set", example("devices.sampler.zones.set"), eq)) == []
 
 
 def test_a_batch_entry_carries_its_calls_alternatives():
@@ -122,7 +126,14 @@ def test_a_batch_entry_carries_its_calls_alternatives():
     assert offered(Result(envelope.result["entries"][0])) == ["parameters.list", "parameters.set"]
 
 
+def test_a_call_that_refuses_a_whole_batch_carries_its_alternatives():
+    envelope = call("batch", {"calls": [{"method": "export.audio", "params": example("export.audio", realtime=True)}]})
+    assert isinstance(envelope, Error)
+    assert [a["methods"] for a in envelope.error["entries"][0]["alternatives"]] == [["export.audio"]]
+
+
 def test_an_unlisted_method_or_reason_has_no_alternatives():
-    assert alternatives_for("tracks.set", {}, "invalid_params") == []
-    assert alternatives_for("parameters.set", DISPLAY, "target_changed") == []
-    assert alternatives_for("devices.sampler.zones.set", {"index": 1, "expect": "x"}, "invalid_params") == []
+    invalid = {"reason": "invalid_params", "message": "x"}
+    assert alternatives_for("tracks.set", {}, invalid) == []
+    assert alternatives_for("parameters.set", DISPLAY, {"reason": "target_changed"}) == []
+    assert alternatives_for("devices.sampler.zones.set", {"index": 1, "expect": "x"}, invalid) == []
