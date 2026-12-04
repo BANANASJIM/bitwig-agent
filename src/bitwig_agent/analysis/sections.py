@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -70,6 +71,33 @@ class Section:
             if bound is not None:
                 out[f"{side}{bound.unit}"] = bound.value
         return out
+
+
+@dataclass(frozen=True)
+class Bar:
+    """Bar number (bar 1 starts at beat 0) and its beats."""
+
+    number: int
+    start: float
+    end: float
+
+    def fields(self) -> dict[str, Any]:
+        """The key of a bars[] row; rows of different metrics join on bar."""
+        return {"bar": self.number, "startBeat": self.start, "endBeat": self.end}
+
+
+BAR_EPSILON = 1e-3  # beats: a bound one sample off a bar line still counts as on it
+
+
+def bars(start_beat: float, end_beat: float, beats_per_bar: float = 4.0) -> list[Bar]:
+    """The full bars between two beats, on the grid of bar 1 at beat 0 (one meter throughout)."""
+    first = math.ceil(start_beat / beats_per_bar - BAR_EPSILON / beats_per_bar)
+    out = []
+    k = first
+    while (k + 1) * beats_per_bar <= end_beat + BAR_EPSILON:
+        out.append(Bar(k + 1, k * beats_per_bar, (k + 1) * beats_per_bar))
+        k += 1
+    return out
 
 
 def _bound(item: Mapping[str, Any], side: str) -> Bound | None:
