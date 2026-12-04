@@ -28,7 +28,7 @@ from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.pitch import MODES
 from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness
+from bitwig_agent.audio import bandsplit, dynamics, loudness, pump, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -45,7 +45,6 @@ QUIET_RMS = 0.001
 LEAP_SEMITONES = 5
 STEP_SEMITONES = 2
 SEMITONE_CENTS = 100
-MIN_ENERGY = 1e-12
 
 
 def _peak(x: Signal) -> float:
@@ -273,7 +272,14 @@ def probe(x: Signal, rate: int, skip: float) -> dict[str, Any]:
 
 
 # ---- bands ----------------------------------------------------------------------------------------------
-BAND_EDGES = (("sub", 0, 60), ("low", 60, 250), ("mid", 250, 2000), ("high", 2000, 8000), ("air", 8000, math.inf))
+BandEdges = tuple[tuple[str, float, float], ...]
+BAND_EDGES: BandEdges = (
+    ("sub", 0, 60),
+    ("low", 60, 250),
+    ("mid", 250, 2000),
+    ("high", 2000, 8000),
+    ("air", 8000, math.inf),
+)
 FRAMES_PER_WINDOW = 16  # frames sampled evenly across a window (FFT_SIZE samples each), not every sample
 CHROMA_LOW, CHROMA_HIGH = 50.0, 1500.0
 CHROMA_RATE = 4000  # chroma works on audio decimated to about this rate
@@ -392,7 +398,9 @@ def spectral_peaks(power: ArrayLike, rate: int) -> list[dict[str, Any]]:
     return out
 
 
-def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: float) -> dict[str, Any]:
+def bands(  # noqa: PLR0913, PLR0917 - the band edges are one more input of a signature that already took five
+    x: Signal, rate: int, window_seconds: float, key: str | None, shift: float, band_edges: BandEdges = BAND_EDGES
+) -> dict[str, Any]:
     """window_seconds holds at least FFT_SIZE samples. Per-window band energy relative to the window's total power (dB), spectral centroid and RMS; optional in-key chroma."""
     nyquist = rate / 2
     edges = [
@@ -401,7 +409,7 @@ def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: f
             math.ceil(lo * FFT_SIZE / rate),
             min(FFT_SIZE // 2 + 1, math.ceil(hi * FFT_SIZE / rate) if hi != math.inf else FFT_SIZE // 2 + 1),
         )
-        for n, lo, hi in BAND_EDGES
+        for n, lo, hi in band_edges
         if lo < nyquist
     ]
     scale: set[int] | None = None
@@ -432,7 +440,7 @@ def bands(x: Signal, rate: int, window_seconds: float, key: str | None, shift: f
     out: dict[str, Any] = {
         "windowSeconds": round(window_seconds, 3),
         "windows": rows,
-        "bandEdgesHz": {n: [lo, None if hi == math.inf else hi] for n, lo, hi in BAND_EDGES if lo < nyquist},
+        "bandEdgesHz": {n: [lo, None if hi == math.inf else hi] for n, lo, hi in band_edges if lo < nyquist},
         "peaks": spectral_peaks(all_power, rate),
         "peakResolutionHz": round(rate / FFT_SIZE, 1),
         "note": f"each window samples up to {FRAMES_PER_WINDOW} Hann frames of {FFT_SIZE} samples; bandsDb are relative to the window's total power; "
@@ -453,9 +461,8 @@ def stereo_correlation(channels: list[Signal]) -> float | None:
     """Pearson correlation of the two channels; None for mono or a silent channel."""
     if len(channels) < 2:  # noqa: PLR2004 - left and right
         return None
-    a, b = channels[0] - channels[0].mean(), channels[1] - channels[1].mean()
-    saa, sbb = float(a @ a), float(b @ b)
-    return round(float(a @ b) / math.sqrt(saa * sbb), 3) if saa > MIN_ENERGY and sbb > MIN_ENERGY else None
+    corr = stereo.pearson(channels[0], channels[1])
+    return None if corr is None else round(corr, 3)
 
 
 # ---- spectrogram ----------------------------------------------------------------------------------------
@@ -634,7 +641,8 @@ def _bar_bounds(clip: Clip, beats_per_bar: float) -> list[tuple[Bar, int, int]]:
 def bands_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     body, rate = clip.body, clip.rate
     seconds = max(_window_seconds(args, 8.0), len(body) / rate / MAX_WINDOWS, FFT_SIZE / rate)
-    out = bands(body, rate, seconds, args.get("key"), clip.start / rate)
+    edges = tuple((bandsplit.band_name(lo, hi), lo, hi) for lo, hi in args["bands"]) if "bands" in args else BAND_EDGES
+    out = bands(body, rate, seconds, args.get("key"), clip.start / rate, edges)
     if "windowBeats" in args:
         _beat_windows(out, clip, seconds)
     out["stereoCorrelation"] = stereo_correlation(clip.channels)
@@ -687,9 +695,13 @@ _register(
     "bands",
     "Hann-windowed FFT power summed per band and frame, spectral centroid, Pearson L/R correlation",
     bands_metric,
-    {"bandsDb": "dB re window total", "centroidHz": "Hz", "t": "s"},
+    {"bandsDb": "dB re window total", "centroidHz": "Hz", "stereoCorrelation": "Pearson r", "t": "s"},
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
+REGISTRY.register(stereo.METRIC)
+REGISTRY.register(pump.METRIC)
+REGISTRY.register(dynamics.METRIC)
+ALL_CHANNEL_MODES = ("loudness", "stereo", "dynamics")  # read every channel unless `channel` names one
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
@@ -710,7 +722,7 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         "sampleRate": source.rate,
         "channels": len(source.channels),
         "durationSeconds": round(source.frames / source.rate, 3),
-        "analyzedChannel": "all" if args["mode"] == "loudness" and "channel" not in args else channel,
+        "analyzedChannel": "all" if args["mode"] in ALL_CHANNEL_MODES and "channel" not in args else channel,
     }
     whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
 
