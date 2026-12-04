@@ -17,15 +17,18 @@ from bitwig_agent.analysis_tree.reference import Reference, Stat
 from bitwig_agent.audio import pipewire
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol.audio import needs_grid
 
 COMPARE_KEYS = frozenset({"a", "b", "repeat", "modes", "reference", "level", "targets", "limit"})
 EXPORT_KEYS = frozenset({"paths", "outPath", "overwrite", "modes", "level"})
 
 
 async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, Any]) -> compare.Measured:
+    """Every mode through audio.analyze with the tempo and hits the call gave (hits only to mode hits)."""
     results = {}
     for mode in modes:
-        params, _ = validate_call("audio.analyze", {**analyze_args, "path": path, "mode": mode})
+        shared = {k: v for k, v in analyze_args.items() if mode == "hits" or k != "hits"}
+        params, _ = validate_call("audio.analyze", {**shared, "path": path, "mode": mode})
         results[mode] = await pipewire.analyze(params)
     return compare.measurements(results)
 
@@ -54,6 +57,8 @@ async def compare_runs(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     analyze_args = {k: v for k, v in args.items() if k not in COMPARE_KEYS}
     loaded, level_ranges = _ranges(args, level)
     ranges, unmeasured = compare.split_ranges(level_ranges, modes)
+    if not ({"bpm", "tempoChanges"} & args.keys()) and (grid := sorted(filter(needs_grid, ranges))):
+        raise bridge_error("invalid_params", f"{', '.join(grid)} need a beat grid: give bpm or tempoChanges")
     before = await _measure(args["a"], modes, analyze_args)
     after = await _measure(args["b"], modes, analyze_args) if "b" in args else None
     again = await _measure(args["repeat"], modes, analyze_args) if "repeat" in args else None

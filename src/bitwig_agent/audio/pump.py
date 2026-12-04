@@ -17,8 +17,8 @@ from scipy.ndimage import uniform_filter1d
 
 from bitwig_agent.analysis.metrics import Metric
 from bitwig_agent.audio import bandsplit
-from bitwig_agent.audio.beatgrid import grid_samples
-from bitwig_agent.audio.source import Signal
+from bitwig_agent.audio.beatgrid import grid_beats
+from bitwig_agent.audio.source import Signal, WavError
 from bitwig_agent.audio.spans import Clip
 
 ENVELOPE_SECONDS = 0.005  # RMS window of the envelope
@@ -64,12 +64,35 @@ METHOD = (
 )
 
 
-def _beat_samples(clip: Clip, step_beats: float, window: int, origin: int, available: int) -> NDArray[np.intp]:
-    """Sample index (relative to origin) of every beat of the step grid whose window and pre-beat span lie in the signal."""
-    rate = clip.rate
-    samples = [s - origin for s in grid_samples(clip, step_beats)]
+def _window_samples(clip: Clip, beat: float, step_beats: float) -> int:
+    """Length of the step window that starts at beat, through the clip's tempo map."""
+    tempo = clip.tempo
+    assert tempo is not None  # the schema requires bpm or tempoChanges for pump
+    return round((tempo.seconds(beat + step_beats) - tempo.seconds(beat)) * clip.rate)
+
+
+def _beat_samples(
+    clip: Clip, beats: list[float], step_beats: float, window: int, segment: tuple[int, int]
+) -> NDArray[np.intp]:
+    """Sample index (relative to origin) of every beat of the step grid whose window and pre-beat span lie in the
+    signal (segment is its origin and length). The beats are averaged, so their windows must be as long as window: a tempo change between them is refused."""
+    tempo, rate = clip.tempo, clip.rate
+    assert tempo is not None
+    origin, available = segment
     pre = round(PRE_FAR_SECONDS * rate)
-    return np.array([s for s in samples if s - pre >= 0 and s + window <= available], dtype=np.intp)
+    found = []
+    for beat in beats:
+        s = round(tempo.seconds(beat) * rate) - origin
+        if s - pre < 0 or s + window > available:
+            continue
+        if abs(_window_samples(clip, beat, step_beats) - window) > 1:
+            raise WavError(
+                f"pump averages beats of one length: the {step_beats:g}-beat window is {window / rate * 1000:g} ms at the "
+                f"first beat and {_window_samples(clip, beat, step_beats) / rate * 1000:g} ms at beat {beat:g}, so the "
+                "span crosses a tempo change; analyze a section on each side of it"
+            )
+        found.append(s)
+    return np.array(found, dtype=np.intp)
 
 
 def _envelope_db(x: Signal, rate: int) -> Signal:
@@ -152,21 +175,22 @@ def pump_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     step_beats = float(args.get("stepBeats", DEFAULT_STEP_BEATS))
     recovery_db = float(args.get("recoveryDb", DEFAULT_RECOVERY_DB))
     settled = args.get("referenceLevel") == "settled"
+    beats = grid_beats(clip, step_beats)
     tempo = clip.tempo
-    assert tempo is not None  # the schema requires bpm for pump
-    window = round((tempo.seconds(step_beats) - tempo.seconds(0)) * rate)
+    assert tempo is not None  # the schema requires bpm or tempoChanges for pump
+    window = _window_samples(clip, beats[0] if beats else tempo.beat(clip.start / rate), step_beats)
     dip_window = min(window // 2, round(float(args.get("dipWindowMs", DEFAULT_DIP_SECONDS * 1000)) / 1000 * rate))
     fitted, skipped = bandsplit.fit(args.get("bands"), rate)
     lead = max(bandsplit.lead_samples(fitted, rate) if fitted else 0, round(PRE_FAR_SECONDS * rate))
     origin = max(0, clip.start - lead)  # the filter and the pre-beat span reach back before the section
     segment = clip.signal[origin : clip.end]
     plan = Plan(rate, window, dip_window, recovery_db, settled)
-    beats = _beat_samples(clip, step_beats, window, origin, len(segment))
+    samples = _beat_samples(clip, beats, step_beats, window, (origin, len(segment)))
     rows = []
     for band in fitted:
         measured = {"beats": 0}
-        if len(beats):  # nothing to filter for a span without a whole beat window
-            measured = _measure(_envelope_db(bandsplit.bandpass(segment, rate, band), rate), beats, plan)
+        if len(samples):  # nothing to filter for a span without a whole beat window
+            measured = _measure(_envelope_db(bandsplit.bandpass(segment, rate, band), rate), samples, plan)
         rows.append({**bandsplit.band_fields(band), **measured})
     out: dict[str, Any] = {
         "stepBeats": step_beats,

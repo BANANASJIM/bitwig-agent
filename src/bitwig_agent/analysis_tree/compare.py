@@ -37,12 +37,20 @@ META = frozenset(
         "stepBeats",
         "recoveryDb",
         "nearPeakDb",
+        "spikeDb",
+        "params",
+        "units",
+        "resolution",
+        "provenance",
     }
 )
 """Envelope keys that describe the call, the file or a band's edges, not the audio: never compared."""
-LIST_KEYS = {"stereo.bands": "band", "pump.bands": "band"}
-"""The lists that are compared, by the field naming each item: path -> key. A list not here (windows, bars, curves)
-has no stable address between two renders and is not compared."""
+LIST_KEYS = {"stereo.bands": "band", "pump.bands": "band", "hits.pads": "key"}
+"""The lists of items that are compared, by the field naming each item: path -> key. A list not here (windows, bars,
+spikes, the hits themselves) has no stable address between two renders and is not compared."""
+SERIES = {"ltasDb": "ltasCentersHz", "thirdOctaveDb": "thirdOctaveCentersHz"}
+"""The number lists that are compared, each value by the centre frequency in Hz that the named list holds at the same
+index (in the same node, or stated once at the top of the result)."""
 DEFAULT_LIMIT = 10
 QUIET = ("unchanged", "within_noise", "unknown_noise")
 Values = dict[str, float]
@@ -53,9 +61,11 @@ def _number(value: Any) -> bool:
     return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
 
 
-def flatten(node: Mapping[str, Any], prefix: str = "") -> Values:
+def flatten(node: Mapping[str, Any], prefix: str = "", context: Mapping[str, Any] | None = None) -> Values:
     """Every finite number of an envelope by dotted path; the items of a LIST_KEYS list by the name they carry
-    (`pump.bands[0-120].medianDipDb`). Other lists (windows, bars, sections) are not compared."""
+    (`pump.bands[0-120].medianDipDb`) and a SERIES by centre frequency (`spectrum.ltasDb[1000]`). Other lists
+    (windows, bars, sections) are not compared. `context` is the result a section row belongs to, where the centres
+    stated once live."""
     out: Values = {}
     for key, value in node.items():
         if key in META:
@@ -64,10 +74,13 @@ def flatten(node: Mapping[str, Any], prefix: str = "") -> Values:
         if _number(value):
             out[path] = float(value)
         elif isinstance(value, Mapping):
-            out.update(flatten(value, path))
-        elif isinstance(value, list) and path in LIST_KEYS:
+            out.update(flatten(value, path, context))
+        elif isinstance(value, list) and ITEM.sub("", path) in LIST_KEYS:
             for item in value:
-                out.update(flatten(item, f"{path}[{item[LIST_KEYS[path]]}]"))
+                out.update(flatten(item, f"{path}[{item[LIST_KEYS[ITEM.sub('', path)]]}]", context))
+        elif key in SERIES and isinstance(value, list):
+            centres = node.get(SERIES[key]) or (context or {})[SERIES[key]]
+            out.update({f"{path}[{c:g}]": float(v) for c, v in zip(centres, value, strict=True) if _number(v)})
     return out
 
 
@@ -221,6 +234,14 @@ class Measured:
         return [s for s in self.values if s is not None] or [None]
 
 
+def _stated(table: Mapping[str, Any] | None, path: str) -> Any:
+    """What an envelope's units or resolution table says of a field: the entry of its own name, else of the nearest
+    enclosing name (`bandShares.0-120` takes `bandShares`)."""
+    stated = table or {}
+    names = ITEM.sub("", path).split(".")[1:]
+    return next((stated[n] for n in reversed(names) if n in stated), None)
+
+
 def measurements(results: Mapping[str, Mapping[str, Any]]) -> Measured:
     """The comparable numbers of each mode's audio.analyze result, per section, with the unit and resolution the
     envelope states for each field's own name (`bands[0-120].medianDipDb` takes those of `medianDipDb`)."""
@@ -228,15 +249,14 @@ def measurements(results: Mapping[str, Mapping[str, Any]]) -> Measured:
     units: dict[str, str] = {}
     resolution: dict[str, float] = {}
     for mode, result in results.items():
-        scopes = {None: flatten({k: v for k, v in result.items() if k != "sections"}, mode)}
-        scopes.update({row["name"]: flatten(row, mode) for row in result.get("sections", ())})
+        scopes = {None: flatten({k: v for k, v in result.items() if k != "sections"}, mode, result)}
+        scopes.update({row["name"]: flatten(row, mode, result) for row in result.get("sections", ())})
         for scope, found in scopes.items():
             values.setdefault(scope, {}).update(found)
         for path in {p for found in scopes.values() for p in found}:
-            leaf = ITEM.sub("", path).rsplit(".", 1)[-1]
-            if isinstance(unit := (result.get("units") or {}).get(leaf), str):
+            if isinstance(unit := _stated(result.get("units"), path), str):
                 units[path] = unit
-            if (step := (result.get("resolution") or {}).get(leaf)) is not None:
+            if (step := _stated(result.get("resolution"), path)) is not None:
                 resolution[path] = float(step)
     return Measured(values, units, resolution)
 

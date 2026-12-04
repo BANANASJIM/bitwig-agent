@@ -1,19 +1,17 @@
 """analysis_tree: reference ranges (schema, importer, emitter), comparison against ranges and a previous run, and
 audio.compare. The acceptance test rebuilds kawaii-bass-v5's cmp_final table from data."""
 
-import asyncio
 import json
-import math
 import re
 from pathlib import Path
 
 import numpy as np
 import pytest
-import soundfile as sf
+from audio_support import BPM, RATE, tone, write
+from audio_support import run as run_analysis
 from pydantic import ValidationError
 
 from bitwig_agent.analysis_tree import compare, reference
-from bitwig_agent.audio import pipewire
 from bitwig_agent.core.invoke import Error, Result, invoke
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.annotations import resolve
@@ -22,8 +20,6 @@ from bitwig_agent.protocol.registry import TOOLS
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kawaii_v5_compare"
 GENRES = ("future_pop", "house", "lofi_hiphop", "kawaii_cc", "jpop_vocal_pop", "ambient")
-RATE = 48000
-BPM = 120.0  # two beats per second
 RHYTHM = ("onsets_per_bar", "sync_index", "offbeat16_share", "offbeat8_share", "micro_ms_sd", "swing_ratio")
 BANDS = ("low_120_500", "mid_500_2k", "himid_2k_6k", "high_6k_16k")
 ROWS = {  # table label -> (field of the reference, where the value sits in a cmp_final.json entry)
@@ -297,27 +293,12 @@ def test_exporting_a_reference_is_a_write_and_comparing_stays_a_read():
             validate_call("audio.exportReference", bad)
 
 
-def tone(seconds, db=-6.0, hz=997.0):
-    t = np.arange(int(seconds * RATE)) / RATE
-    return 10 ** (db / 20) * np.sin(2 * math.pi * hz * t)
-
-
-def write(path, *channels):
-    sf.write(path, np.stack(channels, axis=1), RATE, subtype="FLOAT")
-    return path
-
-
 def pumping(depth_db, seconds=6.0):
     """A tone ducked by depth_db for 150 ms after each beat of the 120 bpm grid."""
     x = tone(seconds, -12.0)
     t = np.arange(len(x)) / RATE
     ducked = (t % (60 / BPM)) < 0.15
     return x * np.where(ducked, 10 ** (-depth_db / 20), 1.0)
-
-
-def analyzed(path, mode, **extra):
-    params, _ = validate_call("audio.analyze", {"path": str(path), "mode": mode, "bpm": BPM, **extra})
-    return asyncio.run(pipewire.analyze(params))
 
 
 async def run(args):
@@ -350,7 +331,7 @@ def renders(tmp_path):
 
 
 def test_the_numbers_come_out_of_real_envelopes_with_their_units_and_resolution(renders):
-    results = {m: analyzed(renders["pumped"], m) for m in ("loudness", "stereo", "pump", "dynamics")}
+    results = {m: run_analysis(renders["pumped"], mode=m, bpm=BPM) for m in ("loudness", "stereo", "pump", "dynamics")}
     measured = compare.measurements(results)
     values = measured.values[None]
     assert values["loudness.integratedLufs"] == results["loudness"]["integratedLufs"]
@@ -527,3 +508,115 @@ async def test_audio_compare_writes_nothing_and_export_reference_writes_the_rang
     assert "exists" in await refusal(export, "audio.exportReference")
     again = await invoke("audio.exportReference", {**export, "overwrite": True})
     assert isinstance(again, Result), again
+
+
+def drum_stem(path, gain=1.0):
+    """Eight 120 bpm beats of decaying hits: keys 36 at 3 kHz, 37 at 200 Hz."""
+    x = np.zeros(8 * RATE)
+    for i in range(8):
+        start, n = i * RATE // 2, RATE // 5
+        t = np.arange(n) / RATE
+        x[start : start + n] += gain * 0.5 * np.exp(-t * 20) * np.sin(2 * np.pi * (200 if i % 2 else 3000) * t)
+    return str(write(path, x, x))
+
+
+HITS = [{"beat": i, "key": 36 + i % 2} for i in range(8)]
+
+
+def test_spectrum_bands_are_addressed_by_centre_and_hit_pads_by_key(tmp_path):
+    stem = drum_stem(tmp_path / "stem.wav")
+    measured = compare.measurements(
+        {
+            "spectrum": run_analysis(stem, mode="spectrum", bpm=BPM),
+            "hits": run_analysis(stem, mode="hits", bpm=BPM, hits=HITS),
+        }
+    )
+    values = measured.values[None]
+    assert any(n.startswith("spectrum.ltasDb[1000]") for n in values)
+    assert "spectrum.tiltDbPerOctave" in values
+    assert "hits.pads[36].features.peakDb" in values
+    assert any(n.startswith("hits.pads[37].features.thirdOctaveDb[") for n in values)
+    assert values["hits.pads[36].features.bandShares.2000-6000"] == 1.0
+    assert not any(n.startswith("hits.params") or n.endswith("spikeDb") for n in values)
+    assert (measured.units["spectrum.ltasDb[1000]"], measured.resolution["spectrum.ltasDb[1000]"]) == (
+        "dB re total power",
+        0.01,
+    )
+    assert measured.resolution["hits.pads[36].features.peakDb"] == 0.01
+    assert measured.resolution["hits.pads[36].features.bandShares.2000-6000"] == 0.0001
+    assert measured.units["hits.pads[36].features.centroidHz"] == "Hz"
+
+
+def test_the_centres_stated_once_serve_every_section(tmp_path):
+    stem = drum_stem(tmp_path / "stem.wav")
+    sections = [{"name": "one", "startBeat": 0, "endBeat": 4}, {"name": "two", "startBeat": 4, "endBeat": 8}]
+    result = run_analysis(stem, mode="spectrum", bpm=BPM, sections=sections)
+    assert "ltasCentersHz" not in result["sections"][0]
+    measured = compare.measurements({"spectrum": result})
+    assert measured.scopes() == ["one", "two"]
+    assert any(n.startswith("spectrum.ltasDb[1000]") for n in measured.values["two"])
+
+
+@pytest.mark.anyio
+async def test_audio_compare_reads_spectrum_and_hit_pad_fields(tmp_path):
+    loud, quiet = drum_stem(tmp_path / "loud.wav"), drum_stem(tmp_path / "quiet.wav", gain=0.25)
+    base = {"modes": ["spectrum", "hits"], "bpm": BPM, "hits": HITS}
+    out = await run({**base, "a": loud, "b": quiet, "repeat": loud})
+    moved = {d["field"]: d for d in out["deltas"]}
+    peak = moved["hits.pads[36].features.peakDb"]
+    assert peak["after"] < peak["before"]
+    assert peak["verdict"] == "moved"
+    assert moved["spectrum.hfP99Db"]["after"] < moved["spectrum.hfP99Db"]["before"]  # ltasDb is relative to the total
+    target = {"hits.pads[36].features.peakDb": {"min": -3, "max": 0}}
+    checked = await run({**base, "a": quiet, "targets": target})
+    assert [(f["field"], f["verdict"]) for f in checked["findings"]] == [("hits.pads[36].features.peakDb", "low")]
+    missing = await run({**base, "a": quiet, "targets": {"hits.pads[99].features.peakDb": {"min": 0, "max": 1}}})
+    assert (missing["pass"], missing["summary"]["unknown"]) == (False, 1)  # no pad 99 was measured
+
+
+def test_the_tempo_is_the_one_given_and_a_beat_grid_without_it_is_refused():
+    a = {"a": "/tmp/a.wav", "reference": "/tmp/ref.json"}
+    changes = [[0, 120], [8, 90]]
+    ok = {**a, "modes": ["pump", "loudness"], "tempoChanges": changes, "startBeat": 1}
+    assert validate_call("audio.compare", ok)[0] == ok
+    export = {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "modes": ["pump"], "tempoChanges": changes}
+    assert validate_call("audio.exportReference", export)[0] == export
+    hits = {**a, "modes": ["hits"], "hits": HITS}
+    for bad, why in (
+        ({**a, "modes": ["pump"]}, "pump need a beat grid"),
+        ({**a, "startBeat": 1}, "beats need a beat grid"),
+        ({**a, "bpm": 120, "tempoChanges": changes}, "bpm or tempoChanges, not both"),
+        ({**a, "tempoChanges": [[4, 120], [0, 90]]}, "increasing beat order"),
+        (hits, "beats need a beat grid"),
+        ({**hits, "hits": [{"seconds": 1}], "modes": ["loudness"]}, "give them with it, and only with it"),
+        ({**a, "modes": ["hits"]}, "give them with it, and only with it"),
+        (
+            {**a, "modes": ["dynamics"], "targets": {"dynamics.downbeatPunchMedianDb": {"min": 4, "max": 9}}},
+            "beat grid",
+        ),
+    ):
+        with pytest.raises(ValueError, match=why):
+            validate_call("audio.compare", bad)
+    for good in (
+        {**hits, "bpm": 120},
+        {**hits, "hits": [{"seconds": 1}]},
+        {**a, "modes": ["dynamics"], "targets": {"dynamics.downbeatPunchMedianDb": {"min": 4, "max": 9}}, "bpm": 120},
+    ):
+        validate_call("audio.compare", good)
+    with pytest.raises(ValueError, match="beat grid"):
+        validate_call("audio.exportReference", {k: v for k, v in export.items() if k != "tempoChanges"})
+
+
+@pytest.mark.anyio
+async def test_a_tempo_map_gives_the_same_grid_and_a_range_that_needs_a_grid_is_refused_without_one(renders, tmp_path):
+    base = {"a": renders["pumped"], "b": renders["flat"], "repeat": renders["pumped"], "modes": ["pump"]}
+    by_bpm = await run({**base, "bpm": BPM})
+    by_map = await run({**base, "tempoChanges": [[0, BPM]]})
+    assert by_map["deltas"] == by_bpm["deltas"] != []
+    ref = reference.from_targets({"dynamics.downbeatPunchMedianDb": {"min": 4, "max": 9}}, level="mix")
+    path = tmp_path / "grid.json"
+    path.write_text(reference.dump(ref), encoding="utf-8")
+    message = await refusal({"a": renders["flat"], "reference": str(path), "modes": ["dynamics"]})
+    assert "need a beat grid" in message
+    with_tempo = await run({"a": renders["flat"], "reference": str(path), "modes": ["dynamics"], "bpm": BPM})
+    assert with_tempo["summary"]["in"] + with_tempo["summary"]["low"] + with_tempo["summary"]["high"] == 1
