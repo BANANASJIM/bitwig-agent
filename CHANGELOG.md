@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
+
 ### Added
 
 - `project.open {path}` opens a saved `.bwproject` without a dialog, through Bitwig's own open of a document by path: Bitwig opens it in a new project tab and selects it, and the controller follows. The project open before stays open in its tab with its unsaved edits, and a file already open in another tab selects that tab. It is `applied` only with Bitwig's completion callback, the controller's `projectName` equal to the file name and the selected project's file equal to the path (a same-name project in another folder is `unknown`); the selected project's own file is `already_matched`. A newly opened project's audio engine is inactive until `project.activateEngine`. Version-gated (native run 6.1.10).
@@ -22,7 +26,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
-- `audio.analyze` modes other than loudness analyze the mid signal (L+R)/2 by default instead of channel 0 (`analyzedChannel` reads `"mid"`; pass `channel: "left"` for the old behaviour). `audio.capture` still reports the left channel's peak and RMS. `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
+- `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
 
