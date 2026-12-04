@@ -98,7 +98,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         return METHODS;
     }
 
-    /** What the schema cannot state: a host parameter takes a normalized number or a display, never a label or a flag. */
+    /** What the schema cannot state: a host parameter takes a normalized number or a display, never a label; true/false only reaches a boolean parameter, which the write finds out. */
     @Override
     public void validate(String method, JsonObject params) {
         if (!method.equals("parameters.set")) return;
@@ -108,7 +108,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             throw Errors.invalid(
                     "{label} is only for a modulator control's options; write a device option parameter's label"
                             + " as {display}.");
-        if (input.form == ValueInput.Form.BARE) input.normalized("value");
+        if (input.form == ValueInput.Form.BARE && !input.bare.isBoolean()) input.normalized("value");
         JsonObject expect = params.has("expect") ? params.getAsJsonObject("expect") : null;
         if (expect != null && expect.get("value").getAsJsonPrimitive().isBoolean())
             throw Errors.invalid("expect.value must be a number from 0 to 1.");
@@ -172,11 +172,15 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     }
 
     /**
-     * Completes a listing; a plug-in's values are read natively first, because the proxy never reports a plug-in
-     * parameter's new value (its display it does).
+     * Completes a listing. A plug-in's values are read natively first, because the proxy never reports a plug-in
+     * parameter's new value (its display it does); where the host has native access every row also gets the option
+     * labels of an option parameter, which the proxy does not report. Without native access a built-in device's rows
+     * have no option labels and the result says so.
      */
     private void finish(HostOperation op, DeviceSources.Source device, JsonObject listed) {
-        if (!device.plugin()) {
+        boolean plugin = device.plugin();
+        if (!plugin && !chains.bound(op)) {
+            listed.addProperty("optionsNote", OPTIONS_UNAVAILABLE);
             op.result.complete(listed);
             return;
         }
@@ -187,11 +191,27 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 JsonObject row = element.getAsJsonObject();
                 Object parameter = walk.a.parameter(
                         root, row.getAsJsonObject("ref").get("id").getAsString());
-                Double value = parameter == null ? null : finite(walk.a.value(parameter));
-                row.getAsJsonObject("value").add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+                if (plugin) {
+                    Double value = parameter == null ? null : finite(walk.a.value(parameter));
+                    row.getAsJsonObject("value")
+                            .add("value", value == null ? JsonNull.INSTANCE : new JsonPrimitive(value));
+                }
+                if (parameter != null) addOptions(row, walk, parameter);
             }
             return listed;
         });
+    }
+
+    private static final String OPTIONS_UNAVAILABLE =
+            "Option labels are read natively; this host has no native access, so none are listed.";
+
+    /** An option parameter's labels in the host's order, as {display} takes them; none for a parameter without options. */
+    private static void addOptions(JsonObject row, NativeChains.Walk walk, Object parameter) {
+        List<Map.Entry<String, Double>> options = walk.a.options(parameter);
+        if (options == null) return;
+        JsonArray labels = new JsonArray();
+        for (Map.Entry<String, Double> option : options) labels.add(option.getKey());
+        row.add("options", labels);
     }
 
     private void claimDisplays(HostOperation op, ParameterSource source) {
@@ -271,7 +291,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     expect,
                     safety ->
                             new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
-        else chains.run(op, owner, walk -> write(walk, ref, input.normalized("value"), input.bare, expect, true));
+        else chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
     }
 
     /**
@@ -325,7 +345,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     op,
                     owner,
                     walk -> {
-                        JsonObject result = write(walk, ref, input.normalized("value"), input.bare, expect, false);
+                        JsonObject result = write(walk, ref, bare(walk, ref, input), input.bare, expect, false);
                         scheduler.schedule(op, () -> withDisplay(op, source, shown, reported, result), 0);
                     },
                     op::fail);
@@ -390,6 +410,21 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     return false;
                 },
                 then);
+    }
+
+    private static final String BOOLEAN_NEEDS_NATIVE =
+            "true/false is only written natively, where the host says the parameter is on/off; write 0 or 1.";
+
+    /**
+     * The normalized value to write: the number given, or for true/false the 1 or 0 of an on/off parameter (the host
+     * reports which parameters are); any other parameter takes a number, as one it reads.
+     */
+    private static double bare(NativeChains.Walk walk, JsonObject ref, ValueInput input) {
+        if (!input.bare.isBoolean()) return input.normalized("value");
+        if (!walk.a.isBoolean(walk.parameter(ref)))
+            throw Errors.invalid(
+                    "This parameter is not an on/off parameter: write the number it reads (0 to 1), not true/false.");
+        return input.bare.getAsBoolean() ? 1 : 0;
     }
 
     /** Compare, write and read back in one document-thread pass, with the display text when it follows the write. */
@@ -581,6 +616,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             publicSolve(op, target, ref, input.text, snapshot, source, parameter);
             return;
         }
+        if (input.bare.isBoolean()) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, BOOLEAN_NEEDS_NATIVE);
         double applied = step(input.normalized("value"));
         if (Math.abs(parameter.value - applied) <= TOLERANCE) {
             withPublicDisplay(
@@ -743,6 +779,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 item.add("ref", Refs.parameter(device.ref, id, name == null || name.isEmpty() ? null : name));
                 item.addProperty("name", name == null ? "" : name);
                 item.add("value", unit(finite(walk.a.value(parameter)), walk.a.display(parameter)));
+                addOptions(item, walk, parameter);
                 rows.add(item);
             }
             JsonObject result = new JsonObject();

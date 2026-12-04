@@ -75,7 +75,7 @@ SONG_VIEW_DESCRIPTION = (
     "arranger instrument clip, devices.list, the transport tempo and time-signature lanes, project.key.get; nothing "
     "is written or selected). Level 0 is the song map: tempo (and tempo changes), time signature, originBeat, the "
     "declared key (project.key.get) and the estimated key (project.harmony), sections (cue markers as bars, length "
-    "and power-of-two multiple from project.phrases) and every track (type, group parent, mute, drums). Level 1 adds "
+    "and power-of-two multiple from project.phrases), markers (every cue marker with its beat and ref, also one that is no section such as an End marker at or after the song end) and every track (type, group parent, mute, drums). Level 1 adds "
     "the bar grid: equal neighbouring bars merged into ranges with the section, the layers that sound (each with its "
     "track ref and the clip refs that sound in the range) and per bar the chord (name, Roman numeral, bass degree "
     "from project.harmony) and onsets per beat (project.density). Level 2 adds each track's notes bar by bar "

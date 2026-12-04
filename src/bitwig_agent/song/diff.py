@@ -99,9 +99,7 @@ def section_findings(c: Context) -> None:
         if any(s["startBar"] == first for s in same):
             continue
         beat = c.bar_start(first)
-        taken = any(
-            s["marker"] is not None and s["startBeat"] == beat for s in sections
-        )  # the host refuses an insert there
+        taken = any(m["startBeat"] == beat for m in c.view["markers"])  # the host refuses an insert there
         calls = [suggest.call("markers.insert", beat=beat, name=name)]
         if (
             beat >= c.view["song"]["endBeat"]

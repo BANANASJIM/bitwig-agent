@@ -131,6 +131,20 @@ class SongHost(ReadsProject):
         raise AssertionError(method)
 
 
+class EndMarkerHost(SongHost):
+    """The 8-bar song with an End marker at its end beat and a Count-in marker before its first note."""
+
+    async def read(self, method, params, timeout_ms=5000):
+        out = await super().read(method, params, timeout_ms)
+        if method == "arranger.list":
+            extra = [("Count-in", 0), ("End", 36)]
+            out["markers"] += [
+                {"ref": {"kind": "marker", "index": 2 + i, "name": n, "beat": b}, "name": n, "beat": b}
+                for i, (n, b) in enumerate(extra)
+            ]
+        return out
+
+
 def view_run(host=None, **args):
     host = host or SongHost()
     args.setdefault("originBeat", 4)

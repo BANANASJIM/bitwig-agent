@@ -6,7 +6,7 @@ from copy import deepcopy
 
 import pytest
 from fakes import track_ref
-from song_support import IDS, Host, clip, ids, locked, looped_drums, mutated, only, remap, seen, valid
+from song_support import IDS, EndMarkerHost, Host, clip, ids, locked, looped_drums, mutated, only, remap, seen, valid
 from song_support import diff_run as run
 
 from bitwig_agent.core.invoke import Result, invoke
@@ -704,3 +704,10 @@ def test_a_duration_that_would_cross_the_end_of_the_loop_pass_is_withheld():
     assert "crosses_pass_end" in found["suggestionNote"]
     ok = only(run(exact("Drums", 1, [{"beat": 0, "pitch": 36, "duration": 2}]), host), "L2.Drums.1[0].duration")
     assert ok["suggestion"] is not None
+
+
+def test_no_marker_is_suggested_onto_a_beat_held_by_a_marker_that_is_no_section():
+    found = only(
+        run({"intent": 1, "sections": [{"name": "intro", "bars": "0"}]}, EndMarkerHost()), "L0.section.intro@0"
+    )
+    assert (found["kind"], found["suggestion"]) == ("missing", None)

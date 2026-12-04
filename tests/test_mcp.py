@@ -76,7 +76,6 @@ async def test_is_error_follows_the_outcome(mcp_session, host, outcome, is_error
         {"value": -0.01},
         {"value": 1.01},
         {"value": "0.5"},
-        {"value": True},
         {"value": {"label": "Bipolar"}},
         {"target": {"kind": "parameter", "owner": {**DEVICE, "index": 16}, "id": "cutoff"}},
         {"target": {"kind": "parameter", "owner": {**DEVICE, "index": True}, "id": "cutoff"}},

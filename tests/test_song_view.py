@@ -6,7 +6,7 @@ import random
 
 import pytest
 from fakes import track_ref
-from song_support import SongHost, bpm_point, looped_drums
+from song_support import EndMarkerHost, SongHost, bpm_point, looped_drums
 from song_support import view_run as run
 
 from bitwig_agent.core import views
@@ -369,3 +369,14 @@ def test_level_two_arguments_validate():
     assert validate_call("song.view", {"level": 2, "maxNotes": 10})[0] == {"level": 2, "maxNotes": 10}
     with pytest.raises(ValueError, match="maxNotes"):
         validate_call("song.view", {"maxNotes": 0})
+
+
+def test_the_view_lists_every_cue_marker_by_beat_also_those_that_are_no_section():
+    out = asyncio.run(view.handle(EndMarkerHost(), {"level": 0, "originBeat": 4}, 5000))
+    assert [(m["name"], m["startBeat"], m["marker"]["index"]) for m in out["markers"]] == [
+        ("Count-in", 0, 2),
+        ("verse", 4, 0),
+        ("pre", 20, 1),
+        ("End", 36, 3),
+    ]
+    assert "End" not in [s["name"] for s in out["sections"]]

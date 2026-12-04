@@ -177,7 +177,6 @@ async def test_chain_device_client_unknown_write_is_not_retried(host, lost_respo
     "changes",
     [
         {"target": None},
-        {"value": True},
         {"value": 1.5},
         {"value": {"label": "Bipolar"}},
         {"value": {"display": ""}},

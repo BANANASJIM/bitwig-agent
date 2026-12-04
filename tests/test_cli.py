@@ -366,7 +366,6 @@ MODULATOR_REF = {"kind": "modulator", "device": DEVICE_REF, "id": TRACK, "name":
         {"target": {"kind": "parameter", "owner": DEVICE_REF, "id": "p", "layerId": TRACK}},
         {"target": {"kind": "parameter", "owner": DEVICE_REF, "id": ""}},
         {"value": "0.5"},
-        {"value": True},
         {"value": -0.01},
         {"value": {"label": "Bipolar"}},
         {"contextToken": "c"},
@@ -1257,6 +1256,15 @@ def test_a_union_with_a_string_takes_a_bare_word_and_still_parses_json():
         args_of("devices.insert", ["--insert=bare"])
     assert args_of("notes.set", ["--range=all"]) == {"range": "all"}, "a tagged union with a string member too"
     assert args_of("notes.set", ['--range={"start": 0, "end": 4}']) == {"range": {"start": 0, "end": 4}}
+
+
+def test_a_number_is_the_string_of_a_union_that_takes_no_number():
+    for method in ("song.view", "song.diff"):
+        assert args_of(method, ["--bars=60"])["bars"] == "60"
+        assert args_of(method, ["--bars=7-9"])["bars"] == "7-9"
+        assert args_of(method, ['--bars={"from": 1, "to": 2}'])["bars"] == {"from": 1, "to": 2}
+    assert args_of("project.key.set", ["--root=3"])["root"] == 3, "a union with an integer keeps the number"
+    assert args_of("project.key.set", ["--root=C"])["root"] == "C"
 
 
 async def test_a_mix_table_is_tracks_list_as_tsv_with_mix_fields(host, monkeypatch):
