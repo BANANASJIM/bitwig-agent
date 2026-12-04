@@ -91,12 +91,21 @@ def test_crop_keeps_notes_starting_inside_cut_at_the_end_and_clips_regions():
 
 # Acquisition
 
+CLIP = {"kind": "clip", "name": "c"}
+
 
 def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_loop_end():
     content = [{"beat": b, "pitch": 60 + i, "velocity": 90, "duration": 1} for i, b in enumerate([0, 1, 2, 3])]
-    plain = {"start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
+    plain = {"ref": CLIP, "start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
     assert [(n.start, n.pitch) for n in acquire.placed(plain, content)] == [(16, 61), (17, 62)]
-    looped = {"start": 8, "length": 6, "playStart": 3, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    looped = {
+        "ref": CLIP,
+        "start": 8,
+        "length": 6,
+        "playStart": 3,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 2},
+    }
     placed = acquire.placed(looped, content)
     # a play start past the loop end: the clip plays the loop from its start (no pre-roll segment)
     assert [(n.start, n.pitch, n.duration) for n in placed] == [
@@ -107,13 +116,20 @@ def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_lo
         (12, 60, 1),
         (13, 61, 1),
     ]
-    into = {"start": 0, "length": 5, "playStart": 1, "loopEnabled": True, "loop": {"start": 0, "length": 3}}
+    into = {
+        "ref": CLIP,
+        "start": 0,
+        "length": 5,
+        "playStart": 1,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 3},
+    }
     assert [(n.start, n.pitch) for n in acquire.placed(into, content)] == [(0, 61), (1, 62), (2, 60), (3, 61), (4, 62)]
     long_note = [
         {"beat": 0, "pitch": 60, "velocity": 90, "duration": 8},
         {"beat": 1, "pitch": 61, "velocity": 1, "duration": 1, "muted": True},
     ]
-    cut = {"start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    cut = {"ref": CLIP, "start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
     assert [(n.start, n.duration) for n in acquire.placed(cut, long_note)] == [(0, 2), (2, 2)]
 
 
@@ -162,7 +178,9 @@ class Host:
         if method == "arranger.list":
             return {
                 "clips": self.clips,
-                "markers": [{"name": "verse", "beat": 4}],
+                "markers": [
+                    {"ref": {"kind": "marker", "index": 0, "name": "verse", "beat": 4}, "name": "verse", "beat": 4}
+                ],
                 "markersComplete": True,
                 "tempo": 150,
                 "timeSignature": "3/4",
@@ -173,10 +191,11 @@ class Host:
             rows = {
                 "k": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 2, "velocitySpread": 0.1}],
                 "d": [{"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25, "chance": 0.5}],
+                "m": [{"beat": 0, "pitch": 48, "velocity": 80, "duration": 1}],
             }
             return {"notes": rows[name], "complete": self.complete or name != "k"}
         if method == "devices.list":
-            names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"]}[params["target"]["id"]]
+            names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"], "m": []}[params["target"]["id"]]
             return {"devices": [{"name": n} for n in names]}
         raise AssertionError(method)
 
@@ -201,6 +220,46 @@ def test_the_host_arrangement_becomes_the_model_without_muted_tracks_or_writes()
         "excluded": [{"track": "Muted", "reason": "muted"}],
     }
     assert set(host.calls) == {"tracks.list", "arranger.list", "notes.get", "devices.list"}
+
+
+def test_every_track_clip_marker_and_note_keeps_its_ref_and_content_position():
+    model = asyncio.run(acquire.from_host(Host(), 5000))
+    keys = model.tracks[0]
+    assert keys.ref == track_ref("k", "Keys")
+    assert keys.regions[0].ref is not None
+    assert keys.regions[0].ref["name"] == "k"
+    assert model.marker_refs == ({"kind": "marker", "index": 0, "name": "verse", "beat": 4},)
+    origin = keys.notes[0].origin
+    assert origin is not None
+    assert (origin.clip["name"], origin.content_beat, origin.loop_pass, origin.alias) == ("k", 0.0, 0, None)
+
+
+def test_a_looped_note_names_the_content_beat_and_the_pass_it_plays_in():
+    clip = {"ref": {"name": "loop"}, "start": 8, "length": 7, "playStart": 1, "loopEnabled": True}
+    clip["loop"] = {"start": 0, "length": 3}
+    content = [
+        {"beat": 0, "pitch": 60, "velocity": 90, "duration": 1},
+        {"beat": 2, "pitch": 62, "velocity": 90, "duration": 1},
+    ]
+    notes = acquire.placed(clip, content)
+    assert all(n.origin for n in notes)
+    assert [(n.start, n.origin.content_beat, n.origin.loop_pass) for n in notes if n.origin] == [
+        (9, 2.0, 0),
+        (10, 0.0, 1),
+        (12, 2.0, 1),
+        (13, 0.0, 2),
+    ]
+
+
+def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
+    model = asyncio.run(acquire.from_host(Host(), 5000, include_muted=True))
+    assert [(t.name, t.mute) for t in model.tracks] == [
+        ("Keys", False),
+        ("Drums", False),
+        ("Vox", False),
+        ("Muted", True),
+    ]
+    assert "excluded" not in model.source
 
 
 def test_a_cut_note_list_marks_the_source_incomplete():
@@ -586,6 +645,8 @@ async def test_project_analyze_reads_the_host_when_no_file_is_given():
     host = Host()
     envelope = await run_call({"metrics": ["density"]}, host)
     assert list(envelope.result["metrics"]) == ["density"]
+    assert [t["name"] for t in envelope.result["song"]["tracks"]] == ["Keys", "Drums", "Vox"]  # muted Muted stays out
+    assert envelope.result["song"]["source"]["excluded"] == [{"track": "Muted", "reason": "muted"}]
     assert envelope.result["song"]["sections"][1] == {"name": "verse", "startBeat": 4, "endBeat": 12}
 
 
