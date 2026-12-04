@@ -204,8 +204,7 @@ class Host:
                 "solo": False,
                 "sends": [
                     {
-                        "ref": {"kind": "send", "track": tid, "index": 0},
-                        "name": "Verb",
+                        "ref": {"kind": "send", "track": tid, "index": 0, "name": "Verb"},
                         "value": {"value": 0.5, "display": "-12.0 dB"},
                         "enabled": True,
                         "preFader": False,
@@ -667,7 +666,7 @@ async def test_the_mixer_reads_every_strip_with_its_refs_from_the_host():
     }
     assert (keys["pan"]["position"], keys["pathDb"]) == (-0.5, -3.0)
     assert keys["sends"][0] == {
-        "ref": {"kind": "send", "track": "k", "index": 0},
+        "ref": {"kind": "send", "track": "k", "index": 0, "name": "Verb"},
         "value": 0.5,
         "display": "-12.0 dB",
         "db": -12.0,
