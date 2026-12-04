@@ -14,14 +14,7 @@ from bitwig_agent.core.invoke import Error, Result, invoke
 from bitwig_agent.protocol import validate_call
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kawaii_v5_compare"
-GENRES = {
-    "Aiobahn": "future_pop",
-    "house": "house",
-    "lo-fi": "lofi_hiphop",
-    "CC kawaii": "future_pop_kawaii",
-    "J-pop": "jpop_vocal_pop",
-    "ambient": "ambient",
-}
+GENRES = ("future_pop", "house", "lofi_hiphop", "kawaii_cc", "jpop_vocal_pop", "ambient")
 RHYTHM = ("onsets_per_bar", "sync_index", "offbeat16_share", "offbeat8_share", "micro_ms_sd", "swing_ratio")
 BANDS = ("low_120_500", "mid_500_2k", "himid_2k_6k", "high_6k_16k")
 ROWS = {  # table label -> (field of the reference, where the value sits in a cmp_final.json entry)
@@ -61,7 +54,7 @@ def table():
 def genre_reference(genre):
     """The summary's ranges, with the rhythm ranges emitted from the reference tracks' own measurements."""
     summary = json.loads((FIXTURES / "summary.json").read_text(encoding="utf-8"))[genre]
-    imported = reference.import_summary({k: v for k, v in summary.items() if k != "tracks"}, label=f"summary {genre}")
+    imported = reference.import_summary(summary, label=f"summary {genre}")
     runs = json.loads((FIXTURES / "rhythm_runs.json").read_text(encoding="utf-8"))[genre]
     emitted = reference.emit([{"mix": run} for run in runs], label=genre)
     return {**imported.level("mix"), **emitted.level("mix")}
@@ -72,10 +65,10 @@ def test_cmp_final_is_reproduced_cell_by_cell_from_reference_data():
     expected = table()
     assert set(expected) == set(ROWS)
     checked = 0
-    for genre_label, genre in GENRES.items():
+    for genre in GENRES:
         ranges = genre_reference(genre)
         for label, (field, path) in ROWS.items():
-            texts, cells = expected[label][0], expected[label][1][genre_label]
+            texts, cells = expected[label][0], expected[label][1][genre]
             marks = []
             for name in ("v4", "v5"):
                 value = measured[name]

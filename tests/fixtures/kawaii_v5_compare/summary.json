@@ -79,18 +79,7 @@
     "max": 0.38,
     "n": 9
    }
-  },
-  "tracks": [
-   "ab01",
-   "ab02",
-   "ab03",
-   "ab04",
-   "ab05",
-   "ab06",
-   "ab07",
-   "ab08",
-   "ab09"
-  ]
+  }
  },
  "house": {
   "integrated_lufs": {
@@ -172,12 +161,7 @@
     "max": 0.63,
     "n": 3
    }
-  },
-  "tracks": [
-   "ho01",
-   "ho02",
-   "ho03"
-  ]
+  }
  },
  "lofi_hiphop": {
   "integrated_lufs": {
@@ -259,107 +243,7 @@
     "max": 0.44,
     "n": 3
    }
-  },
-  "tracks": [
-   "lo01",
-   "lo02",
-   "lo03"
-  ]
- },
- "future_pop_kawaii": {
-  "integrated_lufs": {
-   "median": -10.17,
-   "min": -15.15,
-   "max": -6.6,
-   "n": 11
-  },
-  "lra_lu": {
-   "median": 5.26,
-   "min": 2.16,
-   "max": 12.97,
-   "n": 11
-  },
-  "plr_db": {
-   "median": 11.81,
-   "min": 8.83,
-   "max": 14.2,
-   "n": 11
-  },
-  "psr_db": {
-   "median": 8.22,
-   "min": 6.74,
-   "max": 10.71,
-   "n": 11
-  },
-  "max_short_term_lufs": {
-   "median": -7.66,
-   "min": -11.65,
-   "max": -4.62,
-   "n": 11
-  },
-  "spectral_tilt_db_per_oct": {
-   "median": -0.48,
-   "min": -5.76,
-   "max": 0.12,
-   "n": 11
-  },
-  "first_drop_fraction": {
-   "median": 0.16,
-   "min": 0.08,
-   "max": 0.44,
-   "n": 11
-  },
-  "high_energy_4bar_fraction": {
-   "median": 0.71,
-   "min": 0.46,
-   "max": 0.98,
-   "n": 11
-  },
-  "duration_s": {
-   "median": 165.93,
-   "min": 99.75,
-   "max": 274.25,
-   "n": 11
-  },
-  "stereo_side_fraction_by_band": {
-   "low_120_500": {
-    "median": 0.28,
-    "min": 0.02,
-    "max": 0.51,
-    "n": 11
-   },
-   "mid_500_2k": {
-    "median": 0.35,
-    "min": 0.2,
-    "max": 0.67,
-    "n": 11
-   },
-   "himid_2k_6k": {
-    "median": 0.34,
-    "min": 0.15,
-    "max": 0.7,
-    "n": 11
-   },
-   "high_6k_16k": {
-    "median": 0.25,
-    "min": 0.11,
-    "max": 0.64,
-    "n": 11
-   }
-  },
-  "tracks": [
-   "fp01",
-   "fp02",
-   "fp03",
-   "fp04",
-   "fp05",
-   "fp06",
-   "fp07",
-   "fp08",
-   "fp09",
-   "fp10",
-   "fp11"
-  ]
+  }
  },
  "jpop_vocal_pop": {
   "integrated_lufs": {
@@ -441,12 +325,7 @@
     "max": 0.41,
     "n": 3
    }
-  },
-  "tracks": [
-   "jp01",
-   "jp02",
-   "jp03"
-  ]
+  }
  },
  "ambient": {
   "integrated_lufs": {
@@ -528,11 +407,88 @@
     "max": 0.47,
     "n": 3
    }
+  }
+ },
+ "kawaii_cc": {
+  "integrated_lufs": {
+   "median": -10.17,
+   "min": -15.15,
+   "max": -6.6,
+   "n": 11
   },
-  "tracks": [
-   "am01",
-   "am02",
-   "am03"
-  ]
+  "lra_lu": {
+   "median": 5.26,
+   "min": 2.16,
+   "max": 12.97,
+   "n": 11
+  },
+  "plr_db": {
+   "median": 11.81,
+   "min": 8.83,
+   "max": 14.2,
+   "n": 11
+  },
+  "psr_db": {
+   "median": 8.22,
+   "min": 6.74,
+   "max": 10.71,
+   "n": 11
+  },
+  "max_short_term_lufs": {
+   "median": -7.66,
+   "min": -11.65,
+   "max": -4.62,
+   "n": 11
+  },
+  "spectral_tilt_db_per_oct": {
+   "median": -0.48,
+   "min": -5.76,
+   "max": 0.12,
+   "n": 11
+  },
+  "first_drop_fraction": {
+   "median": 0.16,
+   "min": 0.08,
+   "max": 0.44,
+   "n": 11
+  },
+  "high_energy_4bar_fraction": {
+   "median": 0.71,
+   "min": 0.46,
+   "max": 0.98,
+   "n": 11
+  },
+  "duration_s": {
+   "median": 165.93,
+   "min": 99.75,
+   "max": 274.25,
+   "n": 11
+  },
+  "stereo_side_fraction_by_band": {
+   "low_120_500": {
+    "median": 0.28,
+    "min": 0.02,
+    "max": 0.51,
+    "n": 11
+   },
+   "mid_500_2k": {
+    "median": 0.35,
+    "min": 0.2,
+    "max": 0.67,
+    "n": 11
+   },
+   "himid_2k_6k": {
+    "median": 0.34,
+    "min": 0.15,
+    "max": 0.7,
+    "n": 11
+   },
+   "high_6k_16k": {
+    "median": 0.25,
+    "min": 0.11,
+    "max": 0.64,
+    "n": 11
+   }
+  }
  }
 }

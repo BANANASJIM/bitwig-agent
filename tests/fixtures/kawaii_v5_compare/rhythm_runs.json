@@ -125,7 +125,59 @@
    "swing_ratio": 1.231
   }
  ],
- "future_pop_kawaii": [
+ "jpop_vocal_pop": [
+  {
+   "onsets_per_bar": 9.4,
+   "sync_index": 0.305,
+   "offbeat16_share": 0.116,
+   "offbeat8_share": 0.377,
+   "micro_ms_sd": 8.75,
+   "swing_ratio": 1.056
+  },
+  {
+   "onsets_per_bar": 12.51,
+   "sync_index": 0.468,
+   "offbeat16_share": 0.3,
+   "offbeat8_share": 0.335,
+   "micro_ms_sd": 8.57,
+   "swing_ratio": 0.857
+  },
+  {
+   "onsets_per_bar": 10.41,
+   "sync_index": 0.436,
+   "offbeat16_share": 0.291,
+   "offbeat8_share": 0.29,
+   "micro_ms_sd": 12.23,
+   "swing_ratio": 0.962
+  }
+ ],
+ "ambient": [
+  {
+   "onsets_per_bar": 15.53,
+   "sync_index": 0.538,
+   "offbeat16_share": 0.404,
+   "offbeat8_share": 0.268,
+   "micro_ms_sd": 24.26,
+   "swing_ratio": 1.217
+  },
+  {
+   "onsets_per_bar": 20.6,
+   "sync_index": 0.604,
+   "offbeat16_share": 0.478,
+   "offbeat8_share": 0.252,
+   "micro_ms_sd": 30.68,
+   "swing_ratio": 0.95
+  },
+  {
+   "onsets_per_bar": 7.98,
+   "sync_index": 0.212,
+   "offbeat16_share": 0.001,
+   "offbeat8_share": 0.423,
+   "micro_ms_sd": 6.66,
+   "swing_ratio": 0.889
+  }
+ ],
+ "kawaii_cc": [
   {
    "onsets_per_bar": 4.93,
    "sync_index": 0.178,
@@ -213,58 +265,6 @@
    "offbeat8_share": 0.258,
    "micro_ms_sd": 12.32,
    "swing_ratio": 0.944
-  }
- ],
- "jpop_vocal_pop": [
-  {
-   "onsets_per_bar": 9.4,
-   "sync_index": 0.305,
-   "offbeat16_share": 0.116,
-   "offbeat8_share": 0.377,
-   "micro_ms_sd": 8.75,
-   "swing_ratio": 1.056
-  },
-  {
-   "onsets_per_bar": 12.51,
-   "sync_index": 0.468,
-   "offbeat16_share": 0.3,
-   "offbeat8_share": 0.335,
-   "micro_ms_sd": 8.57,
-   "swing_ratio": 0.857
-  },
-  {
-   "onsets_per_bar": 10.41,
-   "sync_index": 0.436,
-   "offbeat16_share": 0.291,
-   "offbeat8_share": 0.29,
-   "micro_ms_sd": 12.23,
-   "swing_ratio": 0.962
-  }
- ],
- "ambient": [
-  {
-   "onsets_per_bar": 15.53,
-   "sync_index": 0.538,
-   "offbeat16_share": 0.404,
-   "offbeat8_share": 0.268,
-   "micro_ms_sd": 24.26,
-   "swing_ratio": 1.217
-  },
-  {
-   "onsets_per_bar": 20.6,
-   "sync_index": 0.604,
-   "offbeat16_share": 0.478,
-   "offbeat8_share": 0.252,
-   "micro_ms_sd": 30.68,
-   "swing_ratio": 0.95
-  },
-  {
-   "onsets_per_bar": 7.98,
-   "sync_index": 0.212,
-   "offbeat16_share": 0.001,
-   "offbeat8_share": 0.423,
-   "micro_ms_sd": 6.66,
-   "swing_ratio": 0.889
   }
  ]
 }
