@@ -29,8 +29,8 @@ class ToolView:
 
 HELP_NAME = "help"
 HELP_DESCRIPTION = (
-    "Guidance beyond a tool's short description. Without topic: the topic names and every tool. "
-    "topic=<topic> returns that guide; topic=<tool name> returns the tool's full description and an example."
+    "Guidance that spans tools. Without topic: the topic names and every tool. "
+    "topic=<topic> returns that guide; topic=<tool name> returns the tool's description, examples and fields."
 )
 HELP_SCHEMA = {
     "type": "object",
