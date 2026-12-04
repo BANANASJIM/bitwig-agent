@@ -28,7 +28,7 @@ from bitwig_agent.analysis.metrics import REGISTRY, Metric, evaluate
 from bitwig_agent.analysis.pitch import MODES
 from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import Bar, Bound, ConstantTempo, Section, bars, sections_from_args
-from bitwig_agent.audio import loudness, stereo
+from bitwig_agent.audio import loudness, pump, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -689,6 +689,7 @@ _register(
     ("note", "bandEdgesHz", "peakResolutionHz"),
 )
 REGISTRY.register(stereo.METRIC)
+REGISTRY.register(pump.METRIC)
 
 
 # ---- one call ---------------------------------------------------------------------------------------------
