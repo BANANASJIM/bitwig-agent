@@ -53,6 +53,7 @@ TAXONOMY = (
     Capability("concepts.actions", "Run any Bitwig command", tier="medium"),
     Capability("arrange.tracks.list", "List tracks and the track tree, read track state"),
     Capability("arrange.tracks.insert", "Add an instrument, audio or effect track at a position"),
+    Capability("arrange.tracks.insert-in-group", "Insert a track into a group"),
     Capability("arrange.tracks.group", "Group tracks"),
     Capability("arrange.tracks.duplicate", "Duplicate a track"),
     Capability("arrange.tracks.delete", "Delete a track, including groups"),
@@ -228,7 +229,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "tracks.sends.set": ("mix.sends", "mix.send-mode"),
     "meters.get": ("arrange.tracks.meter",),
     "tracks.select": ("arrange.tracks.select",),
-    "tracks.insert": ("arrange.tracks.insert", "browser.sample-to-sampler"),
+    "tracks.insert": ("arrange.tracks.insert", "arrange.tracks.insert-in-group", "browser.sample-to-sampler"),
     "tracks.group": ("arrange.tracks.group",),
     "tracks.delete": ("arrange.tracks.delete",),
     "tracks.duplicate": ("arrange.tracks.duplicate",),
@@ -420,6 +421,10 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
 """By exposed method, the capabilities it does (a composer like grid.apply carries its inner methods' tags)."""
 
 PARTIAL = {
+    "arrange.tracks.insert-in-group": Partial(
+        "scope",
+        "A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it).",
+    ),
     "arrange.time-selection": Partial(
         "scope",
         "Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot "
