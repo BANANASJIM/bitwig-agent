@@ -731,12 +731,17 @@ def test_the_onset_pairing_finds_a_complete_matching_where_the_nearest_first_cho
     assert ids(run(channels, host)) == ["L2.Lead.5.extra[0]", "L2.Lead.5.extra[1]", "L2.Lead.5.missing[0]"]
 
 
-def test_a_muted_note_at_the_same_beat_and_pitch_also_stops_the_range_delete():
+def lead_with(*rows):
     host = Host()
-    host.notes["Lead pre"] = [
-        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 16},
+    host.notes["Lead pre"] = [{"velocity": 100, "duration": 1, **row} for row in rows]
+    return host
+
+
+def test_a_muted_note_at_the_same_beat_and_pitch_also_stops_the_range_delete():
+    host = lead_with(
+        {"beat": 0, "pitch": 69, "duration": 16},
         {"beat": 0, "pitch": 69, "velocity": 90, "duration": 16, "channel": 1, "muted": True},
-    ]
+    )
     found = only(run(exact("Lead", 5, []), host), "L2.Lead.5.extra[0]")
     assert found["suggestion"] is None
     assert "muted" in found["suggestionNote"]
@@ -745,11 +750,7 @@ def test_a_muted_note_at_the_same_beat_and_pitch_also_stops_the_range_delete():
 
 
 def test_a_mix_of_explicit_and_omitted_channels_still_finds_the_complete_matching():
-    host = Host()
-    host.notes["Lead pre"] = [
-        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 1},
-        {"beat": 0.06, "pitch": 69, "velocity": 100, "duration": 1},
-    ]
+    host = lead_with({"beat": 0, "pitch": 69}, {"beat": 0.06, "pitch": 69})
     doc = exact(
         "Lead", 5, [{"beat": 0.05, "pitch": 69, "duration": 1, "channel": 0}, {"beat": 0, "pitch": 69, "duration": 1}]
     )
