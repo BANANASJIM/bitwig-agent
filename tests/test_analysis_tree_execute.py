@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from audio_support import RATE, tone
-from fakes import track_ref
+from fakes import project_read, track_ref
 
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, noise, plan, reference
@@ -69,6 +69,11 @@ class TreeHost:
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
         self.waits[method] = timeout_ms
+        if method == "project.read":
+            return await project_read(self.read, params)
+        return await self.read(method, params)
+
+    async def read(self, method, params):
         return getattr(self, method.replace(".", "_"))(params)
 
     def status(self, params):

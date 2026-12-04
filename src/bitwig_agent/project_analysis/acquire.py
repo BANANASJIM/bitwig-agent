@@ -1,6 +1,7 @@
 """Reading a song into the neutral model: from the host (bridge read methods only) or from a Standard MIDI File.
 
-From the host: tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
+From the host: one project.read job answers every read below (the host runs them in one request; Replay serves each
+back as the call it stands for, an error entry as that call's error). tracks.list (names, mute), arranger.list (clips, cue markers, tempo, time signature), notes.get of each
 arranger instrument clip (native, exact onsets) and devices.list of each track with notes (a Drum Machine marks drum
 hits). Only the arrangement is read: launcher clips are not part of the timeline. A muted track is left out and listed
 under source.excluded, unless the caller asks for it (include_muted), when it is kept with mute set. Every track, clip
@@ -13,7 +14,10 @@ keeps its tempo events (a piecewise tempo map) and reports meter changes it does
 
 from __future__ import annotations
 
+import json
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +40,7 @@ from bitwig_agent.project_analysis.model import (
     TrackKind,
     song_end,
 )
+from bitwig_agent.protocol import TOOLS
 
 DRUM_DEVICE = "Drum Machine"
 MIDI_DRUM_CHANNEL = 9  # General MIDI channel 10, zero-based
@@ -377,7 +382,58 @@ async def _track(
     return Track(track_id, name, kind, ordered, regions, drums, row.get("ref", ref), bool(row.get("mute")))
 
 
+def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
+    return method, json.dumps(params.get("target"), sort_keys=True)
+
+
+class Replay:
+    """The entries of project.read, each answering the read it records: its result, or its error raised as the call's;
+    `served` counts the reads answered, by method."""
+
+    def __init__(self, entries: Iterable[dict[str, Any]]):
+        self._entries: dict[tuple[str, str], dict[str, Any]] = {}
+        self.served: Counter[str] = Counter()
+        for entry in entries:
+            self._entries.setdefault(_key(entry["method"], entry), entry)
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        self.served[method] += 1
+        entry = self._entries[_key(method, params)]
+        if "error" in entry:
+            raise BridgeError(entry["error"])
+        result: dict[str, Any] = entry["result"]
+        return result
+
+
+async def read_project(client: Any, include_muted: bool, inputs: frozenset[str]) -> Replay:
+    """Every page of one project.read (its per-track reads cover a page of track rows each)."""
+    entries: list[dict[str, Any]] = []
+    offset = 0
+    while True:
+        params: dict[str, Any] = {"include": sorted(inputs), "offset": offset}
+        if include_muted:
+            params["includeMuted"] = True
+        page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
+        entries += page["reads"]
+        if "truncated" not in page:
+            return Replay(entries)
+        offset = page["truncated"]["nextOffset"]
+
+
 async def from_host(
+    client: Any,
+    timeout_ms: int,
+    include_muted: bool = False,
+    keep_unreadable: bool = False,
+    inputs: frozenset[str] = frozenset(),
+) -> Song:
+    """The song of one project.read job, read as the individual host reads it stands for (see acquire)."""
+    return await acquire(
+        await read_project(client, include_muted, inputs), timeout_ms, include_muted, keep_unreadable, inputs
+    )
+
+
+async def acquire(
     client: Any,
     timeout_ms: int,
     include_muted: bool = False,

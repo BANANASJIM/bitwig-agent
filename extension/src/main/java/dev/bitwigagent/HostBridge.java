@@ -70,6 +70,7 @@ import dev.bitwigagent.project.DiscoveryModule;
 import dev.bitwigagent.project.KeySignatureModule;
 import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
+import dev.bitwigagent.project.ProjectReadModule;
 import dev.bitwigagent.recovery.AckModule;
 import dev.bitwigagent.recovery.JobsModule;
 import dev.bitwigagent.render.RenderModule;
@@ -224,6 +225,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new RoutingModule(
                 scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);
+        register(new ProjectReadModule(scheduler, this::read, notes::readArranger));
         register(new ContextModule(scheduler, window, projectState, transportSafety, transportModule, mix, launcher));
         GridModule grid = new GridModule(scheduler, sources, transportSafety, natives.grid());
         register(grid);
@@ -297,6 +299,25 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
             operation.fail(error);
         }
         return operation.result;
+    }
+
+    /**
+     * A read method answering on a child of {@code parent}, validated as a request would be and dispatched at once
+     * on the controller thread; for requests that compose reads (project.read). Failures come back in the future.
+     */
+    CompletableFuture<JsonObject> read(HostOperation parent, String method, JsonObject params) {
+        HostOperation step = parent.child();
+        try {
+            JsonObject copy = validate(method, params);
+            step.safetyAtEnqueue = transportSafety.observation();
+            preflight(method, step);
+            Runnable run = () -> modules.get(method).dispatch(step, method, copy);
+            if (TrackParents.reads(method)) trackParents.refresh(step, run);
+            else run.run();
+        } catch (RuntimeException | Error error) {
+            step.fail(error);
+        }
+        return step.result;
     }
 
     /**

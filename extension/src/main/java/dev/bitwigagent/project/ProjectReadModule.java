@@ -1,0 +1,296 @@
+package dev.bitwigagent.project;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostModule;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.core.Scheduler;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+
+/**
+ * project.read: the reads a project acquisition makes, run inside one request. Each read is the host's own method
+ * answering on a child of the request, so an entry holds exactly what that call returns, or the error it answers. The
+ * reads of different native domains run side by side and the reads of one domain one after another (a domain refuses a
+ * second native operation while one is pending); the notes of every arranger clip are one native job.
+ */
+public final class ProjectReadModule implements HostModule {
+    static final Set<String> METHODS = Set.of("project.read");
+    /** The reads the rest is planned from: when one fails there is nothing more to read, and its error is the answer. */
+    private static final Set<String> BACKBONE = Set.of("tracks.list", "arranger.list");
+
+    private static final String DEADLINE_MESSAGE = "Not read before the deadline; read again with a smaller limit.";
+
+    /** A host read method answering on a child of {@code parent}. */
+    public interface Reads {
+        CompletableFuture<JsonObject> read(HostOperation parent, String method, JsonObject params);
+    }
+
+    /** notes.get of arranger clips in one native job: per clip an object with either result or error, in order. */
+    public interface Notes {
+        void read(HostOperation parent, List<JsonObject> clips, Consumer<List<JsonObject>> done);
+    }
+
+    private final Scheduler scheduler;
+    private final Reads reads;
+    private final Notes notes;
+
+    public ProjectReadModule(Scheduler scheduler, Reads reads, Notes notes) {
+        this.scheduler = scheduler;
+        this.reads = reads;
+        this.notes = notes;
+    }
+
+    @Override
+    public Set<String> methods() {
+        return METHODS;
+    }
+
+    @Override
+    public void validate(String method, JsonObject params) {}
+
+    @Override
+    public void dispatch(HostOperation op, String method, JsonObject p) {
+        scheduler.check(op);
+        new Job(op, p).start();
+    }
+
+    /** A failed read as its entry body. */
+    public static JsonObject failed(Throwable error) {
+        JsonObject out = new JsonObject();
+        out.add("error", Errors.error(Errors.cause(error)));
+        return out;
+    }
+
+    private static JsonObject target(JsonObject ref) {
+        JsonObject out = new JsonObject();
+        out.add("target", ref);
+        return out;
+    }
+
+    private static JsonObject transportLane(String id) {
+        JsonObject owner = new JsonObject();
+        owner.addProperty("kind", "transport");
+        JsonObject ref = new JsonObject();
+        ref.addProperty("kind", "parameter");
+        ref.add("owner", owner);
+        ref.addProperty("id", id);
+        return target(ref);
+    }
+
+    /** Reads one after another: the next starts when the one running has answered. */
+    private static final class Lane {
+        private final Deque<Runnable> queue = new ArrayDeque<>();
+        private boolean busy;
+
+        void run(Runnable start) {
+            queue.add(start);
+            pump();
+        }
+
+        void done() {
+            busy = false;
+            pump();
+        }
+
+        private void pump() {
+            if (busy || queue.isEmpty()) return;
+            busy = true;
+            queue.remove().run();
+        }
+    }
+
+    private final class Job {
+        private final HostOperation op;
+        private final Set<String> include = new HashSet<>();
+        private final boolean includeMuted;
+        private final int offset, limit;
+        private final JsonArray entries = new JsonArray();
+        private final Lane routing = new Lane(), automation = new Lane();
+        private final Set<String> devicesRead = new HashSet<>();
+        private int pending;
+        private boolean planned;
+        private JsonObject truncated;
+
+        Job(HostOperation op, JsonObject p) {
+            this.op = op;
+            if (p.has("include")) for (JsonElement e : p.getAsJsonArray("include")) include.add(e.getAsString());
+            includeMuted = p.has("includeMuted") && p.get("includeMuted").getAsBoolean();
+            offset = p.has("offset") ? p.get("offset").getAsInt() : 0;
+            limit = p.get("limit").getAsInt();
+        }
+
+        void start() {
+            read(
+                    "tracks.list",
+                    new JsonObject(),
+                    null,
+                    tracks -> read(
+                            "arranger.list",
+                            new JsonObject(),
+                            null,
+                            arranger -> plan(tracks.getAsJsonArray("tracks"), arranger.getAsJsonArray("clips"))));
+        }
+
+        private void plan(JsonArray rows, JsonArray clips) {
+            int from = Math.min(offset, rows.size()), to = Math.min(rows.size(), from + limit);
+            if (to < rows.size()) {
+                truncated = new JsonObject();
+                truncated.addProperty("shown", to - from);
+                truncated.addProperty("total", rows.size());
+                truncated.addProperty("nextOffset", to);
+            }
+            List<JsonObject> page = new ArrayList<>();
+            for (int i = from; i < to; i++) page.add(rows.get(i).getAsJsonObject());
+            if (offset == 0) {
+                read("automation.points.get", transportLane("tempo"), automation, null);
+                read("automation.points.get", transportLane("timeSignature"), automation, null);
+            }
+            for (JsonObject row : page) {
+                JsonObject ref = row.getAsJsonObject("ref");
+                if (include.contains("mixer")) read("tracks.get", target(ref), null, null);
+                if (include.contains("devices")) readDevices(row);
+            }
+            for (JsonObject row : page) {
+                JsonObject ref = row.getAsJsonObject("ref");
+                if (include.contains("devices")) read("tracks.routing.get", target(ref), routing, null);
+                if (include.contains("automation"))
+                    read("automation.lanes.list", target(ref), automation, this::readLanePoints);
+            }
+            readNotes(page, clips);
+            planned = true;
+            finish();
+        }
+
+        private void readDevices(JsonObject row) {
+            if (!devicesRead.add(row.getAsJsonObject("ref").get("id").getAsString())) return;
+            read("devices.list", target(row.getAsJsonObject("ref")), null, listed -> {
+                if (!include.contains("devices")) return;
+                for (JsonElement device : listed.getAsJsonArray("devices")) {
+                    JsonObject ref = device.getAsJsonObject().getAsJsonObject("ref");
+                    read("modulators.list", target(ref), null, null);
+                    read("devices.sidechain.get", target(ref), routing, null);
+                }
+            });
+        }
+
+        private void readLanePoints(JsonObject listed) {
+            for (JsonElement lane : listed.getAsJsonArray("lanes")) {
+                JsonElement ref = lane.getAsJsonObject().get("target");
+                if (ref != null && !ref.isJsonNull())
+                    read("automation.points.get", target(ref.getAsJsonObject()), automation, null);
+            }
+        }
+
+        /** The notes of the instrument clips of the page's tracks (muted ones only when asked), one native job. */
+        private void readNotes(List<JsonObject> page, JsonArray clips) {
+            Set<String> wanted = new LinkedHashSet<>();
+            for (JsonObject row : page)
+                if (includeMuted || !row.has("mute") || !row.get("mute").getAsBoolean())
+                    wanted.add(row.getAsJsonObject("ref").get("id").getAsString());
+            List<JsonObject> targets = new ArrayList<>(), slots = new ArrayList<>();
+            for (JsonElement e : clips) {
+                JsonObject clip = e.getAsJsonObject();
+                String track = clip.getAsJsonObject("ref")
+                        .getAsJsonObject("track")
+                        .get("id")
+                        .getAsString();
+                if (!wanted.contains(track)
+                        || !"instrument".equals(clip.get("kind").getAsString())) continue;
+                targets.add(clip.getAsJsonObject("ref"));
+                slots.add(entry("notes.get", target(clip.getAsJsonObject("ref"))));
+            }
+            if (targets.isEmpty()) return;
+            for (JsonObject slot : slots) entries.add(slot);
+            pending++;
+            Consumer<List<JsonObject>> done = results -> {
+                Set<String> sounding = new LinkedHashSet<>();
+                for (int i = 0; i < slots.size(); i++) {
+                    for (var field : results.get(i).entrySet()) slots.get(i).add(field.getKey(), field.getValue());
+                    JsonObject result = results.get(i).getAsJsonObject("result");
+                    if (result != null && result.getAsJsonArray("notes").size() > 0)
+                        sounding.add(targets.get(i)
+                                .getAsJsonObject("track")
+                                .get("id")
+                                .getAsString());
+                }
+                for (JsonObject row : page)
+                    if (sounding.contains(row.getAsJsonObject("ref").get("id").getAsString())) readDevices(row);
+                pending--;
+                finish();
+            };
+            try {
+                notes.read(op, targets, done);
+            } catch (RpcException refused) {
+                List<JsonObject> all = new ArrayList<>();
+                for (int i = 0; i < slots.size(); i++) all.add(failed(refused));
+                done.accept(all);
+            }
+        }
+
+        private JsonObject entry(String method, JsonObject params) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("method", method);
+            if (params.has("target")) entry.add("target", params.get("target"));
+            return entry;
+        }
+
+        private void read(String method, JsonObject params, Lane lane, Consumer<JsonObject> then) {
+            JsonObject entry = entry(method, params);
+            entries.add(entry);
+            pending++;
+            Runnable start = () -> issue(entry, method, params, lane, then);
+            if (lane == null) start.run();
+            else lane.run(start);
+        }
+
+        private void issue(JsonObject entry, String method, JsonObject params, Lane lane, Consumer<JsonObject> then) {
+            if (scheduler.now() >= scheduler.deadlineUntil(op)) {
+                settle(entry, null, Errors.notApplied(Reason.DEADLINE, DEADLINE_MESSAGE), lane, then);
+                return;
+            }
+            reads.read(op, method, params).whenComplete((result, error) -> {
+                if (error == null) guarded(() -> settle(entry, result, null, lane, then));
+                else scheduler.schedule(op, () -> settle(entry, null, error, lane, then), 0);
+            });
+        }
+
+        private void guarded(Runnable work) {
+            try {
+                work.run();
+            } catch (RuntimeException | Error failure) {
+                op.fail(failure);
+            }
+        }
+
+        private void settle(
+                JsonObject entry, JsonObject result, Throwable error, Lane lane, Consumer<JsonObject> then) {
+            if (error == null) entry.add("result", result);
+            else entry.add("error", failed(error).get("error"));
+            if (lane != null) lane.done();
+            if (error != null && BACKBONE.contains(entry.get("method").getAsString())) planned = true;
+            if (error == null && then != null) then.accept(result);
+            pending--;
+            finish();
+        }
+
+        private void finish() {
+            if (pending > 0 || !planned || op.result.isDone()) return;
+            JsonObject out = new JsonObject();
+            out.add("reads", entries);
+            if (truncated != null) out.add("truncated", truncated);
+            op.result.complete(out);
+        }
+    }
+}

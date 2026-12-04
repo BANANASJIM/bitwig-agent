@@ -8,6 +8,8 @@ import com.google.gson.*;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -731,5 +733,63 @@ public final class NoteModuleTest {
                         .get("outcome")
                         .getAsString(),
                 "another scene of the same track is not held");
+    }
+
+    // ---- arranger clips of a list in one native job ----
+
+    private static List<JsonObject> readArranger(LauncherFake f, HostOperation op, JsonObject... clips) {
+        List<List<JsonObject>> done = new ArrayList<>();
+        f.noteModule.readArranger(op, List.of(clips), done::add);
+        for (int i = 0; i < 100 && done.isEmpty(); i++) f.next();
+        assertEquals(1, done.size(), "the job answers once");
+        return done.get(0);
+    }
+
+    @Test
+    void everyArrangerClipOfAListIsReadInOneJobWithItsOwnResultOrError() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        f.arranger.add(8, 4, "Verse").notes.add(Note.canonical(0, 60, 0, 1, 100));
+        f.arranger.add(16, 4, "Chorus");
+        JsonObject verse = Refs.arrangerClip(f.track(), 8, "Verse");
+        JsonObject gone = Refs.arrangerClip(f.track(), 99, "Gone");
+        List<JsonObject> read = readArranger(
+                f, new HostOperation(f.tasks.after(2000)), verse, Refs.arrangerClip(f.track(), 16, "Chorus"), gone);
+        JsonObject first = read.get(0).getAsJsonObject("result");
+        assertEquals(verse, first.get("ref"));
+        assertEquals(1, first.get("count").getAsInt());
+        assertEquals(0, read.get(1).getAsJsonObject("result").get("count").getAsInt());
+        assertEquals(
+                "target_not_found",
+                read.get(2).getAsJsonObject("error").get("reason").getAsString());
+        assertEquals(
+                1,
+                readArranger(f, new HostOperation(f.tasks.after(2000)), verse)
+                        .get(0)
+                        .getAsJsonObject("result")
+                        .get("count")
+                        .getAsInt(),
+                "the native arranger operation is released with the job");
+    }
+
+    @Test
+    void aSecondArrangerReadIsRefusedWhileOneIsPending() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        f.arranger.add(8, 4, "Verse");
+        JsonObject verse = Refs.arrangerClip(f.track(), 8, "Verse");
+        f.noteModule.readArranger(new HostOperation(f.tasks.after(2000)), List.of(verse), read -> {});
+        assertRpcError(
+                "busy",
+                () -> f.noteModule.readArranger(new HostOperation(f.tasks.after(2000)), List.of(verse), read -> {}));
+    }
+
+    @Test
+    void aJobThatOutlastsTheDeadlineFailsItsRequestAsADeadline() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        f.arranger.add(8, 4, "Verse");
+        f.arranger.readMs = 5000;
+        HostOperation parent = new HostOperation(f.tasks.after(2000));
+        f.noteModule.readArranger(parent, List.of(Refs.arrangerClip(f.track(), 8, "Verse")), read -> fail("answered"));
+        for (int i = 0; i < 100 && !parent.result.isDone(); i++) f.next();
+        assertRpcError("deadline", parent);
     }
 }

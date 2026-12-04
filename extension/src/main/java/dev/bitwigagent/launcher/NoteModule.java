@@ -12,12 +12,16 @@ import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.RangeEdit;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -168,6 +172,65 @@ public final class NoteModule implements HostModule {
                         after,
                         s::settled,
                         () -> s.unresolved(Reason.READBACK_MISMATCH, "The notes did not read back as planned."))));
+    }
+
+    /**
+     * notes.get of every arranger clip of {@code clips} in one native job on {@code op}: per clip an object with its
+     * {@code result} (what notes.get returns) or its {@code error}, in order. Refused as a whole, as notes.get is,
+     * while another native arranger operation is pending or when the note binding is missing.
+     */
+    public void readArranger(HostOperation parent, List<JsonObject> clips, Consumer<List<JsonObject>> done) {
+        NativeNotes.Access access = natives.port.get(parent);
+        HostOperation op = parent.child();
+        Map<String, JsonObject> tracks = new LinkedHashMap<>();
+        for (JsonObject clip : clips) {
+            JsonObject track = clip.getAsJsonObject("track");
+            tracks.putIfAbsent(track.get("id").getAsString(), track);
+        }
+        List<String> ids = new ArrayList<>(tracks.keySet());
+        ArrangerModule.Session s = arranger.open(op, new ArrayList<>(tracks.values()), false);
+        op.result.whenComplete((finished, error) -> {
+            if (error == null) return;
+            List<JsonObject> refused = new ArrayList<>();
+            for (int i = 0; i < clips.size(); i++) {
+                JsonObject entry = new JsonObject();
+                entry.add("error", Errors.error(Errors.cause(error)));
+                refused.add(entry);
+            }
+            scheduler.schedule(parent, () -> done.accept(refused), 0);
+        });
+        scheduler.afterNative(
+                op,
+                access::execute,
+                () -> {
+                    List<Object> reads = new ArrayList<>();
+                    for (JsonObject clip : clips) {
+                        Object track = s.tracks.get(ids.indexOf(
+                                clip.getAsJsonObject("track").get("id").getAsString()));
+                        try {
+                            reads.add(access.readArranger(track, clip, s.check));
+                        } catch (RpcException refused) {
+                            reads.add(refused);
+                        }
+                    }
+                    return reads;
+                },
+                reads -> {
+                    List<JsonObject> out = new ArrayList<>();
+                    for (int i = 0; i < clips.size(); i++) {
+                        JsonObject entry = new JsonObject();
+                        if (reads.get(i) instanceof RpcException)
+                            entry.add("error", Errors.error((RpcException) reads.get(i)));
+                        else
+                            entry.add(
+                                    "result",
+                                    nativeRead(
+                                            clips.get(i), null, (NativeNotes.Observed) reads.get(i), access.unread()));
+                        out.add(entry);
+                    }
+                    done.accept(out);
+                    op.result.complete(new JsonObject());
+                });
     }
 
     // ---- native ----

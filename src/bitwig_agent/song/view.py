@@ -1,6 +1,6 @@
 """song.view levels 0 and 1: the open project as a bar-anchored, deterministic, fail-closed view.
 
-One acquisition (`project_analysis.acquire.from_host` keeps the refs and the muted tracks) and the shared metrics
+One acquisition (`project_analysis.acquire`, fed by one `project.read` job, keeps the refs and the muted tracks) and the shared metrics
 (`project.density`, `project.phrases`, `project.harmony`, run through `project_analysis.analyze`) feed the records;
 nothing is measured here. Every read is counted, an element that cannot be read is `{unknown: reason}` and listed
 under `source.unknown` (never empty, zero or false), a failing backbone read is the error it answered, and
@@ -28,30 +28,21 @@ CHORD_METRICS = ("density", "phrases", "harmony")
 DECIMALS = 9  # beats are multiples of 1/1048576: nine decimals keep every value apart and drop float noise
 
 
-class Reads:
-    """The host client with every read counted, for source.reads."""
-
-    def __init__(self, client: Any):
-        self.client = client
-        self.counts: Counter[str] = Counter()
-
-    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
-        self.counts[method] += 1
-        return await self.client.call(method, params, timeout_ms)
-
-    def summary(self) -> dict[str, Any]:
-        return {"total": sum(self.counts.values()), "byMethod": dict(sorted(self.counts.items()))}
+def summary(counts: Counter[str]) -> dict[str, Any]:
+    return {"total": sum(counts.values()), "byMethod": dict(sorted(counts.items()))}
 
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    reads = Reads(client)
-    song = await acquire.from_host(reads, timeout_ms, include_muted=True, keep_unreadable=True)
+    replay = await acquire.read_project(client, include_muted=True, inputs=frozenset())
+    song = await acquire.acquire(replay, timeout_ms, include_muted=True, keep_unreadable=True)
+    reads = replay.served  # the reads the acquisition made, which the one host job answered
+    reads["project.key.get"] += 1
     try:
-        declared: dict[str, Any] = declared_key(await reads.call("project.key.get", {}, timeout_ms))
+        declared: dict[str, Any] = declared_key(await client.call("project.key.get", {}, timeout_ms))
         gap = None
     except BridgeError as exc:
         declared, gap = {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)
-    return build(song, declared, gap, reads.summary(), args)
+    return build(song, declared, gap, summary(reads), args)
 
 
 def unread(element: str, method: str, exc: BridgeError) -> dict[str, Any]:

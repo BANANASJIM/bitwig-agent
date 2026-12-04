@@ -1,0 +1,286 @@
+package dev.bitwigagent.project;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.bitwig.extension.controller.api.ControllerHost;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import dev.bitwigagent.FakeHost;
+import dev.bitwigagent.ScheduledTasks;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Scheduler;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+
+/** project.read over scripted reads on virtual time: what is read, in which order, and what an unreadable read says. */
+public final class ProjectReadModuleTest {
+    private static JsonObject json(String text) {
+        return JsonParser.parseString(text).getAsJsonObject();
+    }
+
+    private static JsonObject ref(String id) {
+        return json("{\"kind\":\"track\",\"id\":\"" + id + "\",\"name\":\"" + id + "\"}");
+    }
+
+    private static JsonObject row(String id, boolean mute) {
+        JsonObject row = json("{\"name\":\"" + id + "\",\"type\":\"Instrument\"}");
+        row.add("ref", ref(id));
+        row.addProperty("mute", mute);
+        return row;
+    }
+
+    private static JsonObject clip(String track, double start, String kind) {
+        JsonObject clip = json("{\"start\":" + start + ",\"kind\":\"" + kind + "\"}");
+        clip.add("ref", json("{\"kind\":\"clip\",\"start\":" + start + ",\"name\":\"c\"}"));
+        clip.getAsJsonObject("ref").add("track", ref(track));
+        return clip;
+    }
+
+    private final ScheduledTasks tasks = new ScheduledTasks();
+    private final Scheduler scheduler;
+    private final List<String> calls = new ArrayList<>();
+    private final Map<String, JsonObject> answers = new HashMap<>();
+    private final Map<String, Integer> running = new HashMap<>(), widest = new HashMap<>();
+    private final ProjectReadModule module;
+    private JsonArray rows = new JsonArray(), clips = new JsonArray();
+    private final List<List<JsonObject>> noteBatches = new ArrayList<>();
+    private RuntimeException notesRefused;
+
+    public ProjectReadModuleTest() {
+        FakeHost host = new FakeHost("host");
+        host.on("scheduleTask", args -> {
+            tasks.schedule((Runnable) args[0], ((Number) args[1]).longValue());
+            return null;
+        });
+        scheduler = new Scheduler(host.proxy(ControllerHost.class), tasks::now);
+        module = new ProjectReadModule(scheduler, this::read, this::notes);
+    }
+
+    private static String family(String method) {
+        return method.startsWith("automation.")
+                ? "automation"
+                : method.endsWith("sidechain.get") || method.equals("tracks.routing.get") ? "routing" : method;
+    }
+
+    /** Answers on a later task, so reads of one family overlap unless the module queues them. */
+    private CompletableFuture<JsonObject> read(HostOperation parent, String method, JsonObject params) {
+        String key = method
+                + (params.has("target")
+                        ? " " + params.get("target").getAsJsonObject().get("id").getAsString()
+                        : "");
+        calls.add(key);
+        CompletableFuture<JsonObject> future = new CompletableFuture<>();
+        String family = family(method);
+        int now = running.merge(family, 1, Integer::sum);
+        widest.merge(family, now, Math::max);
+        tasks.add(() -> {
+            running.merge(family, -1, Integer::sum);
+            JsonObject answer = answers.get(key);
+            if (answer != null && answer.has("error")) {
+                future.completeExceptionally(Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "no binding"));
+                return;
+            }
+            future.complete(
+                    answer != null
+                            ? answer
+                            : method.equals("tracks.list")
+                                    ? tracks()
+                                    : method.equals("arranger.list") ? arranger() : new JsonObject());
+        });
+        return future;
+    }
+
+    private JsonObject tracks() {
+        JsonObject out = new JsonObject();
+        out.add("tracks", rows);
+        return out;
+    }
+
+    private JsonObject arranger() {
+        JsonObject out = new JsonObject();
+        out.add("clips", clips);
+        return out;
+    }
+
+    private void notes(HostOperation parent, List<JsonObject> targets, Consumer<List<JsonObject>> done) {
+        if (notesRefused != null) throw notesRefused;
+        noteBatches.add(targets);
+        List<JsonObject> out = new ArrayList<>();
+        for (JsonObject target : targets) {
+            JsonObject entry = new JsonObject();
+            String track = target.getAsJsonObject("track").get("id").getAsString();
+            JsonObject result = json("{\"notes\":[]}");
+            if (!track.equals("silent")) result.getAsJsonArray("notes").add(new JsonObject());
+            entry.add("result", result);
+            out.add(entry);
+        }
+        tasks.add(() -> done.accept(out));
+    }
+
+    private JsonObject run(String params) {
+        JsonObject p = json(params);
+        if (!p.has("limit")) p.addProperty("limit", 50);
+        HostOperation op = new HostOperation(tasks.after(60_000));
+        scheduler.schedule(op, () -> module.dispatch(op, "project.read", p), 0);
+        while (!tasks.isEmpty() && !op.result.isDone()) tasks.take().run();
+        assertTrue(op.result.isDone());
+        return op.result.join();
+    }
+
+    private void world(JsonObject... trackRows) {
+        rows = new JsonArray();
+        for (JsonObject r : trackRows) rows.add(r);
+        clips = new JsonArray();
+    }
+
+    private List<String> methods(JsonObject out) {
+        List<String> names = new ArrayList<>();
+        for (JsonElement e : out.getAsJsonArray("reads")) {
+            JsonObject entry = e.getAsJsonObject();
+            String target =
+                    entry.has("target") && entry.getAsJsonObject("target").has("id")
+                            ? " " + entry.getAsJsonObject("target").get("id").getAsString()
+                            : "";
+            names.add(entry.get("method").getAsString() + target);
+        }
+        return names;
+    }
+
+    @Test
+    void readsTheArrangementNotesOfSoundingTracksAndTheTransportLanes() {
+        world(row("lead", false), row("pad", true), row("silent", false));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("lead", 4, "audio"));
+        clips.add(clip("pad", 0, "instrument"));
+        clips.add(clip("silent", 0, "instrument"));
+        JsonObject out = run("{}");
+        assertEquals(
+                List.of(
+                        "tracks.list",
+                        "arranger.list",
+                        "automation.points.get tempo",
+                        "automation.points.get timeSignature",
+                        "notes.get",
+                        "notes.get",
+                        "devices.list lead"),
+                methods(out));
+        assertEquals(1, noteBatches.size(), "the notes of every clip are one job");
+        assertEquals(2, noteBatches.get(0).size(), "the audio clip and the muted track are left out");
+        assertFalse(out.has("truncated"));
+    }
+
+    @Test
+    void mutedTracksAreReadWhenAsked() {
+        world(row("pad", true));
+        clips.add(clip("pad", 0, "instrument"));
+        run("{\"includeMuted\":true}");
+        assertEquals(1, noteBatches.get(0).size());
+    }
+
+    @Test
+    void everyIncludedReadRunsAndLanesWithoutATargetAreSkipped() {
+        world(row("lead", false));
+        JsonObject devices = json("{\"devices\":[{\"ref\":{\"id\":\"eq\"}},{\"ref\":{\"id\":\"comp\"}}]}");
+        answers.put("devices.list lead", devices);
+        answers.put(
+                "automation.lanes.list lead",
+                json("{\"lanes\":[{\"target\":{\"id\":\"volume\"}},{\"target\":null},{\"name\":\"x\"}]}"));
+        JsonObject out = run("{\"include\":[\"mixer\",\"devices\",\"automation\"]}");
+        assertEquals(
+                List.of(
+                        "tracks.list",
+                        "arranger.list",
+                        "automation.points.get tempo",
+                        "automation.points.get timeSignature",
+                        "tracks.get lead",
+                        "devices.list lead",
+                        "tracks.routing.get lead",
+                        "automation.lanes.list lead",
+                        "modulators.list eq",
+                        "devices.sidechain.get eq",
+                        "modulators.list comp",
+                        "devices.sidechain.get comp",
+                        "automation.points.get volume"),
+                methods(out));
+        assertEquals(1, widest.get("routing"), "one native routing read at a time");
+        assertEquals(1, widest.get("automation"), "one native automation read at a time");
+    }
+
+    @Test
+    void anUnreadableReadIsAnErrorEntryAndTheRestStillRun() {
+        world(row("lead", false));
+        answers.put("tracks.get lead", json("{\"error\":true}"));
+        JsonObject out = run("{\"include\":[\"mixer\"]}");
+        JsonObject failed = out.getAsJsonArray("reads").get(4).getAsJsonObject();
+        assertEquals("tracks.get", failed.get("method").getAsString());
+        assertEquals(
+                "native_unavailable",
+                failed.getAsJsonObject("error").get("reason").getAsString());
+        assertFalse(failed.has("result"));
+    }
+
+    @Test
+    void aRefusedNoteJobMakesEveryClipNotesAnError() {
+        world(row("lead", false));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("lead", 4, "instrument"));
+        notesRefused = Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
+        JsonObject out = run("{}");
+        int errors = 0;
+        for (JsonElement e : out.getAsJsonArray("reads")) {
+            JsonObject entry = e.getAsJsonObject();
+            if (entry.get("method").getAsString().equals("notes.get")) {
+                assertEquals(
+                        "busy", entry.getAsJsonObject("error").get("reason").getAsString());
+                errors++;
+            }
+        }
+        assertEquals(2, errors);
+        assertFalse(methods(out).contains("devices.list lead"), "no notes were read");
+    }
+
+    @Test
+    void aPageCoversLimitRowsAndNamesTheNextOffset() {
+        world(row("a", false), row("b", false), row("c", false));
+        clips.add(clip("b", 0, "instrument"));
+        JsonObject first = run("{\"limit\":2,\"include\":[\"mixer\"]}");
+        assertEquals(
+                List.of(
+                        "tracks.list",
+                        "arranger.list",
+                        "automation.points.get tempo",
+                        "automation.points.get timeSignature",
+                        "tracks.get a",
+                        "tracks.get b",
+                        "notes.get",
+                        "devices.list b"),
+                methods(first));
+        assertEquals(json("{\"shown\":2,\"total\":3,\"nextOffset\":2}"), first.getAsJsonObject("truncated"));
+        JsonObject last = run("{\"limit\":2,\"offset\":2,\"include\":[\"mixer\"]}");
+        assertEquals(List.of("tracks.list", "arranger.list", "tracks.get c"), methods(last));
+        assertFalse(last.has("truncated"));
+    }
+
+    @Test
+    void readsPastTheDeadlineAreErrorEntries() {
+        world(row("lead", false));
+        HostOperation op = new HostOperation(tasks.after(1000));
+        JsonObject p = json("{\"limit\":50,\"include\":[\"mixer\"]}");
+        scheduler.schedule(op, () -> module.dispatch(op, "project.read", p), 0);
+        tasks.take().run();
+        tasks.advance(2_000_000_000L);
+        while (!tasks.isEmpty() && !op.result.isDone()) tasks.take().run();
+        JsonObject out = op.result.join();
+        JsonObject late = out.getAsJsonArray("reads").get(1).getAsJsonObject();
+        assertEquals("deadline", late.getAsJsonObject("error").get("reason").getAsString());
+    }
+}
