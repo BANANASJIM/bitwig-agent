@@ -500,7 +500,7 @@ public final class TrackLifecycleModule implements HostModule {
         String[] candidate = {null};
         scheduler.conclude(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> duplicateStep(op, p, before, source, devices, candidate),
                 () -> op.result.complete(unattributed(p, Reason.NOT_OBSERVED, "unique_copy_not_observed", DUPLICATE)));
     }
@@ -544,9 +544,11 @@ public final class TrackLifecycleModule implements HostModule {
 
     private void awaitInsertion(HostOperation op, JsonObject p, Creation before, int requested, String type) {
         String[] candidate = {null};
+        // The whole request deadline: in a large project with the engine running, Bitwig adds the track only after
+        // about 1.5 s (6.1.10), well past one observation window. Attribution still concludes on two equal polls.
         scheduler.conclude(
                 op,
-                scheduler.observeUntil(op),
+                scheduler.deadlineUntil(op),
                 () -> insertionStep(op, p, before, requested, type, candidate),
                 () -> unknownInsertion(op, p, Reason.NOT_OBSERVED, "unique_added_track_not_observed"));
     }
