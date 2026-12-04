@@ -436,7 +436,7 @@ def test_view_applies_offset_tracks_sections_and_span():
     ],
 )
 def test_an_empty_span_or_section_is_refused_before_any_metric_runs(args):
-    with pytest.raises(BridgeError, match="is empty|lies outside") as error:
+    with pytest.raises(BridgeError, match=r"is empty|lies outside") as error:
         analyze.analyze(model([KEYS]), args)
     assert error.value.error["code"] == "invalid_params"
 

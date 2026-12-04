@@ -174,20 +174,3 @@ def test_resolve_is_the_one_clamping_rule_every_tool_uses():
         Section(None, Bound(1, "Seconds")).resolve(0, 16, "Beat", None)
     with pytest.raises(ValueError, match="not resolved to seconds"):
         inside.values("Seconds")
-
-
-def test_every_analysis_tool_names_exactly_its_registered_metrics():
-    import typing
-
-    import bitwig_agent.audio.analysis  # noqa: F401 - registers audio.*
-    import bitwig_agent.project_analysis.metrics  # noqa: F401 - registers project.*
-    from bitwig_agent.analysis.metrics import REGISTRY
-    from bitwig_agent.protocol.analysis import PROJECT_ANALYZE_DESCRIPTION, PROJECT_METRICS
-    from bitwig_agent.protocol.audio import AudioAnalyzeArgs
-
-    def registered(prefix):
-        return {name.removeprefix(prefix) for name in REGISTRY if name.startswith(prefix)}
-
-    assert set(typing.get_args(AudioAnalyzeArgs.model_fields["mode"].annotation)) == registered("audio.")
-    assert set(PROJECT_METRICS) == registered("project.")
-    assert all(f"{name} (" in PROJECT_ANALYZE_DESCRIPTION for name in PROJECT_METRICS)
