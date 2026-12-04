@@ -88,6 +88,9 @@ class TreeOverride(StrictModel):
         return self
 
 
+RUN_ID = r"^\d{8}T\d{12}Z-[0-9a-f]{8}$"
+
+
 class ProjectAnalyzeTreeArgs(StrictModel):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS)
     start: Beat = omitted(description="Span start in beats (default: the start of the song).")
@@ -112,16 +115,21 @@ class ProjectAnalyzeTreeArgs(StrictModel):
     )
     tap: Literal["post_fader", "pre_fader"] = omitted(description="Export tap (default post_fader).")
     calibrate: bool = omitted(
-        description="Render a warm-up (the first render after project.open differs from every later one; discarded), the stems, and the stems once more: each node reports noise {exact, nullDb, residualDb}, how far two renders of it differ. Three jobs instead of one."
+        description="Render a warm-up (the first render after project.open differs from every later one; discarded), the stems, and the stems once more: each node reports noise {exact, nullDb, residualDb}, how far two renders of it differ, and every measured field gets a noise threshold, max(2|A1-A2|, resolution), that a later call's since judges its changes by. Three jobs instead of one."
     )
-    limit: Annotated[int, Field(ge=1, le=200)] = omitted(description="Findings returned, ranked (default 10).")
+    since: Annotated[str, Field(pattern=RUN_ID)] = omitted(
+        description="A runId of an earlier run to compare with: start, end, modes and tap default to that run's (another value is refused), and each node's fields are judged against its envelopes: unchanged, within_noise, improved, worsened, moved or closed. The noise is this call's own calibrate, else that run's, else unknown_noise."
+    )
+    limit: Annotated[int, Field(ge=1, le=200)] = omitted(
+        description="Findings (and changes) returned, ranked (default 10)."
+    )
     offset: Annotated[int, Field(ge=0, le=100000)] = omitted(description="Findings to skip (paging; default 0).")
     nodeLimit: Annotated[int, Field(ge=1, le=500)] = omitted(description="Tree nodes returned (default 20).")
     nodeOffset: Annotated[int, Field(ge=0, le=100000)] = omitted(description="Tree nodes to skip (default 0).")
     cacheDir: Nonempty = omitted(
         description="Absolute folder for renders and measurements (default $XDG_CACHE_HOME/bitwig-agent/analyze-tree)."
     )
-    run: Annotated[str, Field(pattern=r"^\d{8}T\d{12}Z-[0-9a-f]{8}$")] = omitted(
+    run: Annotated[str, Field(pattern=RUN_ID)] = omitted(
         description="A runId from an earlier call: return its stored findings and tree nodes at limit/offset and nodeLimit/nodeOffset, without reading Bitwig or rendering again (only those, cacheDir and timeoutMs may accompany it)."
     )
 
@@ -144,7 +152,8 @@ class ProjectAnalyzeTreeArgs(StrictModel):
             raise ValueError("end must be after start")
         modes = self.modes or ["loudness", "spectrum"]
         targets = self.targets or {}
-        if unmeasured := [name for name in targets if name.split(".")[0] not in modes]:
+        inherits = self.since is not None and self.modes is None  # the modes come from the earlier run
+        if not inherits and (unmeasured := [name for name in targets if name.split(".")[0] not in modes]):
             raise ValueError(f"targets {unmeasured} are not fields of the measured modes {modes}")
         if any(bounds["min"] > bounds["max"] for bounds in targets.values()):
             raise ValueError("a target needs min <= max")
@@ -167,7 +176,11 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "
     "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up, the stems and the stems again and adds "
     "noise per node. A render that does not complete is an unknown result: follow its job with jobs.get; it is never "
-    "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused."
+    "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
+    "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
+    "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "
+    "their noise, ranked by how many times over it; limit/offset; truncated)}; call calibrate on the first run (or on both) "
+    "so the changes have a noise, and render once after project.open before the first run."
 )
 
 PROJECT_ANALYZE_DESCRIPTION = (
