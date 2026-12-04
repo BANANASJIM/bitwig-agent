@@ -189,7 +189,6 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({"target": SAMPLER_REF},),
         records="slices",
-        summary="Read what a Sampler plays: kind sliced (slicing mode and settings, slices [{index, start, end, manual}]), multisample (zones with key and velocity ranges and sample), sample, or empty. Times in seconds from the sample's start. Pass the slices' starts as expect to the slice edits.",
     ),
     "devices.sampler.slices.insert": ToolSpec(
         SliceInsertArgs,
@@ -197,7 +196,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": SAMPLER_REF, "start": 0.25, "expect": EXPECT},),
         requires=NOT_RECORDING,
-        summary="Insert a slice into a sliced Sampler at start (seconds; Bitwig starts it 0.00005 s earlier). expect.starts: the slices' starts from devices.sampler.get. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.slices.move": ToolSpec(
         SliceMoveArgs,
@@ -205,7 +203,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": SAMPLER_REF, "index": 1, "start": 0.75, "expect": EXPECT},),
         requires=NOT_RECORDING,
-        summary="Move slice index of a sliced Sampler to start (seconds); it becomes manual and the slices are renumbered in start order. expect.starts: the slices' starts from devices.sampler.get. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.slices.delete": ToolSpec(
         SliceIndexArgs,
@@ -213,7 +210,6 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"target": SAMPLER_REF, "index": 1, "expect": EXPECT},),
         requires=NOT_RECORDING,
-        summary="Delete slice index of a sliced Sampler, manual or computed. expect.starts: the slices' starts from devices.sampler.get. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.slicing.set": ToolSpec(
         SlicingSetArgs,
@@ -225,7 +221,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": SAMPLER_REF, "mode": "divisions", "divisions": 16},
         ),
         requires=NOT_RECORDING,
-        summary="Set a Sampler's slicing mode (divisions, beats, onsets, pitch, manual) and its setting (divisions, beat, sensitivity); a single-sample Sampler becomes sliced first. Computed slices are recomputed, manual ones stay. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.load": ToolSpec(
         SamplerLoadArgs,
@@ -234,7 +229,6 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"target": SAMPLER_REF, "file": "/home/user/Samples/vocal.wav"},),
         requires=NOT_RECORDING,
         annotations=SET,
-        summary="Load an audio file into an existing Sampler (Bitwig's Load Sample): it then plays the whole file as one sample. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.set": ToolSpec(
         SamplerSetArgs,
@@ -245,7 +239,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": SAMPLER_REF, "rootKey": 82},
         ),
         requires=NOT_RECORDING,
-        summary="Set the root key, key tracking and (sliced) sliceTrigger of a Sampler's sample. Slices picked by key ignore note pitch and transpose; with sliceTrigger velocity or select and keyTracking true the key and transpose pitch them. One Undo step, read back natively; never retry unknown.",
     ),
     "devices.sampler.zones.set": ToolSpec(
         ZoneSetArgs,
@@ -271,6 +264,5 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         requires=NOT_RECORDING,
-        summary="Edit a multisample Sampler zone: key and velocity ranges, its sample's root key, key tracking and played region (seconds). expect: the zone from devices.sampler.get and the zone count. One Undo step, read back natively; never retry unknown.",
     ),
 }

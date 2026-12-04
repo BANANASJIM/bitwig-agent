@@ -287,7 +287,6 @@ class ToolSpec:
     host: bool = True
     expose: bool = True
     annotations: Annotations | None = None
-    summary: str = ""
     records: str | None = None
     views: tuple[str, ...] = ()
     """Named read-only text views of the result (format=<name>), rendered client-side from the same records."""

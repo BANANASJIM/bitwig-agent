@@ -127,7 +127,6 @@ SPECS: dict[str, ToolSpec] = {
         ARRANGER_SELECTION_GET_DESCRIPTION,
         True,
         examples=({},),
-        summary="Read the arranger clip and time selection, also a mouse selection: clips as arranger.list rows, time {tracks, start, end} or null. The model selection; Bitwig commands follow the focused panel instead.",
     ),
     "arranger.selection.set": ToolSpec(
         ArrangerSelectionSetArgs,
@@ -138,7 +137,6 @@ SPECS: dict[str, ToolSpec] = {
             {"time": {"tracks": [TRACK_REF], "start": 16, "end": 32}},
         ),
         annotations=STEER,
-        summary="Set the arranger model clip selection or time selection, read back natively. Bitwig commands and actions.invoke do not use it; edit with the selection-free clip methods.",
     ),
     "arranger.list": ToolSpec(
         ArrangerListArgs,
@@ -158,6 +156,5 @@ SPECS: dict[str, ToolSpec] = {
         ),
         annotations=EDIT,
         requires=STOPPED,
-        summary="Insert silence, remove time or duplicate time over a beat range of the listed tracks (Bitwig's Time menu, one Undo step). Clips crossing the range edges are refused; read back natively. Needs a stopped transport.",
     ),
 }

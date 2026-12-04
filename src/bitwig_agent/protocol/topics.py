@@ -4,7 +4,10 @@ from bitwig_agent.protocol.recipes import RECIPES
 from bitwig_agent.protocol.song import INTENT_HELP
 
 LOOP = (
-    "Discover with status and tracks.list; indices are zero-based; use exact discovered targets. "
+    "Orient with context.get (selection, scenes, transport safety); read the whole song with project.read "
+    "(tracks, clips, notes, devices, automation in one job) or song.view (bar-anchored map); check results with "
+    "song.diff (intent vs project), project.analyzeTree (render and measure every stem) and audio.compare "
+    "(render vs reference or previous render), not call-by-call reads. Indices are zero-based; use exact discovered targets. "
     "Every write returns outcome: applied, already_matched, sent (dispatched, nothing to observe), "
     "not_applied, or unknown. Every error but internal means nothing changed; after internal read the state before repeating (see outcomes). On unknown stop: inspect the state, "
     "then ack the hold that status.holds or the next refusal names; never retry an unknown write, by API or "

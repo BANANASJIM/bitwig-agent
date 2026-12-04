@@ -185,7 +185,6 @@ SPECS: dict[str, ToolSpec] = {
         AUTOMATION_LANES_LIST_DESCRIPTION,
         True,
         examples=({"target": TRACK_VOLUME["owner"]},),
-        summary="List a track's arranger automation lanes: each lane's parameter ref (null with a reason when not mapped), name, count, pointsHash and automationClips, so you find what carries automation. Pass a lane's target to automation.points.get.",
         records="lanes",
     ),
     "automation.points.get": ToolSpec(
@@ -203,7 +202,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": MIDI_CC74, "scope": {"clip": ARRANGER_CLIP}},
             {"target": SEND_LEVEL},
         ),
-        summary="Read automation points of a parameter ref (track volume/pan/send level, MIDI CC/pitch bend/pressure, device or Grid parameter, transport tempo/timeSignature/rootKey/scale) on the arranger lane (with its automationClips), with scope.clip in a clip's own automation, or with scope.automationClip in an arranger automation clip. Returns lane {exists, count, pointsHash} and points.",
     ),
     "automation.points.set": ToolSpec(
         AutomationPointsSetArgs,
@@ -273,7 +271,6 @@ SPECS: dict[str, ToolSpec] = {
                 "range": "all",
             },
         ),
-        summary='Write points of one parameter ref (optional scope), value normalized or {display}, optional curve: without range only the listed points (nothing removed); range {start,end} or "all" becomes exactly the listed points; never behind an arranger automation clip. Optional expect.pointsHash. Stopped transport only.',
         requires=STOPPED,
     ),
     "automation.clips.insert": ToolSpec(
@@ -285,7 +282,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": MIDI_CC74, "scope": {"clip": ARRANGER_CLIP}},
             {"target": TRACK_VOLUME, "scope": {"automationClip": {"start": 32, "length": 16}}},
         ),
-        summary="Create an automation clip of a parameter: a launcher or arranger clip's own (scope.clip) or one on the arranger lane (scope.automationClip {start, length}), so scoped automation.points.set can write into it. Stopped transport only.",
         requires=STOPPED,
     ),
 }

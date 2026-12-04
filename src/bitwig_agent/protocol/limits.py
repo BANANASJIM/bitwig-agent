@@ -29,9 +29,6 @@ ANALYZE_TREE_TIMEOUT_MS = 3600000
 # How long the client waits past a request's deadline for the host's own answer.
 RESPONSE_GRACE_MS = 1000
 
-# What an agent reads per tool: the advertised description and its example fit this many characters.
-DESCRIPTION_LIMIT = 600
-
 # One cap for requests and responses, so whatever notes.get can return, notes.set can send back.
 MAX_MESSAGE_BYTES = 16 << 20
 

@@ -16,7 +16,6 @@ from bitwig_agent.protocol import (
     unknown_method_message,
 )
 from bitwig_agent.protocol.annotations import READ, Annotations, resolve
-from bitwig_agent.protocol.limits import DESCRIPTION_LIMIT
 from bitwig_agent.protocol.topics import TOPICS
 
 
@@ -30,8 +29,8 @@ class ToolView:
 
 HELP_NAME = "help"
 HELP_DESCRIPTION = (
-    "Guidance beyond a tool's short description. Without topic: the topic names and every tool. "
-    "topic=<topic> returns that guide; topic=<tool name> returns the tool's full description and an example."
+    "Guidance that spans tools. Without topic: the topic names and every tool. "
+    "topic=<topic> returns that guide; topic=<tool name> returns the tool's description, examples and fields."
 )
 HELP_SCHEMA = {
     "type": "object",
@@ -210,44 +209,10 @@ def usage(name: str) -> str:
     return " ".join([name.replace(".", " "), *(f"--{f['name']}={_value_label(f)}" for f in required)])
 
 
-HELP_POINTER = " Full guide: help {name}."
-ADVERTISED_EXAMPLE_LIMIT = DESCRIPTION_LIMIT // 2
-_SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s+(?=[A-Z])")
-
-
-def _lead(name: str, text: str, budget: int) -> str:
-    """The leading whole sentences of text that fit budget."""
-    lead = ""
-    start = 0
-    for match in _SENTENCE_END.finditer(text):
-        sentence = text[start : match.end()].strip()
-        if len(lead) + len(sentence) + 1 > budget:
-            break
-        lead = f"{lead} {sentence}".strip()
-        start = match.end()
-    if not lead:
-        raise ValueError(f"No whole sentence of {name} fits {budget} characters: give it a summary")
-    return lead
-
-
-def _example(spec: ToolSpec) -> str:
-    """The first example as advertised: left out when it is a ref chain too long to leave room for the summary."""
-    text = json.dumps(spec.examples[0], ensure_ascii=False) if spec.examples[0] else ""
-    return f" Example arguments: {text}" if text and len(text) <= ADVERTISED_EXAMPLE_LIMIT else ""
-
-
-def _advertised(name: str, spec: ToolSpec) -> str:
-    """What the agent reads with the tool: the description, or its summary and a help pointer, then the example."""
-    example = _example(spec)
-    pointer = HELP_POINTER.format(name=name)
-    hidden = pointer if spec.examples[0] and not example else ""  # help shows the example that is not advertised
-    if len(spec.description) + len(hidden) + len(example) <= DESCRIPTION_LIMIT:
-        return spec.description + hidden + example
-    budget = DESCRIPTION_LIMIT - len(pointer) - len(example)
-    lead = spec.summary or _lead(name, spec.description, budget)
-    if len(lead) > budget:
-        raise ValueError(f"The summary of {name} is {len(lead)} characters, over its {budget} budget")
-    return lead + pointer + example
+def _advertised(spec: ToolSpec) -> str:
+    """What the agent reads with the tool: the whole description, then the first example."""
+    example = json.dumps(spec.examples[0], ensure_ascii=False) if spec.examples[0] else ""
+    return f"{spec.description} Example arguments: {example}" if example else spec.description
 
 
 def _offered(name: str, schema: dict[str, Any]) -> dict[str, Any]:
@@ -264,7 +229,7 @@ def tools() -> list[ToolView]:
     views = [
         ToolView(
             name,
-            _advertised(name, spec),
+            _advertised(spec),
             _offered(name, spec.model.model_json_schema()),
             resolve(name, spec.annotations),
         )

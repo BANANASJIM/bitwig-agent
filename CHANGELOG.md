@@ -11,6 +11,13 @@ The Python package and the Java extension are released as a matched pair: update
 - `project.analyze` harmony names the runner-up keys `candidates` (was `alternatives`, the name refusals use for other paths to a goal).
 - `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
 
+### Changed
+
+- MCP tool descriptions are advertised whole (with the first example): the 600-character cap and the hand-written summaries it needed are gone, so no tool needs a `help` call to recover its semantics.
+- `<verb> --help` prints each field description whole; only the verb index of `<resource> --help` stays one line per verb.
+- The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.
+- The Skill no longer ships `references/visual-assistance.md`: operating the GUI is the agent's own Computer Use.
+
 ### Added
 
 - `song.view level=3` adds the mix per track (fader, pan and sends from `project.mixer`; the root devices with bypass (`devices.get`) and sidechain sources; every automation lane's direction, start, end, range and ramp per section), `format=intent` emits it as `mix` (device names, the sidechain source, the automation shape per device parameter and cue-marker section), and `song.diff` compares `mix` (`devices` as an ordered subsequence, `sidechain`, `automation` direction and range within `tolerance.parameter`) with findings and validated suggestions (`devices.insert`, `devices.sidechain.set`, `automation.points.set`) that are withheld when an edit might not take effect (a lane with automation clips, a full device window, a track feeding itself); `levels` takes 3 and defaults to `[0, 1, 2, 3]` (decision 0010, slice S7).

@@ -65,6 +65,5 @@ SPECS: dict[str, ToolSpec] = {
         False,
         examples=({"button": "no", "expect": {"title": "Import Tempo Automation"}},),
         annotations=STEER,
-        summary="Press a button (yes/no/ok/cancel) of the modal dialog status.dialog shows; expect {title} answers only that dialog. Applied once it is observed closed; unknown is held, never answer again blindly.",
     ),
 }
