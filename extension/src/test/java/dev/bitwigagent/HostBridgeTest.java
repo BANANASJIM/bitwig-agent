@@ -53,6 +53,24 @@ public final class HostBridgeTest {
     }
 
     @Test
+    void aReadAnswersOnAChildOfAnotherRequestAndRefusesAnInvalidOneInItsFuture() {
+        Fake host = new Fake();
+        HostBridge bridge = host.bridge();
+        JsonObject direct = call(host, bridge, "parameters.list", list(root(0)));
+        HostOperation parent = new HostOperation(host.deadline());
+        CompletableFuture<JsonObject> read = bridge.read(parent, "parameters.list", list(root(0)));
+        for (int i = 0; i < 20 && !read.isDone(); i++) host.next();
+        assertEquals(direct, read.join(), "the same answer as the request");
+        assertInvalidParams(() -> {
+            try {
+                bridge.read(parent, "parameters.list", new JsonObject()).join();
+            } catch (CompletionException failed) {
+                throw (RpcException) failed.getCause();
+            }
+        });
+    }
+
+    @Test
     void renamedSourceRetainsContinuousObservations() {
         Fake host = new Fake();
         HostBridge bridge = host.bridge();
