@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
+
 ### Added
 
 - Refusals name other paths to the goal: an error or a `not_applied` result may carry `alternatives`, each with its methods, what it costs and how to verify it, for setting a parameter to a shown value, real-time export, moving a timeline clip's start, wrapping automation as a clip and adding multisample zones. Nothing is taken for you; `unknown` carries none. [Recipes](docs/recipes.md) maps the same paths by goal.
@@ -18,10 +22,13 @@ The Python package and the Java extension are released as a matched pair: update
 - `clips.import` takes `stretch` for an audio file: `sync` (Sync to Project), `neutral` (Original speed [neutral]) or `raw` (Original speed [Raw]), the Stretch behaviors a drop with a modifier key picks in Bitwig. Without it Bitwig's Dashboard setting applies, Sync to Project by default, which stretches the file from the tempo Bitwig detects in it (a 13.3 s crash came in as 14 beats). Where the native readback binds, the result adds `audio {events: [{stretchMode, beats, seconds, tempo}]}`, what the new clip's audio events became; the arranger form passes `stretch` to its slot import and reports the same `audio`. A readback that fails leaves `audio` out of an applied import; with `stretch` it is `unknown`, the stretch unconfirmed.
 - An arranger `clips.insert` takes notes with operators and expressions (`chance`, `velocitySpread`, `repeat`, `timbre`, ...), as a launcher insert does; they were refused as `unsupported_scope`. They are written in the clip's one Undo step and read back natively with the notes.
 - `clips.gain` takes an arranger audio clip: each audio event's gain curve gets the change Bitwig's Gain commands make, by the whole `deltaDb` in one Undo step, with no selection or focus, and is read back natively (`gainDb {before, after}`). It was refused for arranger clips.
+- `audio.analyze` takes a span and sections in every mode: `startBeat`/`endBeat` (with `bpm`, and `offsetBeats` for the beat at the file's first sample, such as a lead-in) or `startSeconds`/`endSeconds` analyze one stretch; `sections: [{name, startBeat, endBeat}]` returns one result per section in `sections[]`, with the bounds analyzed in seconds and the fields every section shares stated once. Loudness takes `bars: true` (with `bpm`, `beatsPerBar` default 4) for the integrated LUFS of every full bar, keyed by bar number (bar 1 at beat 0). Every result names its `provenance` (metric, inputs, method) and the `units` of its main fields.
+- `audio.analyze` takes `channel`: `mid` (L+R)/2, `left`, `right` or `side` (L-R)/2. Loudness still reads every channel with the BS.1770 weights unless a channel is named.
 - Maintainers cut a release with one command: `pixi run release X.Y.Z` dates the changelog, bumps the versions, builds the assets, writes `SHA256SUMS` and the AUR recipe's hashes from those bytes, tags, and prints the push and draft-release commands (`--dry-run` changes nothing). A new release-tag workflow rejects a pushed tag whose recipe does not match a fresh sdist build, carries the previous release's hashes, or whose `.SRCINFO` differs from `makepkg --printsrcinfo` ([release procedure](docs/packaging.md#release-procedure)).
 
 ### Changed
 
+- `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
 
