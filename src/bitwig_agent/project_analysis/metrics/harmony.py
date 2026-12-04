@@ -14,7 +14,7 @@ from typing import Any
 
 from bitwig_agent.analysis.metrics import Metric, Whole
 from bitwig_agent.analysis.pitch import FLAT_NAMES, key_spec, normalize
-from bitwig_agent.project_analysis.metrics.base import rounded, span, unpack
+from bitwig_agent.project_analysis.metrics.base import unpack
 from bitwig_agent.project_analysis.model import Song
 
 CHORD_TONE_SHARE = 0.5
@@ -64,8 +64,8 @@ def key_row(found: Any, start: float, end: float) -> dict[str, Any] | None:
         "spec": key_spec(found.tonic.name, found.mode),
         "tonic": normalize(found.tonic.name),
         "mode": found.mode,
-        "correlation": rounded(found.correlationCoefficient),
-        "alternatives": [f"{normalize(k.tonic.name)} {k.mode}" for k in found.alternateInterpretations[:2]],
+        "correlation": round(found.correlationCoefficient, 3),
+        "candidates": [f"{normalize(k.tonic.name)} {k.mode}" for k in found.alternateInterpretations[:2]],
         "startBeat": start,
         "endBeat": end,
     }
@@ -84,7 +84,7 @@ def chord_row(classes: list[float], pitches: dict[int, float], length: float, so
     voiced = [bass] + [bass + (pc - bass) % 12 for pc in tones if pc != bass % 12]
     found = chord.Chord(voiced)
     row: dict[str, Any] = {
-        "pitchClasses": {FLAT_NAMES[pc]: rounded(classes[pc] / sum(classes)) for pc in tones},
+        "pitchClasses": {FLAT_NAMES[pc]: round(classes[pc] / sum(classes), 3) for pc in tones},
         "bass": FLAT_NAMES[bass % 12],
         "chord": found.pitchedCommonName,
     }
@@ -129,7 +129,7 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
         basses = [row.get("bassDegree") for row in inside]
         sections.append(
             {
-                **span(section),
+                **section.fields(),
                 "key": key_row(find_key(weights(song, start, end)[0]), start, end),
                 "progression": runs(labels),
                 "bassProgression": runs(basses),

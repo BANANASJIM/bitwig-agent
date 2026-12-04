@@ -256,6 +256,83 @@ public final class TrackLifecycleModuleTest {
         }
     }
 
+    /** Runs host tasks until the request settles; the fake clock jumps to each task's due time. */
+    private static JsonObject settle(HostFixture f, HostOperation op) {
+        while (!op.result.isDone()) f.next();
+        return op.result.join();
+    }
+
+    private static final long MS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1);
+
+    @Test
+    void insertAttributesATrackThatAppearsAfterOneObservationWindow() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.create = factory -> f.tasks.schedule(() -> f.addTrack(2, HostFixture.C, "Audio"), 1500);
+        HostOperation op = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(HostFixture.C, id(result));
+        assertTrue(f.tasks.now() >= 1500 * MS, "attributed only once the track appeared, after 750 ms");
+        assertEquals("Created", f.tracks[2].child("name").data, "named after the late attribution");
+        assertEquals(1, f.application.actions, "the factory ran once");
+        assertTrue(f.services.holds.list().isEmpty(), "an attributed track releases the hold");
+    }
+
+    @Test
+    void insertNotObservedByTheDeadlineKeepsItsHoldAndNeverNamesLater() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        HostOperation op = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(2000));
+        JsonObject result = settle(f, op);
+        assertEquals("unknown", result.get("outcome").getAsString(), result.toString());
+        assertEquals("unique_added_track_not_observed", result.get("detail").getAsString());
+        assertTrue(f.tasks.now() >= 1900 * MS, "polled until the deadline margin, not one 750 ms window");
+        assertFalse(f.services.holds.list().isEmpty(), "the unattributed factory holds further inserts");
+        f.addTrack(2, HostFixture.C, "Audio");
+        while (!f.tasks.isEmpty()) f.next();
+        assertEquals(0, f.tracks[2].child("name").writes, "a track appearing after the result is never renamed");
+        assertEquals(1, f.application.actions, "the factory ran once");
+    }
+
+    @Test
+    void anInsertAttributedNearTheDeadlineReportsAnUnconfirmedName() {
+        HostFixture f = new HostFixture();
+        TrackLifecycleModule module = lifecycle(f);
+        f.tracks[2].child("name").notifyWrites = false;
+        f.create = factory -> f.tasks.schedule(() -> f.addTrack(2, HostFixture.C, "Audio"), 1850);
+        HostOperation op = f.submit(module, "tracks.insert", create("audio", -1), f.tasks.after(2000));
+        JsonObject result = settle(f, op);
+        assertEquals(1, f.tracks[2].child("name").writes, "the name was written once");
+        assertNotEquals("applied", result.get("outcome").getAsString(), "an unread name is not applied: " + result);
+        assertTrue(f.tasks.now() <= 2000 * MS, "settled within the deadline");
+        while (!f.tasks.isEmpty()) f.next();
+        assertEquals(1, f.tracks[2].child("name").writes, "no second name write after the result");
+        assertEquals(1, f.application.actions, "the factory ran once");
+    }
+
+    @Test
+    void duplicateAttributesALateCopyAndHoldsAMissingOneUntilTheDeadline() {
+        HostFixture f = new HostFixture();
+        duplicable(f, () -> f.tasks.schedule(() -> f.addTrack(2, HostFixture.C, "Audio"), 1500));
+        HostOperation op =
+                f.submit(lifecycle(f), "tracks.duplicate", HostFixture.targeting(HostFixture.B), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(HostFixture.C, id(result));
+        assertEquals(1, f.tracks[1].actions, "duplicated once");
+        assertTrue(f.services.holds.list().isEmpty());
+
+        HostFixture none = new HostFixture();
+        duplicable(none, () -> {});
+        HostOperation missing = none.submit(
+                lifecycle(none), "tracks.duplicate", HostFixture.targeting(HostFixture.B), none.tasks.after(2000));
+        assertEquals("unknown", settle(none, missing).get("outcome").getAsString());
+        assertTrue(none.tasks.now() >= 1900 * MS, "polled until the deadline margin");
+        assertFalse(none.services.holds.list().isEmpty(), "the unattributed copy holds further creation");
+        assertEquals(1, none.tracks[1].actions, "duplicated once");
+    }
+
     @Test
     void creationNeverNamesAfterCancellation() {
         HostFixture f = new HostFixture();
