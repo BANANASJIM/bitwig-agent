@@ -32,8 +32,8 @@ final class NativeTrackResolver {
     }
 
     private final NativeHost.Access a;
-    private final Class<?> track, channel, group, alias, root;
-    private final Method target, uuid, aliasOf, aliasUuid, parent, owner, slotTrack;
+    private final Class<?> track, channel, group, alias, projectType;
+    private final Method target, uuid, aliasOf, aliasUuid, parent, owner, slotTrack, rootTrack;
 
     NativeTrackResolver(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -42,7 +42,7 @@ final class NativeTrackResolver {
         channel = a.type("track.channel");
         group = a.type("track.group");
         alias = a.type("track.alias");
-        root = a.type("track.root");
+        projectType = a.type("project");
         for (Class<?>[] pair : new Class<?>[][] {{track, identity}, {channel, track}, {group, track}})
             if (!pair[1].isAssignableFrom(pair[0]))
                 throw new NoSuchMethodException(
@@ -54,6 +54,7 @@ final class NativeTrackResolver {
         parent = a.exactMethod("document.channel.parent", group, false);
         owner = a.exactMethod("model.object.ancestor", Object.class, false, Class.class);
         slotTrack = a.exactMethod("launcher.trackSlot.track", track, false);
+        rootTrack = a.exactMethod("project.rootTrack", a.type("track.root"), false);
     }
 
     /** The native track behind a bank track proxy, required to be of an allowed kind and to carry trackId. */
@@ -159,7 +160,8 @@ final class NativeTrackResolver {
 
     /** The public id of a track's parent: the root's marker, or the parent group's public trackId. */
     String parentId(Object parent) {
-        return root.isInstance(parent)
+        // The root is the project's own root track: a group is not told from it by class, which both share.
+        return parent == a.invoke(rootTrack, owner(parent, projectType))
                 ? TrackWindow.ROOT_PARENT
                 : identity(parent).toString();
     }
