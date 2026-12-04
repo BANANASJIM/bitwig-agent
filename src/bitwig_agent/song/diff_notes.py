@@ -1,12 +1,17 @@
 """song.diff level 2: the exact notes and the rules of the intent against the view's notes, bar by bar.
 
 An `exact` block is the complete note list of a track in a bar: a note matches on (channel, pitch) and an onset
-within the document's `onsetBeats`, then its duration and its velocity (only when the intent gives one) are compared;
-an expected note with no match is `missing`, a note nobody expected is `extra`. `rules` say what a generative build
-must satisfy (`scale`, `range`, `onsetsPerBar`, `grid`, `operators`); a rule finding names the offending notes.
+within the document's `onsetBeats` (an optimal assignment, so a complete matching is always found), then its duration
+and its velocity (only when the intent gives one) are compared; an expected note with no match is `missing`, a note
+nobody expected is `extra`. `rules` say what a generative build must satisfy (`scale`, `range`, `onsetsPerBar`,
+`grid`, `operators`); a rule finding names the offending notes. Where entries overlap, a named track beats `"*"` and
+then the narrower bar key wins, for both kinds.
 
-Suggestions address a note by the clip ref and the content beat the view recorded for it (what notes.set takes); a
-note that is not there yet is placed by the bar's content shift, or, where no clip lies under the bar, by a new clip.
+Suggestions address a note by the clip ref and the content beat (what notes.set takes). A note that is not there yet
+is placed through the clip's passes (`placement`), or by a new clip where none lies under the bar. A suggestion that
+could change notes it does not name is withheld and the finding says why: an edit to a clip whose content equals
+another's (possible aliases), a delete that would rewrite another channel's note at the same onset and pitch, a read
+that was incomplete (that bar is `unknown`).
 """
 
 from __future__ import annotations
@@ -16,14 +21,18 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name, parse_key, pitch_class
+from bitwig_agent.project_analysis.model import Region
 from bitwig_agent.song import suggest
-from bitwig_agent.song.findings import Context, bars_of, finding, narrowest, within
+from bitwig_agent.song.findings import EPS, Context, bars_of, finding, within
+from bitwig_agent.song.placement import NO_CLIP, Placement
 from bitwig_agent.song.suggest import NOTE_TICK
 from bitwig_agent.song.view import clip_key
 
 DEFAULT_VELOCITY = 100  # Bitwig's default note velocity, what the view omits as `!vel`; a new note needs one
 NAME = re.compile(r"([A-G][#b]?)(-?\d)")
 GRID_STEP = re.compile(r"1/(\d+)")
+Edit = tuple[Region | None, float]
+"""A clip and the content beat an edit touches."""
 
 
 def midi_of(pitch: int | str) -> int:
@@ -36,17 +45,16 @@ def midi_of(pitch: int | str) -> int:
 
 
 class Index:
-    """The view's notes by (track, bar), the notes that could not be read, and the bars the view cut off."""
+    """The view's notes by (track, bar), the bars the view cut off, and where the clips put the notes."""
 
     def __init__(self, c: Context) -> None:
         self.c = c
+        self.place = Placement(c)
         self.by: dict[tuple[str, int], list[dict[str, Any]]] = {}
-        self.lost: dict[str, list[dict[str, Any]]] = {}
         self.tracks: list[str] = []
         self.all: list[tuple[str, int, dict[str, Any]]] = []
         for entry in c.view.get("notes", []):
             self.tracks.append(entry["track"])
-            self.lost[entry["track"]] = entry.get("unknown", [])
             for row in entry["bars"]:
                 self.by[entry["track"], row["bar"]] = row["notes"]
                 self.all += [(clip_key(n["clip"]), row["bar"], n) for n in row["notes"] if "clip" in n]
@@ -57,16 +65,21 @@ class Index:
         return self.by.get((track, bar), [])
 
     def unknown(self, track: str, bar: int) -> str | None:
-        """Why a track's notes in a bar are not known: a clip that could not be read there, or the view's cut."""
-        start = self.c.bar_start(bar)
-        end = start + self.c.beats_per_bar
-        if any(g["startBeat"] < end and g["endBeat"] > start for g in self.lost.get(track, [])):
+        """Why a track's notes in a bar are not known: a clip that could not be read whole there, or the view's cut."""
+        if self.c.unreadable(track, bar):
             return "notes"
         return "truncated" if self.cut is not None and bar >= self.cut else None
 
-    def bars_playing(self, clip: str, low: float, high: float) -> list[str]:
-        """The bars where the clip's content in [low, high) sounds: what editing it there changes."""
-        return [f"bar {b}" for b in sorted({b for k, b, n in self.all if k == clip and low <= n["contentBeat"] < high})]
+    def shares_slot(self, note: dict[str, Any]) -> bool:
+        """Whether another channel has a note at this note's clip beat and pitch."""
+        key = clip_key(note["clip"])
+        return any(
+            k == key
+            and n["pitch"] == note["pitch"]
+            and n["channel"] != note["channel"]
+            and within(n["contentBeat"], note["contentBeat"], 0)
+            for k, _, n in self.all
+        )
 
 
 def want_tracks(c: Context, ix: Index, name: str) -> list[str]:
@@ -75,12 +88,20 @@ def want_tracks(c: Context, ix: Index, name: str) -> list[str]:
     return [] if name in c.skip or not c.scope.track(name) else [name]
 
 
-def blocks(c: Context, ix: Index, kind: str) -> list[tuple[str, str, Any]]:
-    """(track, bar key, value) of each `exact` or `rules` entry, "*" expanded to the tracks that have notes."""
-    out = []
-    for name in sorted(c.intent.get("notes", {}), key=lambda n: n != "*"):  # "*" first: a named track overrides it
+def winners(c: Context, ix: Index, kind: str) -> dict[tuple[str, int], tuple[str, Any]]:
+    """Per (track, bar) the one `exact` or `rules` entry that applies: a named track beats "*", then the narrower bar
+    key, then the later in the document."""
+    ranked = []
+    for index, (name, block) in enumerate(c.intent.get("notes", {}).items()):
         for track in want_tracks(c, ix, name):
-            out += [(track, key, value) for key, value in c.intent["notes"][name].get(kind, {}).items()]
+            ranked += [
+                ((name != "*", -len(bars_of(key)), index), track, key, value)
+                for key, value in block.get(kind, {}).items()
+            ]
+    out: dict[tuple[str, int], tuple[str, Any]] = {}
+    for _, track, key, value in sorted(ranked, key=lambda e: e[0]):
+        for bar in bars_of(key):
+            out[track, bar] = (key, value)
     return out
 
 
@@ -103,24 +124,27 @@ def delete_call(note: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def attach(found: dict[str, Any], calls: list[dict[str, Any]], notes: list[dict[str, Any]], ix: Index) -> None:
-    """The finding's suggestion; `affects` lists every bar the edited content sounds in (loop passes, aliases)."""
-    affects = {
-        b
-        for note in notes
-        for b in ix.bars_playing(clip_key(note["clip"]), note["contentBeat"], note["contentBeat"] + NOTE_TICK)
-    }
-    suggest.offer(found, calls, "song.diff again", sorted(affects, key=lambda s: int(s.split()[1])))
+def withhold(found: dict[str, Any], why: str, **extra: Any) -> None:
+    found["suggestionNote"] = why
+    found.update(extra)
 
 
-def shift_of(ix: Index, track: str, bar: int) -> tuple[dict[str, Any], float] | None:
-    """The clip and the content beat of the bar's start, when the notes in the bar agree on one."""
-    places = {
-        (clip_key(n["clip"]), round(n["contentBeat"] - n["beat"], 9)): n["clip"]
-        for n in ix.at(track, bar)
-        if "clip" in n
-    }
-    return None if len(places) != 1 else (next(iter(places.values())), next(iter(places))[1])
+def offer_edit(ix: Index, found: dict[str, Any], calls: list[dict[str, Any]], edits: list[Edit]) -> None:
+    """The suggestion for an edit of clip content, with `affects` the bars where that content sounds (loop passes),
+    unless the scope cannot be resolved: a clip that is not known, or other clips with equal content (aliases)."""
+    regions = [(r, content) for r, content in edits if r is not None]
+    if len(regions) != len(edits):
+        return withhold(found, "scope unresolved: the clip's placement was not read")
+    twins = [t for r, _ in regions for t in ix.place.twins(r)]
+    if twins:
+        return withhold(
+            found,
+            f"scope unresolved: {len(twins)} other clip(s) hold identical content and may be aliases, "
+            "so the edit may change them too",
+            aliasCandidates=twins,
+        )
+    bars = sorted({b for r, content in regions for b in ix.place.bars(r, content)})
+    return suggest.offer(found, calls, "song.diff again", [f"bar {b}" for b in bars])
 
 
 def new_note(want: dict[str, Any], beat: float, matched: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -135,24 +159,32 @@ def new_note(want: dict[str, Any], beat: float, matched: dict[str, Any] | None =
 def pair_notes(
     c: Context, want: list[dict[str, Any]], actual: list[dict[str, Any]]
 ) -> tuple[dict[int, int], list[int]]:
-    """Each expected note with the nearest unmatched actual one of the same pitch (and channel, when given) whose
-    onset is within the tolerance: ({expected index: actual index}, the expected indexes left without one)."""
-    free, matched, left = list(range(len(actual))), {}, []
-    for i, e in enumerate(want):
-        near = [
-            j
-            for j in free
-            if actual[j]["pitch"] == e["pitch"]
-            and e.get("channel", actual[j]["channel"]) == actual[j]["channel"]
-            and within(actual[j]["beat"], e["beat"], c.tol("onsetBeats"))
-        ]
-        if near:
-            j = min(near, key=lambda j: abs(actual[j]["beat"] - e["beat"]))
-            matched[i] = j
-            free.remove(j)
-        else:
-            left.append(i)
-    return matched, left
+    """The largest matching of expected notes to actual ones of the same pitch (and channel, when given) whose onsets
+    differ by at most the tolerance: ({expected index: actual index}, the expected indexes left without one). On a line
+    a sweep in onset order, each expected note taking the earliest actual one it can reach, is optimal."""
+    tolerance = c.tol("onsetBeats") + EPS
+    matched: dict[int, int] = {}
+    taken: set[int] = set()
+
+    def sweep(wants: list[int], pool: list[int]) -> None:
+        pool = sorted((j for j in pool if j not in taken), key=lambda j: actual[j]["beat"])
+        k = 0
+        for i in sorted(wants, key=lambda i: want[i]["beat"]):
+            while k < len(pool) and actual[pool[k]]["beat"] < want[i]["beat"] - tolerance:
+                k += 1
+            if k < len(pool) and actual[pool[k]]["beat"] <= want[i]["beat"] + tolerance:
+                matched[i] = pool[k]
+                taken.add(pool[k])
+                k += 1
+
+    every = range(len(actual))
+    for pitch, channel in sorted({(e["pitch"], e["channel"]) for e in want if "channel" in e}):
+        wants = [i for i, e in enumerate(want) if e["pitch"] == pitch and e.get("channel") == channel]
+        sweep(wants, [j for j in every if actual[j]["pitch"] == pitch and actual[j]["channel"] == channel])
+    for pitch in sorted({e["pitch"] for e in want if "channel" not in e}):
+        wants = [i for i, e in enumerate(want) if e["pitch"] == pitch and "channel" not in e]
+        sweep(wants, [j for j in every if actual[j]["pitch"] == pitch])
+    return matched, [i for i in range(len(want)) if i not in matched]
 
 
 def exact_bar(c: Context, ix: Index, at: tuple[str, int, str], notes: list[dict[str, Any]]) -> None:
@@ -166,19 +198,9 @@ def exact_bar(c: Context, ix: Index, at: tuple[str, int, str], notes: list[dict[
     actual = ix.at(track, bar)
     matched, left = pair_notes(c, want, actual)
     for i, j in matched.items():
-        compare_note(c, ix, (f"{id0}[{i}]", f"{path}[{i}]", bar), want[i], actual[j])
+        compare_note(c, ix, (track, bar, key, i), want[i], actual[j])
     for j in sorted(set(range(len(actual))) - set(matched.values())):
-        extra = finding(
-            f"{id0}.extra[{j}]",
-            2,
-            "extra",
-            path=path,
-            bar=bar,
-            actual=brief(actual[j]),
-            refs=refs | clip_ref(actual[j]),
-        )
-        attach(extra, [delete_call(actual[j])], [actual[j]], ix)
-        c.add(extra)
+        extra_note(c, ix, (track, bar, key, j), actual[j])
     missing_notes(c, ix, (track, bar, key), want, left)
 
 
@@ -190,39 +212,55 @@ def clip_ref(note: dict[str, Any]) -> dict[str, Any]:
     return {"clip": note["clip"]} if "clip" in note else {}
 
 
-def compare_note(c: Context, ix: Index, at: tuple[str, str, int], want: dict[str, Any], note: dict[str, Any]) -> None:
-    id, path, bar = at
+def extra_note(c: Context, ix: Index, at: tuple[str, int, str, int], note: dict[str, Any]) -> None:
+    track, bar, key, j = at
+    refs = {"track": c.track_rows(track)[0]["ref"]} | clip_ref(note)
+    found = finding(
+        f"L2.{track}.{bar}.extra[{j}]",
+        2,
+        "extra",
+        path=f"notes.{track}.exact.{key}",
+        bar=bar,
+        actual=brief(note),
+        refs=refs,
+    )
+    if ix.shares_slot(note):
+        withhold(found, "another channel has a note at this onset and pitch, which deleting this one would rewrite")
+    else:
+        offer_edit(ix, found, [delete_call(note)], [(ix.place.region(track, note["clip"]), note["contentBeat"])])
+    c.add(found)
+
+
+def compare_note(
+    c: Context, ix: Index, at: tuple[str, int, str, int], want: dict[str, Any], note: dict[str, Any]
+) -> None:
+    track, bar, key, i = at
     for name, tolerance in (("duration", c.tol("durationBeats")), ("velocity", c.tol("velocity"))):
         if name not in want or within(note[name], want[name], tolerance):
             continue
         found = finding(
-            f"{id}.{name}",
+            f"L2.{track}.{bar}[{i}].{name}",
             2,
             "different",
-            path=f"{path}.{name}",
+            path=f"notes.{track}.exact.{key}[{i}].{name}",
             bar=bar,
             expected=want[name],
             actual=note[name],
             tolerance=tolerance,
             refs=clip_ref(note),
         )
-        attach(
-            found,
-            [suggest.call("notes.set", target=note["clip"], notes=[patch(note, **{name: want[name]})])],
-            [note],
-            ix,
-        )
+        call = suggest.call("notes.set", target=note["clip"], notes=[patch(note, **{name: want[name]})])
+        offer_edit(ix, found, [call], [(ix.place.region(track, note["clip"]), note["contentBeat"])])
         c.add(found)
 
 
 def missing_notes(
     c: Context, ix: Index, where: tuple[str, int, str], want: list[dict[str, Any]], left: list[int]
 ) -> None:
-    """Each expected note with no match: placed by the bar's content shift when the bar has notes, else (no clip under
-    the bar) by one new clip that holds the whole list, the call carried by the first finding."""
+    """Each expected note with no match: placed through the passes of the clip under its beat, or, where no clip lies
+    under the bar, by one new clip that holds the whole list (the call carried by the first finding)."""
     track, bar, key = where
-    place = shift_of(ix, track, bar)
-    new_clip = place is None and clip_under(c, track, bar) is None
+    bar_free = not ix.place.covering(track, c.bar_start(bar), c.bar_start(bar) + c.beats_per_bar)
     first: dict[str, Any] | None = None
     for i in left:
         found = finding(
@@ -234,19 +272,20 @@ def missing_notes(
             expected={k: want[i][k] for k in ("beat", "pitch", "duration", "velocity", "channel") if k in want[i]},
             refs={"track": c.track_rows(track)[0]["ref"]},
         )
-        if place:
-            clip, shift = place
-            call = suggest.call("notes.set", target=clip, notes=[new_note(want[i], round(shift + want[i]["beat"], 9))])
-            suggest.offer(
-                found,
-                [call],
-                "song.diff again",
-                ix.bars_playing(clip_key(clip), shift, shift + c.beats_per_bar) or [f"bar {bar}"],
-            )
-        elif new_clip and first is not None:
+        placed = ix.place.locate(track, c.bar_start(bar) + want[i]["beat"], want[i]["duration"])
+        if isinstance(placed, tuple):
+            region, content = placed
+            call = suggest.call("notes.set", target=region.ref, notes=[new_note(want[i], round(content, 9))])
+            offer_edit(ix, found, [call], [(region, content)])
+        elif placed == NO_CLIP and bar_free and first is not None:
             found["suggestedBy"] = first["id"]
-        elif new_clip:
+        elif placed == NO_CLIP and bar_free:
             first = found
+        else:
+            withhold(
+                found,
+                f"not placed: {'a clip covers part of the bar but not this beat' if placed == NO_CLIP else placed}",
+            )
         c.add(found)
     if first is not None:
         ref = c.track_rows(track)[0]["ref"]
@@ -258,12 +297,6 @@ def missing_notes(
             notes=[new_note(n, n["beat"]) for n in want],
         )
         suggest.offer(first, [call], "song.diff again", [f"bar {bar}"])
-
-
-def clip_under(c: Context, track: str, bar: int) -> tuple[float, float] | None:
-    start = c.bar_start(bar)
-    end = start + c.beats_per_bar
-    return next((s for s in c.clips.get(track, []) if s[0] < end and s[1] > start), None)
 
 
 # --- rules -----------------------------------------------------------------------------------------------------
@@ -336,7 +369,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
                     )
                     for group in by_clip.values()
                 ]
-                attach(found, calls, bad, ix)
+                offer_edit(ix, found, calls, [(ix.place.region(track, n["clip"]), n["contentBeat"]) for n in bad])
             c.add(found)
     if "onsetsPerBar" in rule and not rule["onsetsPerBar"][0] <= len(actual) <= rule["onsetsPerBar"][1]:
         c.add(
@@ -357,13 +390,9 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
 
 def note_findings(c: Context) -> None:
     ix = Index(c)
-    exact = blocks(c, ix, "exact")
-    for track in dict.fromkeys(t for t, _, _ in exact):
-        entries = [(key, value) for t, key, value in exact if t == track]
-        for bar, (key, notes) in sorted(narrowest(entries).items()):
-            if c.scope.bar(bar):
-                exact_bar(c, ix, (track, bar, key), notes)
-    for track, key, rule in blocks(c, ix, "rules"):
-        for bar in bars_of(key):
-            if c.scope.bar(bar):
-                rule_findings(c, ix, (track, bar, key), rule)
+    for (track, bar), (key, notes) in sorted(winners(c, ix, "exact").items()):
+        if c.scope.bar(bar):
+            exact_bar(c, ix, (track, bar, key), notes)
+    for (track, bar), (key, rule) in sorted(winners(c, ix, "rules").items()):
+        if c.scope.bar(bar):
+            rule_findings(c, ix, (track, bar, key), rule)

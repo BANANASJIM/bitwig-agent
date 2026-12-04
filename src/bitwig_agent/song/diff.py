@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
+from bitwig_agent.project_analysis.model import Region
 from bitwig_agent.song import chords, diff_notes, suggest
 from bitwig_agent.song.findings import Context, Scope, bars_of, finding, narrowest, within
 
@@ -99,20 +100,22 @@ def section_findings(c: Context) -> None:
         if any(s["startBar"] == first for s in same):
             continue
         beat = c.bar_start(first)
-        insert = suggest.call("markers.insert", beat=beat, name=name)
+        taken = any(
+            s["marker"] is not None and s["startBeat"] == beat for s in sections
+        )  # the host refuses an insert there
+        calls = [suggest.call("markers.insert", beat=beat, name=name)]
         if (
             beat >= c.view["song"]["endBeat"]
         ):  # the view lists the sections inside the song: a marker after it is not seen
             found = finding(id, 0, "unknown", **base, reason="beyond_song_end")
         elif not same:
             found = finding(id, 0, "missing", **base)
-            if not any(x["startBeat"] == beat for x in sections):  # a marker already at the beat refuses the insert
-                suggest.offer(found, [insert], "markers.list")
         else:
             found = finding(id, 0, "different", **base, actual=[s["startBar"] for s in same])
             ref = same[0]["marker"]
-            if len(same) == 1 and ref is not None:
-                suggest.offer(found, [suggest.call("markers.delete", target=ref), insert], "markers.list")
+            calls = [suggest.call("markers.delete", target=ref), *calls] if len(same) == 1 and ref is not None else []
+        if found["kind"] != "unknown" and calls and not taken:
+            suggest.offer(found, calls, "markers.list")
         c.add(found)
 
 
@@ -200,7 +203,7 @@ def layer_finding(
     id, path = f"L1.{bar}.layers", f"bars.{bar}.layers"
     sounding = [la for la in layers if not la.get("mute") and c.scope.track(la["track"]) and la["track"] not in c.skip]
     expected = [n for n in want if n not in c.skip and c.scope.track(n)]
-    if lost := [la["track"] for la in sounding if "unknown" in la]:
+    if lost := [n for n in c.unreadable_tracks(bar) if c.scope.track(n) and n not in c.skip]:
         return finding(
             id, 1, "unknown", path=path, bar=bar, expected=expected, actual=lost, reason="notes", source=source
         )
@@ -232,6 +235,8 @@ def chord_finding(
     """The bar's chord against the symbol: its tones contained in the sounding tones (the bass too) and the same bass."""
     id, path = f"L1.{bar}.chord", f"bars.{bar}.chord"
     base = {"path": path, "bar": bar, "source": source, "provenance": {"metric": "project.harmony"}}
+    if lost := c.unreadable_tracks(bar):  # a clip that could not be read whole may hold the chord's notes
+        return finding(id, 1, "unknown", **base, expected={"symbol": symbol}, actual=lost, reason="notes")
     if chord is not None and (why := unreadable(chord)) is not None:
         return finding(id, 1, "unknown", **base, expected={"symbol": symbol}, actual=chord, reason=why)
     pcs, bass = chords.parse(symbol)
@@ -291,7 +296,7 @@ def diff(
     intent: dict[str, Any],
     view: dict[str, Any],
     scope: Scope = Scope(),  # noqa: B008 - frozen
-    clips: dict[str, list[tuple[float, float]]] | None = None,
+    clips: dict[str, list[Region]] | None = None,
 ) -> dict[str, Any]:
     """The findings of the intent against the view, in a stable order, with the summary. Pure."""
     c = Context(intent, view, scope, clips or {})

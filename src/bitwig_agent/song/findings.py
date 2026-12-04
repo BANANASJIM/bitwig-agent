@@ -14,6 +14,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from bitwig_agent.project_analysis.model import Region
+
 EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
 BAR_SPAN = re.compile(r"(-?\d+)(?:-(\d+))?")
 KINDS = ("missing", "extra", "different", "unknown", "ambiguous")
@@ -41,9 +43,8 @@ class Context:
     intent: dict[str, Any]
     view: dict[str, Any]
     scope: Scope
-    clips: dict[str, list[tuple[float, float]]] = field(default_factory=dict)
-    """Per track name, the arranger clip spans (start, end) in project beats, for the suggestions that need to know
-    whether a clip lies under a bar."""
+    clips: dict[str, list[Region]] = field(default_factory=dict)
+    """Per track name, its arranger clips (span, passes, content hash): where a note is placed and who may be an alias."""
     found: dict[str, dict[str, Any]] = field(default_factory=dict)
     skip: set[str] = field(default_factory=set)
     """Track names that cannot be compared (absent or shared by two tracks): already reported once."""
@@ -53,10 +54,29 @@ class Context:
         self.origin: float = song["originBeat"]
         self.beats_per_bar: float = song["beatsPerBar"]
         self.tolerance: dict[str, float] = self.intent.get("tolerance", {})
+        source = self.view["source"]
+        self.gaps: list[tuple[str, float, float]] = [
+            (g["track"], g["startBeat"], g["endBeat"]) for g in source["unknown"] if g.get("element") == "clipNotes"
+        ]
+        for part in source.get("partialClips", []):  # a notes.get that answered complete:false
+            self.gaps += [
+                (part["track"], r.start, r.end) for r in self.clips.get(part["track"], []) if r.start == part["start"]
+            ]
 
     def tol(self, name: str) -> float:
         """A tolerance of the document; without one the comparison is exact."""
         return float(self.tolerance.get(name, 0))
+
+    def unreadable(self, track: str, bar: int) -> bool:
+        """Whether a clip of the track that overlaps the bar could not be read whole."""
+        start = self.bar_start(bar)
+        end = start + self.beats_per_bar
+        return any(t == track and a < end and b > start for t, a, b in self.gaps)
+
+    def unreadable_tracks(self, bar: int) -> list[str]:
+        """The sounding (not muted) tracks with a clip in the bar that could not be read whole."""
+        names = dict.fromkeys(t for t, _, _ in self.gaps)
+        return [n for n in names if self.unreadable(n, bar) and any(not r.get("mute") for r in self.track_rows(n))]
 
     def bar_start(self, bar: int) -> float:
         return self.origin + (bar - 1) * self.beats_per_bar

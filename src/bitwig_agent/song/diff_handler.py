@@ -42,7 +42,7 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         view.parse_bars(args["bars"]) if "bars" in args else None,
         frozenset(args["tracks"]) if "tracks" in args else None,
     )
-    spans = {t.name: [(r.start, r.end) for r in t.regions] for t in song.tracks}
+    spans = {t.name: list(t.regions) for t in song.tracks}
     try:
         done = diff.diff(intent, seen, scope, spans)
     except ChordError as exc:

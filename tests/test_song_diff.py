@@ -5,7 +5,8 @@ import asyncio
 from copy import deepcopy
 
 import pytest
-from test_song_view import SongHost, looped_drums
+from fakes import track_ref
+from test_song_view import SongHost, clip, looped_drums
 
 from bitwig_agent.core.invoke import Result, invoke
 from bitwig_agent.errors import BridgeError, bridge_error
@@ -32,9 +33,13 @@ class Host(SongHost):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.rows, self.clips = remap(self.rows, IDS), remap(self.clips, IDS)
+        self.partial = set()
 
     async def read(self, method, params, timeout_ms=5000):
-        return await super().read(method, remap(params, BACK), timeout_ms)
+        out = await super().read(method, remap(params, BACK), timeout_ms)
+        if method == "notes.get" and params["target"]["name"] in self.partial:
+            return out | {"complete": False}
+        return out
 
 
 def seen(host=None, level=2, **args):
@@ -395,14 +400,15 @@ def test_a_suggestion_that_cannot_be_well_formed_is_null_with_a_note():
     assert "clips.insert" in found["suggestionNote"]
 
 
-def test_a_missing_note_under_an_existing_clip_that_holds_no_note_there_has_no_suggestion():
-    found = only(run(exact("Drums", 3, [{"beat": 0, "pitch": 40, "duration": 0.25}])), "L2.Drums.3.missing[0]")
-    assert found["suggestion"] is not None  # the bar has notes: the content shift is known
+def test_a_missing_note_under_a_clip_that_holds_no_note_there_is_placed_through_the_clips_content():
     host = Host()
     host.notes["beat"] = [n for n in host.notes["beat"] if n["beat"] >= 8]  # bars 1-2 of the clip are silent
-    silent = only(run(exact("Drums", 1, [{"beat": 0, "pitch": 40, "duration": 0.25}]), host), "L2.Drums.1.missing[0]")
-    assert silent["suggestion"] is None
-    assert "suggestionNote" not in silent
+    found = only(run(exact("Drums", 2, [{"beat": 1, "pitch": 40, "duration": 0.25}]), host), "L2.Drums.2.missing[0]")
+    call = found["suggestion"]["calls"][0]["params"]
+    assert call["target"]["name"] == "beat"
+    assert call["notes"][0]["beat"] == 5  # bar 2 starts at content beat 4: the clip starts at project beat 4
+    assert found["suggestion"]["affects"] == ["bar 2"]
+    valid(found)
 
 
 def test_an_edit_in_a_looped_clip_says_every_bar_it_changes():
@@ -415,12 +421,20 @@ def test_an_edit_in_a_looped_clip_says_every_bar_it_changes():
     assert found["suggestion"]["affects"] == ["bar 1", "bar 2", "bar 3", "bar 4"]
 
 
-def test_a_narrower_exact_key_and_a_named_track_win_over_a_wider_or_star_one():
-    doc = {"intent": 1, "notes": {"*": {"exact": {"5-8": []}}, "Lead": {"exact": {"5": [lead_bar5()]}}}}
-    result = run(doc)
-    assert [f for f in ids(result) if f.startswith("L2.Lead.5")] == []
-    assert "L2.Lead.6.extra[0]" not in ids(result)  # the star key lists no note for bar 6 either way
+def test_a_named_track_beats_star_and_then_the_narrower_key_wins_for_exact_notes_and_rules():
+    doc = {"intent": 1, "notes": {"*": {"exact": {"5": [lead_bar5()]}}, "Lead": {"exact": {"5-8": []}}}}
+    assert "L2.Lead.5.extra[0]" in ids(run(doc))  # the wide named entry beats the narrow star
+    assert "L2.Pad.5.missing[0]" in ids(run(doc))  # the star still covers the other tracks
     assert narrowest([("1-8", "a"), ("3", "b")])[3] == ("3", "b")
+    wide = {"intent": 1, "notes": {"Lead": {"rules": {"5-8": {"range": [0, 10]}}}}}
+    assert ids(run(wide)) == ["L2.Lead.5.range"]
+    both = {"intent": 1, "notes": {"Lead": {"rules": {"5-8": {"range": [0, 10]}, "5": {"range": [60, 80]}}}}}
+    assert run(both)["findings"] == []
+    star = {
+        "intent": 1,
+        "notes": {"*": {"rules": {"5": {"range": [60, 80]}}}, "Lead": {"rules": {"5-8": {"range": [0, 10]}}}},
+    }
+    assert only(run(star), "L2.Lead.5.range")["expected"] == [0, 10]
 
 
 def test_notes_that_could_not_be_read_are_unknown_never_empty_never_extra():
@@ -606,3 +620,111 @@ def test_the_bass_counts_as_sounding_when_the_harmony_row_does_not_list_it_among
     doc = {"intent": 1, "bars": {"1": {"chord": "Dm9"}}}
     assert diff.diff(doc, out)["findings"] == []
     assert diff.diff({"intent": 1, "bars": {"1": {"chord": "Dm9/F"}}}, out)["findings"][0]["kind"] == "different"
+
+
+# --- review round 1: suggestions never destroy, mislead or rest on an incomplete read ---------------------------
+
+
+def test_an_extra_note_that_shares_its_onset_and_pitch_with_another_channel_is_not_deleted_by_range():
+    host = Host()
+    host.notes["Lead pre"] = [
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 16},
+        {"beat": 0, "pitch": 69, "velocity": 90, "duration": 16, "channel": 1},
+    ]
+    result = run(exact("Lead", 5, [{**lead_bar5(), "channel": 0}]), host)
+    found = only(result, "L2.Lead.5.extra[1]")
+    assert found["suggestion"] is None
+    assert "another channel" in found["suggestionNote"]
+    both = [{**lead_bar5(), "channel": 0}, {**lead_bar5(), "channel": 1, "velocity": 90}]
+    assert run(exact("Lead", 5, both), host)["findings"] == []
+
+
+def test_a_section_is_not_moved_onto_a_beat_where_another_marker_already_is():
+    found = only(run({"intent": 1, "sections": [{"name": "verse", "bars": "5"}]}), "L0.section.verse@5")
+    assert (found["kind"], found["actual"], found["suggestion"]) == ("different", [1], None)
+    free = only(run({"intent": 1, "sections": [{"name": "verse", "bars": "6"}]}), "L0.section.verse@6")
+    assert [c["method"] for c in free["suggestion"]["calls"]] == ["markers.delete", "markers.insert"]
+
+
+def looped_host():
+    """Drums as a 6-beat loop from project beat 4: passes start at 4, 10 and 16 (bar 2 begins at 8, mid-pass)."""
+    host = Host()
+    clip_row = next(c for c in host.clips if c["name"] == "beat")
+    clip_row |= {"loopEnabled": True, "loop": {"start": 0, "length": 6}}
+    host.notes["beat"] = [{"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25}]
+    return host
+
+
+def test_a_missing_note_across_a_loop_wrap_is_placed_inside_the_loop_and_says_every_bar_it_changes():
+    host = looped_host()
+    found = only(run(exact("Drums", 2, [{"beat": 3, "pitch": 40, "duration": 0.25}]), host), "L2.Drums.2.missing[0]")
+    params = found["suggestion"]["calls"][0]["params"]
+    assert (
+        params["notes"][0]["beat"] == 1
+    )  # bar 2 beat 3 is project beat 11, pass 1 starts at 10: content beat 1, not 7
+    assert found["suggestion"]["affects"] == ["bar 1", "bar 2", "bar 4"]
+    valid(found)
+    across = only(run(exact("Drums", 2, [{"beat": 1.5, "pitch": 40, "duration": 1}]), host), "L2.Drums.2.missing[0]")
+    assert across["suggestion"] is None
+    assert "crosses_pass_end" in across["suggestionNote"]
+
+
+def test_an_edit_to_a_clip_whose_content_equals_another_clips_is_withheld_as_a_possible_alias():
+    host = Host()
+    twin = remap(clip(track_ref("d", "Drums"), "beat copy", 20, 16), IDS)
+    host.clips.append(twin)
+    host.notes["beat copy"] = deepcopy(host.notes["beat"])
+    found = only(
+        run(exact("Drums", 1, [{"beat": 0, "pitch": 36, "duration": 0.25, "velocity": 64}]), host),
+        "L2.Drums.1[0].velocity",
+    )
+    assert found["suggestion"] is None
+    assert "scope unresolved" in found["suggestionNote"]
+    assert [r["name"] for r in found["aliasCandidates"]] == ["beat copy"]
+    other = only(run(exact("Lead", 5, [{**lead_bar5(), "velocity": 90}])), "L2.Lead.5[0].velocity")
+    assert other["suggestion"] is not None  # unequal content is never an alias
+
+
+def partial_host(*names):
+    host = Host()
+    host.partial = set(names)
+    return host
+
+
+def test_a_cut_notes_read_makes_its_bars_unknown_for_notes_layers_and_chords_with_no_suggestion():
+    host = partial_host("Lead pre")
+    doc = {
+        "intent": 1,
+        "bars": {"5": {"layers": ["Pad", "Bass"], "chord": "Dm"}, "2": {"chord": "Dm"}},
+        "notes": {"Lead": {"exact": {"5": [], "20": []}}},
+    }
+    result = run(doc, host)
+    assert {f["id"]: f["kind"] for f in result["findings"]} == {
+        "L1.5.layers": "unknown",
+        "L1.5.chord": "unknown",
+        "L2.Lead.5.notes": "unknown",
+    }
+    assert all(f["suggestion"] is None for f in result["findings"])
+    assert result["summary"]["complete"] is False
+
+
+def test_a_chord_over_a_pitched_clip_that_could_not_be_read_is_unknown_and_a_muted_ones_is_not():
+    host = Host()
+    host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "no names")
+    found = only(run({"intent": 1, "bars": {"5": {"chord": "Am"}}}, host), "L1.5.chord")
+    assert (found["kind"], found["reason"], found["actual"]) == ("unknown", "notes", ["Lead"])
+    host = Host()
+    host.fails["notes.get", "Keys"] = bridge_error("native_unavailable", "no names")  # Keys is muted
+    assert only(run({"intent": 1, "bars": {"4": {"chord": "Am"}}}, host), "L1.4.chord")["kind"] == "different"
+
+
+def test_the_onset_pairing_finds_a_complete_matching_where_the_nearest_first_choice_would_not():
+    host = Host()
+    host.notes["Lead pre"] = [
+        {"beat": 0, "pitch": 69, "velocity": 100, "duration": 1},
+        {"beat": 0.05, "pitch": 69, "velocity": 100, "duration": 1},
+    ]
+    doc = exact("Lead", 5, [{"beat": 0.03, "pitch": 69, "duration": 1}, {"beat": 0.08, "pitch": 69, "duration": 1}])
+    assert run({**doc, "tolerance": {"onsetBeats": 0.03125}}, host)["findings"] == []
+    channels = exact("Lead", 5, [{"beat": 0, "pitch": 69, "duration": 1, "channel": 1}])
+    assert ids(run(channels, host)) == ["L2.Lead.5.extra[0]", "L2.Lead.5.extra[1]", "L2.Lead.5.missing[0]"]
