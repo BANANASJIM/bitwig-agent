@@ -15,12 +15,7 @@ from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, Piecewi
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX
-<<<<<<< HEAD
-from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
-=======
-from bitwig_agent.project_analysis.metrics.base import rounded
 from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections, song_end
->>>>>>> analysis-time
 
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
