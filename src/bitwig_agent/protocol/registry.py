@@ -25,6 +25,7 @@ from bitwig_agent.protocol import (
     routing,
     sampler,
     scenes,
+    song,
     tracks,
     transport,
 )
@@ -35,6 +36,7 @@ from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, check_capa
 _DOMAINS = (
     project,
     analysis,
+    song,
     diagnostics,
     recovery,
     tracks,

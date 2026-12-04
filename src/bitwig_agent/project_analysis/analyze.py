@@ -23,7 +23,7 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         song = acquire.from_midi(args["midiPath"])
     else:
         run, _ = select(args.get("metrics"))
-        song = await acquire.from_host(client, timeout_ms, frozenset(i for m in run for i in m.inputs))
+        song = await acquire.from_host(client, timeout_ms, inputs=frozenset(i for m in run for i in m.inputs))
     return analyze(song, args)
 
 

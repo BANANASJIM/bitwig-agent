@@ -10,7 +10,7 @@ from fakes import track_ref, write_midi
 from bitwig_agent.analysis.metrics import REGISTRY, Metric
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, Section
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.errors import BridgeError
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.metrics import NAMES, PREFIX, harmony, melody
 from bitwig_agent.project_analysis.metrics import density as density_module
@@ -103,12 +103,21 @@ def test_crop_keeps_notes_starting_inside_cut_at_the_end_and_clips_regions():
 
 # Acquisition
 
+CLIP = {"kind": "clip", "name": "c"}
+
 
 def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_loop_end():
     content = [{"beat": b, "pitch": 60 + i, "velocity": 90, "duration": 1} for i, b in enumerate([0, 1, 2, 3])]
-    plain = {"start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
+    plain = {"ref": CLIP, "start": 16, "length": 2, "playStart": 1, "loopEnabled": False}
     assert [(n.start, n.pitch) for n in acquire.placed(plain, content)] == [(16, 61), (17, 62)]
-    looped = {"start": 8, "length": 6, "playStart": 3, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    looped = {
+        "ref": CLIP,
+        "start": 8,
+        "length": 6,
+        "playStart": 3,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 2},
+    }
     placed = acquire.placed(looped, content)
     # a play start past the loop end: the clip plays the loop from its start (no pre-roll segment)
     assert [(n.start, n.pitch, n.duration) for n in placed] == [
@@ -119,13 +128,20 @@ def test_an_arranger_clip_places_its_content_from_play_start_and_wraps_at_the_lo
         (12, 60, 1),
         (13, 61, 1),
     ]
-    into = {"start": 0, "length": 5, "playStart": 1, "loopEnabled": True, "loop": {"start": 0, "length": 3}}
+    into = {
+        "ref": CLIP,
+        "start": 0,
+        "length": 5,
+        "playStart": 1,
+        "loopEnabled": True,
+        "loop": {"start": 0, "length": 3},
+    }
     assert [(n.start, n.pitch) for n in acquire.placed(into, content)] == [(0, 61), (1, 62), (2, 60), (3, 61), (4, 62)]
     long_note = [
         {"beat": 0, "pitch": 60, "velocity": 90, "duration": 8},
         {"beat": 1, "pitch": 61, "velocity": 1, "duration": 1, "muted": True},
     ]
-    cut = {"start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
+    cut = {"ref": CLIP, "start": 0, "length": 4, "playStart": 0, "loopEnabled": True, "loop": {"start": 0, "length": 2}}
     assert [(n.start, n.duration) for n in acquire.placed(cut, long_note)] == [(0, 2), (2, 2)]
 
 
@@ -142,10 +158,22 @@ def arranger_clip(track, name, start, length, kind="instrument"):
     }
 
 
+def bpm_point(beat, bpm, interpolation="hold", display=None):
+    """A tempo lane point as native reads it: the value normalized over 20-666 bpm and the display text."""
+    shown = display if display is not None else f"{bpm:g} bpm"
+    return {"beat": beat, "value": (bpm - 20) / 646, "display": shown, "interpolation": interpolation}
+
+
+def point(beat, display, interpolation="hold"):
+    """A time-signature lane point: stepped, its display is the signature."""
+    return {"beat": beat, "value": 0.5, "display": display, "interpolation": interpolation}
+
+
 class Host:
     """The read methods project.analyze calls, over a small arrangement."""
 
-    def __init__(self, complete=True):
+    def __init__(self, complete=True, lanes=None):
+        self.lanes = lanes if lanes is not None else {"tempo": [bpm_point(0, 150)], "timeSignature": [point(0, "3/4")]}
         keys, drums, vox, muted = (
             track_ref("k", "Keys"),
             track_ref("d", "Drums"),
@@ -174,7 +202,9 @@ class Host:
         if method == "arranger.list":
             return {
                 "clips": self.clips,
-                "markers": [{"name": "verse", "beat": 4}],
+                "markers": [
+                    {"ref": {"kind": "marker", "index": 0, "name": "verse", "beat": 4}, "name": "verse", "beat": 4}
+                ],
                 "markersComplete": True,
                 "tempo": 150,
                 "timeSignature": "3/4",
@@ -185,10 +215,16 @@ class Host:
             rows = {
                 "k": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 2, "velocitySpread": 0.1}],
                 "d": [{"beat": 0, "pitch": 36, "velocity": 100, "duration": 0.25, "chance": 0.5}],
+                "m": [{"beat": 0, "pitch": 48, "velocity": 80, "duration": 1}],
             }
             return {"notes": rows[name], "complete": self.complete or name != "k"}
+        if method == "automation.points.get":
+            lane = self.lanes[params["target"]["id"]]
+            if isinstance(lane, BridgeError):
+                raise lane
+            return {"points": [], "truncated": True} if lane == "cut" else {"points": lane, "truncated": False}
         if method == "devices.list":
-            names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"]}[params["target"]["id"]]
+            names = {"k": ["Polysynth"], "d": ["Drum Machine", "EQ+"], "m": []}[params["target"]["id"]]
             return {"devices": [{"name": n} for n in names]}
         if method == "tracks.get":
             tid = params["target"]["id"]
@@ -234,7 +270,141 @@ def test_the_host_arrangement_becomes_the_model_without_muted_tracks_or_writes()
         "complete": True,
         "excluded": [{"track": "Muted", "reason": "muted"}],
     }
-    assert set(host.calls) == {"tracks.list", "arranger.list", "notes.get", "devices.list"}
+    assert set(host.calls) == {"tracks.list", "arranger.list", "notes.get", "devices.list", "automation.points.get"}
+
+
+def read_lanes(**lanes):
+    return asyncio.run(acquire.from_host(Host(lanes={"tempo": [], "timeSignature": [], **lanes}), 5000))
+
+
+def test_the_tempo_lane_makes_a_piecewise_tempo_and_a_step_is_two_points_at_one_beat():
+    song = read_lanes(tempo=[bpm_point(0, 120), bpm_point(8, 120), bpm_point(16, 90), bpm_point(16, 140.5)])
+    assert song.tempo == PiecewiseTempo(((0.0, 120.0), (16.0, 140.5)))
+    assert "unknown" not in song.source
+    assert song.source["complete"] is True
+    assert read_lanes(tempo=[bpm_point(0, 100)]).tempo == ConstantTempo(100)
+
+
+def test_the_bpm_is_the_normalized_value_so_a_display_rounded_to_whole_bpm_loses_nothing():
+    song = read_lanes(tempo=[bpm_point(0, 128.4, display="128 bpm")])
+    assert song.tempo == ConstantTempo(128.4)
+
+
+def test_a_tempo_the_display_does_not_confirm_is_unknown_and_the_arranger_tempo_stays():
+    song = read_lanes(tempo=[bpm_point(0, 130, display="128 bpm")])
+    assert song.tempo == ConstantTempo(150)
+    assert song.source["complete"] is False
+    assert song.source["unknown"] == [
+        {
+            "element": "tempoLane",
+            "method": "automation.points.get",
+            "reason": "unreadable_bpm",
+            "beat": 0.0,
+            "value": pytest.approx((130 - 20) / 646),
+            "display": "128 bpm",
+        }
+    ]
+    assert read_lanes(tempo=[bpm_point(0, 120, display="fast")]).source["unknown"][0]["reason"] == "unreadable_bpm"
+
+
+def test_an_interpolation_other_than_linear_or_hold_is_unknown_not_guessed():
+    song = read_lanes(tempo=[bpm_point(0, 100), bpm_point(8, 120, interpolation="bezier")])
+    assert song.tempo == ConstantTempo(150)
+    assert song.source["unknown"][0]["reason"] == "unknown_interpolation"
+    assert song.source["unknown"][0]["interpolation"] == "bezier"
+
+
+def test_a_lane_that_starts_after_beat_zero_holds_the_current_tempo_before_its_first_point():
+    song = read_lanes(tempo=[bpm_point(8, 120)])
+    assert song.tempo == PiecewiseTempo(((0.0, 150.0), (8.0, 120.0)))
+    gaps: list = []
+    assert acquire.tempo_of([bpm_point(8, 120)], None, gaps) is None
+    assert gaps == [
+        {"element": "tempoLane", "method": "automation.points.get", "reason": "no_tempo_at_start", "firstBeat": 8.0}
+    ]
+
+
+def test_a_tempo_ramp_is_held_at_its_start_value_and_listed():
+    song = read_lanes(tempo=[bpm_point(0, 100, "linear"), bpm_point(8, 120)])
+    assert song.tempo == PiecewiseTempo(((0.0, 100.0), (8.0, 120.0)))
+    assert song.source["unknown"] == [
+        {
+            "element": "tempoLane",
+            "method": "automation.points.get",
+            "reason": "ramps_not_followed",
+            "ramps": [{"beat": 0.0, "endBeat": 8.0, "from": 100.0, "to": 120.0}],
+        }
+    ]
+    assert song.source["complete"] is False
+
+
+def test_the_first_time_signature_is_the_meter_and_later_changes_are_listed_not_followed():
+    song = read_lanes(timeSignature=[point(0, "7/8"), point(16, "7/8"), point(32, "4/4")])
+    assert song.meter == ConstantMeter(3.5)
+    assert song.source["timeSignature"] == "7/8"
+    assert song.source["unknown"][0]["reason"] == "meter_changes_not_followed"
+    assert song.source["unknown"][0]["changes"] == [{"beat": 32.0, "timeSignature": "4/4"}]
+    assert acquire.meter_of("3+3+2/8") == ConstantMeter(4)
+
+
+def test_an_unobserved_or_empty_lane_keeps_the_arranger_values():
+    empty = read_lanes()
+    assert (empty.tempo, empty.meter, "unknown" in empty.source) == (ConstantTempo(150), ConstantMeter(3), False)
+
+
+def test_an_unreadable_lane_is_unknown_with_the_reads_reason_never_assumed():
+    gone = bridge_error("native_unavailable", "no name table", "update the extension")
+    song = read_lanes(tempo=gone, timeSignature="cut")
+    assert (song.tempo, song.meter, song.source["complete"]) == (ConstantTempo(150), ConstantMeter(3), False)
+    assert song.source["unknown"] == [
+        {
+            "element": "tempoLane",
+            "method": "automation.points.get",
+            "reason": "native_unavailable",
+            "next": "update the extension",
+        },
+        {"element": "timeSignatureLane", "method": "automation.points.get", "reason": "truncated"},
+    ]
+
+
+def test_every_track_clip_marker_and_note_keeps_its_ref_and_content_position():
+    model = asyncio.run(acquire.from_host(Host(), 5000))
+    keys = model.tracks[0]
+    assert keys.ref == track_ref("k", "Keys")
+    assert keys.regions[0].ref is not None
+    assert keys.regions[0].ref["name"] == "k"
+    assert model.marker_refs == ({"kind": "marker", "index": 0, "name": "verse", "beat": 4},)
+    origin = keys.notes[0].origin
+    assert origin is not None
+    assert (origin.clip["name"], origin.content_beat, origin.loop_pass, origin.alias) == ("k", 0.0, 0, None)
+
+
+def test_a_looped_note_names_the_content_beat_and_the_pass_it_plays_in():
+    clip = {"ref": {"name": "loop"}, "start": 8, "length": 7, "playStart": 1, "loopEnabled": True}
+    clip["loop"] = {"start": 0, "length": 3}
+    content = [
+        {"beat": 0, "pitch": 60, "velocity": 90, "duration": 1},
+        {"beat": 2, "pitch": 62, "velocity": 90, "duration": 1},
+    ]
+    notes = acquire.placed(clip, content)
+    assert all(n.origin for n in notes)
+    assert [(n.start, n.origin.content_beat, n.origin.loop_pass) for n in notes if n.origin] == [
+        (9, 2.0, 0),
+        (10, 0.0, 1),
+        (12, 2.0, 1),
+        (13, 0.0, 2),
+    ]
+
+
+def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
+    model = asyncio.run(acquire.from_host(Host(), 5000, include_muted=True))
+    assert [(t.name, t.mute) for t in model.tracks] == [
+        ("Keys", False),
+        ("Drums", False),
+        ("Vox", False),
+        ("Muted", True),
+    ]
+    assert "excluded" not in model.source
 
 
 def test_a_cut_note_list_marks_the_source_incomplete():
@@ -621,6 +791,8 @@ async def test_project_analyze_reads_the_host_when_no_file_is_given():
     envelope = await run_call({"metrics": ["density"]}, host)
     assert list(envelope.result["metrics"]) == ["density"]
     assert "tracks.get" not in host.calls  # only the mixer reads strips
+    assert [t["name"] for t in envelope.result["song"]["tracks"]] == ["Keys", "Drums", "Vox"]  # muted Muted stays out
+    assert envelope.result["song"]["source"]["excluded"] == [{"track": "Muted", "reason": "muted"}]
     assert envelope.result["song"]["sections"][1] == {"name": "verse", "startBeat": 4, "endBeat": 12}
 
 
