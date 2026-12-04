@@ -5,7 +5,9 @@ uncorrelated, a very negative value or `exact` means a render of this source rep
 
 from __future__ import annotations
 
+import itertools
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -29,3 +31,10 @@ def null_residual(first: str, second: str) -> dict[str, Any]:
         "nullDb": round(10 * math.log10(residual / power), 2) if power > 0 else None,
         "residualDb": round(10 * math.log10(residual), 2),
     }
+
+
+def worst_null_residual(paths: Sequence[str]) -> dict[str, Any]:
+    """The null residual of the worst pair among the renders (the one with the largest residual); exact only when
+    every pair is."""
+    pairs = [null_residual(a, b) for a, b in itertools.combinations(paths, 2)]
+    return max(pairs, key=lambda r: -math.inf if r["exact"] else r["residualDb"])

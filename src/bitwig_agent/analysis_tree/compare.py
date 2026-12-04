@@ -273,13 +273,18 @@ def split_ranges(ranges: Mapping[str, Stat], modes: Sequence[str]) -> tuple[dict
     return mine, sorted(set(ranges) - set(mine))
 
 
-def noise_floors(first: Measured, second: Measured) -> dict[str, float]:
-    """The noise threshold of each whole-span field two renders of the same state both measured."""
-    other = second.values.get(None, {})
+def noise_floors(renders: Sequence[Measured]) -> dict[str, float]:
+    """The noise threshold of each whole-span field every render of the same state measured: twice the largest
+    difference over all pairs of renders, or the metric's resolution (the first render's) if that is larger."""
+    first, *rest = renders
     return {
-        name: noise_threshold(value, other[name], first.resolution.get(name, 0.0))
+        name: noise_threshold(
+            min(spread := [value, *(r.values[None][name] for r in rest)]),
+            max(spread),
+            first.resolution.get(name, 0.0),
+        )
         for name, value in first.values.get(None, {}).items()
-        if name in other
+        if all(name in r.values.get(None, {}) for r in rest)
     }
 
 

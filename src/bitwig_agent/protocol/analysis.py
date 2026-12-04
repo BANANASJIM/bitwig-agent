@@ -115,7 +115,7 @@ class ProjectAnalyzeTreeArgs(StrictModel):
     )
     tap: Literal["post_fader", "pre_fader"] = omitted(description="Export tap (default post_fader).")
     calibrate: bool = omitted(
-        description="Render a warm-up (the first render after project.open differs from every later one; discarded), the stems, and the stems once more: each node reports noise {exact, nullDb, residualDb}, how far two renders of it differ, and every measured field gets a noise threshold, max(2|A1-A2|, resolution), that a later call's since judges its changes by. Three jobs instead of one."
+        description="Render a warm-up (the first render after project.open differs from every later one; discarded), the stems three times: each node reports noise {exact, nullDb, residualDb}, how far its worst pair of renders differs, and every measured field gets a noise threshold, max(2 * max|Ai-Aj|, resolution) over the pairs, that a later call's since judges its changes by. Four jobs instead of one."
     )
     since: Annotated[str, Field(pattern=RUN_ID)] = omitted(
         description="A runId of an earlier run to compare with: start, end, modes and tap default to that run's (another value is refused), and each node's fields are judged against its envelopes: unchanged, within_noise, improved, worsened, moved or closed. The noise is this call's own calibrate, else that run's, else unknown_noise."
@@ -174,7 +174,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution "
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "
-    "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up, the stems and the stems again and adds "
+    "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
     "noise per node. A render that does not complete is an unknown result: follow its job with jobs.get; it is never "
     "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "

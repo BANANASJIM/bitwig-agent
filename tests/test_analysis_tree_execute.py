@@ -341,10 +341,10 @@ def test_overrides_and_a_track_list_decide_roles_categories_and_which_stems_rend
     assert nodes["track:Bass"]["role"]["source"] == "override"
 
 
-def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_two_renders(tmp_path):
+def test_calibrate_discards_a_warm_up_and_reports_each_nodes_noise_from_three_renders(tmp_path):
     host, result = run(tmp_path, calibrate=True)
-    assert len(host.exports) == 3
-    assert result["cost"]["jobs"] == 3
+    assert len(host.exports) == 4
+    assert result["cost"]["jobs"] == 4
     run_folder = Path(result["tree"]["path"]).parent
     assert sorted(p.name for p in run_folder.iterdir() if p.is_dir()) == ["render"]
     noisy, steady = result["noise"]["track:Hat"], result["noise"]["track:Kick"]
@@ -402,7 +402,7 @@ def test_a_random_node_is_judged_against_its_own_noise_and_a_fresh_calibration_r
     first = run(tmp_path, host, calibrate=True)[1]
     again = since(tmp_path, host, first, calibrate=True)
     assert again["compare"]["noise"] == "calibrate"
-    assert again["cost"]["jobs"] == 3
+    assert again["cost"]["jobs"] == 4
     hat = [c for c in again["compare"]["changes"] if c["node"] == "track:Hat"]
     assert all(abs(c["change"]) > c["noise"] for c in hat)  # whatever is listed moved past the Hat's own threshold
     quiet = by_id(again)["track:Hat"]["compare"]["quiet"]
@@ -450,7 +450,7 @@ def test_a_since_run_takes_the_span_modes_and_tap_of_the_run_it_compares_with_an
             run(tmp_path, host, since=first["runId"], **other)
     with pytest.raises(BridgeError, match="No stored run"):
         run(tmp_path, host, since="20261204T000000000000Z-deadbeef")
-    assert len(host.exports) == 4  # the refusals rendered nothing
+    assert len(host.exports) == 5  # the refusals rendered nothing
 
 
 def test_nodes_only_one_run_has_are_listed_and_the_changes_page_from_the_stored_run(tmp_path):
@@ -681,6 +681,11 @@ def test_two_renders_of_a_source_differ_by_their_null_residual(tmp_path):
     assert -35 < close["nullDb"] < -25
     assert close["residualDb"] < -40
     assert noise.null_residual(str(silent), str(b))["nullDb"] is None
+    far = tmp_path / "far.wav"
+    sf.write(far, np.stack([x + 0.05 * np.sin(np.arange(len(x)))] * 2, axis=1), RATE, subtype="FLOAT")
+    worst = noise.worst_null_residual([str(a), str(a), str(far), str(b)])
+    assert worst == noise.null_residual(str(a), str(far))  # the worst pair reports; a-a is not
+    assert noise.worst_null_residual([str(a), str(a), str(a)])["exact"] is True
 
 
 def test_a_zero_noise_ranks_first_on_an_exact_node_and_last_on_one_whose_pair_merely_agreed():

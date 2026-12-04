@@ -118,16 +118,17 @@ async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
     return {n.id: Path(by_source["master" if n.ref is None else n.ref["id"]]) for n in job.nodes}
 
 
-async def render_all(
-    host: Host, job: Job, run: Path, calibrate: bool
-) -> tuple[dict[str, Path], dict[str, Path] | None]:
-    """The stems and, with calibrate, a repeat render of them: a warm-up render first (discarded), then the stems
-    twice. The repeat's folder is the caller's to remove once it is measured."""
+REPEATS = 2  # calibrate: renders after the first, so three renders and three A/A pairs
+
+
+async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[dict[str, Path], list[dict[str, Path]]]:
+    """The stems and, with calibrate, two repeat renders of them: a warm-up render first (discarded), then the stems
+    three times. The repeats' folders (repeat1, repeat2) are the caller's to remove once they are measured."""
     if calibrate:
         await render(host, job, run / "warmup")
         shutil.rmtree(run / "warmup")  # the first render after project.open is its own regime
     files = await render(host, job, run / "render")
-    return files, await render(host, job, run / "repeat") if calibrate else None
+    return files, [await render(host, job, run / f"repeat{i}") for i in range(1, REPEATS + 1)] if calibrate else []
 
 
 async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
@@ -159,17 +160,17 @@ async def measure(
 
 def calibration(
     files: dict[str, Path],
-    again: dict[str, Path],
+    again: list[dict[str, Path]],
     measured: dict[str, compare.Measured],
-    repeated: dict[str, compare.Measured],
+    repeated: list[dict[str, compare.Measured]],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, float]]]:
-    """What two renders of the same state say of each node: its null residual {exact, nullDb, residualDb} and its
-    noise threshold per measured field."""
+    """What the renders of the same state say of each node: the null residual {exact, nullDb, residualDb} of its
+    worst pair and its noise threshold per measured field, over all pairs."""
     from bitwig_agent.analysis_tree import noise as floors  # noqa: PLC0415 - numpy is the optional audio extra
 
     return (
-        {n: floors.null_residual(str(files[n]), str(again[n])) for n in files},
-        {n: compare.noise_floors(measured[n], repeated[n]) for n in files},
+        {n: floors.worst_null_residual([str(files[n]), *(str(a[n]) for a in again)]) for n in files},
+        {n: compare.noise_floors([measured[n], *(r[n] for r in repeated)]) for n in files},
     )
 
 
@@ -382,13 +383,15 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     measured = {k: compare.measurements(v) for k, v in envelopes.items()}
     noise: dict[str, dict[str, Any]] = {}
     thresholds: dict[str, dict[str, float]] = {}
-    if again is not None:
-        repeats, more = await measure(again, modes, measuring, project)
-        hits += more
-        noise, thresholds = calibration(
-            files, again, measured, {k: compare.measurements(v) for k, v in repeats.items()}
-        )
-        shutil.rmtree(run / "repeat")
+    if again:
+        repeated = []
+        for render_files in again:
+            repeats, more = await measure(render_files, modes, measuring, project)
+            hits += more
+            repeated.append({k: compare.measurements(v) for k, v in repeats.items()})
+        noise, thresholds = calibration(files, again, measured, repeated)
+        for i in range(1, len(again) + 1):
+            shutil.rmtree(run / f"repeat{i}")
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds)
     sinces, exact = since_runs(earlier, stems, planned.nodes, measured)
