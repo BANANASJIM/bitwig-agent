@@ -29,7 +29,7 @@ Request:
 {"id":"client-generated-unique-id","protocol":"0.5","method":"status","params":{},"timeoutMs":5000}
 ```
 
-`id` is a nonempty string (maximum 128 characters), `method` a known method, `params` an object, `timeoutMs` an integer from 100 through 10000 (through 60000 for `grid.modules.insert/move/delete/rename`, `grid.connections.set` and `ack`, whose per-entry verification reads the whole graph, and for `project.saveAs`, `export.audio` and `tracks.bounce`, which wait for a native job). Missing timeout defaults to 5000. Reject invalid input before scheduling work. The host adapter checks the monotonic deadline immediately before each mutation, including deferred callbacks. A dispatched host action cannot necessarily be cancelled.
+`id` is a nonempty string (maximum 128 characters), `method` a known method, `params` an object, `timeoutMs` an integer from 100 through 10000 (through 60000 for `grid.modules.insert/move/delete/rename`, `grid.connections.set` and `ack`, whose per-entry verification reads the whole graph, and for `project.saveAs`, `export.audio`, `tracks.bounce` and `clips.import`, which wait for a native job or for Bitwig to read a file; the steps a composed `clips.import` runs keep their own ceilings). Missing timeout defaults to 5000. Reject invalid input before scheduling work. The host adapter checks the monotonic deadline immediately before each mutation, including deferred callbacks. A dispatched host action cannot necessarily be cancelled.
 
 Response:
 

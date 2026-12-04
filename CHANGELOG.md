@@ -15,6 +15,10 @@ The Python package and the Java extension are released as a matched pair: update
 - An arranger `clips.insert` takes notes with operators and expressions (`chance`, `velocitySpread`, `repeat`, `timbre`, ...), as a launcher insert does; they were refused as `unsupported_scope`. They are written in the clip's one Undo step and read back natively with the notes.
 - `clips.gain` takes an arranger audio clip: each audio event's gain curve gets the change Bitwig's Gain commands make, by the whole `deltaDb` in one Undo step, with no selection or focus, and is read back natively (`gainDb {before, after}`). It was refused for arranger clips.
 
+### Changed
+
+- `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
+
 ### Fixed
 
 - `export.audio` no longer warns that a group track renders silent when only the tracks inside it hold arranger clips in the range: a group's own lane holds no clip, so the clips of the tracks inside it now count (the stem rendered as expected).
