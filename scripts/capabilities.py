@@ -191,7 +191,8 @@ def render(standings: list[Standing], host: str, anchors: dict[str, list[str]]) 
         f"- {SYMBOLS['verified']} `{version} · …`: works, tested end to end on a real Bitwig of each version listed.",
         f"- {SYMBOLS['available']} `not yet`: the methods exist but have not been tried on a real Bitwig {version}; "
         "`6.1.4 only` means it passed on that version alone.",
-        f"- {SYMBOLS['partial']} versions (or `not yet`), then what is missing: only part of the task works.",
+        f"- {SYMBOLS['partial']} versions (or `not yet`), then what is missing: only part of the task works; "
+        "[recipes](recipes.md) names other paths to the goal.",
         f"- {SYMBOLS['none']} `no`: no method does it yet.",
         "",
         "Tasks marked † are less common and not counted above.",
