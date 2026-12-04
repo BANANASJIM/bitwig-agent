@@ -128,7 +128,9 @@ def _measure(env: Signal, beats: NDArray[np.intp], plan: Plan) -> dict[str, Any]
         "medianDipMs": round(float(np.median(dip_at)) / rate * 1000, 1),
         "medianRecoveryMs": round(float(np.median(recovery_ms)), 1) if len(recovery_ms) else None,
         "recoveredFraction": round(float(recovered.mean()), 3),
-        "envelopeDb": [round(float(v), 2) for v in (sum(p["sum"] for p in parts) / len(depth))[:: _hop(plan.window, rate)]],
+        "envelopeDb": [
+            round(float(v), 2) for v in (sum(p["sum"] for p in parts) / len(depth))[:: _hop(plan.window, rate)]
+        ],
     }
     if out["medianDipDb"] > -plan.recovery_db:
         out.update(
