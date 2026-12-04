@@ -268,7 +268,8 @@ class Flag:
 def bind(flag: Flag, tokens: list[str], inputs: Inputs) -> Any:
     """The value of one flag: a bare boolean is true; otherwise `=VALUE` or the next token, as a literal string or JSON.
 
-    A field whose union admits a string takes a value that is not JSON as that string."""
+    A field whose union admits a string takes a value that is not JSON, or a JSON number or boolean its union has no
+    type for (--bars=60), as that string."""
     if flag.kind == "boolean" and not flag.equals:
         if tokens and tokens[0] in ("true", "false"):
             raise ValueError(f"--{flag.name} is a bare flag: write --{flag.name}={tokens[0]}")
@@ -280,12 +281,16 @@ def bind(flag: Flag, tokens: list[str], inputs: Inputs) -> Any:
         value = tokens.pop(0)
     if flag.kind == "string":
         return value
+    literal = isinstance(flag.kind, views.StringUnion) and value != "-" and not value.startswith("@")
     try:
-        return inputs.json(value, f"--{flag.name}")
+        decoded = inputs.json(value, f"--{flag.name}")
     except ValueError:
-        if flag.kind != views.STRING_UNION or value == "-" or value.startswith("@"):
+        if not literal:
             raise
         return value
+    if literal and isinstance(decoded, bool | int | float) and not flag.kind.admits(decoded):
+        return value
+    return decoded
 
 
 def set_view(view: Shape, name: str, value: Any) -> Shape:
