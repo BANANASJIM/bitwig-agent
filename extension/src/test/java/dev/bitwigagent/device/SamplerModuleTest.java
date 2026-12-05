@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.RpcException;
 import org.junit.jupiter.api.Test;
 
 /** Host-free devices.sampler.* on the simulated Sampler resource; not native acceptance. */
@@ -388,6 +389,17 @@ public final class SamplerModuleTest {
         assertRpcError("invalid_target", run(SamplerModule.SET, "keyTracking", true));
         fake.sampler(root).resource = null;
         assertRpcError("invalid_target", run(SamplerModule.SET, "keyTracking", true));
+        assertEquals(0, fake.edits);
+    }
+
+    @Test
+    void aZoneEditOnASingleSampleSaysTheSamplerDoesNotPlayAMultisample() {
+        FakeSampler.Resource single = new FakeSampler.Resource(SamplerModule.Kind.SAMPLE);
+        single.sample = KICK;
+        fake.sampler(root).resource = single;
+        RpcException refused = assertRpcError(
+                "invalid_target", run(SamplerModule.ZONE, "index", 0, "lowKey", 3, "expect", zoneExpect(1)));
+        assertTrue(refused.getMessage().contains("does not play a multisample"));
         assertEquals(0, fake.edits);
     }
 

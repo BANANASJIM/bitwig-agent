@@ -5,44 +5,17 @@ import itertools
 from typing import Any
 
 import pytest
-import test_configured_insert
+from composed_support import ANSWERS, FILTER, NEW_DEVICE, WRITE, BatchHost, ConfiguredHost
 
 from bitwig_agent.core import batch
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.errors import BridgeError, bridge_error
+from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, leaf_rule_holds, shared_verification, worst
 from bitwig_agent.protocol.tracks import EXAMPLE_TRACK
 
 NOT_REACHED = {"outcome": "not_applied", "reason": "not_reached"}
-WRITE = {"method": "transport.set", "params": {"playing": False}}
-ANSWERS: dict[str, Any] = {
-    "native": {"outcome": "applied", "verification": "native_readback"},
-    "api": {"outcome": "applied", "verification": "api_readback"},
-    "matched": {"outcome": "already_matched"},
-    "sent": {"outcome": "sent"},
-    "not_applied": {"outcome": "not_applied", "reason": "limit_reached"},
-    "unknown": {"outcome": "unknown", "reason": "not_observed", "next": "Inspect with transport.get."},
-    "error": BridgeError(bridge_error("unsafe_state", "Stop the transport first.").error),
-}
 STOPS = {"not_applied", "unknown", "error"}
-
-
-class Host:
-    """Answers each call from a script, after checking it is what the extension accepts; each result names its turn."""
-
-    def __init__(self, script):
-        self.script = list(script)
-        self.calls = []
-
-    async def call(self, method, params, timeout_ms=5000):
-        validate_call(method, {**params, "timeoutMs": timeout_ms}, host=True)
-        turn = len(self.calls)
-        self.calls.append(method)
-        answer = ANSWERS[self.script[turn]]
-        if isinstance(answer, Exception):
-            raise answer
-        return {**answer, "turn": turn}
 
 
 def batch_call(host, args):
@@ -51,7 +24,7 @@ def batch_call(host, args):
 
 
 async def run(script, calls=None):
-    host, emitted = Host(script), list[Any]()
+    host, emitted = BatchHost(script), list[Any]()
     envelope = await batch.run(calls or [WRITE] * len(script), host, emitted.append)
     return host, emitted, envelope
 
@@ -129,7 +102,7 @@ def test_one_refused_call_refuses_the_batch_with_one_entry_per_call_and_runs_not
     ],
 )
 def test_reads_ack_and_batch_itself_cannot_be_batched(call, fragment):
-    envelope = batch_call(Host([]), {"calls": [WRITE, call]})
+    envelope = batch_call(BatchHost([]), {"calls": [WRITE, call]})
     assert isinstance(envelope, Error)
     assert fragment in envelope.error["entries"][1]["message"]
     assert envelope.error["entries"][0] == NOT_REACHED
@@ -164,8 +137,8 @@ def test_a_stopping_error_with_its_own_next_gives_it_in_the_hint():
 
 def test_a_stopping_insert_that_already_created_its_device_is_never_resent():
     refused = bridge_error("unsupported_unit", "Cutoff shows a text display.")
-    host = test_configured_insert.Host(**{"parameters.set": [refused]})
-    insert = {"to": EXAMPLE_TRACK, "insert": test_configured_insert.FILTER, "params": {"Cutoff": {"display": "LP"}}}
+    host = ConfiguredHost(**{"parameters.set": [refused]})
+    insert = {"to": EXAMPLE_TRACK, "insert": FILTER, "params": {"Cutoff": {"display": "LP"}}}
     calls = [{"method": "devices.insert", "params": insert}, WRITE, WRITE]
     envelope = batch_call(host, {"calls": calls})
     assert not isinstance(envelope, Error)
@@ -174,7 +147,7 @@ def test_a_stopping_insert_that_already_created_its_device_is_never_resent():
     assert "do not repeat devices.insert" in hint
     assert "send it again" not in hint
     assert hint.endswith("Calls 2-3 were not run.")
-    assert envelope.result["entries"][0]["ref"] == test_configured_insert.NEW_DEVICE
+    assert envelope.result["entries"][0]["ref"] == NEW_DEVICE
     assert [method for method, _ in host.calls] == ["status", "devices.insert", "parameters.list", "parameters.set"]
 
 
@@ -200,7 +173,7 @@ def test_the_batch_tool_example_validates_and_composes_calls_the_client_runs():
     assert not spec.read_only
     for example in spec.examples:
         validate_call("batch", example)
-    host = Host(["native", "native"])
+    host = BatchHost(["native", "native"])
     envelope = batch_call(host, spec.examples[0])
     assert not isinstance(envelope, Error)
     assert envelope.result["outcome"] == "applied"

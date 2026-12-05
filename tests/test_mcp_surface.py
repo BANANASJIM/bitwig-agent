@@ -156,8 +156,9 @@ async def test_invoke_refuses_unexposed_methods_before_validation_or_tcp(host, m
 
 
 @pytest.mark.parametrize("timeout", [99, 5000, 10001, True])
-async def test_mcp_refuses_timeout_ms_but_the_core_still_validates_it(mcp_session, host, timeout):
-    response = await mcp_session.call_tool("tracks.list", {"timeoutMs": timeout})
+async def test_mcp_refuses_timeout_ms_but_the_core_still_validates_it(host, monkeypatch, timeout):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    response = await call_tool(NO_CONTEXT, CallToolRequestParams(name="tracks.list", arguments={"timeoutMs": timeout}))
     assert response.is_error is True
     assert response.structured_content["code"] == "invalid_params"
     assert "timeoutMs" in response.structured_content["message"]
@@ -180,10 +181,11 @@ async def test_surface_lists_exposed_tools_with_help_and_no_timeout(mcp_session)
     assert by_name["tracks.list"].annotations.open_world_hint is False
 
 
-async def test_surface_hides_unexposed_methods_as_protocol_errors(mcp_session, host):
+async def test_surface_hides_unexposed_methods_as_protocol_errors(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
     for name in HIDDEN:
         with pytest.raises(MCPError, match="Unknown method"):
-            await mcp_session.call_tool(name, {})
+            await call_tool(NO_CONTEXT, CallToolRequestParams(name=name, arguments={}))
     assert host.connections == 0
 
 

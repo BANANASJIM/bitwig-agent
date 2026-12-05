@@ -67,8 +67,6 @@ The default pixi environment already includes them (numpy, scipy, soundfile), so
 
 NumPy, SciPy and SoundFile are optional numeric/file-decoding dependencies, not production adapter requirements. Install this group to exercise optional audio-analysis tests; inspect the test report rather than interpreting omitted dependency-dependent checks as coverage.
 
-The offline policies in [scripts/evidence_mix.py](scripts/evidence_mix.py) and [scripts/evidence_audio.py](scripts/evidence_audio.py) have synthetic controls in [tests/test_native_evidence.py](tests/test_native_evidence.py). `evidence_audio.analyze(out)` reads `out/music-predeclaration.json` and its declared audio paths and returns metrics only. A native caller must separately guard execution, persist results and establish render provenance. Synthetic PCM tests do not grant host access or prove native rendering. Authenticate and decode the same immutable bytes; a matching path or file presence alone is insufficient.
-
 ## Continuous integration
 
 [CI](https://github.com/BANANASJIM/bitwig-agent/actions/workflows/ci.yml) runs on pull requests and pushes to `main`. The `Python` matrix runs `pixi run test` on Python 3.11 and 3.14 with the locked MCP SDK and on Python 3.11 with the minimum supported MCP SDK 2.3.0. `Lint` runs `pixi run lint`. `Java tests and fixture` runs `pixi run test-java` and `pixi run fixture` (public extension API only, no Bitwig) and, on pull requests, `pixi run coverage` against the base branch (changed lines at least 90% covered, which repeats the Python and Java test runs). `Check` runs `pixi run check` (lint, offline Python, Java and fixture layers, the same as locally) on Linux arm64 (blocking) and, on `main` only, on Windows and macOS (informational). Tests do not read the machine they run on: an autouse fixture gives each an empty home and no `BITWIG_*` or `BWA_*` variable, and tests that need a real Bitwig install or jar carry the `local_resource` marker and run only on request (`pytest -m local_resource -o addopts=` with `BITWIG_INSTALLATION_ROOT` or `BITWIG_HOST_JARS` set). `Package` builds the Python source and wheel distributions, exercises both installed consumers' offline CLI and generated configuration's MCP stdio handshake outside the checkout (Python 3.14 with the current MCP SDK, and Python 3.11 with MCP 2.3.0) and validates the skills folder. The package smoke is shared in [scripts/smoke-package.py](scripts/smoke-package.py).
@@ -99,26 +97,13 @@ During `0.2.0` preparation, the initial Arch candidate failed dependency resolut
 
 Use the [pinned skills-ref command](CONTRIBUTING.md#agent-skill-maintenance) to validate `skills/bitwig-agent`, and inspect a standalone copy with its bundled references and license. `skills-ref` is a demonstration format validator, not a production dependency or an execution harness. A pass does not establish that an agent respects user permission, discovers fresh bindings, stops after unknown outcomes or handles actual Bitwig safely. Those require separate behavioral review and, only when authorized, bounded native evidence.
 
-## Native preflight boundaries
+## Native test boundaries
 
-Native testing is explicitly opt-in. Read the preflight configuration documentation without contacting Bitwig:
-
-```sh
-pixi run python scripts/smoke-native.py --help
-```
-
-The preflight requires Linux `/proc`, `xprop`, the Python development environment, an already running extension and a deliberately prepared disposable project. Its explicit JSON configuration identifies the fixture's absolute path, current process, actual display/window, endpoint, a new artifact directory and confirmed display isolation. Populate these from fresh local observation; never reuse another run's identities. After independently confirming them, invoke:
-
-```sh
-pixi run python scripts/smoke-native.py \
-  --allow-native --config /absolute/path/native-preflight.json
-```
-
-This is a read-only MCP preflight, not music, GUI, write or persistence E2E. It performs no launch, installation, GUI input, screenshot or automatic retry. It excludes `notes.get` because without the native note binding that call selects a clip. It checks loopback socket ownership, including Linux IPv4-mapped TCP6 entries; a matching title or project name is **not** proof of the loaded full project path. Exact file identity and actual reopen behavior need independent evidence. The local endpoint is unauthenticated: keep it on trusted loopback and never forward it to a network.
+Native testing is explicitly opt-in and runs through the harness in `scripts/native` (`pixi run native-doctor`, `native-up`, `native-down` and the other `native-*` tasks). It is not music, GUI, write or persistence acceptance by itself. The local endpoint is unauthenticated: keep it on trusted loopback and never forward it to a network. A matching window title or project name is **not** proof of the loaded full project path; exact file identity and actual reopen behavior need independent evidence.
 
 Before any native operation, designate one exclusive writer and freshly identify the disposable project, process lifetime, actual window, endpoint and extension build. Preserve user projects; display isolation does not imply profile/audio isolation. Version `0.6.0` requires Bitwig **6.1.4**, **6.1.7** or **6.1.10** and the loaded host JAR SHA-256 mapped for that version in `src/bitwig_agent/shared/host.json` for private Grid/modulator access; older releases keep their own gate. Inspect each independent read/write gate; do not bypass mismatches or substitute an unrelated installed JAR's hash.
 
-Native helpers can use `NativeOutcomeGuard` from [scripts/smoke-native.py](scripts/smoke-native.py): wrap RPC/GUI/parsing/evidence work in `guard.attempt()`, persist complete responses, then call `guard.observe()` before another operation. A result's `outcome` can be `unknown` and stops the writer (an error means nothing changed). Dispatch-only Actions/selection (`sent`) and confirmed queued Launcher operations need explicit expectations and separate observation; a queue is not actual playback/stop. External image-tool failure must also stop the writer; Python cannot latch an error it never sees. A later healthy read establishes neither reset, cancellation, cleanup nor acknowledgement of an earlier write. **Never blindly retry an unknown outcome**, including through the GUI; release its hold with `ack` only after inspecting (see [recovery](PROTOCOL.md#results-errors-and-recovery)).
+A result's `outcome` can be `unknown` and stops the writer (an error means nothing changed). Dispatch-only Actions/selection (`sent`) and confirmed queued Launcher operations need explicit expectations and separate observation; a queue is not actual playback/stop. External image-tool failure must also stop the writer. A later healthy read establishes neither reset, cancellation, cleanup nor acknowledgement of an earlier write. **Never blindly retry an unknown outcome**, including through the GUI; release its hold with `ack` only after inspecting (see [recovery](PROTOCOL.md#results-errors-and-recovery)).
 
 GUI receipts, independent renders, isolated Undo/Redo and save/reopen comparisons are separate evidence layers. Observe clip Fade and other experiment state before sealing audio predictions, retain full-tail tolerances, and compare authenticated immutable bytes. Reacquire module/modulator UUIDs after reopening and declare every normalization/exclusion. Native undo-aware dispatch does not promise one-call/one-Undo grouping. Model readback does not establish DSP or saved persistence.
 

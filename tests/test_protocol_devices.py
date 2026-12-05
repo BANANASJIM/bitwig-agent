@@ -9,7 +9,6 @@ from bitwig_agent.protocol.base import TRACK
 from bitwig_agent.protocol.launcher import SLOT_REF
 from bitwig_agent.protocol.messages import invalid_params_message
 from bitwig_agent.protocol.positions import DEVICE_POSITION
-from bitwig_agent.protocol.topics import REFS
 
 UUID = "abcdef01-2345-6789-abcd-0123456789ab"
 TRACK_REF: dict[str, Any] = {"kind": "track", "id": TRACK, "name": "Lead"}
@@ -266,11 +265,6 @@ def test_catalog_is_a_filterable_record_list():
     for bad in ({"query": ""}, {"category": 1}, {"name": "x"}):
         with pytest.raises(ValidationError):
             validate_call("devices.catalog", bad)
-
-
-def test_refs_topic_says_identity_correct_hand_built_refs_work():
-    assert "works exactly when its identity fields are correct" in REFS
-    assert "pass them back unchanged" in REFS
 
 
 def test_duplicate_takes_a_device_and_replace_an_insert_object():

@@ -1130,6 +1130,16 @@ public final class TrackLifecycleModuleTest {
     }
 
     @Test
+    void groupRefusesAnAmbiguousGroupParentAndNamesTheReason() {
+        HostFixture f = musicAfterLowChild();
+        FakeGroup access = new FakeGroup();
+        HostOperation op = f.submit(lifecycle(f, access), "tracks.group", groupRequest(f, D));
+        f.next();
+        RpcException refused = assertRpcError("unsupported_scope", op);
+        assertTrue(refused.getMessage().contains("group_parent_ambiguous") && !refused.unknown && access.calls == 0);
+    }
+
+    @Test
     void groupAfterAnotherGroupsChildIsPlacedByTheParentTheNativeModelReported() {
         HostFixture f = musicAfterLowChild();
         TrackTree open = TrackTree.capture(f.services.window);

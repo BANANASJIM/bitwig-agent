@@ -11,10 +11,21 @@ import tempfile
 from pathlib import Path
 
 import pytest
-import test_batch
-import test_configured_insert
-import test_file_import
-import test_midi_import
+from composed_support import (
+    DRUMS,
+    FILTER,
+    LEAD,
+    SLOT,
+    SNARE,
+    TO,
+    WRITE,
+    BatchHost,
+    ConfiguredHost,
+    call_composed,
+    chain_host,
+    import_host,
+    midi_host,
+)
 from fakes import SPEC, FakeGrid, apply_grid, write_midi
 
 from bitwig_agent.core.composed import HANDLERS
@@ -26,7 +37,7 @@ from bitwig_agent.protocol.modulators import DEVICE_REF as GRID_DEVICE
 from bitwig_agent.protocol.modulators import GRID_PARAMETER_REF
 
 UNKNOWN = unknown_result("not_observed", "No callback.")
-DEVICE = {"to": TRACK_REF, "insert": test_configured_insert.FILTER, "params": {"Cutoff": 0.2}}
+DEVICE = {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.2}}
 TWO_PARAMS = {**DEVICE, "params": {"Cutoff": 0.2, "Resonance": 1}}
 MODULATOR = {
     "to": GRID_DEVICE,
@@ -34,11 +45,11 @@ MODULATOR = {
     "params": {"Rate": 0},
     "map": [{"target": GRID_PARAMETER_REF, "amount": 0.3}],
 }
-PAD = {"to": test_configured_insert.DRUMS, "pad": 38, "insert": test_configured_insert.SNARE}
-IMPORT = {"to": test_file_import.TO, "path": "/samples/beat.wav"}
+PAD = {"to": DRUMS, "pad": 38, "insert": SNARE}
+IMPORT = {"to": TO, "path": "/samples/beat.wav"}
 MIDI = {
-    "to": test_file_import.SLOT,
-    "path": write_midi(Path(tempfile.mkdtemp()) / "lead.mid", [test_midi_import.LEAD], tempos=[(0, 100)]),
+    "to": SLOT,
+    "path": write_midi(Path(tempfile.mkdtemp()) / "lead.mid", [LEAD], tempos=[(0, 100)]),
     "tempo": True,
 }
 STEP_METHOD = {
@@ -117,27 +128,27 @@ def resends(text, names):
 
 def composed(method, args, host):
     """A case: the method, its args and a run on a fresh fake host (host is a factory: a run consumes its answers)."""
-    return method, args, lambda: test_configured_insert.call(host(), method, args)
+    return method, args, lambda: call_composed(host(), method, args)
 
 
 def inserts(method, args, **answers):
-    return composed(method, args, lambda: test_configured_insert.Host(**answers))
+    return composed(method, args, lambda: ConfiguredHost(**answers))
 
 
 def pad(**unknown):
     return composed(
         "chains.insert",
         PAD,
-        lambda: test_configured_insert.chain_host(unknown.get("chains.insert"), unknown.get("devices.insert")),
+        lambda: chain_host(unknown.get("chains.insert"), unknown.get("devices.insert")),
     )
 
 
 def imports(**answers):
-    return composed("clips.import", IMPORT, lambda: test_file_import.Host(**answers))
+    return composed("clips.import", IMPORT, lambda: import_host(**answers))
 
 
 def midi(**answers):
-    return composed("clips.import", MIDI, lambda: test_midi_import.Host(**answers))
+    return composed("clips.import", MIDI, lambda: midi_host(**answers))
 
 
 def grid(method):
@@ -154,7 +165,7 @@ def grid_replace():
     return "grid.apply", spec, lambda: apply_grid(host, spec, replace=True)
 
 
-BATCH_OF_INSERT = {"calls": [{"method": "devices.insert", "params": DEVICE}, test_batch.WRITE]}
+BATCH_OF_INSERT = {"calls": [{"method": "devices.insert", "params": DEVICE}, WRITE]}
 CASES = {
     "devices.insert insert": inserts("devices.insert", DEVICE, **{"devices.insert": UNKNOWN}),
     "devices.insert params": inserts("devices.insert", DEVICE, **{"parameters.set": UNKNOWN}),
@@ -171,11 +182,9 @@ CASES = {
     "clips.import delete": imports(**{"clips.delete": UNKNOWN}),
     "clips.import midi clip": midi(**{"clips.insert": UNKNOWN}),
     "clips.import midi tempo": midi(**{"transport.set": UNKNOWN}),
-    "batch": composed(
-        "batch", {"calls": [test_batch.WRITE] * 3}, lambda: test_batch.Host(["unknown", "native", "native"])
-    ),
+    "batch": composed("batch", {"calls": [WRITE] * 3}, lambda: BatchHost(["unknown", "native", "native"])),
     "batch stopped by a composed call": composed(
-        "batch", BATCH_OF_INSERT, lambda: test_configured_insert.Host(**{"parameters.set": UNKNOWN})
+        "batch", BATCH_OF_INSERT, lambda: ConfiguredHost(**{"parameters.set": UNKNOWN})
     ),
     "grid.apply insert": grid("grid.modules.insert"),
     "grid.apply params": grid("grid.parameters.set"),
