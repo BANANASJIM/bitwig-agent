@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from bitwig_agent.client import BridgeClient, configured_port, package_version, supported_bitwig
+from bitwig_agent.client import BridgeClient, bitwig_support, configured_port, package_version, supported_bitwig
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import COMPOSED, TOOLS, validate_call
@@ -14,6 +14,7 @@ from bitwig_agent.protocol.base import PROTOCOL, InputError
 from bitwig_agent.protocol.grid import TARGET as GRID
 from bitwig_agent.protocol.limits import MAX_MESSAGE_BYTES
 from bitwig_agent.protocol.parameters import ParametersSetArgs
+from bitwig_agent.protocol.shared import shared
 
 pytestmark = pytest.mark.anyio
 
@@ -205,6 +206,7 @@ async def test_status_flags_extension_version_mismatch(host):
     assert result["extensionMismatch"]["extensionVersion"] == "0.0.1"
     assert result["extensionMismatch"]["clientVersion"] == package_version()
     assert result["supportedBitwig"] == supported_bitwig() != []
+    assert result["bitwigSupport"]["tier"] == "none", "a status without a host version has no supported entry"
     host.reply = lambda r: {
         "id": r["id"],
         "result": {"status": "observed", "extension": {"version": package_version(), "build": "abc"}},
@@ -238,3 +240,30 @@ async def test_oversized_grid_get_response_says_to_lower_module_limit(host):
 
 def test_composed_set_matches_handlers():
     assert frozenset(composed.HANDLERS) == COMPOSED
+
+
+def test_every_host_entry_has_a_known_tier():
+    for entry in shared("host"):
+        support = bitwig_support({"hostVersion": "x", "nativeJarSha256": entry["jarSha256"]})
+        assert support["version"] == entry["version"]
+        assert support["tier"] == entry["tier"] in {"maintained", "best-effort", "untested"}
+
+
+def test_the_tier_follows_the_loaded_jar_not_the_reported_version(monkeypatch):
+    monkeypatch.setattr(
+        "bitwig_agent.client.shared",
+        lambda name: [
+            {"version": "9.9.9", "tier": "untested", "jarSha256": "aa"},
+            {"version": "9.9.8", "tier": "maintained", "jarSha256": "bb"},
+        ],
+    )
+    untested = bitwig_support({"hostVersion": "9.9.8", "nativeJarSha256": "aa"})
+    assert untested["version"] == "9.9.9"
+    assert untested["tier"] == "untested"
+    assert "not yet natively verified" in untested["note"]
+    assert "report" in untested["note"]
+    assert bitwig_support({"hostVersion": "1.0.0", "nativeJarSha256": "bb"})["tier"] == "maintained"
+    unmatched = bitwig_support({"hostVersion": "9.9.8", "nativeJarSha256": "cc"})
+    assert unmatched["tier"] == "none"
+    assert "report it" in unmatched["next"]
+    assert bitwig_support({"hostVersion": "9.9.8"})["tier"] == "none"

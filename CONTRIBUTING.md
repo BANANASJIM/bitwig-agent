@@ -61,7 +61,7 @@ Native bindings use obfuscated host names that change with every Bitwig release 
        NEW/bitwig.jar --record tests/fixtures/names_verified.json
    ```
 
-3. Add the `host.json` entry (`version`, `apiVersion`, `jarSha256`, `names`) and the entry's `extension/src/host/<version>/BitwigAgentGridInsertion_<version>.java`, with the override names from the new table.
+3. Add the `host.json` entry (`version`, `apiVersion`, `jarSha256`, `names`, `tier`; a table that is not natively verified yet is `untested`, see [the release procedure](docs/name-tables.md#maintainer-release-procedure)) and the entry's `extension/src/host/<version>/BitwigAgentGridInsertion_<version>.java`, with the override names from the new table.
 4. Bind every native port on the new jar, the bindings resolved on first use included, and compare the types the code binds each member with against its `desc`: `pixi run test-java --host-jar NEW/bitwig.jar` (the jar joins only the test classpath; no host code runs). `BITWIG_HOST_JARS=NEW/bitwig.jar pixi run test tests/test_names_tables.py` repeats step 2's resolution check.
 5. Native smoke on the test instance, then fix only the ports that fail; a structural change gets a new adapter, chosen for that entry in the port's method of `nativehost.NativePorts`.
 
