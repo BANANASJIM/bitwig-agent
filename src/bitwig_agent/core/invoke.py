@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from bitwig_agent.client import BridgeClient, configured_port, load_json
-from bitwig_agent.core import composed, views
+from bitwig_agent.core import composed, jobs, views
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol import (
     TOOLS,
@@ -33,6 +33,22 @@ class Result:
         """A write whose outcome is not a success; reads carry no outcome."""
         return "outcome" in self.result and self.result["outcome"] not in SUCCEEDED
 
+    @property
+    def stops(self) -> bool:
+        return self.failed
+
+
+@dataclass(frozen=True)
+class Running:
+    result: dict[str, Any]
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        return {"result": self.result}
+
+    failed = False
+    stops = True
+
 
 @dataclass(frozen=True)
 class Error:
@@ -44,10 +60,15 @@ class Error:
         return {"error": self.error}
 
     failed = True
+    stops = True
 
 
-Envelope = Result | Error
-E = TypeVar("E", bound=Result | Error)
+Envelope = Result | Running | Error
+E = TypeVar("E", bound=Envelope)
+
+
+def wrap(result: dict[str, Any]) -> Result | Running:
+    return Running(result) if jobs.is_running(result) else Result(result)
 
 
 def decode(text: str) -> Any:
@@ -126,7 +147,7 @@ def check(name: str, args: Mapping[str, Any]) -> Error | None:
 def offer_alternatives(name: str, args: Mapping[str, Any], envelope: E) -> E:
     """Name the other paths to a refused call's goal; only a refusal that changed nothing gets them, never unknown."""
     body = envelope.error if isinstance(envelope, Error) else envelope.result
-    if isinstance(envelope, Result) and body.get("outcome") != Outcome.NOT_APPLIED:
+    if not isinstance(envelope, Error) and body.get("outcome") != Outcome.NOT_APPLIED:
         return envelope
     alternatives = alternatives_for(name, args, body)
     if alternatives:
@@ -146,11 +167,11 @@ async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | Non
     try:
         bridge = client if client is not None else BridgeClient(configured_port())
         if name in composed.HANDLERS:
-            return Result(await composed.run(name, bridge, arguments, timeout_ms))
-        return Result(await bridge.call(name, arguments, timeout_ms))
+            return wrap(await composed.run(name, bridge, arguments, timeout_ms))
+        return wrap(await bridge.call(name, arguments, timeout_ms))
     except BridgeError as exc:
         return Error(exc.error)
     except HostChanged as exc:
-        return Result(exc.result)
+        return wrap(exc.result)
     except (ValueError, TypeError, RecursionError) as exc:
         return execution_failure(name, exc)

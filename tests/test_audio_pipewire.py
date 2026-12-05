@@ -555,6 +555,40 @@ def test_capture_refuses_an_inactive_engine_before_touching_anything(tmp_path, m
     assert bridge.calls == [("status", {})]
 
 
+def test_capture_is_busy_while_a_render_job_is_running_and_touches_nothing(tmp_path, monkeypatch, pw):
+    route("silent")
+    bridge, spawned, params, timeout = capture(tmp_path, monkeypatch)
+    bridge.holds = [
+        {
+            "id": "render.job",
+            "ackable": False,
+            "description": "A export.audio is still rendering natively; follow it with jobs.get render:1.",
+        }
+    ]
+    with pytest.raises(BridgeError) as e:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert (e.value.error["code"], e.value.error["reason"]) == ("pending", "busy")
+    assert "jobs.get render:1" in e.value.error["message"]
+    assert "jobs.get" in e.value.error["next"]
+    assert not spawned
+    assert bridge.calls == [("status", {})]
+
+
+def test_capture_ignores_holds_that_are_not_a_running_render(tmp_path, monkeypatch, pw):
+    route("silent")
+    bridge, _spawned, params, timeout = capture(tmp_path, monkeypatch)
+    bridge.holds = [{"id": "render.finished", "ackable": True, "description": "x"}]
+    assert asyncio.run(composed.run("audio.capture", bridge, params, timeout))["outcome"] == "applied"
+
+
+def test_a_running_handle_is_not_rewritten_as_unknown_by_require_success():
+    handle = {"job": {"id": "render:1", "method": "export.audio", "state": "running"}, "next": "Follow it."}
+    with pytest.raises(HostChanged) as stopped:
+        pipewire.require_success("export.audio", handle)
+    assert stopped.value.result == {**handle, "message": "export.audio is still running"}
+    assert "outcome" not in stopped.value.result
+
+
 def write_stereo(path, left, right, rate=RATE):
     frames = b"".join(struct.pack("<hh", int(a * 32767), int(b * 32767)) for a, b in zip(left, right, strict=False))
     with wave.open(str(path), "wb") as w:

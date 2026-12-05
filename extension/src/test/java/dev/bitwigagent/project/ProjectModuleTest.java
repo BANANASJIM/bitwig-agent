@@ -106,10 +106,10 @@ public final class ProjectModuleTest {
         silent.step();
         assertRpcError("busy", () -> silent.fixture.services.holds.ack("project.saveAs"));
         silent.drainUntil(running);
-        assertUnknown("deadline", running);
+        assertRunning(running);
         silent.fixture.services.holds.ack("project.saveAs");
         assertTrue(silent.holds().isEmpty(), "ack released the save hold");
-        assertEquals("running", silent.job("saveAs:1").get("state").getAsString(), "jobs.get still follows it");
+        assertEquals("running", state(silent.job("saveAs:1")), "jobs.get still follows it");
         silent.silent = false;
         silent.openProject("Other");
         HostOperation save = silent.call("project.save", 5000);
@@ -126,7 +126,9 @@ public final class ProjectModuleTest {
         silent.fixture.services.holds.ack("project.saveAs");
         HostOperation second = silent.start(silent.root.resolve("Again/Again.bwproject"), false, 150);
         silent.drainUntil(second);
-        assertEquals("saveAs:2", assertUnknown("deadline", second).get("job").getAsString());
+        assertEquals(
+                "saveAs:2",
+                assertRunning(second).getAsJsonObject("job").get("id").getAsString());
         stale.completed();
         assertEquals(1, silent.holds().size(), "the first save's callback leaves the second save held");
         silent.late.completed();
@@ -265,10 +267,11 @@ public final class ProjectModuleTest {
         assertTrue(sim.holds().isEmpty(), "completed callback leaves nothing in flight");
         JsonObject job = sim.job("saveAs:1");
         assertTrue(
-                job.get("method").getAsString().equals("project.saveAs")
-                        && job.get("state").getAsString().equals("completed")
-                        && job.get("outcome").getAsString().equals("applied"),
-                "jobs.get re-evaluates the save");
+                job.getAsJsonObject("job").get("method").getAsString().equals("project.saveAs")
+                        && state(job).equals("completed")
+                        && job.get("outcome").getAsString().equals("applied")
+                        && job.get("fileBytes").getAsLong() > 0,
+                "jobs.get returns the save's own result with job attached");
         HostOperation again = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
         sim.drain();
         assertRpcError("target_exists", again);
@@ -282,11 +285,15 @@ public final class ProjectModuleTest {
         stale.renames = false;
         op = stale.start(stale.root.resolve("Other/Other.bwproject"), false, 150);
         stale.drainUntil(op);
-        result = assertUnknown("deadline", op);
+        result = assertRunning(op);
         assertTrue(
-                result.get("job").getAsString().equals("saveAs:1")
-                        && result.get("nativeCompletion").getAsString().equals("completed"),
-                "completion without the expected project name is not applied");
+                result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:1")
+                        && result.getAsJsonObject("job")
+                                .getAsJsonObject("progress")
+                                .get("phase")
+                                .getAsString()
+                                .equals("verifying"),
+                "completion without the expected project name is still verifying");
         job = stale.job("saveAs:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("unknown")
@@ -327,11 +334,15 @@ public final class ProjectModuleTest {
         silent.silent = true;
         HostOperation op = silent.start(silent.root.resolve("Song/Song.bwproject"), false, 150);
         silent.drainUntil(op);
-        JsonObject result = assertUnknown("deadline", op);
+        JsonObject result = assertRunning(op);
         assertTrue(
-                result.get("nativeCompletion").getAsString().equals("pending")
-                        && result.get("job").getAsString().equals("saveAs:1"),
-                "no callback within the deadline is unknown with its job, never retried");
+                result.getAsJsonObject("job")
+                                .getAsJsonObject("progress")
+                                .get("phase")
+                                .getAsString()
+                                .equals("saving")
+                        && result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:1"),
+                "no callback within the wait is a running handle with its job, never retried");
         assertTrue(
                 silent.dispatches == 1
                         && silent.holds().size() == 1
@@ -344,14 +355,10 @@ public final class ProjectModuleTest {
         silent.drain();
         assertRpcError("busy", save);
         JsonObject job = silent.job("saveAs:1");
-        assertTrue(
-                job.get("state").getAsString().equals("running") && !job.has("outcome"),
-                "jobs.get reports running until the callback");
+        assertTrue(state(job).equals("running") && !job.has("outcome"), "jobs.get reports running until the callback");
         silent.late.completed();
         assertTrue(silent.holds().isEmpty(), "a late callback ends the job");
-        assertTrue(
-                silent.job("saveAs:1").get("state").getAsString().equals("completed"),
-                "jobs.get then evaluates the save");
+        assertTrue(state(silent.job("saveAs:1")).equals("completed"), "jobs.get then evaluates the save");
     }
 
     @Test
@@ -389,7 +396,7 @@ public final class ProjectModuleTest {
         Files.move(moved, folder);
         JsonObject job = sim.job("saveAs:1");
         assertTrue(
-                job.get("method").getAsString().equals("project.save")
+                job.getAsJsonObject("job").get("method").getAsString().equals("project.save")
                         && job.get("outcome").getAsString().equals("applied")
                         && job.get("copied").getAsJsonArray().size() == 1,
                 "jobs.get follows a collect like a save-as");
@@ -495,9 +502,12 @@ public final class ProjectModuleTest {
         Sim silent = new Sim();
         silent.openProject("Song");
         silent.silent = true;
-        JsonObject result = assertUnknown("deadline", silent.collect("{\"external\":true}"));
-        assertEquals("saveAs:1", result.get("job").getAsString());
-        assertTrue(result.has("collect") && !result.has("copied"), "no folder diff before Bitwig reports completion");
+        JsonObject result = assertRunning(silent.collect("{\"external\":true}"));
+        assertEquals("saveAs:1", result.getAsJsonObject("job").get("id").getAsString());
+        assertEquals(
+                "project.save",
+                result.getAsJsonObject("job").get("method").getAsString(),
+                "the handle names the running method");
         HostOperation busy = silent.fixture.submit(silent.module, "project.save", new JsonObject());
         silent.drain();
         assertTrue(
@@ -617,6 +627,10 @@ public final class ProjectModuleTest {
     }
 
     /** Simulated native side: Bitwig's observable effects of a save, or a refusal/failure callback. */
+    private static String state(JsonObject result) {
+        return result.getAsJsonObject("job").get("state").getAsString();
+    }
+
     private static final class Sim {
         final HostFixture fixture = new HostFixture();
         final Deque<Runnable> document = new ArrayDeque<>();
@@ -787,7 +801,7 @@ public final class ProjectModuleTest {
         }
 
         JsonObject job(String id) {
-            return jobsGet(id).result.join().getAsJsonObject("job");
+            return jobsGet(id).result.join();
         }
 
         List<Holds.View> holds() {

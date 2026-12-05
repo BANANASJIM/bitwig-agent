@@ -796,17 +796,18 @@ def track_ref(tid, name=None):
 
 
 class FakeBridge:
-    def __init__(self, playing=(), engine=True, solo=None):
+    def __init__(self, playing=(), engine=True, solo=None, holds=()):
         self.calls = []
         self.playing = playing
         self.engine = engine
+        self.holds = list(holds)
         self.solo = dict(solo or {})
         self.fail_set = None
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append((method, params))
         if method == "status":
-            return {"engineActive": self.engine}
+            return {"engineActive": self.engine, "holds": self.holds}
         if method == "context.get":
             return {
                 "tracks": [

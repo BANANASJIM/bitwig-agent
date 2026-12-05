@@ -31,6 +31,7 @@ from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import pipewire
+from bitwig_agent.core import jobs
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
@@ -47,7 +48,7 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 class Host:
     """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
-    allows, up to that method's own ceiling (the request's ceiling is for the whole run, a render's is lower)."""
+    allows, up to that method's own ceiling; a render that outlives its wait is followed with jobs.get until it ends."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -63,7 +64,7 @@ class Host:
         self.renders += 1
         began = time.monotonic()
         try:
-            return await self.client.call(method, params, timeout_ms)
+            return await jobs.follow(self.client, await self.client.call(method, params, timeout_ms))
         finally:
             self.render_seconds += time.monotonic() - began
 

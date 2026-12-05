@@ -25,7 +25,7 @@ Start from the user's symptom; do not rerun a known failing action just to confi
 | Behavior differs from docs, a fix is missing | `bitwig-agent status`: `extension.build` against the expected build | Assuming the replaced file is running |
 | Unsaved work at risk | `projectModified` (current tab only, null is unobserved); `project save` once; an untitled project needs `project saveAs`; Quit and Close need the user's consent (`actions invoke --help`); a Save As or Recover dialog blocks saving and needs the GUI. After a forced exit Bitwig shows Recover Projects: on an isolated headless display dismiss it with `xdotool windowactivate` plus Escape (keys work, clicks do not) | Calling `project save` again, passing consent the user did not give |
 | Writes refused with `dialog_open`, or `status` says `dialogOpen: true` | `status.dialog` (title, message, buttons); answer it with `dialog answer --button=... --expect='{"title":"..."}'` when the answer is part of the user's request, else ask them | Pressing a button without reading the dialog, retrying the refused write before it is closed |
-| Writes refused with `pending` or `unresolved` | `status.holds` and the refusal's `next` (which read to inspect, which id to release); inspect, then `ack` that id. `busy` is a job in flight: wait or `jobs get` | Acking without inspecting, restarting Bitwig to clear it |
+| Writes refused with `pending` or `unresolved` | `status.holds` and the refusal's `next` (which read to inspect, which id to release); inspect, then `ack` that id. `busy` is a job in flight: `jobs get` waits for it | Acking without inspecting, restarting Bitwig to clear it |
 | Grid access unavailable | `bitwig-agent status --detail=full` (its `grid` section), the running host version | Bypassing a version gate, treating read-only inventory as write support |
 | Bounce or export silent, clipped, wrong length | Source selection, routing and mute, the requested range and tails, loop region versus file extent, the output files and `jobs get` | Replacing the original, changing the acceptance range after a failure |
 
@@ -41,7 +41,7 @@ For silence, tell apart no notes, no generated signal, no track output, no maste
 
 ## Unknown is not a retry condition
 
-Read every write's `outcome`. An error means nothing changed; `unknown` stops the writer, and a timeout can follow an applied change, so it is `unknown` too. A request id is not an idempotency key. Keep the raw responses, intended targets and partial outputs. Do not retry, Undo, delete, reload, restart or replay through the GUI. Read the state, then `ack` the hold; a long export, bounce or save returns `unknown` with a `job` for `jobs get`. A read does not itself authorize continuing, and an unreleased hold still refuses writes. Meanings: `bitwig-agent help outcomes`, `bitwig-agent help recovery`.
+Read every write's `outcome`. An error means nothing changed; `unknown` stops the writer, and a timeout can follow an applied change, so it is `unknown` too. A request id is not an idempotency key. Keep the raw responses, intended targets and partial outputs. Do not retry, Undo, delete, reload, restart or replay through the GUI. Read the state, then `ack` the hold; a long export, bounce or save that outlives its wait returns a running handle (exit code 4, not unknown) with a `job` for `jobs get`, which returns its own result. A read does not itself authorize continuing, and an unreleased hold still refuses writes. Meanings: `bitwig-agent help outcomes`, `bitwig-agent help recovery`.
 
 ## Escalate with evidence
 

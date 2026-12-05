@@ -1,0 +1,269 @@
+"""A long job that outlives its wait is a running handle: not an outcome, not unknown. jobs.get waits for it and returns
+the original call's result; every site that reads an envelope tells the three kinds apart."""
+
+import json
+from typing import Any
+
+import pytest
+
+from bitwig_agent.core import batch, jobs
+from bitwig_agent.core.invoke import Envelope, Error, Result, Running, invoke, wrap
+from bitwig_agent.errors import BridgeError, bridge_error
+from bitwig_agent.frontends import cli
+from bitwig_agent.frontends.mcp import envelope_result
+from bitwig_agent.protocol import TOOLS
+
+EXPORT: dict[str, Any] = {"method": "export.audio", "params": TOOLS["export.audio"].examples[0]}
+WRITE: dict[str, Any] = {"method": "transport.set", "params": {"playing": False}}
+
+
+def handle(phase="rendering", job="render:1"):
+    progress = {"phase": phase, "elapsedMs": 5000}
+    return {
+        "job": {"id": job, "method": "export.audio", "state": "running", "progress": progress},
+        "next": f"Follow it with jobs.get {job}; never resend it.",
+    }
+
+
+def ended(outcome="applied", state="completed"):
+    result = {"outcome": outcome, "files": [], "job": {"id": "render:1", "method": "export.audio", "state": state}}
+    if outcome == "applied":
+        return {**result, "verification": "file_readback"}
+    return {**result, "reason": "readback_mismatch", "next": "Inspect the files; never retry."}
+
+
+async def call(name: str, args: dict[str, Any], client: Any) -> Envelope:
+    return await invoke(name, args, client)
+
+
+class Client:
+    def __init__(self, *answers, by_method=None):
+        self.answers = list(answers)
+        self.by_method = by_method or {}
+        self.calls = []
+
+    async def call(self, method, params, timeout_ms=5000):
+        self.calls.append((method, params, timeout_ms))
+        answer = self.by_method.get(method) or (self.answers.pop(0) if len(self.answers) > 1 else self.answers[0])
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(jobs, "clock", lambda: now[0])
+    monkeypatch.setattr(jobs, "sleep", sleep)
+    return now
+
+
+def test_only_a_job_in_state_running_is_a_handle():
+    assert jobs.is_running(handle())
+    assert not jobs.is_running(ended())
+    assert not jobs.is_running(ended("unknown", state="unknown"))
+    assert not jobs.is_running({"outcome": "unknown", "reason": "deadline", "job": "render:1"})
+    assert isinstance(wrap(handle()), Running)
+    assert isinstance(wrap(ended()), Result)
+
+
+@pytest.mark.anyio
+async def test_a_finished_job_returns_the_original_result_with_job_attached_in_one_call(clock):
+    client = Client(ended())
+    envelope = await call("jobs.get", {"id": "render:1"}, client)
+    assert isinstance(envelope, Result)
+    assert not envelope.failed
+    assert envelope.result == ended()
+    assert client.calls == [("jobs.get", {"id": "render:1"}, 10000)]
+
+
+@pytest.mark.anyio
+async def test_jobs_get_waits_through_running_and_dispatching_and_returns_when_the_job_ends(clock):
+    client = Client(handle(), handle("dispatching"), ended())
+    envelope = await call("jobs.get", {"id": "render:1"}, client)
+    assert isinstance(envelope, Result)
+    assert envelope.result["outcome"] == "applied"
+    assert len(client.calls) == 3
+    assert clock[0] == 2 * jobs.POLL_SECONDS
+
+
+@pytest.mark.anyio
+async def test_jobs_get_returns_the_handle_again_when_its_own_wait_runs_out(clock):
+    client = Client(handle())
+    envelope = await call("jobs.get", {"id": "render:1", "timeoutMs": 2500}, client)
+    assert isinstance(envelope, Running)
+    assert not envelope.failed
+    assert envelope.result == handle()
+    assert len(client.calls) == 4
+    assert clock[0] == 2.5
+
+
+@pytest.mark.anyio
+async def test_jobs_get_waits_by_default_up_to_the_render_default(clock):
+    envelope = await call("jobs.get", {"id": "render:1"}, Client(handle()))
+    assert isinstance(envelope, Running)
+    assert clock[0] == 180
+
+
+@pytest.mark.anyio
+async def test_a_job_the_host_never_saw_a_native_job_for_ends_unknown_and_stops(clock):
+    client = Client(ended("unknown", state="unknown"))
+    envelope = await call("jobs.get", {"id": "render:1"}, client)
+    assert isinstance(envelope, Result)
+    assert envelope.failed
+    assert envelope.result["outcome"] == "unknown"
+    assert len(client.calls) == 1
+    assert cli.exit_code(envelope) == cli.EXIT_UNKNOWN
+
+
+@pytest.mark.anyio
+async def test_a_job_that_ends_in_an_error_is_that_error_not_a_handle(clock):
+    busy = BridgeError(bridge_error("busy", "A render is running.", "Follow it with jobs.get render:2.").error)
+    envelope = await call("jobs.get", {"id": "render:1"}, Client(handle(), busy))
+    assert isinstance(envelope, Error)
+    assert envelope.error["reason"] == "busy"
+    assert cli.exit_code(envelope) == cli.EXIT_ERROR
+    gone = BridgeError(bridge_error("target_not_found", "No current job has id render:9.").error)
+    envelope = await call("jobs.get", {"id": "render:9"}, Client(gone))
+    assert isinstance(envelope, Error)
+    assert envelope.error["reason"] == "target_not_found"
+
+
+@pytest.mark.anyio
+async def test_follow_waits_until_the_job_ends_and_leaves_a_finished_result_alone(clock):
+    client = Client(handle(), ended())
+    assert await jobs.follow(client, handle()) == ended()
+    quiet = Client()
+    assert await jobs.follow(quiet, ended()) == ended()
+    assert quiet.calls == []
+
+
+@pytest.mark.anyio
+async def test_a_write_that_outlives_its_wait_is_a_running_envelope_that_is_not_unknown():
+    envelope = await call("export.audio", EXPORT["params"], Client(handle()))
+    assert isinstance(envelope, Running)
+    assert envelope.payload == {"result": handle()}
+    assert not envelope.failed
+    assert "alternatives" not in envelope.result
+
+
+@pytest.mark.anyio
+async def test_a_write_with_no_native_job_is_still_unknown():
+    unknown = {"outcome": "unknown", "reason": "job_failed", "message": "m", "next": "Inspect the files."}
+    envelope = await call("export.audio", EXPORT["params"], Client(unknown))
+    assert isinstance(envelope, Result)
+    assert envelope.failed
+    assert cli.exit_code(envelope) == cli.EXIT_UNKNOWN
+
+
+def test_exit_code_four_is_running_and_the_table_says_so():
+    assert cli.exit_code(Running(handle())) == cli.EXIT_RUNNING == 4
+    assert cli.exit_code(Result({"outcome": "applied"})) == 0
+    assert cli.exit_code(Result({"outcome": "not_applied"})) == 1
+    assert any(line.startswith("4  still running") for line in cli.EXIT_TABLE)
+
+
+def test_mcp_returns_the_handle_without_is_error_and_a_finished_unknown_with_it():
+    running = envelope_result(Running(handle()))
+    assert running.is_error is False
+    assert running.structured_content == handle()
+    unknown = envelope_result(Result(ended("unknown", state="unknown")))
+    assert unknown.is_error is True
+    assert envelope_result(Result(ended())).is_error is False
+
+
+async def run_batch(script, calls):
+    client = Client(by_method=script)
+    emitted: list[Any] = []
+    return client, emitted, await batch.run(calls, client, emitted.append)
+
+
+APPLIED = {"outcome": "applied", "verification": "api_readback"}
+
+
+@pytest.mark.anyio
+async def test_a_batch_stops_at_a_running_job_and_is_itself_a_handle():
+    client, emitted, envelope = await run_batch(
+        {"export.audio": handle(), "transport.set": APPLIED}, [WRITE, EXPORT, WRITE, WRITE]
+    )
+    assert isinstance(envelope, Running)
+    assert [m for m, _, _ in client.calls] == ["transport.set", "export.audio"]
+    assert "outcome" not in envelope.result
+    assert envelope.result["job"] == handle()["job"]
+    entries = envelope.result["entries"]
+    assert entries[0] == APPLIED
+    assert entries[1] == handle()
+    assert entries[2:] == [{"outcome": "not_applied", "reason": "not_reached"}] * 2
+    assert envelope.result["next"] == (
+        "Call 2 (export.audio) stopped: Follow it with jobs.get render:1; never resend it. Calls 3-4 were not run."
+    )
+    assert len(emitted) == 4
+    assert cli.exit_code(envelope) == 4
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("calls", [[EXPORT], [WRITE, EXPORT]])
+async def test_a_batch_whose_last_call_is_a_running_job_is_a_handle_not_an_applied_batch(calls):
+    _, _, envelope = await run_batch({"export.audio": handle(), "transport.set": APPLIED}, calls)
+    assert isinstance(envelope, Running)
+    assert "outcome" not in envelope.result
+    assert envelope.result["next"].startswith("Call " + str(len(calls)) + " (export.audio) stopped: Follow it")
+    assert "not run" not in envelope.result["next"]
+
+
+@pytest.mark.anyio
+async def test_the_batch_method_through_invoke_returns_the_running_envelope():
+    client = Client(by_method={"export.audio": handle()})
+    envelope = await call("batch", {"calls": [EXPORT]}, client)
+    assert isinstance(envelope, Running)
+    assert envelope.result["entries"] == [handle()]
+
+
+@pytest.mark.anyio
+async def test_a_stopped_batch_reads_a_running_entry_without_an_outcome():
+    result = batch.report([WRITE, WRITE], [Running(handle())])
+    assert result["job"]["state"] == "running"
+    assert "outcome" not in result
+
+
+@pytest.fixture
+def cli_host(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    return host
+
+
+def answers(host, by_method):
+    host.reply = lambda request: {"id": request["id"], "result": by_method[request["method"]]}
+
+
+@pytest.mark.anyio
+async def test_the_cli_exits_four_for_a_running_job_and_prints_the_handle(cli_host):
+    answers(cli_host, {"export.audio": handle()})
+    out = await cli.execute(["export.audio", json.dumps(EXPORT["params"])])
+    assert (out.code, json.loads(out.stdout), out.stderr) == (4, handle(), "")
+
+
+@pytest.mark.anyio
+async def test_the_cli_batch_stops_at_a_running_job_prints_not_reached_rows_and_exits_four(cli_host):
+    answers(cli_host, {"export.audio": handle(), "transport.set": APPLIED})
+    lines = [json.dumps(c) for c in (WRITE, EXPORT, WRITE)]
+    out = await cli.execute(["batch"], stdin=lambda: "\n".join(lines))
+    rows = [json.loads(line) for line in out.stdout.splitlines()]
+    assert rows == [APPLIED, handle(), {"outcome": "not_applied", "reason": "not_reached"}]
+    assert (out.code, out.stderr) == (4, "")
+    assert [r["method"] for r in cli_host.requests] == ["transport.set", "export.audio"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [(ended(), 0), (ended("unknown", state="unknown"), 3), (ended("not_applied"), 1), (handle(), 4)],
+)
+async def test_the_cli_exit_code_of_jobs_get_is_the_original_calls(cli_host, answer, code):
+    answers(cli_host, {"jobs.get": answer})
+    out = await cli.execute(["jobs.get", "--id=render:1", "--timeoutMs=100"])
+    assert (out.code, json.loads(out.stdout)) == (code, answer)

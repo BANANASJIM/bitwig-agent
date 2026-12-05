@@ -571,7 +571,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 until,
                 current::done,
                 () -> evaluateFinished(op, current, bridge, until),
-                () -> op.result.complete(deadline(current, bridge)));
+                () -> op.result.complete(running(current)));
     }
 
     private void evaluateFinished(HostOperation op, Job current, Access bridge, long until) {
@@ -592,7 +592,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                 return;
                             }
                             if (waiting) {
-                                op.result.complete(deadline(current, bridge));
+                                op.result.complete(running(current));
                                 return;
                             }
                             complete(op, current, bridge, evaluation, now);
@@ -914,20 +914,12 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
     }
 
-    private JsonObject deadline(Job current, Access bridge) {
-        JsonObject result = JobsModule.deadline(
-                current.id,
-                current.done()
-                        ? "Bitwig finished the job but it is not verified yet; verify it with jobs.get, or ack its hold after inspecting."
-                        : "The native job is still running; further renders are busy until it completes, or until you ack its job hold after inspecting.");
-        result.addProperty("nativeCompletion", current.done() ? "completed" : "pending");
-        common(result, current, bridge);
-        if (current.plan != null) {
-            JsonArray files = new JsonArray();
-            for (Path file : current.plan.files) files.add(file.toString());
-            result.add("plannedFiles", files);
-        }
-        return result;
+    private JsonObject running(Job current) {
+        return running(current, current.done() ? "verifying" : "rendering");
+    }
+
+    private JsonObject running(Job current, String phase) {
+        return JobsModule.running(current.id, current.method, phase, elapsedMs(current), current.abandoned);
     }
 
     private void common(JsonObject result, Job current, Access bridge) {
@@ -943,10 +935,14 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     current.export.sampleRate == 0 ? "current" : String.valueOf(current.export.sampleRate));
             result.addProperty("directory", current.plan.directory.toString());
         }
+        result.addProperty("elapsedMs", elapsedMs(current));
+        bridge.provenance(result);
+    }
+
+    private long elapsedMs(Job current) {
         current.done();
         long end = current.handle != null && current.settled ? current.doneAt : scheduler.now();
-        result.addProperty("elapsedMs", TimeUnit.NANOSECONDS.toMillis(end - current.started));
-        bridge.provenance(result);
+        return TimeUnit.NANOSECONDS.toMillis(end - current.started);
     }
 
     @Override
@@ -954,53 +950,61 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         return "render";
     }
 
-    /** The current job: running, or completed with its verification evaluated now. */
+    /** The current job: a running handle, or the original call's result with its verification evaluated now. */
     @Override
     public void job(HostOperation op, String id) {
         scheduler.check(op);
         Job current = job;
         if (current == null || !current.dispatched || !current.id.equals(id)) throw JobsModule.unknownJob(id);
         Access bridge = access.get(op);
-        JsonObject row = new JsonObject();
-        row.addProperty("id", current.id);
-        if (current.abandoned) row.addProperty("acknowledged", true);
-        common(row, current, bridge);
         if (current.handle == null) {
-            row.addProperty("state", current.settled ? "unknown" : "dispatching");
-            if (current.settled)
-                row.addProperty(
-                        "hint", "Dispatched but no native job was observed; inspect the files or arranger.list.");
-        } else if (!current.done()) row.addProperty("state", "running");
-        else {
-            Layout now = listed(current);
-            bridge.execute(() -> {
-                try {
-                    scheduler.check(op);
-                    JsonObject evaluation = evaluate(current, bridge, now, () -> scheduler.check(op));
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                Outcome outcome = outcome(evaluation);
-                                report(current, outcome);
-                                row.addProperty("state", "completed");
-                                Results.stamp(
-                                        row,
-                                        outcome,
-                                        current.bounce() ? Verification.NATIVE_READBACK : Verification.FILE_READBACK);
-                                if (outcome != Outcome.APPLIED)
-                                    row.addProperty(
-                                            "reason", failure(current, outcome).wire());
-                                String key = current.bounce() ? "tracks" : "files";
-                                row.add(key, evaluation.get(key));
-                                op.result.complete(JobsModule.job(row));
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    op.fail(error);
-                }
-            });
+            if (!current.settled) {
+                op.result.complete(running(current, "dispatching"));
+                return;
+            }
+            JsonObject unknown = Results.unknown();
+            unknown.addProperty("reason", Reason.NOT_OBSERVED.wire());
+            unknown.addProperty("message", "Dispatched but no native job was observed.");
+            unknown.addProperty("next", "Inspect the files or arranger.list; never retry.");
+            common(unknown, current, bridge);
+            op.result.complete(ended(unknown, current, "unknown"));
             return;
         }
-        op.result.complete(JobsModule.job(row));
+        if (!current.done()) {
+            op.result.complete(running(current));
+            return;
+        }
+        Layout now = listed(current);
+        bridge.execute(() -> {
+            try {
+                scheduler.check(op);
+                JsonObject evaluation = evaluate(current, bridge, now, () -> scheduler.check(op));
+                scheduler.schedule(
+                        op,
+                        () -> {
+                            Outcome outcome = outcome(evaluation);
+                            report(current, outcome);
+                            JsonObject row = new JsonObject();
+                            common(row, current, bridge);
+                            Results.stamp(
+                                    row,
+                                    outcome,
+                                    current.bounce() ? Verification.NATIVE_READBACK : Verification.FILE_READBACK);
+                            if (outcome != Outcome.APPLIED)
+                                row.addProperty(
+                                        "reason", failure(current, outcome).wire());
+                            String key = current.bounce() ? "tracks" : "files";
+                            row.add(key, evaluation.get(key));
+                            op.result.complete(ended(row, current, "completed"));
+                        },
+                        0);
+            } catch (RuntimeException | Error error) {
+                op.fail(error);
+            }
+        });
+    }
+
+    private static JsonObject ended(JsonObject result, Job current, String state) {
+        return JobsModule.ended(result, current.id, current.method, state, current.abandoned);
     }
 }

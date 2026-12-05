@@ -23,6 +23,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from bitwig_agent.core.jobs import is_running
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
 
@@ -33,6 +34,7 @@ CAPTURE_PREFIX = "bwagent-capture-"
 TOOLS_NEEDED = ("pw-link", "pactl", "pw-record")
 RUN_TIMEOUT = 5.0
 RATE = 48000
+RENDER_HOLD = "render.job"
 
 
 def capture_node() -> str:
@@ -47,6 +49,8 @@ def is_capture_node(name: str) -> bool:
 
 def require_success(method: str, result: dict[str, Any]) -> dict[str, Any]:
     """A host write that ended anything but a success stops the composed call with that result."""
+    if is_running(result):
+        raise HostChanged({**result, "message": f"{method} is still running"})
     outcome = result.get("outcome")
     if outcome not in SUCCEEDED:
         raise HostChanged(
@@ -62,9 +66,17 @@ def _failure(exc: BridgeError | HostChanged) -> dict[str, Any]:
     return unknown_result(exc.error["reason"], exc.error["message"])
 
 
-async def require_engine(bridge: Any, timeout_ms: int) -> None:
-    """Fail fast when status observes the audio engine inactive: a capture would only record silence."""
+async def require_ready(bridge: Any, timeout_ms: int) -> None:
+    """Fail fast when status observes a render running or the audio engine inactive: a capture would be corrupted or
+    only record silence."""
     status = await bridge.call("status", {}, min(timeout_ms, 5000))
+    rendering = next((h for h in status.get("holds", ()) if h["id"] == RENDER_HOLD), None)
+    if rendering is not None:
+        raise bridge_error(
+            "busy",
+            f"{rendering['description']} No capture was started.",
+            "Follow the job with jobs.get, then capture again.",
+        )
     if status.get("engineActive") is False:
         raise bridge_error(
             "engine_inactive",
@@ -471,7 +483,7 @@ async def capture(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[st
     check_platform()
     load_analysis()  # a capture reports its levels: refuse before recording when analysis cannot run
     check_capture_target(args["outPath"], args.get("overwrite", False), args.get("allowAudible", False))
-    await require_engine(bridge, timeout_ms)
+    await require_ready(bridge, timeout_ms)
     solo = args.get("soloTrack")
     previous_solo = await solo_states(bridge, solo, timeout_ms) if solo else None
     writes = _Writes()

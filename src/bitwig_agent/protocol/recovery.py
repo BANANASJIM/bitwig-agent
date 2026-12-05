@@ -2,10 +2,15 @@ from __future__ import annotations
 
 from bitwig_agent.protocol.annotations import STEER
 from bitwig_agent.protocol.base import Nonempty, StatusArgs, ToolSpec, long_timeout
+from bitwig_agent.protocol.limits import RENDER_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS
 
 
 class IdArgs(StatusArgs):
     id: Nonempty
+
+
+class JobsGetArgs(IdArgs):
+    timeoutMs: int = long_timeout(RENDER_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS)
 
 
 class AckArgs(IdArgs):
@@ -22,15 +27,33 @@ ACK_DESCRIPTION = (
     "admits writes again (jobs.get keeps reporting it)."
 )
 JOBS_GET_DESCRIPTION = (
-    "State of a long operation (export.audio, tracks.bounce, project.saveAs) that outlived its request: the request "
-    "returned outcome unknown, reason deadline, with job=<id>. Returns job {id, method, state "
-    "running|completed|unknown|dispatching, outcome (only once completed: applied when verified, not_applied when "
-    "nothing changed, else unknown with a reason), ...}; a completed job is verified now (files, arranger readback, "
-    "project file and name). Only the current job of its kind is known. A bounce whose first verification is unknown "
-    "refuses further bounces until you inspect arranger.list and ack the hold. Read-only."
+    "Follow a long job (export.audio, tracks.bounce, project.saveAs) that outlived its wait: that call returned "
+    '{job:{id, method, state:"running", progress}, next}, which is not an error and not unknown. jobs.get waits up to '
+    "timeoutMs (default "
+    + str(RENDER_DEFAULT_TIMEOUT_MS)
+    + ", up to "
+    + str(RENDER_TIMEOUT_MS)
+    + ") and returns as soon as the job ends. Still running: the same handle again, job.progress {phase, elapsedMs}; "
+    "call jobs.get again. Ended: the original call's own result at the top level (outcome, verification, files or "
+    "tracks, reason...), verified now, with job {id, method, state, elapsedMs} attached, so its outcome and exit code "
+    "mean what the original call's would have. state unknown (dispatched, but Bitwig showed no job) is outcome "
+    "unknown: inspect the real state, never retry. Only the current job of its kind is known (another id: "
+    "target_not_found). A bounce whose first verification is unknown refuses further bounces until you inspect "
+    "arranger.list and ack the hold. Read-only."
+)
+JOBS_GET_HOST_DESCRIPTION = (
+    "State of the current long job, at once: {job:{id, method, state:running, progress}, next} while it runs, else the "
+    "original call's result evaluated now with job {id, method, state, elapsedMs} attached."
 )
 
 SPECS: dict[str, ToolSpec] = {
     "ack": ToolSpec(AckArgs, ACK_DESCRIPTION, False, examples=({"id": "routing.quarantine"},), annotations=STEER),
-    "jobs.get": ToolSpec(IdArgs, JOBS_GET_DESCRIPTION, True, examples=({"id": "render:1"},)),
+    "jobs.get": ToolSpec(
+        JobsGetArgs,
+        JOBS_GET_DESCRIPTION,
+        True,
+        examples=({"id": "render:1"},),
+        wire=IdArgs,
+        wire_description=JOBS_GET_HOST_DESCRIPTION,
+    ),
 }

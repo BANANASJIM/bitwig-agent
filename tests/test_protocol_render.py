@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol import TOOLS, export_bundle, validate_call
 
 
 def ref(track: str, name: str = "Lead") -> dict[str, str]:
@@ -56,7 +56,9 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
     assert TOOLS["tracks.bounce"].read_only is False
     assert TOOLS["jobs.get"].read_only is True
     assert TOOLS["export.audio"].max_timeout_ms == TOOLS["tracks.bounce"].max_timeout_ms == 600000
-    assert TOOLS["jobs.get"].max_timeout_ms == 10000
+    assert TOOLS["jobs.get"].default_timeout_ms == 180000
+    assert TOOLS["jobs.get"].max_timeout_ms == 600000
+    assert TOOLS["jobs.get"].host_model.model_fields["timeoutMs"].default == 5000
     bad: Any
     for bad in (
         {"sources": []},
@@ -111,11 +113,20 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
         validate_call("tracks.bounce", {k: v for k, v in bounce.items() if k != "tap"})
 
 
+def test_the_bundle_bounds_a_composed_job_follow_up_by_what_the_host_validates():
+    bundled = export_bundle()["methods"]["jobs.get"]
+    assert (bundled["defaultTimeoutMs"], bundled["maxTimeoutMs"]) == (5000, 10000)
+    assert bundled["inputSchema"]["properties"]["timeoutMs"]["maximum"] == 10000
+    assert TOOLS["jobs.get"].description != bundled["description"]
+
+
 def test_the_old_render_names_are_gone():
     assert "bounce.inPlace" not in TOOLS
 
 
 def test_a_full_song_render_and_a_calibrated_analysis_fit_the_default_and_the_ceiling():
     assert TOOLS["export.audio"].default_timeout_ms == TOOLS["tracks.bounce"].default_timeout_ms == 180000
-    assert TOOLS["project.analyzeTree"].default_timeout_ms == TOOLS["project.analyzeTree"].max_timeout_ms == 3600000
-    assert validate_call("project.analyzeTree", {"calibrate": True, "timeoutMs": 3600000})[1] == 3600000
+    assert TOOLS["project.analyzeTree"].default_timeout_ms == TOOLS["project.analyzeTree"].max_timeout_ms == 600000
+    assert validate_call("project.analyzeTree", {"calibrate": True, "timeoutMs": 600000})[1] == 600000
+    with pytest.raises(ValidationError):
+        validate_call("project.analyzeTree", {"timeoutMs": 600001})
