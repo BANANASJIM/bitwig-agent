@@ -17,7 +17,6 @@ import java.util.function.Consumer;
 
 /** One input source CAS, with exact membership and later actual graph observation, never compensation. */
 public final class GridConnectionWriter {
-    static final int MAX_BATCH = 32;
 
     public interface Access {
         void requireSupported(Object input, Object undo);
@@ -209,6 +208,7 @@ public final class GridConnectionWriter {
     public void setAll(
             DeviceSources.Source source,
             java.util.List<Request> requests,
+            java.util.function.LongSupplier timeLeft,
             Runnable check,
             Runnable dispatch,
             Consumer<JsonObject> complete,
@@ -216,7 +216,7 @@ public final class GridConnectionWriter {
         preflight(source, requests, check);
         JsonObject graphBefore =
                 snapshots.snapshot(source, 0, GridTopologyContext.MAX_MODULES, false, false, null, check);
-        new Batch(source, requests, graphBefore, check, dispatch, complete, fail).next(0);
+        new Batch(source, requests, graphBefore, timeLeft, check, dispatch, complete, fail).next(0);
     }
 
     private final class Batch {
@@ -226,19 +226,23 @@ public final class GridConnectionWriter {
         final Runnable check, dispatch;
         final Consumer<JsonObject> complete;
         final Consumer<Throwable> fail;
+        final java.util.function.LongSupplier timeLeft;
         final JsonArray items = new JsonArray();
         JsonObject lastGraph;
         boolean stale;
         int written;
+        long slowest;
 
         Batch(
                 DeviceSources.Source source,
                 java.util.List<Request> requests,
                 JsonObject graphBefore,
+                java.util.function.LongSupplier timeLeft,
                 Runnable check,
                 Runnable dispatch,
                 Consumer<JsonObject> complete,
                 Consumer<Throwable> fail) {
+            this.timeLeft = timeLeft;
             this.source = source;
             this.requests = requests;
             this.graphBefore = graphBefore;
@@ -257,8 +261,15 @@ public final class GridConnectionWriter {
             JsonObject item = new JsonObject();
             item.addProperty("targetModuleId", request.target.moduleId.toString());
             item.addProperty("targetPortKey", request.target.portKey);
+            if (i > 0 && GridDeadline.tooLate(timeLeft, slowest)) {
+                GridDiff.notApplied(item, Reason.DEADLINE);
+                items.add(item);
+                stop(i);
+                return;
+            }
             items.add(item);
             boolean[] sent = {false};
+            long started = System.nanoTime();
             try {
                 set(
                         source,
@@ -269,6 +280,7 @@ public final class GridConnectionWriter {
                             sent[0] = true;
                         },
                         one -> {
+                            slowest = Math.max(slowest, System.nanoTime() - started);
                             if (record(item, one)) next(i + 1);
                             else stop(i);
                         },
@@ -455,12 +467,9 @@ public final class GridConnectionWriter {
 
         static java.util.List<Request> parseBatch(JsonObject p) {
             JsonElement value = p.get("connections");
-            if (!value.isJsonArray()
-                    || value.getAsJsonArray().size() < 1
-                    || value.getAsJsonArray().size() > MAX_BATCH)
+            if (!value.isJsonArray() || value.getAsJsonArray().size() < 1)
                 throw Errors.notApplied(
-                        Reason.INVALID_PARAMS,
-                        "connections must be an array of 1.." + MAX_BATCH + " connection edits.");
+                        Reason.INVALID_PARAMS, "connections must be an array of at least one connection edit.");
             java.util.List<Request> result = new ArrayList<>();
             Set<Endpoint> seen = new HashSet<>();
             for (JsonElement element : value.getAsJsonArray()) {

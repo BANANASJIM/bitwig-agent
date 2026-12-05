@@ -2,6 +2,7 @@ package dev.bitwigagent.grid;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
@@ -13,7 +14,7 @@ import java.util.stream.Stream;
 
 /** Document-thread traversal, independent of version-specific symbol resolution and RPC targeting. */
 public final class GridSnapshotReader implements ParameterResolver.ModuleOwners {
-    static final int MAX_MODULES = 4096, MAX_CHILDREN = 256, MAX_OPTIONS = 256, MAX_CATALOG = 16384;
+    static final int MAX_MODULES = HostLimits.GRID_MODULES, MAX_CHILDREN = 256, MAX_OPTIONS = 256, MAX_CATALOG = 16384;
     static final int MAX_ITEMS = 131072, MAX_TEXT = 1024;
     /** Step arrays: default exposure when STEPS is unreadable, the full-array cap, and the finite sanity bound for step values (not a per-module range: Pitches are in Grid pitch units, the rest 0..1). */
     static final int STEP_FALLBACK = 64, STEP_FULL = 256;

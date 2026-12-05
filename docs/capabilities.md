@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 86 of 123 common tasks (70%).**
+**Verified on Bitwig 6.1.10 (Linux): 77 of 123 common tasks (63%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 86 |
-| ◔ Available, not yet verified | 8 |
+| ● Verified | 77 |
+| ◔ Available, not yet verified | 17 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -27,14 +27,14 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 10 | 1 | 2 | 0 | `●●●●●●●●●●●●●●●◔◔◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 17 | 9 | 2 | 6 | 0 | `●●●●●●●●●●●◔◔◑◑◑◑◑◑◑` |
-| [Clip launcher](#clip-launcher) | 12 | 10 | 1 | 1 | 0 | `●●●●●●●●●●●●●●●●●◔◑◑` |
-| [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
+| [Arranger clips](#arranger-clips) | 17 | 7 | 4 | 6 | 0 | `●●●●●●●●◔◔◔◔◔◑◑◑◑◑◑◑` |
+| [Clip launcher](#clip-launcher) | 12 | 9 | 2 | 1 | 0 | `●●●●●●●●●●●●●●●◔◔◔◑◑` |
+| [Mix view](#mix-view) | 4 | 1 | 2 | 1 | 0 | `●●●●●◔◔◔◔◔◔◔◔◔◔◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
-| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
-| [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 2 | 2 | 3 | 0 | `●●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑` |
+| [Audio events](#audio-events) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 4 | 3 | 1 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◑◑` |
 | [Note operators](#note-operators) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
 | [Notes and audio](#notes-and-audio) | 3 | 1 | 1 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
@@ -63,21 +63,21 @@ Tasks marked † are less common and not counted above.
 | Rename a track | ● 6.1.10 · 6.1.7 | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Track mute, solo, arm, volume and pan | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.set`](../PROTOCOL.md#domain-controls) |
 | Route a track's input or output to another track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Make a time selection or clip selection | ◑ 6.1.10 · 6.1.7 — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arranger-clips-version-gated), [`arranger.selection.set`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Make a time selection or clip selection | ◑ not yet — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arranger-clips-version-gated), [`arranger.selection.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● 6.1.10 · 6.1.7 · 6.1.4 | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ● 6.1.10 · 6.1.7 | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Insert silence, remove or duplicate time across tracks † | ◑ 6.1.10 · 6.1.7 — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Tempo, time signature, key and scale automation lanes | ◔ not yet | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Insert silence, remove or duplicate time across tracks † | ◑ not yet — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Select a track † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.select`](../PROTOCOL.md#domain-controls) |
-| Read track level meters † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`meters.get`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
+| Read track level meters † | ◔ not yet | [`meters.get`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
 
 ## Browser
 
 | Task | Status | How |
 |---|---|---|
-| Search preset files by name, folder, creator and category | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Search preset files by name, folder, creator and category | ◑ not yet — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | Insert a device or preset | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
@@ -91,11 +91,11 @@ Tasks marked † are less common and not counted above.
 | Create a MIDI clip with notes on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.insert`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Place an audio or MIDI file on the timeline | ● 6.1.10 | [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Move a clip on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Copy a timeline clip, also to another track | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Copy a timeline clip, also to another track | ◑ not yet — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Resize a timeline clip | ◑ not yet — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Delete or rename a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Split a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Consolidate timeline clips into one | ● 6.1.10 · 6.1.7 | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
+| Split a timeline clip | ◔ not yet | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Consolidate timeline clips into one | ◔ not yet | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
 | Set a timeline clip's loop on/off, start and length | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Mute or unmute a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Set a timeline clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -104,7 +104,7 @@ Tasks marked † are less common and not counted above.
 | Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Record into the arranger, also a launcher performance | ● 6.1.10 | [`transport.set`](../PROTOCOL.md#domain-controls), [`launcher.stop`](../PROTOCOL.md#domain-controls), [`clips.launch`](../PROTOCOL.md#domain-controls), [`scenes.launch`](../PROTOCOL.md#scenes) |
-| Make alias clips, make a clip unique | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Make alias clips, make a clip unique | ◑ not yet — Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
 
 ## Clip launcher
 
@@ -120,20 +120,20 @@ Tasks marked † are less common and not counted above.
 | Set a launcher clip's name and color | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Create an empty clip or import a file into a launcher slot | ● 6.1.10 | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.record`](../PROTOCOL.md#domain-controls) |
-| Copy a launcher clip to the arranger | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Copy between arranger and launcher both ways, whole scenes too | ◑ 6.1.10 · 6.1.7 · 6.1.4 — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Double a launcher clip's content † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transform`](../PROTOCOL.md#domain-controls) |
+| Copy a launcher clip to the arranger | ◔ not yet | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Copy between arranger and launcher both ways, whole scenes too | ◑ not yet — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Double a launcher clip's content † | ◔ not yet | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 | Set a launcher clip's loop timing and Next Action † | ◔ not yet | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Set a launcher clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
-| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ 6.1.10 — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ not yet — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Mix view
 
 | Task | Status | How |
 |---|---|---|
-| Set send levels and turn sends on or off | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
-| Choose pre-fader, post-fader or auto sends | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
+| Set send levels and turn sends on or off | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
+| Choose pre-fader, post-fader or auto sends | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
 | Route track inputs and outputs to hardware and host buses | ◑ 6.1.7 only — Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen. | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
 | Mix the layers of a container | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
 
@@ -180,23 +180,23 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ● 6.1.10 | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ● 6.1.10 · 6.1.7 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ 6.1.10 · 6.1.7 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ◔ not yet | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ◔ not yet | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ not yet — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ 6.1.10 · 6.1.7 — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ 6.1.10 · 6.1.7 — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automation inside note and audio clips, which moves and copies with the clip | ◑ 6.1.10 · 6.1.7 — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Create, wrap and flatten automation clips | ◑ not yet — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ not yet — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automation inside note and audio clips, which moves and copies with the clip | ◑ not yet — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 
 | Task | Status | How |
 |---|---|---|
-| Detect an audio event's tempo, set it as the project tempo | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
+| Detect an audio event's tempo, set it as the project tempo | ◑ not yet — Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
 | Slice audio in place | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#domain-controls) |
-| Set fades and fade curves | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Timeline audio clips: fade-in and fade-out length, curve (linear or S-curve) and level. Launcher audio clips: only auto-fade and reset fades, which cannot be confirmed. Fades on audio events inside a clip and crossfades are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
-| Reverse an audio event or change its pitch | ● 6.1.10 · 6.1.7 | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
+| Set fades and fade curves | ◑ not yet — Timeline audio clips: fade-in and fade-out length, curve (linear or S-curve) and level. Launcher audio clips: only auto-fade and reset fades, which cannot be confirmed. Fades on audio events inside a clip and crossfades are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
+| Reverse an audio event or change its pitch | ◔ not yet | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
 | Change a timeline audio clip's gain † | ● 6.1.10 | [`clips.gain`](../PROTOCOL.md#domain-controls) |
 
 ## Notes
@@ -210,7 +210,7 @@ Tasks marked † are less common and not counted above.
 | Edit note expressions in a launcher clip, by MIDI channel too | ◔ not yet | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Transpose a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
-| Quantize notes to the key | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
+| Quantize notes to the key | ◑ not yet — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
 
 ## Note operators
 

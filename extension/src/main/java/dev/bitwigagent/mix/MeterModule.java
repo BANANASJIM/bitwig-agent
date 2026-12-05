@@ -20,7 +20,7 @@ import java.util.*;
  */
 public final class MeterModule implements HostModule {
     static final Set<String> METHODS = Set.of("meters.get");
-    static final int RANGE = 128, MIN_WINDOW_MS = 50, MAX_WINDOW_MS = 5000;
+    static final int RANGE = 128;
     private final Scheduler scheduler;
     private final TrackWindow window;
     private final TrackRefs trackRefs;

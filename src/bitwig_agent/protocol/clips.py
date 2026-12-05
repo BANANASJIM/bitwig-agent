@@ -33,6 +33,7 @@ from bitwig_agent.protocol.launcher import (
     ScheduledArgs,
 )
 from bitwig_agent.protocol.limits import (
+    BATCH_ITEMS,
     BEAT_GRID,
     DURATION_RESOLUTION,
     DURATION_RESOLUTION_DIVISOR,
@@ -53,11 +54,9 @@ from bitwig_agent.protocol.sampler import DIVISIONS_MAX as SAMPLER_DIVISIONS
 from bitwig_agent.protocol.values import Expect
 
 MAX_ARRANGER_CLIP_BEATS = 65536
-MAX_TRANSFORM_TARGETS = 16
 MIN_EVENT_TEMPO, MAX_EVENT_TEMPO = 20, 9999
 """Bitwig's Set Event Tempo clamps its tempo to this range."""
 MAX_GAIN_DB = 24
-MAX_SPLIT_POINTS = 16
 MAX_SLICES = 128
 MAX_CLIP_NAME = 128
 MIDI_SUFFIXES = (".mid", ".midi")
@@ -820,7 +819,7 @@ ARRANGER_OPS = tuple(name for name, op in CLIP_OPS.items() if op.arranger)
 
 
 class ClipTransformArgs(StatusArgs):
-    targets: Annotated[list[ClipRef], Field(min_length=1, max_length=MAX_TRANSFORM_TARGETS)]
+    targets: Annotated[list[ClipRef], Field(min_length=1, max_length=BATCH_ITEMS)]
     op: str = Field(json_schema_extra={"enum": list(TRANSFORM_OPS)})
 
     @field_validator("op")
@@ -1009,7 +1008,7 @@ class NotesSetArgs(AnyClipTargetArgs):
 
 
 class ClipConsolidateArgs(StatusArgs):
-    targets: Annotated[list[ArrangerClipRef], Field(min_length=2, max_length=MAX_TRANSFORM_TARGETS)] = Field(
+    targets: Annotated[list[ArrangerClipRef], Field(min_length=2, max_length=BATCH_ITEMS)] = Field(
         description="Distinct arranger clips (lane refs) of one track."
     )
 
@@ -1026,7 +1025,7 @@ class ClipSplitArgs(StatusArgs):
     target: ArrangerClipRef
     at: list[Beats] = Field(
         min_length=1,
-        max_length=MAX_SPLIT_POINTS,
+        max_length=BATCH_ITEMS,
         description="Arranger beats, increasing, each strictly inside the clip.",
     )
 

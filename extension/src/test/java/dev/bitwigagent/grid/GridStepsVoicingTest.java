@@ -504,13 +504,14 @@ public final class GridStepsVoicingTest {
             GridParameterWriter.Entry entry =
                     new GridParameterWriter.Entry(MODULE, "DATA", steps(absent.json(0, 4), "[0.5]", false));
             assertRpcError(
-                    "native_unavailable", () -> none.setAll(absent.model.source, List.of(entry), () -> {}, () -> {}));
+                    "native_unavailable",
+                    () -> none.setAll(absent.model.source, List.of(entry), () -> Long.MAX_VALUE, () -> {}, () -> {}));
         }
         StepFixture batch = new StepFixture(256, 4);
         GridParameterWriter.Entry entry =
                 new GridParameterWriter.Entry(MODULE, "DATA", steps(batch.json(0, 4), "[0.7,0.8]", false));
-        JsonObject result =
-                batch.writer.setAll(batch.model.source, List.of(entry), () -> {}, () -> batch.op.markDispatched());
+        JsonObject result = batch.writer.setAll(
+                batch.model.source, List.of(entry), () -> Long.MAX_VALUE, () -> {}, () -> batch.op.markDispatched());
         JsonObject item = result.getAsJsonArray("writes").get(0).getAsJsonObject();
         assertTrue(
                 batch.calls == 1
@@ -525,7 +526,11 @@ public final class GridStepsVoicingTest {
             RpcException caught = assertThrows(
                     RpcException.class,
                     () -> stale.writer.setAll(
-                            stale.model.source, List.of(bad), () -> {}, () -> stale.op.markDispatched()));
+                            stale.model.source,
+                            List.of(bad),
+                            () -> Long.MAX_VALUE,
+                            () -> {},
+                            () -> stale.op.markDispatched()));
             assertTrue(!caught.unknown && stale.calls == 0, "a stale step entry fails the batch preflight");
         }
     }

@@ -979,7 +979,7 @@ public final class GridSnapshotReaderTest {
     }
 
     private static JsonObject batch(WriterFixture f, GridParameterWriter.Entry... entries) {
-        return f.writer.setAll(f.model.source, List.of(entries), () -> {}, () -> f.op.markDispatched());
+        return f.writer.setAll(f.model.source, List.of(entries), f.timeLeft, () -> {}, () -> f.op.markDispatched());
     }
 
     /** Settled without success: an error, a cancellation or a result with outcome unknown. */
@@ -1165,14 +1165,16 @@ public final class GridSnapshotReaderTest {
                 "native_unavailable",
                 () -> none.set(panels.model.source, new UUID(1, 1), "PANEL_ID", panel.request, () -> {}, () -> {}));
         assertRpcError(
-                "native_unavailable", () -> none.setAll(panels.model.source, List.of(panel), () -> {}, () -> {}));
+                "native_unavailable",
+                () -> none.setAll(panels.model.source, List.of(panel), () -> Long.MAX_VALUE, () -> {}, () -> {}));
         StringFixture strings = new StringFixture();
         GridParameterWriter bare =
                 new GridParameterWriter(strings.model.reader, strings.context.reader, null, null, null);
         GridParameterWriter.Entry text =
                 new GridParameterWriter.Entry(new UUID(1, 1), "TEXT_ID", stringRequest("before", "x"));
         assertRpcError(
-                "native_unavailable", () -> bare.setAll(strings.model.source, List.of(text), () -> {}, () -> {}));
+                "native_unavailable",
+                () -> bare.setAll(strings.model.source, List.of(text), () -> Long.MAX_VALUE, () -> {}, () -> {}));
         assertTrue(panels.calls == 0 && strings.calls == 0, "nothing is dispatched without a write binding");
     }
 
@@ -1202,7 +1204,8 @@ public final class GridSnapshotReaderTest {
         PanelFixture f = new PanelFixture();
         GridParameterWriter.Entry panel =
                 new GridParameterWriter.Entry(new UUID(1, 1), "PANEL_ID", request("boolean", "true", "false"));
-        JsonObject result = f.writer.setAll(f.model.source, List.of(panel), () -> {}, () -> f.op.markDispatched());
+        JsonObject result = f.writer.setAll(
+                f.model.source, List.of(panel), () -> Long.MAX_VALUE, () -> {}, () -> f.op.markDispatched());
         JsonObject entry = result.getAsJsonArray("writes").get(0).getAsJsonObject();
         assertTrue(
                 f.calls == 1
@@ -1218,11 +1221,40 @@ public final class GridSnapshotReaderTest {
         PanelFixture broken = new PanelFixture();
         broken.model.first.put(CHILDREN, List.of(broken.panel));
         RpcException error = assertThrows(RpcException.class, () -> {
-            broken.writer.setAll(broken.model.source, List.of(panel), () -> {}, () -> broken.op.markDispatched());
+            broken.writer.setAll(
+                    broken.model.source,
+                    List.of(panel),
+                    () -> Long.MAX_VALUE,
+                    () -> {},
+                    () -> broken.op.markDispatched());
         });
         assertTrue(
                 !error.unknown && broken.calls == 0 && !broken.op.dispatched(),
                 "an unresolvable panel coupling fails the batch before any write");
+    }
+
+    @Test
+    void batchStopsAtTheDeadlineAndReportsTheRestNotApplied() {
+        WriterFixture f = batchFixture();
+        f.timeLeft = () -> f.calls == 0 ? Long.MAX_VALUE : 0;
+        JsonObject result = batch(
+                f,
+                entry("LOCAL_ID", "true", "false"),
+                entry("OTHER_ID", "true", "false"),
+                entry("THIRD_ID", "true", "false"));
+        assertEquals(
+                List.of("applied", "not_applied/deadline", "not_applied/not_reached"),
+                outcomes(result.getAsJsonArray("writes")));
+        assertTrue(f.calls == 1 && result.get("written").getAsInt() == 1, "nothing is dispatched after the deadline");
+    }
+
+    @Test
+    void aDeadlineAfterAlreadyMatchedEntriesStillReportsThemAndTheRestNotApplied() {
+        WriterFixture f = batchFixture();
+        f.timeLeft = () -> 0;
+        JsonObject result = batch(f, entry("LOCAL_ID", "true", "true"), entry("OTHER_ID", "true", "false"));
+        assertEquals(List.of("already_matched", "not_applied/deadline"), outcomes(result.getAsJsonArray("writes")));
+        assertTrue(f.calls == 0 && result.get("written").getAsInt() == 0, "nothing is dispatched");
     }
 
     @Test
@@ -1661,8 +1693,8 @@ public final class GridSnapshotReaderTest {
         StringFixture batch = new StringFixture();
         GridParameterWriter.Entry entry =
                 new GridParameterWriter.Entry(new UUID(1, 1), "TEXT_ID", stringRequest("before", "batched"));
-        JsonObject result =
-                batch.writer.setAll(batch.model.source, List.of(entry), () -> {}, () -> batch.op.markDispatched());
+        JsonObject result = batch.writer.setAll(
+                batch.model.source, List.of(entry), () -> Long.MAX_VALUE, () -> {}, () -> batch.op.markDispatched());
         JsonObject item = result.getAsJsonArray("writes").get(0).getAsJsonObject();
         assertTrue(
                 batch.calls == 1
@@ -1676,7 +1708,11 @@ public final class GridSnapshotReaderTest {
         {
             RpcException caught = assertThrows(RpcException.class, () -> {
                 stalePre.writer.setAll(
-                        stalePre.model.source, List.of(bad), () -> {}, () -> stalePre.op.markDispatched());
+                        stalePre.model.source,
+                        List.of(bad),
+                        () -> Long.MAX_VALUE,
+                        () -> {},
+                        () -> stalePre.op.markDispatched());
             });
             assertTrue(!caught.unknown && stalePre.calls == 0, "stale string entry fails the batch preflight");
         }
@@ -2487,6 +2523,18 @@ public final class GridSnapshotReaderTest {
     }
 
     @Test
+    void connectionBatchStopsAtTheDeadlineAndReportsTheRestNotApplied() {
+        ConnectionFixture f = new ConnectionFixture();
+        f.extraInputs();
+        f.timeLeft = () -> f.calls == 0 ? Long.MAX_VALUE : 0;
+        HostOperation op = f.startBatch(List.of(f.request(null, f.output()), cable(f, "in2", new UUID(1, 2), null)));
+        f.next();
+        JsonObject result = op.result.join();
+        assertEquals(List.of("applied", "not_applied/deadline"), outcomes(result.getAsJsonArray("connections")));
+        assertTrue(f.calls == 1 && result.get("written").getAsInt() == 1, "nothing is dispatched after the deadline");
+    }
+
+    @Test
     void connectionBatchChecksEveryExpectationBeforeWriting() {
         ConnectionFixture f = new ConnectionFixture();
         f.extraInputs();
@@ -2621,9 +2669,9 @@ public final class GridSnapshotReaderTest {
             p.add("connections", list);
             return p;
         };
-        assertTrue(GridConnectionWriter.Request.parseBatch(body.apply(32)).size() == 32, "32 connections are accepted");
+        assertTrue(
+                GridConnectionWriter.Request.parseBatch(body.apply(200)).size() == 200, "200 connections are accepted");
         assertRpcError("invalid_params", () -> GridConnectionWriter.Request.parseBatch(body.apply(0)));
-        assertRpcError("invalid_params", () -> GridConnectionWriter.Request.parseBatch(body.apply(33)));
         JsonObject repeat = body.apply(2);
         repeat.getAsJsonArray("connections").get(1).getAsJsonObject().addProperty("targetPortKey", "in0");
         assertRpcError("invalid_params", () -> GridConnectionWriter.Request.parseBatch(repeat));
@@ -2773,6 +2821,8 @@ public final class GridSnapshotReaderTest {
     }
 
     public static final class ConnectionFixture implements GridConnectionWriter.Access {
+        java.util.function.LongSupplier timeLeft = () -> Long.MAX_VALUE;
+
         final Fixture model = new Fixture();
         final ModuleContextFixture context = new ModuleContextFixture();
         final Deque<Runnable> events = new ArrayDeque<>();
@@ -2848,11 +2898,12 @@ public final class GridSnapshotReaderTest {
 
         void editAll(
                 List<GridConnectionWriter.Request> requests,
+                java.util.function.LongSupplier timeLeft,
                 Runnable check,
                 Runnable dispatch,
                 java.util.function.Consumer<JsonObject> complete,
                 java.util.function.Consumer<Throwable> fail) {
-            writer.setAll(model.source, requests, check, dispatch, complete, fail);
+            writer.setAll(model.source, requests, timeLeft, check, dispatch, complete, fail);
         }
 
         HostOperation startBatch(List<GridConnectionWriter.Request> requests) {
@@ -2861,6 +2912,7 @@ public final class GridSnapshotReaderTest {
                 writer.setAll(
                         model.source,
                         requests,
+                        timeLeft,
                         () -> {
                             if (cancelled) throw Errors.notApplied(Reason.CANCELLED, "cancelled");
                         },
@@ -3026,6 +3078,8 @@ public final class GridSnapshotReaderTest {
 
     /** Real shared binding/context/writer logic over a semantic model, also used by queue-boundary tests. */
     static final class WriterFixture implements GridParameterWriter.Access {
+        java.util.function.LongSupplier timeLeft = () -> Long.MAX_VALUE;
+
         final Fixture model = inspectionFixture();
         final ContextFixture context = new ContextFixture();
         final HostOperation op = new HostOperation(Long.MAX_VALUE);
@@ -3074,7 +3128,7 @@ public final class GridSnapshotReaderTest {
         }
 
         JsonObject setAll(java.util.List<GridParameterWriter.Entry> entries, Runnable check, Runnable dispatch) {
-            return writer.setAll(model.source, entries, check, dispatch);
+            return writer.setAll(model.source, entries, () -> Long.MAX_VALUE, check, dispatch);
         }
 
         /** The writer's failure as the request reports it: once dispatched, unknown. */

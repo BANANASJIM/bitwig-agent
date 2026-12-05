@@ -173,7 +173,11 @@ public final class GridParameterWriter {
      * failure or unknown. Each write is the ordinary single guarded CAS; nothing is retried or rolled back.
      */
     public JsonObject setAll(
-            DeviceSources.Source source, java.util.List<Entry> entries, Runnable check, Runnable dispatch) {
+            DeviceSources.Source source,
+            java.util.List<Entry> entries,
+            java.util.function.LongSupplier timeLeft,
+            Runnable check,
+            Runnable dispatch) {
         StringBuilder rejected = new StringBuilder();
         Reason code = null;
         int failures = 0;
@@ -200,6 +204,8 @@ public final class GridParameterWriter {
         JsonArray writes = new JsonArray();
         boolean stopped = false;
         int written = 0;
+        long slowest = 0;
+        int processed = 0;
         for (Entry entry : entries) {
             JsonObject item = new JsonObject();
             item.addProperty("moduleId", entry.moduleId.toString());
@@ -209,7 +215,14 @@ public final class GridParameterWriter {
                 GridDiff.notApplied(item, Reason.NOT_REACHED);
                 continue;
             }
+            if (processed > 0 && GridDeadline.tooLate(timeLeft, slowest)) {
+                GridDiff.notApplied(item, Reason.DEADLINE);
+                stopped = true;
+                continue;
+            }
+            processed++;
             boolean[] sent = {false};
+            long started = System.nanoTime();
             try {
                 JsonObject one = set(source, entry.moduleId, entry.parameterId, entry.request, check, () -> {
                     dispatch.run();
@@ -230,6 +243,7 @@ public final class GridParameterWriter {
                 for (String key : new String[] {"previousCoupledParameter", "coupledParameter"})
                     if (one.has(key)) item.add(key, one.get(key));
                 if (one.get("mutationDispatched").getAsBoolean()) written++;
+                slowest = Math.max(slowest, System.nanoTime() - started);
             } catch (RuntimeException error) {
                 // Any failure after this entry's native dispatch may have landed, whatever the error says.
                 boolean unknown = sent[0] || error instanceof RpcException && ((RpcException) error).unknown;

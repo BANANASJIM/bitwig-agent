@@ -102,7 +102,7 @@ public final class ClipEditTest {
                 "invalid_params",
                 f.start("clips.transform", params("targets", JsonParser.parseString("[" + ref + "]"), "op", "bogus")));
         JsonArray many = new JsonArray();
-        for (int i = 0; i < 17; i++) many.add(ref);
+        for (int i = 0; i < 1025; i++) many.add(ref);
         assertRpcError("invalid_params", f.start("clips.transform", params("targets", many, "op", "doubleContent")));
     }
 
