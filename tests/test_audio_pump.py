@@ -1,4 +1,4 @@
-"""audio.pump on ducked tones with a known dip and recovery, and (when present) a real mix."""
+"""audio.pump on ducked tones with a known dip and recovery,."""
 
 import numpy as np
 import pytest
@@ -155,6 +155,19 @@ def test_bad_pump_arguments_are_refused(args):
     base = {"path": "/tmp/a.wav", "mode": "pump", "bpm": 120, **args}
     with pytest.raises(ValidationError):
         validate_call("audio.analyze", {k: v for k, v in base.items() if v is not None})
+
+
+def test_settled_reference_is_the_late_beat_level_and_pre_is_the_level_before_the_beat(tmp_path):
+    step_db = 2.0
+    beat_index = np.arange(int(10 * RATE)) // int(BEAT * RATE)
+    x = ducked(200) * 10 ** ((step_db * beat_index - 30) / 20)
+    path = write(tmp_path / "s.wav", x, x)
+    settled = run(path, mode="pump", bpm=BPM, bands=[[100, 400]], referenceLevel="settled")
+    pre = run(path, mode="pump", bpm=BPM, bands=[[100, 400]])
+    assert settled["referenceLevel"] == "settled"
+    assert pre["referenceLevel"] == "pre"
+    assert settled["bands"][0]["medianDipDb"] == pytest.approx(-DEPTH_DB, abs=0.6)
+    assert pre["bands"][0]["medianDipDb"] == pytest.approx(-DEPTH_DB + step_db, abs=0.6)
 
 
 def test_bands_above_nyquist_are_listed_as_skipped(tmp_path):

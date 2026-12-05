@@ -3,6 +3,7 @@
 import json
 
 import numpy as np
+import pyloudnorm
 import pytest
 from audio_support import BPM, RATE, run, steps, tone, write
 from pydantic import ValidationError
@@ -88,7 +89,6 @@ def test_bars_are_cut_per_section_and_only_full_bars_count(tmp_path):
 
 
 def test_bar_loudness_agrees_with_pyloudnorm(tmp_path):
-    pyloudnorm = pytest.importorskip("pyloudnorm")
     rng = np.random.default_rng(3)
     x = rng.normal(0, 0.1, 6 * RATE) * np.repeat([0.3, 1.0, 0.6], 2 * RATE)
     path = write(tmp_path / "n.wav", x, 0.7 * x)
