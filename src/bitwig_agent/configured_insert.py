@@ -14,11 +14,13 @@ from __future__ import annotations
 import dataclasses
 import difflib
 from collections.abc import Awaitable, Callable, Mapping
+from pathlib import PurePath
 from typing import Any
 
 from bitwig_agent.errors import NOT_REACHED, BridgeError, not_applied
+from bitwig_agent.grid.bundled import device_parameters
 from bitwig_agent.protocol import TOOLS
-from bitwig_agent.protocol.base import SUCCEEDED, Outcome, shared_verification, worst
+from bitwig_agent.protocol.base import SUCCEEDED, Outcome, ReasonError, shared_verification, worst
 
 MAX_CANDIDATES = 8
 PARAMETER_READ = {
@@ -194,7 +196,31 @@ async def insert_then(
     return report(method, created, steps, await execute(client, steps, timeout_ms))
 
 
+async def refuse_unknown_names(client: Any, args: dict[str, Any], timeout_ms: int) -> None:
+    insert = args["insert"]
+    if "params" not in args or insert["kind"] != "file" or not insert["path"].endswith(".bwdevice"):
+        return
+    status = await client.call("status", {"detail": "full"}, timeout_ms)
+    file = PurePath(insert["path"]).name
+    known = device_parameters(status["grid"].get("hostVersion")).get(file)
+    if known is None:
+        return
+    unknown = [key for key in args["params"] if key not in known["names"] + known["ids"]]
+    if unknown:
+        close = (
+            difflib.get_close_matches(unknown[0], known["names"], MAX_CANDIDATES, 0.5)
+            or known["names"][:MAX_CANDIDATES]
+        )
+        has = f"Names it has include: {', '.join(close)}." if close else "It has no parameters."
+        raise ReasonError(
+            "unknown_name",
+            f"{file} has no parameter named {', '.join(map(repr, unknown))}; nothing was inserted. {has}",
+            "devices.catalog {query, parameters: true} lists a device's parameter names; repeat devices.insert with those.",
+        )
+
+
 async def devices_insert(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    await refuse_unknown_names(client, args, timeout_ms)
     return await insert_then(device_steps, "devices.insert", client, args, timeout_ms)
 
 

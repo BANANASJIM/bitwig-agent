@@ -184,8 +184,10 @@ public final class ArrangerModuleTest {
                 lastRef = ref;
                 ops.add(op);
                 argsSeen.add(args);
-                JsonObject out = write(
-                        op.equals("delete") ? null : row(8, 4, ref.get("name").getAsString()), check, before);
+                JsonObject clip =
+                        op.equals("delete") ? null : row(8, 4, ref.get("name").getAsString());
+                if (op.equals("mute")) clip.add("muted", args.get("muted"));
+                JsonObject out = write(clip, check, before);
                 if (!op.equals("delete"))
                     out.add("previous", row(ref.get("start").getAsDouble(), 4, "Verse"));
                 return out;
@@ -522,6 +524,27 @@ public final class ArrangerModuleTest {
         assertEquals(Set.of("length"), x.lane.argsSeen.get(0).keySet());
         assertEquals(Set.of("name"), x.lane.argsSeen.get(1).keySet());
         assertEquals("applied", set.get("outcome").getAsString());
+    }
+
+    @Test
+    void aMuteForwardsOneEditAfterTheNameAndHasItsOwnFieldOutcome() {
+        Fixture x = new Fixture("Instrument");
+        JsonObject ref = arrangerClip(x.f.track(), 8, "Verse");
+        JsonObject set = x.call("clips.set", params("target", ref, "muted", true, "name", "Chorus"));
+        assertEquals(List.of("rename", "mute"), x.lane.ops);
+        assertEquals(Set.of("muted"), x.lane.argsSeen.get(1).keySet());
+        assertEquals("applied", set.get("outcome").getAsString());
+        JsonObject muted = set.getAsJsonObject("fields").getAsJsonObject("muted");
+        assertEquals("applied", muted.get("outcome").getAsString());
+        assertTrue(muted.get("requested").getAsBoolean());
+    }
+
+    @Test
+    void mutedIsRefusedOnALauncherClip() {
+        Fixture x = new Fixture("Instrument");
+        HostOperation op = x.start("clips.set", params("target", x.f.clip(0), "muted", true));
+        x.drain(op);
+        assertRpcError("unsupported_scope", op);
     }
 
     @Test

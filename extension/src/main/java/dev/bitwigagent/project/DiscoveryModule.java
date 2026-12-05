@@ -17,6 +17,7 @@ import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TrackWindow;
 import java.util.*;
+import java.util.function.BiConsumer;
 
 /** status: the brief project state, and with detail full the implemented surface plus each domain's section. */
 public final class DiscoveryModule implements HostModule {
@@ -32,6 +33,7 @@ public final class DiscoveryModule implements HostModule {
     private final MethodSpecs specs;
     private final Holds holds;
     private final List<HostModule> domains;
+    private final BiConsumer<HostOperation, JsonObject> provenance;
 
     /** {@code domains} is every registered module, read when status asks each for its section. */
     public DiscoveryModule(
@@ -43,7 +45,8 @@ public final class DiscoveryModule implements HostModule {
             Dialogs dialogs,
             MethodSpecs specs,
             Holds holds,
-            List<HostModule> domains) {
+            List<HostModule> domains,
+            BiConsumer<HostOperation, JsonObject> provenance) {
         this.host = host;
         this.application = application;
         this.transport = transport;
@@ -53,6 +56,7 @@ public final class DiscoveryModule implements HostModule {
         this.specs = specs;
         this.holds = holds;
         this.domains = domains;
+        this.provenance = provenance;
     }
 
     @Override
@@ -73,6 +77,7 @@ public final class DiscoveryModule implements HostModule {
     private JsonObject status(HostOperation operation, boolean full, Dialogs.Seen seen) {
         JsonObject result = new JsonObject();
         result.addProperty("hostVersion", host.getHostVersion());
+        provenance.accept(operation, result);
         result.addProperty("projectName", application.projectName().get());
         result.addProperty("engineActive", application.hasActiveEngine().get());
         result.addProperty("playing", transport.isPlaying().get());

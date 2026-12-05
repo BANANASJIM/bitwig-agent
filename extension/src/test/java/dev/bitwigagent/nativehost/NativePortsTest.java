@@ -3,6 +3,7 @@ package dev.bitwigagent.nativehost;
 import static dev.bitwigagent.RpcAssert.assertRpcError;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
@@ -48,7 +49,11 @@ public final class NativePortsTest {
         assertEquals(2, bound, "Grid and modulator reads bind and report their own availability");
         RpcException gated = assertRpcError(
                 Reason.NATIVE_UNAVAILABLE.wire(), () -> ports.keySignature().get(OP));
-        assertTrue(gated.getMessage().startsWith("The project key signature needs the native gate: Native access"));
+        String prefix = "The project key signature needs the native gate: ";
+        assertTrue(gated.getMessage().startsWith(prefix) && gated.getMessage().length() > prefix.length());
+        JsonObject status = new JsonObject();
+        ports.provenance(OP, status);
+        assertEquals(0, status.size());
         assertTrue(assertRpcError(
                         Reason.NATIVE_UNAVAILABLE.wire(),
                         () -> ports.modulatorEdits().get(OP))

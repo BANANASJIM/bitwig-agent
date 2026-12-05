@@ -1,6 +1,7 @@
 package dev.bitwigagent.nativehost;
 
 import com.bitwig.extension.controller.api.ControllerHost;
+import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerCopies;
 import dev.bitwigagent.arranger.ArrangerEdits;
 import dev.bitwigagent.arranger.ArrangerModule;
@@ -137,6 +138,10 @@ public final class NativePorts {
                 return runtime;
             }
         });
+    }
+
+    public void provenance(HostOperation op, JsonObject out) {
+        gate.apply(op).access().provenanceIfOpen(out);
     }
 
     NativePorts(Function<HostOperation, NativeHost> gate) {

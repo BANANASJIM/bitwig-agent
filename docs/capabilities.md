@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 86 of 122 common tasks (70%).**
+**Verified on Bitwig 6.1.10 (Linux): 84 of 123 common tasks (68%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 86 |
-| ◔ Available, not yet verified | 7 |
+| ● Verified | 84 |
+| ◔ Available, not yet verified | 10 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -29,8 +29,8 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 10 | 1 | 2 | 0 | `●●●●●●●●●●●●●●●◔◔◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
-| [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
+| [Arranger clips](#arranger-clips) | 17 | 9 | 2 | 6 | 0 | `●●●●●●●●●●●◔◔◑◑◑◑◑◑◑` |
+| [Clip launcher](#clip-launcher) | 12 | 10 | 1 | 1 | 0 | `●●●●●●●●●●●●●●●●●◔◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 3 | 1 | 3 | 0 | `●●●●●●●●●◔◔◑◑◑◑◑◑◑◑◑` |
@@ -79,6 +79,7 @@ Tasks marked † are less common and not counted above.
 |---|---|---|
 | Search preset files by name, folder, creator and category | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
+| List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
 | Insert a device or preset | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 | Drop a sample on a track to get a Sampler | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
 
@@ -91,11 +92,13 @@ Tasks marked † are less common and not counted above.
 | Place an audio or MIDI file on the timeline | ● 6.1.10 | [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Move a clip on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Copy a timeline clip, also to another track | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Resize a timeline clip | ◑ 6.1.10 · 6.1.7 — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Delete or rename a timeline clip | ● 6.1.10 · 6.1.7 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Resize a timeline clip | ◑ not yet — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Delete or rename a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Split a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Consolidate timeline clips into one | ● 6.1.10 · 6.1.7 | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
-| Set a timeline clip's loop on/off, start and length | ● 6.1.10 · 6.1.7 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Set a timeline clip's loop on/off, start and length | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Mute or unmute a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Set a timeline clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Edit the notes of an existing timeline clip | ◑ 6.1.10 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -114,14 +117,14 @@ Tasks marked † are less common and not counted above.
 | Stop all clips | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
 | Switch playback back to the arranger | ● 6.1.10 · 6.1.7 | [`launcher.returnToArrangement`](../PROTOCOL.md#domain-controls) |
 | Add, rename, duplicate and delete scenes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.list`](../PROTOCOL.md#scenes), [`scenes.insert`](../PROTOCOL.md#scenes), [`scenes.set`](../PROTOCOL.md#scenes), [`scenes.duplicate`](../PROTOCOL.md#scenes), [`scenes.delete`](../PROTOCOL.md#scenes) |
-| Set a launcher clip's name and color | ● 6.1.10 · 6.1.7 | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Set a launcher clip's name and color | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Create an empty clip or import a file into a launcher slot | ● 6.1.10 | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
 | Record into a launcher slot | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.record`](../PROTOCOL.md#domain-controls) |
 | Copy a launcher clip to the arranger | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Copy between arranger and launcher both ways, whole scenes too | ◑ 6.1.10 · 6.1.7 · 6.1.4 — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Double a launcher clip's content † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transform`](../PROTOCOL.md#domain-controls) |
-| Set a launcher clip's loop timing and Next Action † | ● 6.1.10 · 6.1.7 | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Set a launcher clip's Shuffle and Accent † | ● 6.1.10 · 6.1.7 | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Set a launcher clip's loop timing and Next Action † | ◔ not yet | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
+| Set a launcher clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
 | Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
 | Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ 6.1.10 — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
 

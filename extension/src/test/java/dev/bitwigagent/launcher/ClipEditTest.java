@@ -113,6 +113,7 @@ public final class ClipEditTest {
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "length", 8)));
         JsonObject arranger = arrangerRef(f, 8, "Verse");
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "loopEnabled", true)));
+        assertRpcError("unsupported_scope", f.start("clips.set", params("target", launcherRef, "muted", true)));
         assertRpcError(
                 "unsupported_scope",
                 f.start("clips.set", params("target", launcherRef, "loop", obj("{\"start\":1,\"length\":4}"))));
@@ -123,7 +124,6 @@ public final class ClipEditTest {
                         params("target", arranger, "name", "X", "expect", obj("{\"loop\":{\"length\":4}}"))));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "color", "#ff8800")));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "nextAction", "stop")));
-        assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "shuffle", false)));
         assertRpcError("unsupported_scope", f.start("clips.set", params("target", arranger, "launchMode", "gate")));
         assertRpcError(
                 "unsupported_scope",

@@ -131,7 +131,9 @@ public final class ArrangerEdits {
             Map.of("1/2", 2.0, "1/4", 1.0, "1/8", 0.5, "1/16", 0.25, "1/32", 0.125);
 
     /** The clips.set fields of an arranger clip that go through the arranger cursor clip, in write order. */
-    public static final List<String> TIMING = List.of("loopEnabled", "loop");
+    public static final List<String> TIMING = List.of("loopEnabled", "loop", "shuffle", "accent");
+
+    private static final List<String> GROOVE = List.of("shuffle", "accent");
 
     private static final String SELECTION = "selectionSideEffect", FOCUS = "focusSideEffect";
     /** Bitwig's Consolidate prints operators into fixed notes (User Guide, Operator Functions); the result says which. */
@@ -182,6 +184,8 @@ public final class ArrangerEdits {
         cursor.getLoopLength().markInterested();
         cursor.getPlayStart().markInterested();
         cursor.getPlayStop().markInterested();
+        cursor.getShuffle().markInterested();
+        cursor.getAccent().markInterested();
     }
 
     /** Whether a clip ref names an arranger clip (a lane position) rather than a launcher slot. */
@@ -454,23 +458,40 @@ public final class ArrangerEdits {
                     return row;
                 },
                 (step, located, row) -> {
-                    if (matches(p, row)) {
-                        step.result.complete(fields(p, row, Outcome.ALREADY_MATCHED));
+                    boolean groove = GROOVE.stream().anyMatch(p::has);
+                    if (!groove && matches(p, row)) {
+                        step.result.complete(fields(p, row, requested(p)));
                         return;
                     }
                     awaitCursor(step, s, row, () -> {
+                        JsonObject current = grooved(row);
+                        Set<String> already = new HashSet<>();
+                        for (String key : requested(p)) if (matches(key, p.get(key), current)) already.add(key);
+                        if (already.equals(requested(p))) {
+                            step.result.complete(fields(p, current, already));
+                            return;
+                        }
                         s.beforeWrite.run();
                         writeTiming(p);
                         awaitRow(step, s, ref, access, p, now -> {
                             s.settled();
-                            return fields(p, now, Outcome.APPLIED);
+                            return fields(p, now, already);
                         });
                     });
                 },
                 done);
     }
 
+    private JsonObject grooved(JsonObject row) {
+        JsonObject out = row.deepCopy();
+        out.addProperty("shuffle", cursor.getShuffle().get());
+        out.addProperty("accent", cursor.getAccent().get());
+        return out;
+    }
+
     private void writeTiming(JsonObject p) {
+        if (p.has("shuffle")) cursor.getShuffle().set(p.get("shuffle").getAsBoolean());
+        if (p.has("accent")) cursor.getAccent().setImmediately(p.get("accent").getAsDouble());
         if (p.has("loopEnabled"))
             cursor.isLoopEnabled().set(p.get("loopEnabled").getAsBoolean());
         if (p.has("loop")) {
@@ -490,7 +511,8 @@ public final class ArrangerEdits {
             JsonObject p,
             Function<JsonObject, JsonObject> matched) {
         long until = scheduler.deadlineUntil(step) - RESTORE_NANOS;
-        scheduler.afterNative(step, access::execute, () -> access.locate(s.track, ref, s.check), now -> {
+        scheduler.afterNative(step, access::execute, () -> access.locate(s.track, ref, s.check), located -> {
+            JsonObject now = grooved(located);
             if (matches(p, now)) step.result.complete(matched.apply(now));
             else if (scheduler.now() >= until) step.result.complete(unmatched(s, p, now));
             else scheduler.schedule(step, () -> awaitRow(step, s, ref, access, p, matched), Scheduler.POLL_MS);
@@ -510,7 +532,7 @@ public final class ArrangerEdits {
                                         observed(key, p.get(key), row),
                                         Outcome.APPLIED,
                                         null,
-                                        Verification.NATIVE_READBACK)
+                                        verification(key))
                                 : Results.unknownField(
                                         p.get(key), observed(key, p.get(key), row), Reason.READBACK_MISMATCH));
         JsonObject out = s.unresolved(
@@ -520,21 +542,32 @@ public final class ArrangerEdits {
     }
 
     /** Every requested field with {@code outcome}, compared with {@code row}. */
-    private static JsonObject fields(JsonObject p, JsonObject row, Outcome outcome) {
+    private static Set<String> requested(JsonObject p) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (String key : TIMING) if (p.has(key)) keys.add(key);
+        return keys;
+    }
+
+    private static JsonObject fields(JsonObject p, JsonObject row, Set<String> already) {
         JsonObject fields = new JsonObject();
-        for (String key : TIMING)
-            if (p.has(key))
-                fields.add(
-                        key,
-                        Results.field(
-                                p.get(key),
-                                observed(key, p.get(key), row),
-                                outcome,
-                                null,
-                                Verification.NATIVE_READBACK));
-        JsonObject out = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        for (String key : requested(p))
+            fields.add(
+                    key,
+                    Results.field(
+                            p.get(key),
+                            observed(key, p.get(key), row),
+                            already.contains(key) ? Outcome.ALREADY_MATCHED : Outcome.APPLIED,
+                            null,
+                            verification(key)));
+        JsonObject out = new JsonObject();
+        Results.stamp(
+                out, Results.worst(fields.asMap().values()), fields.asMap().values());
         out.add("fields", fields);
         return out;
+    }
+
+    private static Verification verification(String key) {
+        return GROOVE.contains(key) ? Verification.API_READBACK : Verification.NATIVE_READBACK;
     }
 
     private static boolean matches(JsonObject p, JsonObject row) {
@@ -543,8 +576,9 @@ public final class ArrangerEdits {
     }
 
     private static boolean matches(String key, JsonElement requested, JsonObject row) {
-        if (key.equals("loopEnabled"))
+        if (key.equals("loopEnabled") || key.equals("shuffle"))
             return requested.getAsBoolean() == row.get(key).getAsBoolean();
+        if (key.equals("accent")) return ValueMatch.NORMALIZED.matches(requested, row.get(key));
         if (!key.equals("loop"))
             return near(requested.getAsDouble(), row.get(key).getAsDouble());
         JsonObject loop = row.getAsJsonObject("loop");
