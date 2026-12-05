@@ -32,10 +32,11 @@ from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import jobs
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
@@ -47,14 +48,33 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 
 class Host:
-    """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
-    allows, up to that method's own ceiling; a render that outlives its wait is followed with jobs.get for up to as long again, and not once it is acknowledged."""
+    """The bridge client, counting what the run reads and renders. The request's timeoutMs is the wall budget of the
+    whole call: each call waits as long as what is left allows, up to that method's own ceiling, and a render still
+    running when it is spent (or acknowledged) ends the call as unknown."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, timeout_ms: int) -> None:
         self.client = client
+        self.timeout_ms = timeout_ms
+        self.until = jobs.clock() + timeout_ms / 1000
         self.reads = 0
         self.renders = 0
         self.render_seconds = 0.0
+
+    def remaining_ms(self) -> int:
+        return max(MIN_TIMEOUT_MS, int((self.until - jobs.clock()) * 1000))
+
+    def unfinished(self, handle: dict[str, Any]) -> dict[str, Any]:
+        job = handle["job"]["id"]
+        why = (
+            "was acknowledged" if handle["job"].get("acknowledged") else f"is still running after {self.timeout_ms} ms"
+        )
+        return unknown_result(
+            "not_observed",
+            f"The render of the tree ({job}) {why}, so nothing was measured and no run was stored.",
+            f"Follow the render with jobs.get {job}; once it has ended, call project.analyzeTree again with the same "
+            "arguments (timeoutMs is the whole call). A new run renders again: the files this render writes are not "
+            "reused, only measurements of files with identical content come from the cache (cost.cacheHits).",
+        )
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         timeout_ms = TOOLS[method].bound(timeout_ms)
@@ -64,7 +84,11 @@ class Host:
         self.renders += 1
         began = time.monotonic()
         try:
-            return await jobs.follow(self.client, await self.client.call(method, params, timeout_ms), timeout_ms)
+            first = await self.client.call(method, params, min(timeout_ms, self.remaining_ms()))
+            done = await jobs.follow(self.client, first, self.remaining_ms())
+            if jobs.is_running(done):
+                raise HostChanged(self.unfinished(done))
+            return done
         finally:
             self.render_seconds += time.monotonic() - began
 
@@ -364,7 +388,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     earlier = load_since(args) if "since" in args else None
     if earlier is not None:
         args = inherit(args, earlier)
-    host = Host(client)
+    host = Host(client, timeout_ms)
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))

@@ -147,7 +147,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     }
 
     private final class Job {
-        final String id = JobsModule.id(kind(), ++sequence), method;
+        final String id = JobsModule.id(kind(), session, ++sequence), method;
         final long started = scheduler.now();
         final List<String> ids;
         final List<JsonElement> sources;
@@ -217,6 +217,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     private final LauncherContent launcher;
     private volatile Job job;
+    private final String session;
     private int sequence;
     private static final String JOB = "render.job",
             QUARANTINE = "render.quarantine",
@@ -230,8 +231,9 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             Project project,
             TransportSafety transportSafety,
             PortHandle<Access> access,
-            Holds holds) {
-        this(scheduler, window, trackRefs, project, transportSafety, access, holds, null);
+            Holds holds,
+            String session) {
+        this(scheduler, window, trackRefs, project, transportSafety, access, holds, null, session);
     }
 
     public RenderModule(
@@ -242,7 +244,9 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             TransportSafety transportSafety,
             PortHandle<Access> access,
             Holds holds,
-            LauncherContent launcher) {
+            LauncherContent launcher,
+            String session) {
+        this.session = session;
         this.launcher = launcher;
         this.scheduler = scheduler;
         this.window = window;
@@ -252,7 +256,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         this.holds = holds;
         holds.job(JOB, this::rendering, this::returned, this::abandon);
         holds.job(FINISHED, this::finishedUnverified, this::returned, this::abandon);
-        holds.job(ABANDONED, this::abandonedRendering, () -> false, () -> {});
+        holds.watch(
+                ABANDONED,
+                this::abandonedRendering,
+                "Nothing to release: this hold clears when Bitwig's native render ends or the extension restarts; follow it with jobs.get.");
         this.access = access;
         this.epochs = new TrackEpochs(window);
     }
@@ -486,6 +493,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         next.handle = bridge.bounce(
                                 project, proxies, ids, start, end, tap, next.layout == null, check, before);
                     }
+                    op.pending = () -> running(next);
                     scheduler.schedule(op, () -> await(op, next, bridge, scheduler.deadlineUntil(op)), 0);
                 } catch (RuntimeException | Error error) {
                     settle(next, previous);

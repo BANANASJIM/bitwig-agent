@@ -58,7 +58,7 @@ SPECS: dict[str, ToolSpec] = {
         JobsGetArgs,
         JOBS_GET_DESCRIPTION,
         True,
-        examples=({"id": "render:1"},),
+        examples=({"id": "render:a1b2c3:1"},),
         wire=JobsHostArgs,
         wire_description=JOBS_GET_HOST_DESCRIPTION,
     ),

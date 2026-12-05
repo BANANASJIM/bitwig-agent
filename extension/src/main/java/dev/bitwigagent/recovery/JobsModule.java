@@ -34,9 +34,11 @@ public final class JobsModule implements HostModule {
 
     static final Pattern ID = Pattern.compile("([A-Za-z]+):([0-9a-z]+):[0-9]+");
 
-    public static volatile String session = UUID.randomUUID().toString().substring(0, 6);
+    public static String newSession() {
+        return UUID.randomUUID().toString().substring(0, 6);
+    }
 
-    public static String id(String kind, int sequence) {
+    public static String id(String kind, String session, int sequence) {
         return kind + ":" + session + ":" + sequence;
     }
 

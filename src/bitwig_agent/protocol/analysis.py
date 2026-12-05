@@ -177,8 +177,11 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
     "noise per node. timeoutMs (default and ceiling "
     + str(RENDER_TIMEOUT_MS)
-    + ") is how long each Bitwig call waits, not the run's length: a render that outlives it is followed with jobs.get "
-    "for up to as long again (not once acknowledged), then the call returns the running handle. A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
+    + ") is the wall budget of the whole call, renders included: a render that outlives its wait is followed with "
+    "jobs.get inside that budget. A render still running when the budget is spent, or acknowledged, ends the call as "
+    "outcome unknown, reason not_observed, nothing measured and no run stored; its next names the job to follow and "
+    "says to call again (a new run renders again; only measurements of files with identical content come from the "
+    "cache). A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
     "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
     "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "

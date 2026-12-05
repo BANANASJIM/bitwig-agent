@@ -116,6 +116,14 @@ public final class ErrorsTest {
                 job.result.join().getAsJsonObject("job").get("id").getAsString(),
                 "an unknown result names its job");
 
+        HostOperation pending = new HostOperation(Long.MAX_VALUE);
+        pending.markDispatched();
+        JsonObject handle = new JsonObject();
+        handle.addProperty("next", "Follow it with jobs.get.");
+        pending.pending = () -> handle;
+        pending.fail(Errors.notApplied(Reason.DEADLINE, "late"));
+        assertEquals(handle, pending.result.join(), "a deadline after the native job exists is its running handle");
+
         HostOperation expiring = new HostOperation(Long.MAX_VALUE);
         assertTrue(((RpcServer.Expiring) expiring.result).expire(), "an undispatched operation expires");
         assertTrue(((RpcException) assertThrows(CompletionException.class, expiring.result::join)

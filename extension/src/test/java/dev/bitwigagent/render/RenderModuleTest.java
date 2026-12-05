@@ -1060,6 +1060,12 @@ public final class RenderModuleTest {
         assertTrue(
                 sim.job("render:t:1").getAsJsonObject("job").get("acknowledged").getAsBoolean(),
                 "jobs.get still reports it");
+        assertTrue(
+                assertRpcError("busy", () -> sim.fixture.services.holds.ack("render.abandoned"))
+                        .next
+                        .contains("extension restarts"),
+                "the abandoned hold says when it clears");
+        assertUnknown("not_observed", sim.jobsGet("render:other:1"));
         sim.finish = true;
         HostOperation next = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(next);

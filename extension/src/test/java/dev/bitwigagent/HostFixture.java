@@ -41,10 +41,6 @@ public final class HostFixture {
 
     public final EditorSelection editorSelection = new EditorSelection();
 
-    static {
-        dev.bitwigagent.recovery.JobsModule.session = "t";
-    }
-
     public static final MethodSpecs SPECS = MethodSpecs.load();
     /** The ref schema the bundle exports, compiled by the extension's own validator. */
     public static final SchemaValidator REF_SCHEMA = refSchema();

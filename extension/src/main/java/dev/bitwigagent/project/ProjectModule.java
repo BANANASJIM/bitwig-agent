@@ -89,6 +89,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     private static final String PENDING = "project.saveAs";
 
     private volatile SaveJob job;
+    private final String session;
     private int sequence;
 
     public ProjectModule(
@@ -97,7 +98,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             Project project,
             ProjectState projectState,
             PortHandle<SaveAsAccess> access,
-            Holds holds) {
+            Holds holds,
+            String session) {
+        this.session = session;
         this.scheduler = scheduler;
         this.application = application;
         this.project = project;
@@ -413,7 +416,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
 
     /** One project.saveAs or project.save {collect}: its plan once resolved, and Bitwig's completion callback. */
     private final class SaveJob implements Completion {
-        final String id = JobsModule.id(kind(), ++sequence);
+        final String id = JobsModule.id(kind(), session, ++sequence);
         final String method, target;
         final long started = scheduler.now();
         final Collect collect;
@@ -553,6 +556,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                 next.dispatched = true;
                             },
                             next);
+                    op.pending = () -> running(next, next.done ? "verifying" : "saving");
                     scheduler.schedule(op, () -> awaitSaveAs(op, next, bridge), 0);
                 } catch (RuntimeException | Error error) {
                     if (!next.dispatched) {

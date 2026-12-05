@@ -220,13 +220,13 @@ def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_c
     assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
 
 
-def test_a_render_waits_as_long_as_asked_and_a_read_keeps_its_own_ceiling(tmp_path):
+def test_a_render_waits_for_what_is_left_of_the_budget_and_a_read_keeps_its_own_ceiling(tmp_path):
     host = TreeHost(tmp_path)
     params, _ = validate_call(
         "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 600000}
     )
     asyncio.run(execute.analyze_tree(host, params, 600000))
-    assert host.waits["export.audio"] == TOOLS["export.audio"].max_timeout_ms == 600000
+    assert 590000 < host.waits["export.audio"] <= TOOLS["export.audio"].max_timeout_ms == 600000
     reads = {m: w for m, w in host.waits.items() if m != "export.audio"}
     assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
 
@@ -246,7 +246,7 @@ def test_a_render_that_outlives_its_wait_is_followed_with_jobs_get_until_it_ends
     assert result["summary"]["nodes"] == 5
 
 
-def test_a_render_still_running_after_the_follow_bound_returns_the_running_handle(tmp_path, monkeypatch):
+def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_unknown(tmp_path, monkeypatch):
     now = [0.0]
 
     async def sleep(seconds):
@@ -258,8 +258,11 @@ def test_a_render_still_running_after_the_follow_bound_returns_the_running_handl
     host.follows, host.running = True, 10**9
     with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.result["job"]["state"] == "running"
-    assert "outcome" not in stopped.value.result
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "job" not in result
+    assert "jobs.get render:1" in result["next"]
+    assert "not reused" in result["next"]
     assert now[0] == 5.0
     assert host.calls.count("export.audio") == 1
 
@@ -272,7 +275,9 @@ def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "handle", lambda: handle)
     with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.result["job"]["acknowledged"] is True
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "acknowledged" in result["message"]
     assert "jobs.get" not in host.calls
 
 
