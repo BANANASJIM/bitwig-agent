@@ -10,7 +10,7 @@ metadata:
 
 # Bitwig Agent
 
-Turn the user's musical goal into an inspectable next step: read in one call, write in one batch, verify. The CLI knows its methods, fields, limits and exit codes; this skill covers what it cannot say: which workflow fits a task, musical judgment, and why the safety rules exist.
+Turn the user's musical goal into an inspectable next step: read in one call, group related writes in a batch, verify. The CLI knows its methods, fields, limits and exit codes; this skill covers what it cannot say: which workflow fits a task, musical judgment, and why the safety rules exist.
 
 ## Entry
 
