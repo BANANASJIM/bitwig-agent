@@ -15,6 +15,7 @@ stem's render cannot be proved unchanged. Files and `tree.json` live in the run 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import time
@@ -25,7 +26,7 @@ from typing import Any
 
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
-from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan
+from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan, pool
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
@@ -136,30 +137,32 @@ async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[
     return files, [await render(host, job, repeat_folder(run, i)) for i in range(1, REPEATS + 1)] if calibrate else []
 
 
-async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
-    """The audio.analyze envelope of each mode (the one measurement path), unchanged."""
-    results = {}
-    for mode in modes:
-        results[mode] = await pipewire.analyze(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
-    return results
+def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
+    """The audio.analyze envelope of each mode, as a pool worker measures one file."""
+    return {
+        mode: pipewire.analyze_sync(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
+        for mode in modes
+    }
 
 
 async def measure(
     files: dict[str, Path], modes: list[str], measuring: dict[str, Any], project: Path
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """The envelopes of each file, measured or taken from the metric cache; and how many came from it."""
-    out, hits = {}, 0
+    """The envelopes of each file, from the metric cache or a pool worker, and how many came from the cache."""
+    out: dict[str, dict[str, Any]] = {}
+    keys, tasks = {}, {}
     for node_id, path in files.items():
         key = cache.metric_key(cache.sha256(path), modes, measuring)
         found = cache.load_metric(project, key)
-        hits += found is not None
         if found is not None:
-            found = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}  # this run's file
+            out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
         else:
-            found = await analyze_modes(str(path), modes, measuring)
-            cache.store_metric(project, key, found)
-        out[node_id] = found
-    return out, hits
+            keys[node_id], tasks[node_id] = key, (str(path), modes, measuring)
+    async with contextlib.aclosing(pool.completed(analyze_modes, tasks)) as finished:
+        async for node_id, found in finished:
+            cache.store_metric(project, keys[node_id], found)
+            out[node_id] = found
+    return {node_id: out[node_id] for node_id in files}, len(files) - len(tasks)
 
 
 def calibration(

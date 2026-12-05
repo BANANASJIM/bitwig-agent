@@ -63,9 +63,9 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for m in ("notes.get", "notes.set")
     },
     **{
-        (m, f"notes.0.recurrence.{f}", "accept"): "recurrence.mask has one entry per pass, so a bound on length or "
+        (m, f"{field}.recurrence.{f}", "accept"): "recurrence.mask has one entry per pass, so a bound on length or "
         "mask is reachable only with a matching partner; rejects still run"
-        for m in ("clips.insert", "notes.set")
+        for m, field in (("clips.insert", "notes.0"), ("notes.set", "notes.0"), ("notes.set", "update"))
         for f in ("length", "mask")
     },
     **{
