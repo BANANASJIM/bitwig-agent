@@ -109,9 +109,12 @@ public final class ErrorsTest {
 
         HostOperation job = new HostOperation(Long.MAX_VALUE);
         job.markDispatched();
-        job.job = "render:1";
+        job.job = dev.bitwigagent.recovery.JobsModule.job("render:1", "export.audio", "unknown");
         job.fail(Errors.notApplied(Reason.DEADLINE, "late"));
-        assertEquals("render:1", job.result.join().get("job").getAsString(), "an unknown result names its job");
+        assertEquals(
+                "render:1",
+                job.result.join().getAsJsonObject("job").get("id").getAsString(),
+                "an unknown result names its job");
 
         HostOperation expiring = new HostOperation(Long.MAX_VALUE);
         assertTrue(((RpcServer.Expiring) expiring.result).expire(), "an undispatched operation expires");

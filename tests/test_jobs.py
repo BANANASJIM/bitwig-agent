@@ -78,7 +78,7 @@ async def test_a_finished_job_returns_the_original_result_with_job_attached_in_o
     assert isinstance(envelope, Result)
     assert not envelope.failed
     assert envelope.result == ended()
-    assert client.calls == [("jobs.get", {"id": "render:1"}, 10000)]
+    assert client.calls == [("jobs.get", {"id": "render:1"}, 60000)]
 
 
 @pytest.mark.anyio
@@ -143,10 +143,43 @@ async def test_follow_waits_until_the_job_ends_and_leaves_a_finished_result_alon
 
 
 @pytest.mark.anyio
+async def test_follow_stops_at_its_own_bound_and_not_once_acknowledged(clock):
+    client = Client(handle())
+    still = await jobs.follow(client, handle(), 2500)
+    assert still == handle()
+    assert clock[0] == 2.5
+    acknowledged = handle()
+    acknowledged["job"]["acknowledged"] = True
+    quiet = Client(ended())
+    assert await jobs.follow(quiet, acknowledged) == acknowledged
+    assert quiet.calls == []
+
+
+@pytest.mark.anyio
+async def test_a_job_the_host_lost_is_unknown_and_stops():
+    lost = {
+        "outcome": "unknown",
+        "reason": "not_observed",
+        "next": "Inspect the files, arranger.list and status; never resend it.",
+        "job": {"id": "render:abc:9", "state": "unknown"},
+    }
+    envelope = await call("jobs.get", {"id": "render:abc:9"}, Client(lost))
+    assert isinstance(envelope, Result)
+    assert envelope.failed
+    assert cli.exit_code(envelope) == cli.EXIT_UNKNOWN
+
+
+@pytest.mark.anyio
+async def test_the_host_poll_may_wait_as_long_as_a_bounce_readback_takes(clock):
+    client = Client(ended())
+    await call("jobs.get", {"id": "render:1"}, client)
+    assert client.calls[0][2] == 60000
+
+
+@pytest.mark.anyio
 async def test_a_write_that_outlives_its_wait_is_a_running_envelope_that_is_not_unknown():
     envelope = await call("export.audio", EXPORT["params"], Client(handle()))
     assert isinstance(envelope, Running)
-    assert envelope.payload == {"result": handle()}
     assert not envelope.failed
     assert "alternatives" not in envelope.result
 

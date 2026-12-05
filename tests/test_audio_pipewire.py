@@ -555,12 +555,13 @@ def test_capture_refuses_an_inactive_engine_before_touching_anything(tmp_path, m
     assert bridge.calls == [("status", {})]
 
 
-def test_capture_is_busy_while_a_render_job_is_running_and_touches_nothing(tmp_path, monkeypatch, pw):
+@pytest.mark.parametrize("hold", ["render.job", "render.abandoned"])
+def test_capture_is_busy_while_a_render_job_is_running_and_touches_nothing(tmp_path, monkeypatch, pw, hold):
     route("silent")
     bridge, spawned, params, timeout = capture(tmp_path, monkeypatch)
     bridge.holds = [
         {
-            "id": "render.job",
+            "id": hold,
             "ackable": False,
             "description": "A export.audio is still rendering natively; follow it with jobs.get render:1.",
         }

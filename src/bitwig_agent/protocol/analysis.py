@@ -178,7 +178,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "noise per node. timeoutMs (default and ceiling "
     + str(RENDER_TIMEOUT_MS)
     + ") is how long each Bitwig call waits, not the run's length: a render that outlives it is followed with jobs.get "
-    "until it ends. A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
+    "for up to as long again (not once acknowledged), then the call returns the running handle. A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
     "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
     "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "

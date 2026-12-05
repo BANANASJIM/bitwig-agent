@@ -418,7 +418,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         final long started = scheduler.now();
         final Collect collect;
         volatile ProjectSaveAsPlan plan;
-        volatile boolean dispatched, done, refused, returned;
+        volatile boolean dispatched, done, refused, returned, abandoned;
         volatile String failure;
 
         SaveJob(String method, String target, Collect collect) {
@@ -524,7 +524,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         job = next;
         String held = "A " + next.method + " to " + next.target
                 + " has no native completion callback yet; follow it with jobs.get " + next.id + ".";
-        holds.job(PENDING, () -> held, () -> next.returned, () -> holds.release(PENDING));
+        holds.job(PENDING, () -> held, () -> next.returned, () -> {
+            next.abandoned = true;
+            holds.release(PENDING);
+        });
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
             bridge.execute(() -> {
@@ -546,7 +549,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                             () -> {
                                 scheduler.check(op);
                                 op.markDispatched();
-                                op.job = next.id;
+                                op.job = JobsModule.job(next.id, next.method, "unknown");
                                 next.dispatched = true;
                             },
                             next);
@@ -621,7 +624,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 current.method,
                 phase,
                 TimeUnit.NANOSECONDS.toMillis(scheduler.now() - current.started),
-                false);
+                current.abandoned);
     }
 
     private void evidence(JsonObject result, SaveJob current, SaveAsAccess bridge) {
@@ -663,7 +666,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     public void job(HostOperation op, String id) {
         scheduler.check(op);
         SaveJob current = job;
-        if (current == null || !current.dispatched || !current.id.equals(id)) throw JobsModule.unknownJob(id);
+        if (current == null || !current.dispatched || !current.id.equals(id)) {
+            JobsModule.lost(op, id);
+            return;
+        }
         if (!current.done) {
             op.result.complete(running(current, "saving"));
             return;
@@ -680,6 +686,6 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             row.addProperty("failure", failure);
         } else if (outcome == Outcome.UNKNOWN) row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
         evidence(row, current, bridge);
-        op.result.complete(JobsModule.ended(row, current.id, current.method, "completed", false));
+        op.result.complete(JobsModule.ended(row, current.id, current.method, "completed", current.abandoned));
     }
 }

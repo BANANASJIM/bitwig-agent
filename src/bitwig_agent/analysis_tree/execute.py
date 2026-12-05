@@ -48,7 +48,7 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 class Host:
     """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
-    allows, up to that method's own ceiling; a render that outlives its wait is followed with jobs.get until it ends."""
+    allows, up to that method's own ceiling; a render that outlives its wait is followed with jobs.get for up to as long again, and not once it is acknowledged."""
 
     def __init__(self, client: Any) -> None:
         self.client = client
@@ -64,7 +64,7 @@ class Host:
         self.renders += 1
         began = time.monotonic()
         try:
-            return await jobs.follow(self.client, await self.client.call(method, params, timeout_ms))
+            return await jobs.follow(self.client, await self.client.call(method, params, timeout_ms), timeout_ms)
         finally:
             self.render_seconds += time.monotonic() - began
 

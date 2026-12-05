@@ -115,8 +115,8 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
 
 def test_the_bundle_bounds_a_composed_job_follow_up_by_what_the_host_validates():
     bundled = export_bundle()["methods"]["jobs.get"]
-    assert (bundled["defaultTimeoutMs"], bundled["maxTimeoutMs"]) == (5000, 10000)
-    assert bundled["inputSchema"]["properties"]["timeoutMs"]["maximum"] == 10000
+    assert (bundled["defaultTimeoutMs"], bundled["maxTimeoutMs"]) == (5000, 60000)
+    assert bundled["inputSchema"]["properties"]["timeoutMs"]["maximum"] == 60000
     assert TOOLS["jobs.get"].description != bundled["description"]
 
 

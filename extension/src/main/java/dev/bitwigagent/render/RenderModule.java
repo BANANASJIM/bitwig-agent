@@ -218,7 +218,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     private final LauncherContent launcher;
     private volatile Job job;
     private int sequence;
-    private static final String JOB = "render.job", QUARANTINE = "render.quarantine", FINISHED = "render.finished";
+    private static final String JOB = "render.job",
+            QUARANTINE = "render.quarantine",
+            FINISHED = "render.finished",
+            ABANDONED = "render.abandoned";
 
     public RenderModule(
             Scheduler scheduler,
@@ -249,6 +252,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         this.holds = holds;
         holds.job(JOB, this::rendering, this::returned, this::abandon);
         holds.job(FINISHED, this::finishedUnverified, this::returned, this::abandon);
+        holds.job(ABANDONED, this::abandonedRendering, () -> false, () -> {});
         this.access = access;
         this.epochs = new TrackEpochs(window);
     }
@@ -271,6 +275,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         return current != null && current.dispatched && !current.done() && !current.abandoned
                 ? "A " + current.describe() + " is still rendering natively; follow it with jobs.get " + current.id
                         + "."
+                : null;
+    }
+
+    private String abandonedRendering() {
+        Job current = job;
+        return current != null && current.dispatched && current.abandoned && !current.done()
+                ? "The acknowledged " + current.describe() + " is still rendering natively."
                 : null;
     }
 
@@ -460,7 +471,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     Runnable before = () -> {
                         check.run();
                         op.markDispatched();
-                        op.job = next.id;
+                        op.job = JobsModule.job(next.id, next.method, "unknown");
                         next.dispatched = true;
                     };
                     if (export) {
@@ -583,10 +594,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 scheduler.schedule(
                         op,
                         () -> {
-                            boolean waiting = current.bounce()
-                                    && !evaluation.get("verified").getAsBoolean()
-                                    && !evaluation.get("changed").getAsBoolean()
-                                    && scheduler.now() - current.doneAt < applyGraceNanos;
+                            boolean waiting = waiting(current, evaluation);
                             if (waiting && scheduler.now() < until) {
                                 scheduler.schedule(op, () -> await(op, current, bridge, until), Scheduler.POLL_MS);
                                 return;
@@ -602,6 +610,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 op.fail(error);
             }
         });
+    }
+
+    private boolean waiting(Job current, JsonObject evaluation) {
+        return current.bounce()
+                && !evaluation.get("verified").getAsBoolean()
+                && !evaluation.get("changed").getAsBoolean()
+                && scheduler.now() - current.doneAt < applyGraceNanos;
     }
 
     /** Document thread for bounce (arranger readback); export reads only files. */
@@ -844,31 +859,38 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         current.reported = true;
     }
 
+    private String detail(Job current, Outcome outcome, JsonObject evaluation) {
+        boolean bounce = current.bounce();
+        String message = bounce
+                ? outcome == Outcome.UNKNOWN
+                        ? "Bitwig finished the bounce but the arranger readback differs from one new audio clip over the range; inspect arranger.list on its tracks, then ack "
+                                + QUARANTINE + ". Never retry: "
+                        : "Bitwig finished the bounce job without changing any lane (Bitwig reports the reason as a notification): "
+                : "Bitwig finished the export job but the files did not verify"
+                        + (outcome == Outcome.NOT_APPLIED
+                                ? "; nothing was written (Bitwig reports the reason as a notification)"
+                                : "; inspect them, never retry")
+                        + ": ";
+        return message
+                + evaluation.get(bounce ? "tracks" : "files")
+                + (evaluation.has("problem") ? " " + evaluation.get("problem").getAsString() : "");
+    }
+
     private void complete(HostOperation op, Job current, Access bridge, JsonObject evaluation, Layout listed) {
         Outcome outcome = outcome(evaluation);
         report(current, outcome);
-        boolean bounce = current.bounce();
         if (outcome != Outcome.APPLIED) {
-            String message = bounce
-                    ? outcome == Outcome.UNKNOWN
-                            ? "Bitwig finished the bounce but the arranger readback differs from one new audio clip over the range; inspect arranger.list on its tracks, then ack "
-                                    + QUARANTINE + ". Never retry: "
-                            : "Bitwig finished the bounce job without changing any lane (Bitwig reports the reason as a notification): "
-                    : "Bitwig finished the export job but the files did not verify"
-                            + (outcome == Outcome.NOT_APPLIED
-                                    ? "; nothing was written (Bitwig reports the reason as a notification)"
-                                    : "; inspect them, never retry")
-                            + ": ";
-            String detail = message
-                    + evaluation.get(bounce ? "tracks" : "files")
-                    + (evaluation.has("problem")
-                            ? " " + evaluation.get("problem").getAsString()
-                            : "");
+            String detail = detail(current, outcome, evaluation);
             Reason reason = failure(current, outcome);
             if (outcome == Outcome.NOT_APPLIED) op.result.completeExceptionally(Errors.notApplied(reason, detail));
             else op.fail(Errors.unknown(reason, detail));
             return;
         }
+        op.result.complete(applied(current, bridge, evaluation, listed));
+    }
+
+    private JsonObject applied(Job current, Access bridge, JsonObject evaluation, Layout listed) {
+        boolean bounce = current.bounce();
         JsonObject result =
                 Results.outcome(Outcome.APPLIED, bounce ? Verification.NATIVE_READBACK : Verification.FILE_READBACK);
         common(result, current, bridge);
@@ -886,7 +908,24 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 result.addProperty("next", fixNext(current.fixes));
             }
         }
-        op.result.complete(result);
+        return result;
+    }
+
+    private JsonObject ended(Job current, Access bridge, JsonObject evaluation, Layout listed) {
+        Outcome outcome = outcome(evaluation);
+        report(current, outcome);
+        if (outcome == Outcome.APPLIED)
+            return ended(applied(current, bridge, evaluation, listed), current, "completed");
+        JsonObject row = Results.outcome(outcome, Verification.NATIVE_READBACK);
+        common(row, current, bridge);
+        row.addProperty("reason", failure(current, outcome).wire());
+        row.addProperty("message", detail(current, outcome, evaluation));
+        if (outcome == Outcome.UNKNOWN)
+            row.addProperty(
+                    "next",
+                    "Inspect " + (current.bounce() ? "arranger.list on its tracks" : "the files") + "; never retry.");
+        row.add(current.bounce() ? "tracks" : "files", evaluation.get(current.bounce() ? "tracks" : "files"));
+        return ended(row, current, "completed");
     }
 
     /**
@@ -955,7 +994,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     public void job(HostOperation op, String id) {
         scheduler.check(op);
         Job current = job;
-        if (current == null || !current.dispatched || !current.id.equals(id)) throw JobsModule.unknownJob(id);
+        if (current == null || !current.dispatched || !current.id.equals(id)) {
+            JobsModule.lost(op, id);
+            return;
+        }
         Access bridge = access.get(op);
         if (current.handle == null) {
             if (!current.settled) {
@@ -982,20 +1024,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 scheduler.schedule(
                         op,
                         () -> {
-                            Outcome outcome = outcome(evaluation);
-                            report(current, outcome);
-                            JsonObject row = new JsonObject();
-                            common(row, current, bridge);
-                            Results.stamp(
-                                    row,
-                                    outcome,
-                                    current.bounce() ? Verification.NATIVE_READBACK : Verification.FILE_READBACK);
-                            if (outcome != Outcome.APPLIED)
-                                row.addProperty(
-                                        "reason", failure(current, outcome).wire());
-                            String key = current.bounce() ? "tracks" : "files";
-                            row.add(key, evaluation.get(key));
-                            op.result.complete(ended(row, current, "completed"));
+                            if (waiting(current, evaluation)) op.result.complete(running(current));
+                            else op.result.complete(ended(current, bridge, evaluation, now));
                         },
                         0);
             } catch (RuntimeException | Error error) {

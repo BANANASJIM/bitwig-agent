@@ -34,7 +34,7 @@ CAPTURE_PREFIX = "bwagent-capture-"
 TOOLS_NEEDED = ("pw-link", "pactl", "pw-record")
 RUN_TIMEOUT = 5.0
 RATE = 48000
-RENDER_HOLD = "render.job"
+RENDER_HOLDS = ("render.job", "render.abandoned")
 
 
 def capture_node() -> str:
@@ -70,7 +70,7 @@ async def require_ready(bridge: Any, timeout_ms: int) -> None:
     """Fail fast when status observes a render running or the audio engine inactive: a capture would be corrupted or
     only record silence."""
     status = await bridge.call("status", {}, min(timeout_ms, 5000))
-    rendering = next((h for h in status.get("holds", ()) if h["id"] == RENDER_HOLD), None)
+    rendering = next((h for h in status.get("holds", ()) if h["id"] in RENDER_HOLDS), None)
     if rendering is not None:
         raise bridge_error(
             "busy",

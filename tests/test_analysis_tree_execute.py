@@ -246,6 +246,36 @@ def test_a_render_that_outlives_its_wait_is_followed_with_jobs_get_until_it_ends
     assert result["summary"]["nodes"] == 5
 
 
+def test_a_render_still_running_after_the_follow_bound_returns_the_running_handle(tmp_path, monkeypatch):
+    now = [0.0]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(execute.jobs, "sleep", sleep)
+    monkeypatch.setattr(execute.jobs, "clock", lambda: now[0])
+    host = TreeHost(tmp_path)
+    host.follows, host.running = True, 10**9
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    assert stopped.value.result["job"]["state"] == "running"
+    assert "outcome" not in stopped.value.result
+    assert now[0] == 5.0
+    assert host.calls.count("export.audio") == 1
+
+
+def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    host.follows, host.running = True, 10**9
+    handle = host.handle()
+    handle["job"]["acknowledged"] = True
+    monkeypatch.setattr(host, "handle", lambda: handle)
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    assert stopped.value.result["job"]["acknowledged"] is True
+    assert "jobs.get" not in host.calls
+
+
 def test_a_followed_render_that_ends_in_an_error_stops_the_run_with_that_error(tmp_path, monkeypatch):
     host = TreeHost(tmp_path)
     host.follows = True

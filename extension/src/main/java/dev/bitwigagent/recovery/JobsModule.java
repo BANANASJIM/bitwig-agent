@@ -6,16 +6,19 @@ import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /** {@code jobs.get}: the state of a long operation whose request returned a running {@code job} handle. */
 public final class JobsModule implements HostModule {
     static final Set<String> METHODS = Set.of("jobs.get");
 
-    /** A domain that runs long operations; job ids are {@code <kind>:<n>}. */
+    /** A domain that runs long operations; job ids are {@code <kind>:<session>:<n>}. */
     public interface Source {
         String kind();
 
@@ -29,8 +32,27 @@ public final class JobsModule implements HostModule {
         for (Source source : sources) this.sources.put(source.kind(), source);
     }
 
+    static final Pattern ID = Pattern.compile("([A-Za-z]+):([0-9a-z]+):[0-9]+");
+
+    public static volatile String session = UUID.randomUUID().toString().substring(0, 6);
+
     public static String id(String kind, int sequence) {
-        return kind + ":" + sequence;
+        return kind + ":" + session + ":" + sequence;
+    }
+
+    public static void lost(HostOperation op, String id) {
+        JsonObject result = Results.unknown();
+        result.addProperty("reason", Reason.NOT_OBSERVED.wire());
+        result.addProperty(
+                "message",
+                "This host has no job " + id + " (the extension restarted, or a later job replaced it): the job's"
+                        + " outcome is not known.");
+        result.addProperty("next", "Inspect the files, arranger.list and status; never resend it.");
+        op.result.complete(ended(result, id, null, "unknown", false));
+    }
+
+    public static JsonObject job(String id, String method, String state) {
+        return descriptor(id, method, state, false);
     }
 
     public static RpcException unknownJob(String id) {
@@ -57,7 +79,7 @@ public final class JobsModule implements HostModule {
     private static JsonObject descriptor(String id, String method, String state, boolean acknowledged) {
         JsonObject job = new JsonObject();
         job.addProperty("id", id);
-        job.addProperty("method", method);
+        if (method != null) job.addProperty("method", method);
         job.addProperty("state", state);
         if (acknowledged) job.addProperty("acknowledged", true);
         return job;
@@ -77,8 +99,8 @@ public final class JobsModule implements HostModule {
     @Override
     public void dispatch(HostOperation operation, String method, JsonObject params) {
         String id = params.get("id").getAsString();
-        int colon = id.lastIndexOf(':');
-        Source source = colon < 0 ? null : sources.get(id.substring(0, colon));
+        var form = ID.matcher(id);
+        Source source = form.matches() ? sources.get(form.group(1)) : null;
         if (source == null) throw unknownJob(id);
         source.job(operation, id);
     }

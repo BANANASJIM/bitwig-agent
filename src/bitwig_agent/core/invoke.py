@@ -42,10 +42,6 @@ class Result:
 class Running:
     result: dict[str, Any]
 
-    @property
-    def payload(self) -> dict[str, Any]:
-        return {"result": self.result}
-
     failed = False
     stops = True
 

@@ -13,6 +13,10 @@ class JobsGetArgs(IdArgs):
     timeoutMs: int = long_timeout(RENDER_DEFAULT_TIMEOUT_MS, RENDER_TIMEOUT_MS)
 
 
+class JobsHostArgs(IdArgs):
+    timeoutMs: int = long_timeout()
+
+
 class AckArgs(IdArgs):
     # A Grid device hold re-reads the whole graph before it is released.
     timeoutMs: int = long_timeout()
@@ -35,15 +39,17 @@ JOBS_GET_DESCRIPTION = (
     + str(RENDER_TIMEOUT_MS)
     + ") and returns as soon as the job ends. Still running: the same handle again, job.progress {phase, elapsedMs}; "
     "call jobs.get again. Ended: the original call's own result at the top level (outcome, verification, files or "
-    "tracks, reason...), verified now, with job {id, method, state, elapsedMs} attached, so its outcome and exit code "
+    "tracks, reason, message, next, elapsedMs...), verified now, with job {id, method, state, acknowledged?} attached, so its outcome and exit code "
     "mean what the original call's would have. state unknown (dispatched, but Bitwig showed no job) is outcome "
-    "unknown: inspect the real state, never retry. Only the current job of its kind is known (another id: "
-    "target_not_found). A bounce whose first verification is unknown refuses further bounces until you inspect "
+    "unknown: inspect the real state, never retry. Only the current job of its kind is known: an id this host "
+    "session never issued or a replaced job (the extension restarted, or a later job took over) is also outcome "
+    "unknown, reason not_observed, state unknown: inspect the files or arranger.list and status, never resend; a "
+    "malformed id is target_not_found. A bounce whose first verification is unknown refuses further bounces until you inspect "
     "arranger.list and ack the hold. Read-only."
 )
 JOBS_GET_HOST_DESCRIPTION = (
     "State of the current long job, at once: {job:{id, method, state:running, progress}, next} while it runs, else the "
-    "original call's result evaluated now with job {id, method, state, elapsedMs} attached."
+    "original call's result evaluated now with job {id, method, state, acknowledged?} attached."
 )
 
 SPECS: dict[str, ToolSpec] = {
@@ -53,7 +59,7 @@ SPECS: dict[str, ToolSpec] = {
         JOBS_GET_DESCRIPTION,
         True,
         examples=({"id": "render:1"},),
-        wire=IdArgs,
+        wire=JobsHostArgs,
         wire_description=JOBS_GET_HOST_DESCRIPTION,
     ),
 }

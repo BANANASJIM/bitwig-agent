@@ -87,9 +87,12 @@ public final class ProjectModuleTest {
         HostOperation op = sim.start(sim.root.resolve("Song/Song.bwproject"), false);
         sim.drain();
         JsonObject result = assertUnknown("job_failed", op);
-        assertEquals("saveAs:1", result.get("job").getAsString(), "the unknown result names its job");
+        assertEquals(
+                "saveAs:t:1",
+                result.getAsJsonObject("job").get("id").getAsString(),
+                "the unknown result names its job");
         assertTrue(sim.holds().isEmpty(), "the failed job holds nothing");
-        JsonObject job = sim.job("saveAs:1");
+        JsonObject job = sim.job("saveAs:t:1");
         assertEquals("unknown", job.get("outcome").getAsString());
         assertEquals("job_failed", job.get("reason").getAsString());
         sim.throwAfter = false;
@@ -109,7 +112,13 @@ public final class ProjectModuleTest {
         assertRunning(running);
         silent.fixture.services.holds.ack("project.saveAs");
         assertTrue(silent.holds().isEmpty(), "ack released the save hold");
-        assertEquals("running", state(silent.job("saveAs:1")), "jobs.get still follows it");
+        assertEquals("running", state(silent.job("saveAs:t:1")), "jobs.get still follows it");
+        assertTrue(
+                silent.job("saveAs:t:1")
+                        .getAsJsonObject("job")
+                        .get("acknowledged")
+                        .getAsBoolean(),
+                "the handle says the save was acknowledged");
         silent.silent = false;
         silent.openProject("Other");
         HostOperation save = silent.call("project.save", 5000);
@@ -127,7 +136,7 @@ public final class ProjectModuleTest {
         HostOperation second = silent.start(silent.root.resolve("Again/Again.bwproject"), false, 150);
         silent.drainUntil(second);
         assertEquals(
-                "saveAs:2",
+                "saveAs:t:2",
                 assertRunning(second).getAsJsonObject("job").get("id").getAsString());
         stale.completed();
         assertEquals(1, silent.holds().size(), "the first save's callback leaves the second save held");
@@ -143,7 +152,7 @@ public final class ProjectModuleTest {
         sim.drain();
         assertRpcError("not_ready", op);
         assertTrue(sim.holds().isEmpty() && sim.dispatches == 0, "nothing was dispatched or held");
-        assertRpcError("target_not_found", sim.jobsGet("saveAs:1"));
+        assertUnknown("not_observed", sim.jobsGet("saveAs:t:1"));
     }
 
     @Test
@@ -265,7 +274,7 @@ public final class ProjectModuleTest {
                         && !result.has("status"),
                 "applied only with callback, written file, isModified=false and the new name");
         assertTrue(sim.holds().isEmpty(), "completed callback leaves nothing in flight");
-        JsonObject job = sim.job("saveAs:1");
+        JsonObject job = sim.job("saveAs:t:1");
         assertTrue(
                 job.getAsJsonObject("job").get("method").getAsString().equals("project.saveAs")
                         && state(job).equals("completed")
@@ -277,9 +286,9 @@ public final class ProjectModuleTest {
         assertRpcError("target_exists", again);
         assertTrue(sim.dispatches == 1, "existing target is refused before dispatch");
         assertTrue(
-                sim.job("saveAs:1").get("outcome").getAsString().equals("applied"),
+                sim.job("saveAs:t:1").get("outcome").getAsString().equals("applied"),
                 "a save refused before dispatch keeps the previous job current");
-        assertRpcError("target_not_found", sim.jobsGet("saveAs:2"));
+        assertUnknown("not_observed", sim.jobsGet("saveAs:t:2"));
         // Name must change too: a stale name keeps the result unknown.
         Sim stale = new Sim();
         stale.renames = false;
@@ -287,14 +296,14 @@ public final class ProjectModuleTest {
         stale.drainUntil(op);
         result = assertRunning(op);
         assertTrue(
-                result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:1")
+                result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:t:1")
                         && result.getAsJsonObject("job")
                                 .getAsJsonObject("progress")
                                 .get("phase")
                                 .getAsString()
                                 .equals("verifying"),
                 "completion without the expected project name is still verifying");
-        job = stale.job("saveAs:1");
+        job = stale.job("saveAs:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("unknown")
                         && job.get("reason").getAsString().equals("readback_mismatch"),
@@ -309,7 +318,7 @@ public final class ProjectModuleTest {
         refused.drain();
         RpcException error = assertRpcError("host_refused", op);
         assertTrue(!error.unknown && error.getMessage().contains("already"), "native refusal is an error");
-        JsonObject job = refused.job("saveAs:1");
+        JsonObject job = refused.job("saveAs:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("not_applied")
                         && job.get("reason").getAsString().equals("host_refused")
@@ -324,7 +333,7 @@ public final class ProjectModuleTest {
                 "native failure after the job started is unknown");
         assertTrue(failed.holds().isEmpty(), "a failure callback also ends the job");
         assertTrue(
-                failed.job("saveAs:1").get("outcome").getAsString().equals("unknown"),
+                failed.job("saveAs:t:1").get("outcome").getAsString().equals("unknown"),
                 "jobs.get keeps the failure unknown");
     }
 
@@ -341,7 +350,7 @@ public final class ProjectModuleTest {
                                 .get("phase")
                                 .getAsString()
                                 .equals("saving")
-                        && result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:1"),
+                        && result.getAsJsonObject("job").get("id").getAsString().equals("saveAs:t:1"),
                 "no callback within the wait is a running handle with its job, never retried");
         assertTrue(
                 silent.dispatches == 1
@@ -350,15 +359,15 @@ public final class ProjectModuleTest {
                 "a pending native save whose request returned is a job hold ack may give up");
         HostOperation busy = silent.start(silent.root.resolve("Again/Again.bwproject"), false);
         silent.drain();
-        assertTrue(assertRpcError("busy", busy).next.contains("jobs.get saveAs:1"), "busy points at jobs.get");
+        assertTrue(assertRpcError("busy", busy).next.contains("jobs.get saveAs:t:1"), "busy points at jobs.get");
         HostOperation save = silent.fixture.submit(silent.module, "project.save", new JsonObject());
         silent.drain();
         assertRpcError("busy", save);
-        JsonObject job = silent.job("saveAs:1");
+        JsonObject job = silent.job("saveAs:t:1");
         assertTrue(state(job).equals("running") && !job.has("outcome"), "jobs.get reports running until the callback");
         silent.late.completed();
         assertTrue(silent.holds().isEmpty(), "a late callback ends the job");
-        assertTrue(state(silent.job("saveAs:1")).equals("completed"), "jobs.get then evaluates the save");
+        assertTrue(state(silent.job("saveAs:t:1")).equals("completed"), "jobs.get then evaluates the save");
     }
 
     @Test
@@ -391,10 +400,10 @@ public final class ProjectModuleTest {
         assertTrue(Files.exists(sim.externals.get(0)), "the original stays");
         Path moved = Files.move(folder, folder.resolveSibling("Moved"));
         assertTrue(
-                sim.job("saveAs:1").get("copied").isJsonNull(),
+                sim.job("saveAs:t:1").get("copied").isJsonNull(),
                 "a folder that cannot be listed reads null, not an error");
         Files.move(moved, folder);
-        JsonObject job = sim.job("saveAs:1");
+        JsonObject job = sim.job("saveAs:t:1");
         assertTrue(
                 job.getAsJsonObject("job").get("method").getAsString().equals("project.save")
                         && job.get("outcome").getAsString().equals("applied")
@@ -494,7 +503,7 @@ public final class ProjectModuleTest {
         assertTrue(
                 result.get("message").getAsString().contains("samples it already copied"),
                 "the failure names the partial copy");
-        assertFalse(failed.job("saveAs:1").has("copied"), "a failed collect has no folder diff");
+        assertFalse(failed.job("saveAs:t:1").has("copied"), "a failed collect has no folder diff");
     }
 
     @Test
@@ -503,7 +512,7 @@ public final class ProjectModuleTest {
         silent.openProject("Song");
         silent.silent = true;
         JsonObject result = assertRunning(silent.collect("{\"external\":true}"));
-        assertEquals("saveAs:1", result.getAsJsonObject("job").get("id").getAsString());
+        assertEquals("saveAs:t:1", result.getAsJsonObject("job").get("id").getAsString());
         assertEquals(
                 "project.save",
                 result.getAsJsonObject("job").get("method").getAsString(),
