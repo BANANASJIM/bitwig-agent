@@ -91,6 +91,8 @@ final class AutomationFake implements AutomationModule.Access {
                 new JsonObject(),
                 AutomationLane.Values.CONTINUOUS,
                 n -> n,
+                n -> MIN + (MAX - MIN) * n,
+                plain -> Math.max(0, Math.min(1, (plain - MIN) / (MAX - MIN))),
                 clips);
     }
 

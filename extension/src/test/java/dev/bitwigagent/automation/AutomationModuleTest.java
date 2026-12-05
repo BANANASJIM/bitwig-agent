@@ -353,6 +353,57 @@ public final class AutomationModuleTest {
                 "range all with no points clears the lane");
     }
 
+    static JsonObject shift(double start, double end, double offset) {
+        JsonObject p = get("volume");
+        JsonObject shift = new JsonObject();
+        shift.add("range", range(start, end));
+        shift.addProperty("offset", offset);
+        p.add("shift", shift);
+        return p;
+    }
+
+    @Test
+    void aShiftMovesTheExistingPointsOfARangeAndNothingOutsideIt() {
+        accepted("automation.points.set", shift(8, 16, -3));
+        bad("automation.points.set", shift(8, 4, -3));
+        JsonObject both = shift(8, 16, -3);
+        both.add("range", range(0, 4));
+        assertRpcError("invalid_params", () -> AutomationModule.validateParams("automation.points.set", both));
+        JsonObject neither = get("volume");
+        bad("automation.points.set", neither);
+        JsonObject twice = set(points(point(0, 0.5, "linear")));
+        twice.add("shift", shift(8, 16, -3).getAsJsonObject("shift"));
+        bad("automation.points.set", twice);
+        assertRpcError(
+                "invalid_params", () -> AutomationModule.validateParams("automation.points.set", shift(8, 8, -3)));
+        Fixture f = new Fixture(false);
+        JsonObject seed = set(points(point(0, 0.5, "linear"), point(8, 0.5, "linear"), point(16, 0.5, "linear")));
+        seed.remove("expect");
+        f.call("automation.points.set", seed);
+        JsonObject shifted = f.call("automation.points.set", shift(4, 12, -3));
+        assertEquals("applied", shifted.get("outcome").getAsString());
+        assertEquals("[4.0, 4.0, 8.0, 12.0, 12.0]", beats(shifted), "the read lists the shifted range");
+        JsonArray rows = shifted.getAsJsonArray("points");
+        assertEquals("-27.0 dB", rows.get(0).getAsJsonObject().get("display").getAsString());
+        assertEquals("-30.0 dB", rows.get(1).getAsJsonObject().get("display").getAsString());
+        assertEquals(0, shifted.getAsJsonObject("summary").get("clamped").getAsInt());
+        assertEquals(0.5, rows.get(0).getAsJsonObject().get("value").getAsDouble());
+        assertEquals(0.5, rows.get(4).getAsJsonObject().get("value").getAsDouble());
+        assertEquals(0.5 - 3.0 / 66, rows.get(2).getAsJsonObject().get("value").getAsDouble(), 1e-9);
+    }
+
+    @Test
+    void aShiftBehindAnAutomationClipIsRefusedLikeARangeWrite() {
+        Fixture f = new Fixture(false);
+        JsonObject seed = set(points(point(0, 0.5, "linear"), point(16, 0.5, "linear")));
+        seed.remove("expect");
+        f.call("automation.points.set", seed);
+        f.call("automation.clips.insert", arranged("automation.clips.insert", 4, 4));
+        HostOperation refused = f.start("automation.points.set", shift(2, 12, -3));
+        f.drain();
+        assertRpcError("overlap", refused);
+    }
+
     static JsonObject transport(String id) {
         JsonObject p = new JsonObject();
         p.add("target", Refs.parameter(Refs.transport(), id, null));

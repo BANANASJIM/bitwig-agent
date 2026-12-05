@@ -11,6 +11,10 @@ The Python package and the Java extension are released as a matched pair: update
 - `project.analyze` harmony names the runner-up keys `candidates` (was `alternatives`, the name refusals use for other paths to a goal).
 - `audio.analyze` modes other than loudness (level, onsets, mono_pitch, probe, bands) now analyze the mid signal (L+R)/2 by default instead of channel 0 (left), so results for files whose channels differ change, and `analyzedChannel` reads `"mid"` instead of `0`. To keep the old reading, pass `channel: "left"`. Loudness still reads every channel with the BS.1770 weights; `audio.capture` still reports the left channel's peak and RMS.
 
+### Added
+
+- `automation.points.set` takes `shift: {range, offset?, scale?}`: offset or scale the existing points of one beat range in the unit the parameter displays (`offset: -3` lowers a volume lane 3 dB there), leaving the lane outside the range unchanged, instead of rewriting the lane or falling back to group faders.
+
 ### Changed
 
 - MCP tool descriptions are advertised whole (with the first example): the 600-character cap and the hand-written summaries it needed are gone, so no tool needs a `help` call to recover its semantics.

@@ -197,3 +197,27 @@ def test_lanes_list_takes_a_track_ref_only():
             validate_call("automation.lanes.list", {"target": target})
     with pytest.raises(ValidationError):
         validate_call("automation.lanes.list", {})
+
+
+def test_set_takes_a_shift_in_place_of_points_and_range():
+    shift = {"range": {"start": 32, "end": 48}, "offset": -3}
+    args = {"target": VOLUME, "shift": shift, "expect": {"pointsHash": EMPTY_HASH}}
+    assert validate_call("automation.points.set", args)[0] == args
+    scaled = {"target": FREQUENCY, "shift": {"range": {"start": 0, "end": 4}, "scale": 0.5}}
+    assert validate_call("automation.points.set", scaled)[0] == scaled
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"target": VOLUME},
+        {**SET, "shift": {"range": {"start": 0, "end": 4}, "offset": -3}},
+        {"target": VOLUME, "shift": {"range": {"start": 0, "end": 4}}, "range": "all"},
+        {"target": VOLUME, "shift": {"range": {"start": 4, "end": 4}, "offset": 1}},
+        {"target": VOLUME, "shift": {"range": {"start": 8, "end": 4}, "offset": 1}},
+        {"target": VOLUME, "shift": {"range": {"start": 0, "end": 4}, "offset": float("inf")}},
+    ],
+)
+def test_a_shift_is_refused_with_points_a_range_or_an_empty_range(args):
+    with pytest.raises(ValidationError):
+        validate_call("automation.points.set", args)

@@ -750,6 +750,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         provenance,
                         AutomationLane.Values.CONTINUOUS,
                         DoubleUnaryOperator.identity(),
+                        DoubleUnaryOperator.identity(),
+                        DoubleUnaryOperator.identity(),
                         automationClips());
             Object r = valueRange();
             Values values = new Values(r);
@@ -764,6 +766,8 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     provenance,
                     values.kind,
                     values::snap,
+                    values::plain,
+                    values::normalize,
                     automationClips());
         }
 
@@ -931,6 +935,16 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                 default:
                     return normalized;
             }
+        }
+
+        double plain(double normalized) {
+            return kind == AutomationLane.Values.CONTINUOUS
+                    ? (Double) a.invoke(text().denormalize, range, normalized)
+                    : normalized;
+        }
+
+        double normalize(double plain) {
+            return kind == AutomationLane.Values.CONTINUOUS ? (Double) a.invoke(text().normalize, range, plain) : plain;
         }
 
         /** A point's spread normalized by the decimal range's span; an option point has none. */

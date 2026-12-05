@@ -20,6 +20,10 @@ Most goals start with a read. Before chaining `tracks.list`, `tracks.get`, `note
 
 `parameters.set` with `{display}` solves the value by bisection on the parameter's own text. It refuses a text display (`"LP 24"`: `unsupported_unit`), needs a stopped transport (`unsafe_state`), and ends `not_applied` when the text never settles on the target. Then read the parameter with `parameters.list` and write a normalized value 0..1; each result's `fields.value.observed` is `{value, display}` after the write, so step the value until the display matches. A stepped parameter takes its numbered step as a display (`"2 oct"`); a text step (`"LP 24"`) takes the value it is read at, or one option value where the read carries `options`.
 
+## Duck a section by N dB
+
+On a lane that already has automation, read it (`automation.points.get`, take `lane.pointsHash`), then `automation.points.set` with `shift: {range: {start, end}, offset: -3}` and `expect: {pointsHash}`: the points inside move 3 dB down and the lane outside keeps its curve, with a step at each edge (pick edges where a step is inaudible, or ramp afterwards with `points` and a `range`). `scale` multiplies the displayed number first. A lane with no points is drawn with `points`, not shifted.
+
 ## Export in real time
 
 `export.audio` renders offline, which is the same audio for Bitwig's devices and plug-ins. Bitwig's real-time export, needed for external audio paths (hardware through Hardware Instrument or HW FX), is not offered: use Bitwig's Export Audio dialog with Real-time on, with the user's permission.

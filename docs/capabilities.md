@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 92 of 122 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 90 of 122 common tasks (74%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 92 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 90 |
+| ◔ Available, not yet verified | 3 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -27,13 +27,13 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 10 | 1 | 2 | 0 | `●●●●●●●●●●●●●●●◔◔◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 16 | 10 | 0 | 6 | 0 | `●●●●●●●●●●●●◑◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
-| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 3 | 1 | 3 | 0 | `●●●●●●●●●◔◔◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
@@ -66,7 +66,7 @@ Tasks marked † are less common and not counted above.
 | Make a time selection or clip selection | ◑ 6.1.10 · 6.1.7 — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arranger-clips-version-gated), [`arranger.selection.set`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Add, rename, delete and list cue markers | ● 6.1.10 · 6.1.7 · 6.1.4 | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ● 6.1.10 · 6.1.7 | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Tempo, time signature, key and scale automation lanes | ◔ not yet | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Insert silence, remove or duplicate time across tracks † | ◑ 6.1.10 · 6.1.7 — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
 | Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
@@ -178,13 +178,14 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | Read arranger automation | ● 6.1.10 | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ● 6.1.10 · 6.1.7 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ 6.1.10 · 6.1.7 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Draw and replace arranger automation, linear and hold | ◔ not yet | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Offset or scale an existing automation lane over a beat range † | ◔ not yet | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automate any device or Remote Controls parameter | ◑ not yet — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 | Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Overdub automation | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
 | Create, wrap and flatten automation clips | ◑ 6.1.10 · 6.1.7 — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ 6.1.10 · 6.1.7 — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automation inside note and audio clips, which moves and copies with the clip | ◑ 6.1.10 · 6.1.7 — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ not yet — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Automation inside note and audio clips, which moves and copies with the clip | ◑ not yet — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
 
 ## Audio events
 

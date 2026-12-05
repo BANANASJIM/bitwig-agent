@@ -185,6 +185,8 @@ public final class TestServices {
                     new JsonObject(),
                     AutomationLane.Values.CONTINUOUS,
                     n -> n,
+                    n -> n,
+                    n -> n,
                     List.of());
         });
     }

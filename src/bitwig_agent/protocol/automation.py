@@ -27,6 +27,28 @@ class AutomationRange(StrictModel):
         return self
 
 
+class AutomationShift(StrictModel):
+    range: AutomationRange = Field(
+        description="Beats [start, end] to move, start < end. The lane outside it is unchanged: points at both edges keep its values there, so the range starts and ends with a step."
+    )
+    offset: float = Field(
+        default=0,
+        allow_inf_nan=False,
+        description="Added to each value in the unit the parameter displays (dB, Hz, %, the unit of automation.points.get display): -3 on a volume lane lowers it by 3 dB. Default 0.",
+    )
+    scale: float = Field(
+        default=1,
+        allow_inf_nan=False,
+        description="Multiplies the displayed number before offset is added (0.5 halves -12 dB to -6 dB). Default 1.",
+    )
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Self:
+        if self.range.start == self.range.end:
+            raise ValueError("start must be less than end")
+        return self
+
+
 class AutomationClipPlace(StrictModel):
     start: float = Field(ge=0, le=MAX_BEAT, description="Beat (quarter note) where the clip starts on the arrangement.")
     length: float = Field(ge=1 / POINT_BEAT_DIVISOR, le=MAX_BEAT, description="Its length in beats.")
@@ -95,10 +117,15 @@ class PointsExpect(Expect):
 
 
 class AutomationPointsSetArgs(StatusArgs):
+    model_config = ConfigDict(json_schema_extra={"oneOf": [{"required": ["points"]}, {"required": ["shift"]}]})
+
     target: AutomationParameterRef
     scope: AutomationScope = omitted(description=SCOPE_DESCRIPTION)
-    points: Annotated[list[AutomationPoint], Field(max_length=1024)] = Field(
-        description="Points to write, beats non-decreasing (points at one beat, such as a step, in order), inside range if given. Points are identified by beat and order at that beat; a listed point updates the one in the same place."
+    points: Annotated[list[AutomationPoint], Field(max_length=1024)] = omitted(
+        description="Points to write, beats non-decreasing (points at one beat, such as a step, in order), inside range if given. Points are identified by beat and order at that beat; a listed point updates the one in the same place. Required unless shift is given."
+    )
+    shift: AutomationShift = omitted(
+        description="Instead of points and range: offset and/or scale the existing points of one beat range in the parameter's display unit, e.g. {range: {start: 32, end: 48}, offset: -3} lowers a volume lane by 3 dB there."
     )
     range: AutomationRange | Literal["all"] = omitted(
         description='Without range only the listed points are written and nothing is removed. {start, end}: the points with start <= beat <= end become exactly the listed ones. "all": the whole lane does.'
@@ -107,6 +134,12 @@ class AutomationPointsSetArgs(StatusArgs):
 
     @model_validator(mode="after")
     def validate_points(self) -> Self:
+        if len({"points", "shift"} & self.model_fields_set) != 1:
+            raise ValueError("supply exactly one of points or shift")
+        if self.shift is not None:
+            if "range" in self.model_fields_set:
+                raise ValueError("shift carries its own range")
+            return self
         beats = [snap(point.beat) for point in self.points]
         if any(b < a for a, b in itertools.pairwise(beats)):
             raise ValueError("point beats must be non-decreasing")
@@ -162,7 +195,7 @@ LAUNCHER_CLIP = {
 }
 ARRANGER_CLIP = {"kind": "clip", "track": TRACK_VOLUME["owner"], "lane": "main", "start": 16, "name": "Bass"}
 AUTOMATION_POINTS_GET_DESCRIPTION = "Read the automation points of one parameter. target is a parameter ref as read: a track's volume or pan (tracks.get; any track, a group track's too, whose lanes live on its own channel), a send's level ({kind: parameter, owner: a send ref from tracks.get, id: level}), a MIDI lane of a track (tracks.get midiLanes, or written as id midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure), a direct parameter of a device on the track or inside one of its chains (parameters.list), a float Grid module parameter (an owner gridModule ref as grid.export read it, id the parameter key), or a transport lane: owner {kind: transport}, id tempo, timeSignature, rootKey or scale (the project's own lanes); Remote Control and modulator refs are unsupported_scope. Without scope the arranger lane is read, with automationClips [{start, length, playStart, loopEnabled, loop {start, length}}] listing the arranger automation clips on it (Bitwig plays a clip instead of the lane over its range); scope {clip} reads a note or audio clip's own automation (clip automation, which moves with the clip and is copied with it between launcher and arranger): with a launcher clip ref from launcher.list the launcher automation clip under it (beats from the clip start), with an arranger clip ref from arranger.list the arranger automation clip at exactly its place (content beats, as for automationClip; a shorter automation clip inside it is reached with automationClip); the clip's track must be the parameter's; scope {automationClip: {start, length}} reads that arranger automation clip (beats are its content beats: a point at beat b plays at start + b - playStart while its loop is off; points outside its played content never play); transport lanes take no scope. Returns ref, lane {exists (the lane, or with scope the automation clip), count, pointsHash} for the whole lane (pass pointsHash as expect to automation.points.set) and points [{beat, value (normalized 0..1), display (the parameter's own text for value, e.g. \"128 bpm\", \"7/8\", \"D\", \"Minor\"), interpolation linear|hold, curve -1..1, spread 0..1 (normalized like value: the range in which Bitwig lets the point land anew on each pass, the Inspector's Spread; 0 none)}] in lane order (a step is several points at one beat) inside the optional range, at most 1024 (truncated says more exist). Beats are quarter notes. Time signature and option lanes (rootKey, scale, device list parameters) are stepped: their points always hold with curve 0. Boolean parameters are unsupported_scope. A MIDI lane's value is the message value: CC n/127 (display 0.0..127.0), pitch bend 0.5 centre (display -100 %..100 %); reading a missing MIDI lane never creates it (lane.exists false). Native read (version-gated); no selection."
-AUTOMATION_POINTS_SET_DESCRIPTION = 'Write the automation points of one parameter (target and scope as automation.points.get). points [{beat, value, interpolation linear|hold, curve -1..1, spread 0..1}] have non-decreasing beats (a step is points at one beat in order, the last carrying the outgoing segment shape); value is the normalized 0..1 value a read returned or {display: "800 Hz"}, which Bitwig\'s own text parser reads on that parameter, a bare number in the unit it shows (text it cannot read, or a number in another unit than the parameter shows, is unsupported_unit; past either end of its range is out_of_bounds; nothing is written). Points are identified by beat and order at that beat: omitted interpolation/curve/spread: without range a listed point keeps the value of the point in the same place (a new point: linear, 0, 0); with range they are linear, 0 and 0. Without range only the listed points are written and nothing is removed (at a beat holding several points list all of them, else an invalid_target error); range {start, end} makes the points with start <= beat <= end exactly the listed ones (they must lie inside it); range "all" does that for the whole lane; of two adjacent range writes the later owns the boundary beat. Points read by automation.points.get can be written back as {beat, value, interpolation, curve, spread}: the same request again is already_matched. expect.pointsHash, when given, must equal a fresh automation.points.get (else stale/target_changed with observed, nothing changed). Creates the lane when missing, a MIDI lane together with its MIDI parameter in the same Undo step ({display} values need the lane to exist: create it with normalized values first); with scope the automation clip must already exist (else target_not_found with next automation.clips.insert; a point write never creates it). Without scope a write never reaches behind an arranger automation clip, where Bitwig plays the clip instead of the lane: a range reaching into one, or a listed point strictly inside one, is refused as overlap (nothing written); write into the clip with scope automationClip. MIDI lanes send their messages into the track\'s device chain: plug-ins and MIDI-reading modulators follow them, Bitwig\'s own instruments ignore pitch bend from a lane. On a stepped lane (timeSignature, option lanes) points hold with curve 0 and no spread (linear, a curve or a spread is invalid_params), timeSignature takes {display: "7/8"} (also "3+3+2/8") or the value a read returned (any other normalized value is invalid_params), and an option lane takes the option label as {display: "D"} or {display: "Minor"} (a bare string is invalid_params) or a normalized value, which snaps to the nearest option; tempo takes {display: "128 bpm"} and stores only linear points with curve 0 and no spread (Bitwig turns hold, a curve or a spread into them there, so they are unsupported_scope; write a step as two points at one beat). An empty points list with a range clears it, leaving only Bitwig\'s own base point at beat 0, which counts as cleared. Returns summary {inserted, updated, removed, unchanged}. One native undoable edit, verified by reading the whole lane back; untouched points stay the same native objects. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry.'
+AUTOMATION_POINTS_SET_DESCRIPTION = 'Write the automation points of one parameter (target and scope as automation.points.get). points [{beat, value, interpolation linear|hold, curve -1..1, spread 0..1}] have non-decreasing beats (a step is points at one beat in order, the last carrying the outgoing segment shape); value is the normalized 0..1 value a read returned or {display: "800 Hz"}, which Bitwig\'s own text parser reads on that parameter, a bare number in the unit it shows (text it cannot read, or a number in another unit than the parameter shows, is unsupported_unit; past either end of its range is out_of_bounds; nothing is written). Points are identified by beat and order at that beat: omitted interpolation/curve/spread: without range a listed point keeps the value of the point in the same place (a new point: linear, 0, 0); with range they are linear, 0 and 0. Without range only the listed points are written and nothing is removed (at a beat holding several points list all of them, else an invalid_target error); range {start, end} makes the points with start <= beat <= end exactly the listed ones (they must lie inside it); range "all" does that for the whole lane; of two adjacent range writes the later owns the boundary beat. Points read by automation.points.get can be written back as {beat, value, interpolation, curve, spread}: the same request again is already_matched. expect.pointsHash, when given, must equal a fresh automation.points.get (else stale/target_changed with observed, nothing changed). Creates the lane when missing, a MIDI lane together with its MIDI parameter in the same Undo step ({display} values need the lane to exist: create it with normalized values first); with scope the automation clip must already exist (else target_not_found with next automation.clips.insert; a point write never creates it). Without scope a write never reaches behind an arranger automation clip, where Bitwig plays the clip instead of the lane: a range reaching into one, or a listed point strictly inside one, is refused as overlap (nothing written); write into the clip with scope automationClip. MIDI lanes send their messages into the track\'s device chain: plug-ins and MIDI-reading modulators follow them, Bitwig\'s own instruments ignore pitch bend from a lane. On a stepped lane (timeSignature, option lanes) points hold with curve 0 and no spread (linear, a curve or a spread is invalid_params), timeSignature takes {display: "7/8"} (also "3+3+2/8") or the value a read returned (any other normalized value is invalid_params), and an option lane takes the option label as {display: "D"} or {display: "Minor"} (a bare string is invalid_params) or a normalized value, which snaps to the nearest option; tempo takes {display: "128 bpm"} and stores only linear points with curve 0 and no spread (Bitwig turns hold, a curve or a spread into them there, so they are unsupported_scope; write a step as two points at one beat). An empty points list with a range clears it, leaving only Bitwig\'s own base point at beat 0, which counts as cleared. shift {range {start, end}, offset, scale} replaces points and range: the existing points with start <= beat <= end move to displayed number * scale + offset, the unit the parameter displays (dB, Hz, %), converted through its own mapping and clamped to its range (summary.clamped counts the points the clamp changed; a point at -inf stays), and the lane outside the range is unchanged: points at both edges hold the value the lane had there (an edge inside a hold or straight segment is split exactly, one inside a curved segment is invalid_params: move it onto a point), so the range starts and ends with a step. A lane with no points is target_not_found and a stepped lane unsupported_scope; shift obeys expect and the arranger-clip overlap rule like a range write. Returns summary {inserted, updated, removed, unchanged}. One native undoable edit, verified by reading the whole lane back; untouched points stay the same native objects. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry.'
 
 AUTOMATION_LANES_LIST_DESCRIPTION = (
     "List the arranger automation lanes of one track (target a track ref; a group track's lanes live on its own channel), "
@@ -210,6 +243,12 @@ SPECS: dict[str, ToolSpec] = {
         examples=(
             {"target": TRACK_PAN, "points": [{"beat": 0, "value": 0.5, "interpolation": "hold"}], "range": "all"},
             {"target": TRACK_VOLUME, "points": [{"beat": 8, "value": 0.7}, {"beat": 12, "value": 0.4}]},
+            {
+                "target": TRACK_VOLUME,
+                "shift": {"range": {"start": 32, "end": 48}, "offset": -3},
+                "expect": {"pointsHash": EMPTY_HASH},
+            },
+            {"target": FILTER_FREQUENCY, "shift": {"range": {"start": 0, "end": 16}, "scale": 0.5}},
             {
                 "target": TRACK_VOLUME,
                 "points": [
