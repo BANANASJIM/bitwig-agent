@@ -90,6 +90,13 @@ public final class DisplayScale {
         return new Quantity(big / small, RATIO_UNIT, tolerance(leftBig ? left : right) / small);
     }
 
+    private static final java.util.Set<String> SHIFTABLE_UNITS =
+            java.util.Set.of("", "db", "%", "hz", "s", "st", "ct", "oct", "bpm", "°");
+
+    public static boolean shiftable(Quantity quantity) {
+        return quantity != null && SHIFTABLE_UNITS.contains(quantity.unit);
+    }
+
     private static final Pattern SHOWN =
             Pattern.compile("^\\s*([+\\-−]?)\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*([a-zA-Z%°µ]*)\\s*$");
 

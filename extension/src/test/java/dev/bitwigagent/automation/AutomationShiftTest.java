@@ -43,12 +43,13 @@ final class AutomationShiftTest {
 
     @Test
     void anEdgeInsideAStraightSegmentIsSplitAtTheValueTheLaneHasThere() {
-        AutomationPlan.Write write = shift(List.of(at(0, -12, true), at(16, 0, true)), 4, 12, -6, 1);
+        AutomationPlan.Write write = shift(List.of(at(0, -12, true), at(8, -6, true), at(16, 0, true)), 4, 12, -6, 1);
         assertEquals(
                 List.of(
                         at(0, -12, true),
                         at(4, -9, true),
                         at(4, -15, true),
+                        at(8, -12, true),
                         at(12, -9, true),
                         at(12, -3, true),
                         at(16, 0, true)),
@@ -57,12 +58,14 @@ final class AutomationShiftTest {
 
     @Test
     void anEdgeInsideAHoldSegmentKeepsTheHeldValueOutside() {
-        AutomationPlan.Write write = shift(List.of(at(0, -12, false), at(16, 0, true)), 4, 12, -6, 1);
+        AutomationPlan.Write write =
+                shift(List.of(at(0, -12, false), at(8, -12, false), at(16, 0, true)), 4, 12, -6, 1);
         assertEquals(
                 List.of(
                         at(0, -12, false),
                         at(4, -12, true),
                         at(4, -18, false),
+                        at(8, -18, false),
                         at(12, -18, false),
                         at(12, -12, false),
                         at(16, 0, true)),
@@ -70,20 +73,9 @@ final class AutomationShiftTest {
     }
 
     @Test
-    void aRangeInAFlatStretchAndOutsideTheLanePointsStillSteps() {
-        AutomationPlan.Write flat = shift(List.of(at(0, -6, true), at(32, -6, true)), 8, 16, -3, 1);
-        assertEquals(
-                List.of(
-                        at(0, -6, true),
-                        at(8, -6, true),
-                        at(8, -9, true),
-                        at(16, -9, true),
-                        at(16, -6, true),
-                        at(32, -6, true)),
-                flat.desired);
-        AutomationPlan.Write past = shift(List.of(at(0, -6, true), at(4, -6, true)), 8, 16, -3, 1);
-        assertEquals(6, past.desired.size());
-        assertEquals(List.of(at(8, -9, true), at(16, -9, true)), past.desired.subList(3, 5));
+    void aRangeWithoutPointsInsideIsRefusedBecauseAShiftMovesPointsItDoesNotDraw() {
+        assertRpcError("target_not_found", () -> shift(List.of(at(0, -6, true), at(32, -6, true)), 8, 16, -3, 1));
+        assertRpcError("target_not_found", () -> shift(List.of(at(0, -6, true), at(4, -6, true)), 8, 16, -3, 1));
     }
 
     @Test
@@ -106,7 +98,7 @@ final class AutomationShiftTest {
     @Test
     void aCurvedSegmentCannotBeSplitButItsEndPointsCanBeShifted() {
         Point curved = new Point(0, n(-12), true, 0.5);
-        List<Point> lane = List.of(curved, at(16, 0, true));
+        List<Point> lane = List.of(curved, at(8, -6, true), at(16, 0, true));
         assertRpcError("invalid_params", () -> shift(lane, 4, 12, -6, 1));
         AutomationPlan.Write whole = shift(lane, 0, 16, -6, 1);
         assertEquals(0.5, whole.desired.get(1).curve, "a shifted point keeps its curve");
@@ -209,6 +201,41 @@ final class AutomationShiftTest {
         assertRpcError(
                 "unsupported_scope",
                 () -> AutomationPlan.shifting(null, new double[] {0, 8}, 1, 1).apply(ratio));
+    }
+
+    @Test
+    void aSidedDisplayAndAParserThatMisreadsTheShiftedTextAreRefused() {
+        Observed sided = new Observed(
+                true,
+                List.of(new Point(0, 0.7, true, 0)),
+                Map.of(),
+                v -> "40 L",
+                new JsonObject(),
+                Values.CONTINUOUS,
+                v -> v,
+                shown -> AutomationLane.Parsed.UNPARSEABLE,
+                List.of());
+        assertRpcError(
+                "unsupported_scope",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 20, 1).apply(sided));
+        HostScales f = HostScales.FREQUENCY;
+        Observed ignoresKilo = new Observed(
+                true,
+                List.of(f.at(0, "2 kHz")),
+                Map.of(),
+                f.display,
+                new JsonObject(),
+                Values.CONTINUOUS,
+                v -> v,
+                text -> f.parse(text.replace("kHz", "Hz")),
+                List.of());
+        assertRpcError(
+                "unsupported_scope",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 0, 0.5).apply(ignoresKilo));
+        assertRpcError(
+                "invalid_params",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, Double.MAX_VALUE, 1e300)
+                        .apply(HostScales.PERCENT.observed(List.of(HostScales.PERCENT.at(0, "50 %")))));
     }
 
     @Test

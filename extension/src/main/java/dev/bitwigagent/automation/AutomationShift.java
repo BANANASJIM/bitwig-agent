@@ -15,23 +15,26 @@ final class AutomationShift {
                 .collect(java.util.stream.Collectors.toList());
         boolean startOnPoint = !inside.isEmpty() && inside.get(0).beat == start,
                 endOnPoint = !inside.isEmpty() && inside.get(inside.size() - 1).beat == end;
+        double[] moved = inside.stream().mapToDouble(p -> map.applyAsDouble(p.value)).toArray();
         List<Point> out = new ArrayList<>();
         double left = valueAt(lane, start);
-        double first = startOnPoint ? map.applyAsDouble(inside.get(0).value) : map.applyAsDouble(left);
+        double first = startOnPoint ? moved[0] : map.applyAsDouble(left);
         if (first != left) out.add(edge(start, left, true, 0));
         if (!startOnPoint) out.add(edge(start, first, crossing(lane, start)));
-        for (Point point : inside)
-            out.add(Point.written(
-                    point.beat, map.applyAsDouble(point.value), point.linear, point.curve, point.spread, 0, false));
+        for (int i = 0; i < moved.length; i++) {
+            Point point = inside.get(i);
+            out.add(Point.written(point.beat, moved[i], point.linear, point.curve, point.spread, 0, false));
+        }
         double right = valueAt(lane, end);
         if (endOnPoint) {
             Point last = inside.get(inside.size() - 1);
-            if (map.applyAsDouble(last.value) != last.value)
+            if (moved[moved.length - 1] != last.value)
                 out.add(Point.written(end, last.value, last.linear, last.curve, last.spread, 0, false));
         } else {
             Point shape = crossing(lane, end);
-            out.add(edge(end, map.applyAsDouble(right), shape));
-            if (map.applyAsDouble(right) != right) out.add(edge(end, right, shape));
+            double last = map.applyAsDouble(right);
+            out.add(edge(end, last, shape));
+            if (last != right) out.add(edge(end, right, shape));
         }
         return ordered(out);
     }

@@ -152,36 +152,40 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "A stepped lane (time signature or options) has no number to offset or scale; write its points.");
-        if (lane.points.isEmpty())
-            throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "The lane has no points to shift; nothing was written.");
-        Map<Double, Parsed> moved = new HashMap<>();
-        Function<Double, Parsed> move = value -> moved.computeIfAbsent(value, v -> moved(lane, v));
+        if (lane.points.stream().noneMatch(point -> AutomationLane.inRange(point.beat, range)))
+            throw Errors.notApplied(
+                    Reason.TARGET_NOT_FOUND,
+                    "The lane has no points in range; shift moves points, it does not draw. Nothing was written.");
+        int[] clamped = {0};
+        Map<Double, Parsed> cache = new HashMap<>();
         DoubleUnaryOperator map = value -> {
-            Parsed parsed = move.apply(value);
-            return parsed == null ? value : parsed.normalized;
+            Parsed parsed = cache.computeIfAbsent(value, v -> moved(lane, v));
+            if (parsed == null) return value;
+            if (outside(parsed.plain, parsed.restored)) clamped[0]++;
+            return parsed.normalized;
         };
-        int clamped = (int) lane.points.stream()
-                .filter(point -> AutomationLane.inRange(point.beat, range))
-                .filter(point -> {
-                    Parsed parsed = move.apply(point.value);
-                    return parsed != null && outside(parsed.plain, parsed.restored);
-                })
-                .count();
-        return new Write(lane.points, AutomationShift.listed(lane.points, range[0], range[1], map), range, clamped);
+        List<Point> listed = AutomationShift.listed(lane.points, range[0], range[1], map);
+        return new Write(lane.points, listed, range, clamped[0]);
     }
 
     private Parsed moved(Observed lane, double value) {
         String shown = lane.display.apply(value);
         DisplayScale.Quantity quantity = DisplayScale.quantity(shown);
-        if (quantity == null)
+        if (!DisplayScale.shiftable(quantity))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
-                    "The parameter displays \"" + shown + "\", which is not a number to offset or scale; write its"
-                            + " points.");
+                    "The parameter displays \"" + shown + "\", which is not a plain number in dB, %, Hz, s, st, ct,"
+                            + " oct or bpm to offset or scale; write its points.");
         if (quantity.value <= DisplayScale.MINUS_INF) return null;
-        String text = DisplayScale.restated(shown, quantity.value * shift[1] + shift[0]);
+        double number = quantity.value * shift[1] + shift[0];
+        if (!Double.isFinite(number))
+            throw Errors.invalid("The shifted value of \"" + shown + "\" is not a finite number.");
+        String text = DisplayScale.restated(shown, number);
         Parsed parsed = text == null ? Parsed.UNPARSEABLE : lane.parse.apply(text);
-        if (!parsed.parsed || DisplayScale.otherUnit(text, parsed.shown))
+        boolean clamps = parsed.parsed && outside(parsed.plain, parsed.restored);
+        if (!parsed.parsed
+                || DisplayScale.otherUnit(text, parsed.shown)
+                || !clamps && !DisplayScale.reads(text, parsed.shown))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE,
                     "The parameter does not read back \"" + text + "\" as the shifted \"" + shown
