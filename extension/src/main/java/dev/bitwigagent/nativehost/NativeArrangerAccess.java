@@ -33,7 +33,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final NativeReadContext context;
     private final NativeTrackResolver resolver;
     private final Class<?> clipType, slotType, projectType, instrumentClip, audioClip;
-    private final Method slotTarget, slotClip, lane, timeline, events, start, length, name, rename;
+    private final Method slotTarget, slotClip, lane, timeline, events, start, length, name, rename, muted, setMuted;
     private final Method setStart, setLength, insert, delete, newClip, newNote, addNote, noteTimeline, noteRows;
     private final Method rowChannel, rowKey, velocity, copy, arrangeLength, slotLane, clipSlot, begin, end;
     private final NativeClipTiming clipTiming;
@@ -64,6 +64,11 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         length = a.exactMethod("event.enduring.length", double.class, false);
         name = a.exactMethod("clip.name", String.class, false);
         rename = a.exactMethod("clip.rename", void.class, false, String.class);
+        muted = a.exactMethod("note.muted", boolean.class, false);
+        setMuted = a.exactMethod("note.setMuted", void.class, false, boolean.class);
+        if (!muted.getDeclaringClass().isAssignableFrom(clipType)
+                || !setMuted.getDeclaringClass().isAssignableFrom(clipType))
+            throw new NoSuchMethodException("The mute accessors are not declared on the arranger clip class.");
         setStart = a.exactMethod("event.timed.setStart", void.class, false, double.class);
         setLength = a.exactMethod("event.enduring.setLength", void.class, false, double.class);
         insert = a.exactMethod(
@@ -256,6 +261,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         if (clipType.isInstance(clip)) {
             NativeClipTiming.Read timing = clipTiming.read(clip);
             out.addProperty("loopEnabled", timing.loopEnabled);
+            out.addProperty("muted", (Boolean) a.invoke(muted, clip));
             JsonObject loop = new JsonObject();
             loop.addProperty("start", timing.loopStart);
             loop.addProperty("length", timing.loopLength);
@@ -603,6 +609,18 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 lane.transaction("Rename Arranger Clip", () -> a.invoke(rename, clip, to));
                 lane.guard(check);
                 if (!to.equals(a.invoke(name, clip))) throw mismatch("name after rename");
+                return written(lane, op, clip, previous);
+            }
+            case "mute": {
+                boolean to = args.get("muted").getAsBoolean();
+                if (to == (Boolean) a.invoke(muted, clip)) return already(lane, op, clip, previous);
+                lane.guard(check);
+                beforeWrite.run();
+                lane.transaction(
+                        to ? "Mute Arranger Clip" : "Unmute Arranger Clip", () -> a.invoke(setMuted, clip, to));
+                lane.guard(check);
+                if (!lane.clips().contains(clip) || to != (Boolean) a.invoke(muted, clip))
+                    throw mismatch("muted after mute");
                 return written(lane, op, clip, previous);
             }
             case "delete": {
