@@ -37,3 +37,9 @@ def bundled_schema(connected: str | None = None) -> dict[str, Any]:
 
 def measured_notes(connected: str | None = None) -> dict[str, Any]:
     return _versioned("grid_notes", connected)
+
+
+def device_parameters(connected: str | None = None) -> dict[str, Any]:
+    tables = _load("data/device_parameters.json")["tables"]
+    version = host_version(connected)
+    return next((table["devices"] for table in tables if version in table["versions"]), {})

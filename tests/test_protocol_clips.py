@@ -197,7 +197,8 @@ def test_set_arranger_clip_takes_name_length_loop_and_play_fields():
     assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "loop": {"start": 1}})
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "color": "#ff8800"}) == "unsupported_scope"
     assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "nextAction": "stop"}) == "unsupported_scope"
-    assert reason("clips.set", {"target": ARRANGER_CLIP_REF, "accent": 0.5}) == "unsupported_scope"
+    assert validate_call("clips.set", {"target": ARRANGER_CLIP_REF, "accent": 0.5, "shuffle": True, "muted": True})
+    assert reason("clips.set", {"target": CLIP_REF, "muted": True}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "length": 8}) == "unsupported_scope"
     assert reason("clips.set", {"target": CLIP_REF, "loopEnabled": True}) == "unsupported_scope"
     # The X9a native run showed Bitwig's cursor-clip play start/stop setters do not set clip-time values: not taken.

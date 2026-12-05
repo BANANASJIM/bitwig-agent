@@ -15,7 +15,7 @@ from bitwig_agent.protocol.devices import DEVICE_REF, INSERT_CAUTION, TRACK_REF
 from bitwig_agent.protocol.modulators import DEVICE_PARAMETER_REF, GRID_PARAMETER_REF
 from bitwig_agent.protocol.modulators import DEVICE_REF as GRID_DEVICE
 
-FILTER = {"kind": "file", "path": "/devices/Filter+.bwdevice"}
+FILTER = {"kind": "file", "path": "/devices/Synthetic.bwdevice"}
 NEW_DEVICE = {**DEVICE_REF, "index": 1, "name": "Filter+"}
 LFO = {"kind": "modulator", "device": GRID_DEVICE, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}
 
@@ -46,6 +46,7 @@ class Host:
         self.calls = []
         self.answers = {
             "devices.insert": {**APPLIED_NATIVE, "ref": NEW_DEVICE, "inserted": {"index": 1}},
+            "status": {"grid": {"hostVersion": "6.1.10"}},
             "parameters.list": {"parameters": DEVICE_ROWS},
             "parameters.set": APPLIED_NATIVE,
             "modulators.insert": {**APPLIED_NATIVE, "ref": LFO, "modulator": LFO_ROW},
@@ -95,6 +96,7 @@ def test_devices_insert_sets_each_named_parameter_on_the_new_device():
         ("params.Resonance", "applied", None),
     ]
     assert host.calls == [
+        ("status", {"detail": "full"}),
         ("devices.insert", {"to": TRACK_REF, "insert": FILTER}),
         ("parameters.list", {"target": NEW_DEVICE}),
         ("parameters.set", {"target": DEVICE_ROWS[0]["ref"], "value": {"display": "800 Hz"}}),
@@ -192,7 +194,7 @@ def test_an_unknown_insert_runs_nothing_else_and_keeps_its_own_next():
     assert result["outcome"] == "unknown"
     assert result["next"] == "devices.list"
     assert "ref" not in result
-    assert [method for method, _ in host.calls] == ["devices.insert"]
+    assert [method for method, _ in host.calls] == ["status", "devices.insert"]
 
 
 def test_an_insert_error_is_the_call_error():
@@ -407,3 +409,55 @@ def test_without_insert_chains_insert_is_the_plain_host_call():
     host = chain_host(None)
     result = call(host, "chains.insert", {"to": DRUMS, "pad": 38})
     assert result == {**APPLIED_NATIVE, "ref": PAD_CHAIN, "pad": 38}
+
+
+MEASURED = {"Synthetic.bwdevice": {"names": ["Cutoff", "Resonance"], "ids": ["CUTOFF", "RESONANCE"]}}
+
+
+def insert_args(params):
+    return {"to": TRACK_REF, "insert": FILTER, "params": params}
+
+
+def test_a_name_a_measured_device_does_not_have_refuses_before_anything_is_inserted(monkeypatch):
+    monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: MEASURED)
+    host = Host()
+    error = refusal(host, "devices.insert", insert_args({"Cutof": 0.5, "Resonance": 0.2}))
+    assert error["reason"] == "unknown_name"
+    assert "nothing was inserted" in error["message"]
+    assert "'Cutof'" in error["message"]
+    assert "Cutoff" in error["message"]
+    assert "parameters: true" in error["next"]
+    assert [method for method, _ in host.calls] == ["status"]
+
+
+def test_a_measured_device_without_parameters_says_so(monkeypatch):
+    monkeypatch.setattr(
+        "bitwig_agent.configured_insert.device_parameters",
+        lambda version: {"Synthetic.bwdevice": {"names": [], "ids": []}},
+    )
+    error = refusal(Host(), "devices.insert", insert_args({"Cutoff": 0.5}))
+    assert error["message"].endswith("It has no parameters.")
+
+
+def test_measured_names_and_ids_go_on_to_the_insert(monkeypatch):
+    monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: MEASURED)
+    host = Host()
+    result = call(host, "devices.insert", insert_args({"Cutoff": 0.5, "RESONANCE": 0.2}))
+    assert result["outcome"] == "applied"
+    assert [method for method, _ in host.calls][:2] == ["status", "devices.insert"]
+
+
+def test_a_device_without_measured_names_is_inserted_and_the_names_are_resolved_after(monkeypatch):
+    monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: {})
+    result = call(Host(), "devices.insert", insert_args({"Cutof": 0.5}))
+    assert result["outcome"] == "not_applied"
+    assert result["ref"] == NEW_DEVICE
+    assert result["entries"][0]["outcome"] == "applied"
+    assert result["entries"][1]["reason"] == "unknown_name"
+    assert "do not repeat devices.insert" in result["next"]
+
+
+def test_an_insert_without_params_or_of_a_plug_in_asks_for_no_names():
+    host = Host()
+    call(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER})
+    assert [method for method, _ in host.calls] == ["devices.insert"]

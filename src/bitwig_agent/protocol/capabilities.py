@@ -71,6 +71,9 @@ TAXONOMY = (
     Capability("arrange.tracks.meter", "Read track level meters", tier="medium"),
     Capability("browser.preset-search", "Search preset files by name, folder, creator and category"),
     Capability("browser.device-catalog", "Browse the device catalog"),
+    Capability(
+        "browser.device-parameters", "List a factory device's parameter names before inserting it", tier="medium"
+    ),
     Capability("browser.insert-device", "Insert a device or preset", weight=3),
     Capability("browser.sample-to-sampler", "Drop a sample on a track to get a Sampler", weight=3),
     Capability("arranger-clips.list", "Read the clips on a track's timeline"),
@@ -83,6 +86,8 @@ TAXONOMY = (
     Capability("arranger-clips.split", "Split a timeline clip"),
     Capability("arranger-clips.consolidate", "Consolidate timeline clips into one"),
     Capability("arranger-clips.loop", "Set a timeline clip's loop on/off, start and length"),
+    Capability("arranger-clips.mute", "Mute or unmute a timeline clip"),
+    Capability("arranger-clips.groove", "Set a timeline clip's Shuffle and Accent", tier="medium"),
     Capability("arranger-clips.edit-notes", "Edit the notes of an existing timeline clip", weight=2),
     Capability("arranger-clips.quantize", "Quantize a timeline clip"),
     Capability("arranger-clips.quantize-audio", "Quantize audio to beat markers"),
@@ -259,7 +264,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "chains.insert": ("devices.drum-machine", "devices.layers-new", "devices.drum-pad-content"),
     "devices.set": ("devices.enable",),
     "devices.select": ("devices.list-select",),
-    "devices.catalog": ("browser.device-catalog", "devices.plugin-insert"),
+    "devices.catalog": ("browser.device-catalog", "browser.device-parameters", "devices.plugin-insert"),
     "devices.insert": (
         "browser.insert-device",
         "browser.sample-to-sampler",
@@ -341,6 +346,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
         "arranger-clips.resize",
         "arranger-clips.delete-rename",
         "arranger-clips.loop",
+        "arranger-clips.mute",
+        "arranger-clips.groove",
         "launcher.clip-name-color",
         "launcher.clip-timing",
         "launcher.clip-groove",
