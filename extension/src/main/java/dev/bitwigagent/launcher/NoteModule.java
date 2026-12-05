@@ -70,6 +70,13 @@ public final class NoteModule implements HostModule {
     public void validate(String method, JsonObject p) {
         NoteRange.require(p);
         if (!method.equals("notes.set")) return;
+        if (p.has("update")) {
+            if (p.has("notes") || !p.has("range"))
+                throw Errors.invalid("update takes range and no notes: it changes the notes of that range");
+            JsonObject update = p.getAsJsonObject("update");
+            if (update.size() == 0) throw Errors.invalid("update names no field");
+            return;
+        }
         if (!p.has("range") && p.getAsJsonArray("notes").size() == 0)
             throw Errors.invalid(
                     "notes is empty: give range (e.g. \"all\") to clear that range, or list notes to write");
@@ -81,9 +88,11 @@ public final class NoteModule implements HostModule {
         scheduler.check(op);
         boolean write = method.equals("notes.set");
         NoteRange range = NoteRange.of(p);
-        List<NotePlan.Listed> listed = write ? NotePlan.listed(p.getAsJsonArray("notes")) : null;
+        NotePlan.Update update = write ? NotePlan.Update.of(p) : null;
+        List<NotePlan.Listed> listed =
+                write ? NotePlan.listed(update != null ? new JsonArray() : p.getAsJsonArray("notes")) : null;
         if (ArrangerEdits.isArranger(p.getAsJsonObject("target"))) {
-            arrangerNotes(op, p.getAsJsonObject("target"), range, listed);
+            arrangerNotes(op, p.getAsJsonObject("target"), range, listed, update);
             return;
         }
         state.targets.enterClip(op, p.getAsJsonObject("target"), false, at -> {
@@ -92,10 +101,14 @@ public final class NoteModule implements HostModule {
             if (write) state.requireResolved(target.id(), target.scene());
             LauncherState.requireContent(target.slot);
             NativeNotes.Access access = natives.access(op);
-            if (write) refuseUnread(listed, unread(access), access != null);
+            if (write) refuseUnread(listed, update, unread(access), access != null);
+            if (update != null && access == null)
+                throw Errors.notApplied(
+                        Reason.NATIVE_UNAVAILABLE,
+                        "update needs the native note binding, which this Bitwig does not have. Nothing was written.");
             if (access == null) state.acquire(op);
             if (write) {
-                NotePlan plan = new NotePlan(listed, range, access != null);
+                NotePlan plan = new NotePlan(listed, range, access != null, update);
                 if (access != null) writeNative(op, target, range, plan, access);
                 else
                     publicNotes.write(
@@ -117,9 +130,15 @@ public final class NoteModule implements HostModule {
 
     /** A listed note that names a key this path cannot read back is refused before anything is selected or written. */
     static void refuseUnread(List<NotePlan.Listed> listed, List<String> unread, boolean nativePath) {
+        refuseUnread(listed, null, unread, nativePath);
+    }
+
+    static void refuseUnread(
+            List<NotePlan.Listed> listed, NotePlan.Update update, List<String> unread, boolean nativePath) {
         List<String> named = new ArrayList<>();
         for (NotePlan.Listed l : listed)
             for (String key : l.features.names(unread)) if (!named.contains(key)) named.add(key);
+        if (update != null) for (String key : update.features.names(unread)) if (!named.contains(key)) named.add(key);
         if (named.isEmpty()) return;
         String fields = String.join(", ", named);
         throw Errors.notApplied(
@@ -137,10 +156,11 @@ public final class NoteModule implements HostModule {
      * notes.get or notes.set ({@code listed} non-null) on an arranger clip, located by start and name on its track's
      * main lane: the same native read and one-transaction write as a launcher clip; there is no public path.
      */
-    private void arrangerNotes(HostOperation op, JsonObject ref, NoteRange range, List<NotePlan.Listed> listed) {
+    private void arrangerNotes(
+            HostOperation op, JsonObject ref, NoteRange range, List<NotePlan.Listed> listed, NotePlan.Update update) {
         // Arranger clips have no public note path: an unbound port is the call's refusal.
         NativeNotes.Access access = natives.port.get(op);
-        if (listed != null) refuseUnread(listed, access.unread(), true);
+        if (listed != null) refuseUnread(listed, update, access.unread(), true);
         ArrangerModule.Session s = arranger.open(op, ref, listed != null);
         if (listed == null) {
             scheduler.afterNative(
@@ -150,7 +170,7 @@ public final class NoteModule implements HostModule {
                     clip -> op.result.complete(nativeRead(ref, range, clip, access.unread())));
             return;
         }
-        NotePlan plan = new NotePlan(listed, range, true);
+        NotePlan plan = new NotePlan(listed, range, true, update);
         List<Note> before = new ArrayList<>();
         scheduler.afterNative(
                 op,
@@ -324,6 +344,7 @@ public final class NoteModule implements HostModule {
             }
         }
         written(out, ref, range, change, NativeNotes.undo(true, change.isEmpty() ? 0 : 1), true);
+        if (plan.matched >= 0) out.getAsJsonObject("summary").addProperty("matched", plan.matched);
         out.addProperty("count", after.notes.size());
         return out;
     }
