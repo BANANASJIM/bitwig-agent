@@ -289,18 +289,27 @@ public final class NotePlan {
 
     /**
      * The change that applies the update to every observed note of the range: a note that moves to another pitch is
-     * removed and written at the new one. Observed notes sharing a key count as one (the first stays, as in
-     * {@link RangeEdit#plan}). Refused together: a note landing on a note outside the range, or a shifted note
+     * removed and written at the new one. Refused together: observed notes sharing a key, a note landing on a note outside the range, or a shifted note
      * sustaining into or under a neighbour that stays on its new pitch.
      */
     private RangeEdit.Change<Note> planUpdate(List<Note> observed) {
-        List<Note> all = new ArrayList<>();
-        for (Note n : observed) if (range.test(n)) all.add(n);
-        matched = all.size();
-        all.sort(Note.ORDER);
-        Set<Long> seen = new HashSet<>();
         List<Note> in = new ArrayList<>();
-        for (Note n : all) if (seen.add(n.key())) in.add(n);
+        for (Note n : observed) if (range.test(n)) in.add(n);
+        in.sort(Note.ORDER);
+        matched = in.size();
+        Set<Long> seen = new HashSet<>();
+        List<Object[]> duplicates = new ArrayList<>();
+        for (int i = 0; i < in.size(); i++) {
+            Note n = in.get(i);
+            if (!seen.add(n.key()))
+                add(
+                        duplicates,
+                        i,
+                        "the clip holds two notes at beat " + plain(n.beat) + ", pitch " + n.pitch
+                                + (n.channel == 0 ? "" : ", channel " + n.channel)
+                                + ": notes.get the range and resolve the duplicate with a plain notes.set first");
+        }
+        refuse(duplicates);
         Map<Long, Note> outside = new HashMap<>();
         for (Note n : observed) if (!range.test(n)) outside.putIfAbsent(n.key(), n);
         List<Object[]> out = new ArrayList<>();

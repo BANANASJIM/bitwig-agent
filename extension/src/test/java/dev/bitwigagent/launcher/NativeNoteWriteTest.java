@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.rpc.RpcServer;
 import java.nio.charset.StandardCharsets;
@@ -514,7 +515,7 @@ public final class NativeNoteWriteTest {
     }
 
     @Test
-    void aVelocityUpdateIgnoresPreExistingOverlapAndMergesObservedDuplicates() {
+    void aVelocityUpdateIgnoresPreExistingOverlap() {
         LauncherFake f = LauncherFake.withNativeNotes();
         clipAt(f, 0);
         f.put(0, 0, 0, 60, 100, 2);
@@ -534,13 +535,11 @@ public final class NativeNoteWriteTest {
     }
 
     @Test
-    void observedNotesSharingAKeyAreOneMatchedNoteAndTheRestAreRemoved() {
+    void observedNotesSharingAKeyRefuseTheWholeUpdate() {
         List<Note> observed = List.of(Note.canonical(0, 60, 0, 1, 100), Note.canonical(0, 60, 0, 2, 90));
         NotePlan plan = new NotePlan(List.of(), NoteRange.ALL, true, new NotePlan.Update(obj("{\"velocity\":50}")));
-        plan.plan(observed, Long.MAX_VALUE);
-        assertEquals(2, plan.matched);
-        assertEquals(1, plan.change.update.size());
-        assertEquals(1, plan.change.remove.size());
-        assertEquals(50, plan.change.update.get(0).after.velocity);
+        RpcException e = assertThrows(RpcException.class, () -> plan.plan(observed, Long.MAX_VALUE));
+        assertTrue(e.getMessage().contains("two notes at beat 0, pitch 60"), e.getMessage());
+        assertNull(plan.change);
     }
 }
