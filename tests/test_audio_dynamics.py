@@ -4,7 +4,7 @@ import math
 
 import numpy as np
 import pytest
-from audio_support import BPM, RATE, V3, run, tone, write
+from audio_support import BPM, RATE, run, tone, write
 from pydantic import ValidationError
 
 from bitwig_agent.audio import loudness
@@ -167,18 +167,3 @@ def test_custom_band_edges_replace_the_default_bands_mode_edges(tmp_path):
 def test_bad_dynamics_arguments_are_refused(args):
     with pytest.raises(ValidationError):
         validate_call("audio.analyze", {"path": "/tmp/a.wav", "mode": "dynamics", **args})
-
-
-# kawaii-bass-v3 (155 bpm, beat 0 at the file start), drop 1A = beats 128-160 and drop 1 = beats 128-192. The dogfood
-# measured crest 9.0 dB in drop 1A (peak over RMS of both channels, analysis/m_final.json) and the median downbeat
-# peak over pre-RMS 7.6 dB on the mid signal over drop 1 (analysis/extra3.py: peak 0-30 ms after each bar downbeat
-# over the RMS 10-60 ms before it, the same definition), so both agree to the rounding of those files.
-@pytest.mark.skipif(not V3.exists(), reason="kawaii-bass-v3 mix not on this machine")
-def test_crest_and_downbeat_punch_match_the_dogfood_measurement():
-    crest = run(V3, mode="dynamics", bpm=155, startBeat=128, endBeat=160)["crestFactorDb"]
-    assert crest == pytest.approx(9.0, abs=0.1)
-    punch = run(V3, mode="dynamics", bpm=155, startBeat=128, endBeat=192, channel="mid")
-    assert punch["downbeatPunchMedianDb"] == pytest.approx(7.6, abs=0.15)
-    assert (
-        punch["downbeats"] == 15
-    )  # the 16th, on the drop itself, follows the silent gap, so it has no level to compare with

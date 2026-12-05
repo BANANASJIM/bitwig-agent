@@ -3,6 +3,7 @@ package dev.bitwigagent.core;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.rpc.RpcServer;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /** One request's deadline and outcome, shared by controller and native document callbacks. */
 public final class HostOperation {
@@ -15,8 +16,10 @@ public final class HostOperation {
     public volatile SafetyObservation safetyAtEnqueue;
     /** The transport state the method declares in its requires; admitted before dispatch, re-checked by modules. */
     public volatile MethodSpecs.Transport transport;
-    /** The long job this request dispatched; an unknown result names it for jobs.get. */
-    public volatile String job;
+    /** The long job this request dispatched, as its job descriptor; an unknown result carries it for jobs.get. */
+    public volatile JsonObject job;
+
+    public volatile Supplier<JsonObject> pending;
 
     /** The read an unknown result points at when it names none: the request's method spec says which. */
     public volatile String inspect;
@@ -89,9 +92,14 @@ public final class HostOperation {
         RpcException rpc = error instanceof RpcException
                 ? (RpcException) error
                 : Errors.notApplied(Reason.INTERNAL, "Internal failure: " + error);
+        Supplier<JsonObject> handle = pending;
+        if (handle != null && rpc.is(Reason.DEADLINE)) {
+            result.complete(handle.get());
+            return;
+        }
         if (dispatched || rpc.unknown) {
             JsonObject unknown = Errors.unknownResult(rpc, inspect);
-            if (job != null) unknown.addProperty("job", job);
+            if (job != null) unknown.add("job", job);
             result.complete(unknown);
         } else result.completeExceptionally(rpc);
     }

@@ -3,6 +3,7 @@ import dataclasses
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 from mcp import ClientSession, StdioServerParameters
@@ -11,6 +12,25 @@ from mcp.client.stdio import stdio_client
 from bitwig_agent.core.invoke import invoke
 from bitwig_agent.frontends.mcp import envelope_result
 from bitwig_agent.protocol import TOOLS
+
+
+@pytest.fixture(autouse=True)
+def hermetic_environment(tmp_path_factory, monkeypatch, request):
+    if request.node.get_closest_marker("local_resource"):
+        return
+    for name in [n for n in os.environ if n.startswith(("BITWIG_", "BWA_"))]:
+        monkeypatch.delenv(name)
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    for name, sub in (("XDG_CACHE_HOME", ".cache"), ("XDG_CONFIG_HOME", ".config"), ("XDG_DATA_HOME", ".local/share")):
+        monkeypatch.setenv(name, str(home / sub))
+    monkeypatch.setenv("BITWIG_INSTALLATION_ROOT", str(home / "no-bitwig-install"))
+
+
+@pytest.fixture
+def install_root():
+    return Path(os.environ["BITWIG_INSTALLATION_ROOT"])
 
 
 @pytest.fixture

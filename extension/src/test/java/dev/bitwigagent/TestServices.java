@@ -603,7 +603,8 @@ public final class TestServices {
     }
 
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
-        return new ProjectModule(scheduler, application, project, projectState, port(access, natives.saveAs()), holds);
+        return new ProjectModule(
+                scheduler, application, project, projectState, port(access, natives.saveAs()), holds, "t");
     }
 
     public PresetSaveModule presetSave(PresetSaveModule.Access access) {
@@ -624,7 +625,7 @@ public final class TestServices {
 
     public RenderModule render(RenderModule.Access access) {
         return new RenderModule(
-                scheduler, window, trackRefs, project, transportSafety, port(access, natives.render()), holds);
+                scheduler, window, trackRefs, project, transportSafety, port(access, natives.render()), holds, "t");
     }
 
     public RenderModule render(RenderModule.Access access, RenderModule.LauncherContent launcher) {
@@ -636,7 +637,8 @@ public final class TestServices {
                 transportSafety,
                 port(access, natives.render()),
                 holds,
-                launcher);
+                launcher,
+                "t");
     }
 
     public RoutingModule routing(MethodSpecs specs, RoutingPort access) {

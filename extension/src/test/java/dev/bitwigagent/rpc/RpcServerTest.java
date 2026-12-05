@@ -364,7 +364,7 @@ public final class RpcServerTest {
         public boolean expire() {
             HostOperation op = new HostOperation(Long.MAX_VALUE);
             op.markDispatched();
-            op.job = "render:1";
+            op.job = dev.bitwigagent.recovery.JobsModule.job("render:1", "export.audio", "unknown");
             op.fail(Errors.notApplied(Reason.DEADLINE, "Deadline expired."));
             complete(op.result.join());
             return false;
@@ -378,7 +378,12 @@ public final class RpcServerTest {
             JsonObject response = call(server, request("late", "{}", "100").replace("status", "ack"));
             unknown(response, "deadline");
             assertEquals(
-                    "render:1", response.getAsJsonObject("result").get("job").getAsString(), "its job id");
+                    "render:1",
+                    response.getAsJsonObject("result")
+                            .getAsJsonObject("job")
+                            .get("id")
+                            .getAsString(),
+                    "its job id");
         }
     }
 

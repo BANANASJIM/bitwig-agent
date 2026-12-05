@@ -11,7 +11,7 @@ LOOP = (
     "Every write returns outcome: applied, already_matched, sent (dispatched, nothing to observe), "
     "not_applied, or unknown. Every error but internal means nothing changed; after internal read the state before repeating (see outcomes). On unknown stop: inspect the state, "
     "then ack the hold that status.holds or the next refusal names; never retry an unknown write, by API or "
-    "GUI. A long job returns unknown with job=<id>: follow it with jobs.get. No automatic retries."
+    "GUI. A long job that outlives its wait returns {job:{id, state:running, progress}, next}: that is still running, not unknown; follow it with jobs.get. No automatic retries."
 )
 
 OUTCOMES = (
@@ -19,8 +19,10 @@ OUTCOMES = (
     "applied (written and read back), sent (dispatched; there is nothing to observe), not_applied (a single "
     "write that was refused: nothing changed; reason says why), unknown (it may or may not have happened). "
     "A batch or composed call (batch, devices.insert with params, ...) reports the worst of its entries, so its "
-    "not_applied may follow entries that were applied: read entries and next before repeating any of it. Reads "
-    "carry no outcome. An error means the call was refused before anything changed; its code says what you "
+    "not_applied may follow entries that were applied: read entries and next before repeating any of it. A long "
+    "job still running when its wait ends is not an outcome: it returns {job:{id, state:running, progress}, next} "
+    "(CLI exit 4, MCP isError false), a batch stops at it, and jobs.get returns the job's own result with its "
+    "outcome once it ends. Reads carry no outcome. An error means the call was refused before anything changed; its code says what you "
     "can do: invalid_params (fix the call), stale (re-read the target), conflict, pending (wait or ack), "
     "unsafe_state (change the state it names, see next), unavailable, refused, incompatible, unknown_method. "
     "internal is the exception: the call was valid but the toolkit failed, so do not rewrite the call, and a "
@@ -34,8 +36,9 @@ RECOVERY = (
     "(for a Grid device, grid.export; for a clip, notes.get; for a job, jobs.get). status.holds "
     "lists every unresolved hold and the next of a refusal names the one in the way. Once you have looked, "
     "ack the hold by its id: ack changes nothing, it only lets writes in that domain proceed. A long job "
-    "(export.audio, tracks.bounce, project.saveAs) that outlives its request returns unknown with "
-    "reason deadline and job=<id>; follow it with jobs.get. An insert that also configures (devices.insert "
+    "(export.audio, tracks.bounce, project.saveAs) that outlives its wait returns "
+    "{job:{id, state:running, progress}, next}: still running, not unknown and nothing to inspect; follow it with "
+    "jobs.get, which returns the call's own result. An insert that also configures (devices.insert "
     "params, modulators.insert params/map) keeps the new ref even when a later step fails: finish with the calls "
     "its next names on that ref, never insert again."
 )

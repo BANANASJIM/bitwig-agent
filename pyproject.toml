@@ -51,6 +51,8 @@ bitwig-agent-install = "bitwig_agent.install:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not local_resource'"
+markers = ["local_resource: needs a real Bitwig install or jar named by an explicit variable; excluded from the default run"]
 
 [tool.coverage.run]
 source = ["src/bitwig_agent", "scripts/remap", "scripts/native", "scripts/release"]
@@ -116,6 +118,7 @@ hypothesis = ">=6.100,<7"  # property tests
 pytest-cov = "==7.1.0"
 ruff = "==0.17.6"
 pyloudnorm = "==0.2.0"  # test-only loudness reference
+librsvg = "==2.62.4"
 music21 = "==10.5.2"  # the [analysis] extra; BSD-3-Clause
 
 [tool.pixi.feature.native-music.dependencies]

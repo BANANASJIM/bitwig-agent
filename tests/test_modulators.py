@@ -1,7 +1,6 @@
-"""Device-modulator tools: offline docs on synthetic fixtures, strict schemas; a real install only for coverage."""
+"""Device-modulator tools: offline docs on synthetic fixtures, strict schemas; the real install is the opt-in `local_resource` test."""
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,11 +10,6 @@ from bitwig_agent import modulator_docs
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
 from bitwig_agent.protocol.annotations import REMOVE, resolve
 
-REAL_ROOT = Path("/opt/bitwig-studio")
-real = pytest.mark.skipif(
-    not (REAL_ROOT / "resources/localization/Modulator-descriptions-resources.properties").is_file(),
-    reason="Bitwig install not present",
-)
 TRACK = "12345678-1234-1234-1234-123456789abc"
 MOD = "abcdef01-2345-6789-abcd-0123456789ab"
 TRACK_REF = {"kind": "track", "id": TRACK, "name": "Lead"}
@@ -117,15 +111,15 @@ def test_client_side_routing_never_calls_the_host(root):
     assert payload["result"]["total"] == 3
 
 
-@real
-def test_real_install_covers_every_modulator(monkeypatch):
+@pytest.mark.local_resource
+def test_real_install_covers_every_modulator(monkeypatch, install_root):
     monkeypatch.setattr(modulator_docs, "_cache", {})
-    rows = modulator_docs.catalog({"installationRoot": str(REAL_ROOT)})["modulators"]
+    rows = modulator_docs.catalog({"installationRoot": str(install_root)})["modulators"]
     assert len(rows) == 43
     missing = [row["name"] for row in rows if not row.get("description") or not row.get("category")]
     assert not missing, missing
     for name in ("Beat LFO", "Random", "Steps", "ADSR", "Macro-4"):
-        assert modulator_docs.describe({"type": name, "installationRoot": str(REAL_ROOT)})["controls"], name
+        assert modulator_docs.describe({"type": name, "installationRoot": str(install_root)})["controls"], name
 
 
 def test_examples_validate_and_write_tools_are_not_read_only():

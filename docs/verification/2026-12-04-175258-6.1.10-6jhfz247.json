@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "date": "2026-12-04",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "3343bc95",
+    "build": "3343bc95+100ecab04cc5"
+  },
+  "checks": [
+    {
+      "capability": "notes.velocity",
+      "methods": {
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.edit-notes",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4",
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:e4cba5a437349779"
+}
