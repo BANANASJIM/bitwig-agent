@@ -3,6 +3,7 @@
 import asyncio
 import os
 import pickle
+import time
 
 import numpy as np
 import pytest
@@ -25,6 +26,7 @@ def stems(tmp_path):
     }
 
 
+@pytest.mark.usefixtures("two_cpus")
 def test_the_pool_measures_what_one_file_after_another_does_and_caches_it(tmp_path):
     files = stems(tmp_path)
     project = tmp_path / "project"
@@ -40,6 +42,7 @@ def test_the_pool_measures_what_one_file_after_another_does_and_caches_it(tmp_pa
     assert again == serial
 
 
+@pytest.mark.usefixtures("two_cpus")
 def test_a_failing_file_ends_the_measurement_with_its_own_error(tmp_path):
     (tmp_path / "broken.wav").write_text("not audio", encoding="utf-8")
     files = {**stems(tmp_path), "broken": tmp_path / "broken.wav"}
@@ -48,24 +51,59 @@ def test_a_failing_file_ends_the_measurement_with_its_own_error(tmp_path):
     assert raised.value.error["reason"] == "invalid_params"
 
 
-def test_a_worker_runs_single_threaded_and_the_parent_keeps_its_environment(monkeypatch):
+@pytest.fixture
+def two_cpus(monkeypatch):
+    monkeypatch.setattr(pool, "usable_cpus", lambda: 2)
+
+
+async def collect(fn, tasks):
+    return {key: value async for key, value in pool.completed(fn, tasks)}
+
+
+@pytest.mark.usefixtures("two_cpus")
+def test_a_worker_runs_single_threaded_and_the_parent_environment_is_never_touched(monkeypatch):
     monkeypatch.setenv("OMP_NUM_THREADS", "7")
     monkeypatch.delenv("OPENBLAS_NUM_THREADS", raising=False)
-
     tasks = {"a": ("OMP_NUM_THREADS",), "b": ("OPENBLAS_NUM_THREADS",)}
 
-    async def collect():
-        return {key: value async for key, value in pool.completed(os.getenv, tasks)}
+    async def overlapping():
+        return await asyncio.gather(collect(os.getenv, tasks), collect(os.getenv, tasks))
 
-    assert asyncio.run(collect()) == {"a": "1", "b": "1"}
+    assert asyncio.run(overlapping()) == [{"a": "1", "b": "1"}] * 2
     assert (os.environ["OMP_NUM_THREADS"], "OPENBLAS_NUM_THREADS" in os.environ) == ("7", False)
 
 
 def test_no_files_start_no_pool():
-    async def collect():
-        return [item async for item in pool.completed(os.getenv, {})]
+    assert asyncio.run(collect(os.getenv, {})) == {}
 
-    assert asyncio.run(collect()) == []
+
+def test_one_task_or_one_cpu_runs_in_this_process(monkeypatch):
+    tasks = {"a": (), "b": ()}
+    assert asyncio.run(collect(os.getpid, {"a": ()})) == {"a": os.getpid()}
+    monkeypatch.setattr(pool, "usable_cpus", lambda: 1)
+    assert asyncio.run(collect(os.getpid, tasks)) == {"a": os.getpid(), "b": os.getpid()}
+
+
+@pytest.mark.skipif(not hasattr(os, "nice"), reason="no process priority on this platform")
+@pytest.mark.usefixtures("two_cpus")
+def test_workers_are_niced_below_the_parent():
+    assert asyncio.run(collect(os.nice, {"a": (0,), "b": (0,)})) == dict.fromkeys("ab", os.nice(0) + pool.NICE)
+
+
+@pytest.mark.usefixtures("two_cpus")
+def test_abandoning_the_measurement_does_not_block_the_event_loop():
+    async def abandon():
+        started = time.monotonic()
+        finished = pool.completed(time.sleep, {"a": (3,), "b": (3,)})
+        task = asyncio.ensure_future(finished.__anext__())
+        await asyncio.sleep(0.5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await finished.aclose()
+        return time.monotonic() - started
+
+    assert asyncio.run(abandon()) < 2.5
 
 
 def test_a_bridge_error_survives_the_trip_between_processes():
@@ -73,8 +111,17 @@ def test_a_bridge_error_survives_the_trip_between_processes():
     assert pickle.loads(pickle.dumps(error)).error == error.error
 
 
-def test_workers_are_niced_below_the_parent():
-    async def collect():
-        return [value async for _, value in pool.completed(os.nice, {"a": (0,)})]
+def test_the_worker_initializer_limits_math_threads_and_lowers_priority(monkeypatch):
+    niced: list[int] = []
+    monkeypatch.setattr(os, "nice", niced.append, raising=False)
+    for name in pool.SINGLE_THREAD:
+        monkeypatch.setenv(name, "9")
+    pool.initialize_worker()
+    assert [os.environ[name] for name in pool.SINGLE_THREAD] == ["1"] * len(pool.SINGLE_THREAD)
+    assert niced == [pool.NICE]
 
-    assert asyncio.run(collect()) == [os.nice(0) + pool.NICE]
+
+def test_usable_cpus_falls_back_to_the_cpu_count_where_there_is_no_affinity(monkeypatch):
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(os, "cpu_count", lambda: 6)
+    assert pool.usable_cpus() == 6

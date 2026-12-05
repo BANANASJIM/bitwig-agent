@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from importlib import metadata
@@ -78,9 +79,9 @@ def load_metric(project: Path, key: str) -> dict[str, Any] | None:
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
     folder = project / METRICS
     folder.mkdir(exist_ok=True)
-    partial = folder / f"{key}.{os.getpid()}.tmp"
-    partial.write_text(json.dumps(results), encoding="utf-8")
-    partial.replace(folder / f"{key}.json")
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, suffix=".tmp", delete=False) as partial:
+        partial.write(json.dumps(results))
+    Path(partial.name).replace(folder / f"{key}.json")
 
 
 def find_run(parent: Path, run_id: str) -> Path | None:

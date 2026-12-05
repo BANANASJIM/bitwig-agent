@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import multiprocessing
 import os
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncGenerator, Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from typing import Any
 
@@ -14,38 +13,35 @@ NICE = 10
 SINGLE_THREAD = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
 
-@contextlib.contextmanager
-def single_threaded_math() -> Iterator[None]:
-    before = {name: os.environ.get(name) for name in SINGLE_THREAD}
+def initialize_worker() -> None:
     os.environ.update(dict.fromkeys(SINGLE_THREAD, "1"))
-    try:
-        yield
-    finally:
-        for name, value in before.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
+    if hasattr(os, "nice"):
+        os.nice(NICE)
 
 
-async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]) -> AsyncIterator[tuple[str, Any]]:
-    """(key, fn(*args)) of each task as it finishes."""
-    if not tasks:
+def usable_cpus() -> int:
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]) -> AsyncGenerator[tuple[str, Any]]:
+    """(key, fn(*args)) of each task as it finishes; one task or one usable CPU runs in this process."""
+    workers = min(len(tasks), usable_cpus())
+    if workers <= 1:
+        for key, args in tasks.items():
+            yield key, await asyncio.to_thread(fn, *args)
         return
     loop = asyncio.get_running_loop()
-    with single_threaded_math():
-        pool = ProcessPoolExecutor(
-            max_workers=min(len(tasks), os.cpu_count() or 1),
-            mp_context=multiprocessing.get_context("spawn"),
-            initializer=os.nice,
-            initargs=(NICE,),
-        )
+    pool = ProcessPoolExecutor(
+        max_workers=workers, mp_context=multiprocessing.get_context("spawn"), initializer=initialize_worker
+    )
 
-        async def run(key: str, args: tuple[Any, ...]) -> tuple[str, Any]:
-            return key, await loop.run_in_executor(pool, fn, *args)
+    async def run(key: str, args: tuple[Any, ...]) -> tuple[str, Any]:
+        return key, await loop.run_in_executor(pool, fn, *args)
 
-        try:
-            for done in asyncio.as_completed([run(key, args) for key, args in tasks.items()]):
-                yield await done
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
+    try:
+        for done in asyncio.as_completed([run(key, args) for key, args in tasks.items()]):
+            yield await done
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)

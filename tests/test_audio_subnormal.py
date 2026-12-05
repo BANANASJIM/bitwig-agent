@@ -29,7 +29,7 @@ SIGNALS = {
 }
 
 
-def before(run_filter, x):
+def unfixed(run_filter, x):
     return run_filter(x)
 
 
@@ -41,7 +41,7 @@ def measured(tmp_path, left, right):
 @pytest.mark.parametrize("name", SIGNALS)
 def test_every_metric_is_unchanged_within_its_resolution(tmp_path, monkeypatch, name):
     after = compare.measurements(measured(tmp_path, *SIGNALS[name]))
-    monkeypatch.setattr(subnormal, "filtered", before)
+    monkeypatch.setattr(subnormal, "filtered", unfixed)
     reference = compare.measurements(measured(tmp_path, *SIGNALS[name]))
     assert after.values.keys() == reference.values.keys()
     checked = 0
@@ -52,7 +52,7 @@ def test_every_metric_is_unchanged_within_its_resolution(tmp_path, monkeypatch, 
             if value is None or isinstance(value, str | bool):
                 assert after.values[scope][path] == value
             else:
-                step = reference.resolution.get(path, 1e-6)
+                step = reference.resolution[path]
                 assert after.values[scope][path] == pytest.approx(value, abs=step), (scope, path)
     assert checked or name == "silent"
 

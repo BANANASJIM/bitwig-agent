@@ -15,6 +15,7 @@ stem's render cannot be proved unchanged. Files and `tree.json` live in the run 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import time
@@ -157,9 +158,10 @@ async def measure(
             out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
         else:
             keys[node_id], tasks[node_id] = key, (str(path), modes, measuring)
-    async for node_id, found in pool.completed(analyze_modes, tasks):
-        cache.store_metric(project, keys[node_id], found)
-        out[node_id] = found
+    async with contextlib.aclosing(pool.completed(analyze_modes, tasks)) as finished:
+        async for node_id, found in finished:
+            cache.store_metric(project, keys[node_id], found)
+            out[node_id] = found
     return {node_id: out[node_id] for node_id in files}, len(files) - len(tasks)
 
 
