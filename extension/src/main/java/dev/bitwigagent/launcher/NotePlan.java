@@ -6,11 +6,14 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.RangeEdit;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The domain rules of a note write, host-free. {@link #rules} judges the listed notes on their own, with the Python
@@ -142,10 +145,6 @@ public final class NotePlan {
      * a cell value as the note's real time; empty when they are exact.
      */
     private final String about;
-
-    NotePlan(List<Listed> listed, NoteRange range, boolean exact) {
-        this(listed, range, exact, null);
-    }
 
     NotePlan(List<Listed> listed, NoteRange range, boolean exact, Update update) {
         this.listed = listed;
@@ -290,19 +289,23 @@ public final class NotePlan {
 
     /**
      * The change that applies the update to every observed note of the range: a note that moves to another pitch is
-     * removed and written at the new one. Refused together: a note landing on a note outside the range, or sustaining
-     * into or under a neighbour on its new pitch.
+     * removed and written at the new one. Observed notes sharing a key count as one (the first stays, as in
+     * {@link RangeEdit#plan}). Refused together: a note landing on a note outside the range, or a shifted note
+     * sustaining into or under a neighbour that stays on its new pitch.
      */
     private RangeEdit.Change<Note> planUpdate(List<Note> observed) {
+        List<Note> all = new ArrayList<>();
+        for (Note n : observed) if (range.test(n)) all.add(n);
+        matched = all.size();
+        all.sort(Note.ORDER);
+        Set<Long> seen = new HashSet<>();
         List<Note> in = new ArrayList<>();
-        for (Note n : observed) if (range.test(n)) in.add(n);
-        in.sort(Note.ORDER);
-        matched = in.size();
+        for (Note n : all) if (seen.add(n.key())) in.add(n);
         Map<Long, Note> outside = new HashMap<>();
         for (Note n : observed) if (!range.test(n)) outside.putIfAbsent(n.key(), n);
         List<Object[]> out = new ArrayList<>();
         List<Note> moved = new ArrayList<>(in.size());
-        java.util.Set<Note> movedSet = new java.util.HashSet<>();
+        Set<Note> movedSet = new HashSet<>();
         for (int i = 0; i < in.size(); i++) {
             Note n = in.get(i);
             String problem = update.problem(n, i);
@@ -328,7 +331,7 @@ public final class NotePlan {
         for (List<Note> row : rows(RangeEdit.apply(observed, planned))) {
             for (int k = 0; k + 1 < row.size(); k++) {
                 Note a = row.get(k), b = row.get(k + 1);
-                if (a.end() > b.beat && (movedSet.contains(a) || movedSet.contains(b)))
+                if (update.pitchShift != null && a.end() > b.beat && movedSet.contains(a) != movedSet.contains(b))
                     add(
                             out,
                             k,
@@ -343,7 +346,7 @@ public final class NotePlan {
     }
 
     /** The notes of each channel and pitch, in onset order. */
-    private static java.util.Collection<List<Note>> rows(List<Note> notes) {
+    private static Collection<List<Note>> rows(List<Note> notes) {
         Map<Integer, List<Note>> rows = new HashMap<>();
         for (Note n : notes)
             rows.computeIfAbsent(n.channel * 128 + n.pitch, k -> new ArrayList<>())

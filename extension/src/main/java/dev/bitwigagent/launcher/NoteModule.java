@@ -89,8 +89,8 @@ public final class NoteModule implements HostModule {
         boolean write = method.equals("notes.set");
         NoteRange range = NoteRange.of(p);
         NotePlan.Update update = write ? NotePlan.Update.of(p) : null;
-        List<NotePlan.Listed> listed =
-                write ? NotePlan.listed(update != null ? new JsonArray() : p.getAsJsonArray("notes")) : null;
+        JsonArray notes = update != null ? new JsonArray() : write ? p.getAsJsonArray("notes") : null;
+        List<NotePlan.Listed> listed = notes != null ? NotePlan.listed(notes) : null;
         if (ArrangerEdits.isArranger(p.getAsJsonObject("target"))) {
             arrangerNotes(op, p.getAsJsonObject("target"), range, listed, update);
             return;
@@ -129,10 +129,6 @@ public final class NoteModule implements HostModule {
     }
 
     /** A listed note that names a key this path cannot read back is refused before anything is selected or written. */
-    static void refuseUnread(List<NotePlan.Listed> listed, List<String> unread, boolean nativePath) {
-        refuseUnread(listed, null, unread, nativePath);
-    }
-
     static void refuseUnread(
             List<NotePlan.Listed> listed, NotePlan.Update update, List<String> unread, boolean nativePath) {
         List<String> named = new ArrayList<>();
@@ -442,7 +438,7 @@ public final class NoteModule implements HostModule {
     /** The note stage of a public clips.insert: the listed notes written into the new clip like notes.set. */
     void insertPublic(HostOperation op, LauncherState.Target target, JsonArray notes) {
         List<NotePlan.Listed> listed = NotePlan.listed(notes);
-        NotePlan plan = new NotePlan(listed, null, false);
+        NotePlan plan = new NotePlan(listed, null, false, null);
         publicNotes.write(
                 op,
                 target,

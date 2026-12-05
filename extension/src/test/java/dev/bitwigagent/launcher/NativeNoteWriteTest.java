@@ -512,4 +512,35 @@ public final class NativeNoteWriteTest {
         assertRpcError("native_unavailable", op);
         assertEquals(0, plain.writes);
     }
+
+    @Test
+    void aVelocityUpdateIgnoresPreExistingOverlapAndMergesObservedDuplicates() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        clipAt(f, 0);
+        f.put(0, 0, 0, 60, 100, 2);
+        f.put(0, 0, 1, 60, 80, 1);
+        JsonObject out = f.call("notes.set", update(f, "all", "{\"velocityScale\":0.5}"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(50, f.at(0, 0, 0, 60).velocity);
+        assertEquals(40, f.at(0, 0, 1, 60).velocity);
+        LauncherFake g = LauncherFake.withNativeNotes();
+        clipAt(g, 0);
+        g.put(0, 0, 0, 60, 100, 2);
+        g.put(0, 0, 1, 60, 80, 1);
+        g.put(0, 0, 3, 72, 80, 1);
+        HostOperation shifted =
+                g.startAndDrain("notes.set", update(g, obj("{\"start\":3,\"end\":4}"), "{\"pitchShift\":-12}"));
+        assertEquals("applied", shifted.result.join().get("outcome").getAsString());
+    }
+
+    @Test
+    void observedNotesSharingAKeyAreOneMatchedNoteAndTheRestAreRemoved() {
+        List<Note> observed = List.of(Note.canonical(0, 60, 0, 1, 100), Note.canonical(0, 60, 0, 2, 90));
+        NotePlan plan = new NotePlan(List.of(), NoteRange.ALL, true, new NotePlan.Update(obj("{\"velocity\":50}")));
+        plan.plan(observed, Long.MAX_VALUE);
+        assertEquals(2, plan.matched);
+        assertEquals(1, plan.change.update.size());
+        assertEquals(1, plan.change.remove.size());
+        assertEquals(50, plan.change.update.get(0).after.velocity);
+    }
 }

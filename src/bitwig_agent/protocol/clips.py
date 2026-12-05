@@ -985,7 +985,7 @@ class NotesSetArgs(AnyClipTargetArgs):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     notes: list[NotePatch] = omitted(
         description="Without range: written in place (inserted or updated), nothing removed. With range: the notes "
-        "of the range become exactly these. Not given with update."
+        "of the range become exactly these."
     )
     range: Range = omitted()
     update: NoteUpdate = omitted(
