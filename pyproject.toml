@@ -86,7 +86,7 @@ strict = true
 files = ["src/bitwig_agent"]
 
 [[tool.mypy.overrides]]
-module = ["mido", "mido.*", "pyloudnorm", "scipy.*", "soundfile"]  # no type information published
+module = ["mido", "mido.*", "scipy.*", "soundfile"]  # no type information published
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
