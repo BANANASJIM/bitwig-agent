@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pyloudnorm
 import pytest
 import soundfile as sf
 from audio_golden import key, run_all, sine, write
@@ -143,7 +144,6 @@ def _program(rate=RATE):
 
 @pytest.mark.parametrize("rate", [44100, 48000])
 def test_integrated_loudness_agrees_with_pyloudnorm(tmp_path, rate):
-    pyloudnorm = pytest.importorskip("pyloudnorm")
     data = _program(rate)
     sf.write(tmp_path / "p.wav", data, rate, subtype="FLOAT")
     out = run_analyze(tmp_path / "p.wav", mode="loudness")
