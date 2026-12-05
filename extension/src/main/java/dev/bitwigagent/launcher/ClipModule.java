@@ -483,7 +483,7 @@ public final class ClipModule implements HostModule {
             List<NotePlan.Listed> listed = NotePlan.listed(p.getAsJsonArray("notes"));
             // Operators and expressions are written with the note bindings, as arranger notes.set writes them.
             if (listed.stream().anyMatch(l -> l.features != NoteFeatures.Patch.NONE))
-                NoteModule.refuseUnread(listed, notes.natives.port.get(op).unread(), true);
+                NoteModule.refuseUnread(listed, null, notes.natives.port.get(op).unread(), true);
         }
         arranger.create(
                 op,
@@ -507,7 +507,7 @@ public final class ClipModule implements HostModule {
             NativeNotes.Access access = notes.natives.access(op);
             if (p.has("notes"))
                 NoteModule.refuseUnread(
-                        NotePlan.listed(p.getAsJsonArray("notes")), NoteModule.unread(access), access != null);
+                        NotePlan.listed(p.getAsJsonArray("notes")), null, NoteModule.unread(access), access != null);
             if (access != null) {
                 insertNative(op, target, p, access);
                 return;

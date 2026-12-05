@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.rpc.RpcServer;
 import java.nio.charset.StandardCharsets;
@@ -402,5 +403,143 @@ public final class NativeNoteWriteTest {
         JsonObject m = NoteModule.mismatch(many, List.of());
         assertEquals(16, m.getAsJsonArray("missing").size());
         assertNotNull(NoteModule.mismatch(List.of(one.get(0), one.get(0)), one), "a duplicate read back is a mismatch");
+    }
+
+    private static JsonObject update(LauncherFake f, Object range, String update) {
+        JsonObject p = target(f, 0);
+        p.add("range", toJson(range));
+        p.add("update", obj(update));
+        return p;
+    }
+
+    @Test
+    void anUpdateScalesVelocitiesOfTheRangeOnlyInOneTransaction() {
+        LauncherFake f = riff();
+        JsonObject out = f.call("notes.set", update(f, range(0, 2), "{\"velocityScale\":0.5,\"velocityAdd\":3}"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(
+                obj("{\"inserted\":0,\"updated\":3,\"removed\":0,\"unchanged\":0,\"matched\":3}"), out.get("summary"));
+        assertEquals("one_step", out.get("undo").getAsString());
+        assertEquals(1, f.nativeNotes.transactions);
+        assertEquals(53, f.at(0, 0, 0, 60).velocity);
+        assertEquals(48, f.at(0, 0, 1, 64).velocity);
+        assertEquals(43, f.at(0, 0, .375, 67).velocity);
+        assertEquals(110, f.at(0, 2, 2, 36).velocity, "outside the range");
+        assertEquals(70, f.at(0, 0, 2.3, 48).velocity, "outside the range");
+        assertEquals(1, f.at(0, 0, 0, 60).duration, 1e-6, "other fields stay");
+    }
+
+    @Test
+    void anUpdateClampsVelocityAndSetsOperators() {
+        LauncherFake f = riff();
+        f.call("notes.set", update(f, "all", "{\"velocityScale\":16,\"chance\":0.5,\"muted\":true}"));
+        assertEquals(127, f.at(0, 0, 0, 60).velocity);
+        assertEquals(Float.valueOf(0.5f), f.at(0, 0, 0, 60).features.chance);
+        f.call("notes.set", update(f, "all", "{\"velocity\":1,\"chance\":null}"));
+        f.call("notes.set", update(f, range(0, .2), "{\"velocity\":40,\"velocityScale\":2,\"velocityAdd\":-10}"));
+        assertEquals(70, f.at(0, 0, 0, 60).velocity, "set, then scale, then add");
+        assertEquals(1, f.at(0, 0, 1, 64).velocity);
+        assertNull(f.at(0, 0, 1, 64).features.chance);
+        assertTrue(f.at(0, 0, 1, 64).features.muted, "operators the update does not name stay");
+    }
+
+    @Test
+    void anUpdateTransposesAndMovesNotesThroughOccupiedPitches() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        clipAt(f, 0);
+        f.put(0, 0, 0, 60, 100, 1);
+        f.put(0, 0, 0, 72, 90, 1);
+        f.put(0, 0, 2, 30, 80, 1);
+        JsonObject out = f.call("notes.set", update(f, range(0, 1), "{\"pitchShift\":12}"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertNull(f.at(0, 0, 0, 60));
+        assertEquals(100, f.at(0, 0, 0, 72).velocity);
+        assertEquals(90, f.at(0, 0, 0, 84).velocity);
+        assertEquals(3, f.clipNotes(0).size());
+        assertNotNull(f.at(0, 0, 2, 30));
+    }
+
+    @Test
+    void anUpdateThatMatchesNothingOrChangesNothingIsAlreadyMatched() {
+        LauncherFake f = riff();
+        JsonObject none = f.call("notes.set", update(f, range(3, 4), "{\"velocity\":5}"));
+        assertEquals("already_matched", none.get("outcome").getAsString());
+        assertEquals(0, none.getAsJsonObject("summary").get("matched").getAsInt());
+        JsonObject same = f.call("notes.set", update(f, range(0, .2), "{\"velocity\":100,\"pitchShift\":0}"));
+        assertEquals("already_matched", same.get("outcome").getAsString());
+        assertEquals(0, f.nativeNotes.transactions);
+    }
+
+    @Test
+    void anUpdateThatCannotBeAppliedIsRefusedTogetherAndWritesNothing() {
+        LauncherFake f = riff();
+        HostOperation out = f.startAndDrain("notes.set", update(f, "all", "{\"pitchShift\":70}"));
+        String message = assertRpcError("invalid_params", out).getMessage();
+        assertTrue(message.contains("would move to pitch 130"), message);
+        LauncherFake pair = LauncherFake.withNativeNotes();
+        clipAt(pair, 0);
+        pair.put(0, 0, 0, 60, 100, 1);
+        pair.put(0, 0, 0, 64, 100, 1);
+        HostOperation clash = pair.startAndDrain(
+                "notes.set", update(pair, obj("{\"start\":0,\"end\":4,\"pitches\":[60,60]}"), "{\"pitchShift\":4}"));
+        assertTrue(assertRpcError("invalid_params", clash)
+                .getMessage()
+                .contains("land on the note outside the range at pitch 64"));
+        HostOperation repeat = f.startAndDrain("notes.set", update(f, "all", "{\"repeat\":{\"curve\":1}}"));
+        assertTrue(assertRpcError("invalid_params", repeat).getMessage().contains("repeat is off"));
+        assertEquals(0, f.nativeNotes.transactions);
+        LauncherFake g = LauncherFake.withNativeNotes();
+        clipAt(g, 0);
+        g.put(0, 0, 0, 60, 100, 2);
+        g.put(0, 0, 1, 64, 100, 1);
+        HostOperation sustain =
+                g.startAndDrain("notes.set", update(g, obj("{\"start\":1,\"end\":2}"), "{\"pitchShift\":-4}"));
+        assertTrue(assertRpcError("invalid_params", sustain).getMessage().contains("sustain into"));
+        assertEquals(0, g.nativeNotes.transactions);
+    }
+
+    @Test
+    void anUpdateIsShapedByItsRequestRulesAndNeedsTheNativeBinding() {
+        LauncherFake f = riff();
+        JsonObject both = update(f, "all", "{\"velocity\":5}");
+        both.add("notes", array(note(0, 60, 100, 1)));
+        NoteModuleTest.invalid(f, "notes.set", both);
+        JsonObject noRange = target(f, 0);
+        noRange.add("update", obj("{\"velocity\":5}"));
+        NoteModuleTest.invalid(f, "notes.set", noRange);
+        NoteModuleTest.invalid(f, "notes.set", update(f, "all", "{}"));
+        LauncherFake plain = NoteModuleTest.riff();
+        HostOperation op = plain.startAndDrain("notes.set", update(plain, "all", "{\"velocity\":5}"));
+        assertRpcError("native_unavailable", op);
+        assertEquals(0, plain.writes);
+    }
+
+    @Test
+    void aVelocityUpdateIgnoresPreExistingOverlap() {
+        LauncherFake f = LauncherFake.withNativeNotes();
+        clipAt(f, 0);
+        f.put(0, 0, 0, 60, 100, 2);
+        f.put(0, 0, 1, 60, 80, 1);
+        JsonObject out = f.call("notes.set", update(f, "all", "{\"velocityScale\":0.5}"));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertEquals(50, f.at(0, 0, 0, 60).velocity);
+        assertEquals(40, f.at(0, 0, 1, 60).velocity);
+        LauncherFake g = LauncherFake.withNativeNotes();
+        clipAt(g, 0);
+        g.put(0, 0, 0, 60, 100, 2);
+        g.put(0, 0, 1, 60, 80, 1);
+        g.put(0, 0, 3, 72, 80, 1);
+        HostOperation shifted =
+                g.startAndDrain("notes.set", update(g, obj("{\"start\":3,\"end\":4}"), "{\"pitchShift\":-12}"));
+        assertEquals("applied", shifted.result.join().get("outcome").getAsString());
+    }
+
+    @Test
+    void observedNotesSharingAKeyRefuseTheWholeUpdate() {
+        List<Note> observed = List.of(Note.canonical(0, 60, 0, 1, 100), Note.canonical(0, 60, 0, 2, 90));
+        NotePlan plan = new NotePlan(List.of(), NoteRange.ALL, true, new NotePlan.Update(obj("{\"velocity\":50}")));
+        RpcException e = assertThrows(RpcException.class, () -> plan.plan(observed, Long.MAX_VALUE));
+        assertTrue(e.getMessage().contains("two notes at beat 0, pitch 60"), e.getMessage());
+        assertNull(plan.change);
     }
 }
