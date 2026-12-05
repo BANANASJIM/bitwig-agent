@@ -74,4 +74,13 @@ public final class RpcAssert {
         assertEquals(reason, result.get("reason").getAsString(), "unknown reason: " + result);
         return result;
     }
+
+    public static JsonObject assertRunning(HostOperation operation) {
+        assertTrue(operation.result.isDone(), "the future must already be settled");
+        JsonObject result = operation.result.join();
+        assertFalse(result.has("outcome"), "a running handle has no outcome: " + result);
+        assertEquals("running", result.getAsJsonObject("job").get("state").getAsString(), "state: " + result);
+        assertTrue(result.get("next").getAsString().contains("jobs.get"), "next follows with jobs.get: " + result);
+        return result;
+    }
 }

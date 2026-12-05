@@ -30,6 +30,7 @@ class ProbeGrid(FakeGrid):
         super().__init__()
         self.transport = dict(SAFE)
         self.engine = True
+        self.holds: list[dict] = []
         self.set_calls = 0
         self.fail_on_set = None  # nth connections.set raises
         self.wires_during_capture: dict[Any, Any] | None = None
@@ -49,7 +50,7 @@ class ProbeGrid(FakeGrid):
             return {**self.transport}
         if method == "status":  # engine pre-check
             self.calls.append((method, params))
-            return {"engineActive": self.engine}
+            return {"engineActive": self.engine, "holds": self.holds}
         if method == "context.get":  # audio.capture's isolation pre-check
             self.calls.append((method, params))
             return {"tracks": []}
@@ -264,6 +265,17 @@ def test_inactive_engine_refuses_before_any_cable_is_touched(rig):
     with pytest.raises(BridgeError) as e:
         probe(host)
     assert e.value.error["reason"] == "engine_inactive"
+    assert host.sets() == []
+    assert host.conns == host.original
+
+
+@pytest.mark.parametrize("hold", ["render.job", "render.abandoned"])
+def test_a_running_render_refuses_the_probe_before_any_cable_is_touched(rig, hold):
+    host, _ = rig
+    host.holds = [{"id": hold, "ackable": False, "description": "A export.audio is still rendering natively."}]
+    with pytest.raises(BridgeError) as e:
+        probe(host)
+    assert e.value.error["reason"] == "busy"
     assert host.sets() == []
     assert host.conns == host.original
 

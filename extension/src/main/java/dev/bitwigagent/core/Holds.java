@@ -29,6 +29,7 @@ public final class Holds {
         final Supplier<String> description;
         final BooleanSupplier ackable;
         final Runnable abandon;
+        final String waitNext;
 
         Hold(
                 String domain,
@@ -36,7 +37,9 @@ public final class Holds {
                 Object key,
                 Supplier<String> description,
                 BooleanSupplier ackable,
-                Runnable abandon) {
+                Runnable abandon,
+                String waitNext) {
+            this.waitNext = waitNext;
             this.domain = domain;
             this.id = id;
             this.key = key;
@@ -45,6 +48,8 @@ public final class Holds {
             this.abandon = abandon;
         }
     }
+
+    private static final String WAIT_NEXT = "Wait for its request to return; ack releases only unresolved holds.";
 
     private final List<Hold> holds = new ArrayList<>();
     private int sequence;
@@ -69,17 +74,31 @@ public final class Holds {
         put(domain, domain, description, returned, abandon);
     }
 
-    private synchronized void put(
+    public void watch(String domain, Supplier<String> description, String next) {
+        put(domain, domain, description, () -> false, null, next);
+    }
+
+    private void put(
             String domain, Object key, Supplier<String> description, BooleanSupplier ackable, Runnable abandon) {
+        put(domain, key, description, ackable, abandon, WAIT_NEXT);
+    }
+
+    private synchronized void put(
+            String domain,
+            Object key,
+            Supplier<String> description,
+            BooleanSupplier ackable,
+            Runnable abandon,
+            String waitNext) {
         for (int i = 0; i < holds.size(); i++) {
             Hold existing = holds.get(i);
             if (existing.domain.equals(domain) && existing.key.equals(key)) {
-                holds.set(i, new Hold(domain, existing.id, key, description, ackable, abandon));
+                holds.set(i, new Hold(domain, existing.id, key, description, ackable, abandon, waitNext));
                 return;
             }
         }
         String id = key.equals(domain) ? domain : domain + ":" + ++sequence;
-        holds.add(new Hold(domain, id, key, description, ackable, abandon));
+        holds.add(new Hold(domain, id, key, description, ackable, abandon, waitNext));
     }
 
     public void release(String domain) {
@@ -123,9 +142,7 @@ public final class Holds {
         for (Hold hold : holds) {
             String text = hold.description.get();
             if (!hold.id.equals(id) || text == null) continue;
-            if (!hold.ackable.getAsBoolean())
-                throw Errors.notApplied(
-                        Reason.BUSY, text, "Wait for its request to return; ack releases only unresolved holds.");
+            if (!hold.ackable.getAsBoolean()) throw Errors.notApplied(Reason.BUSY, text, hold.waitNext);
             if (hold.abandon == null) holds.remove(hold);
             else hold.abandon.run();
             return text;

@@ -14,7 +14,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import ANALYZE_TREE_TIMEOUT_MS
+from bitwig_agent.protocol.limits import RENDER_TIMEOUT_MS
 from bitwig_agent.protocol.refs import TrackRef
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, SpanArgs
 
@@ -92,7 +92,7 @@ RUN_ID = r"^\d{8}T\d{12}Z-[0-9a-f]{8}$"
 
 
 class ProjectAnalyzeTreeArgs(StrictModel):
-    timeoutMs: int = long_timeout(ANALYZE_TREE_TIMEOUT_MS, ANALYZE_TREE_TIMEOUT_MS)
+    timeoutMs: int = long_timeout(RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS)
     start: Beat = omitted(description="Span start in beats (default: the start of the song).")
     end: Beat = omitted(description="Span end in beats (default: the end of the last clip, rounded up to a bar).")
     tailBeats: Annotated[float, Field(ge=0, le=256)] = omitted(
@@ -175,7 +175,13 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "
     "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
-    "noise per node. A render that does not complete is an unknown result: follow its job with jobs.get; it is never "
+    "noise per node. timeoutMs (default and ceiling "
+    + str(RENDER_TIMEOUT_MS)
+    + ") is the wall budget of the whole call, renders included: a render that outlives its wait is followed with "
+    "jobs.get inside that budget. A render still running when the budget is spent, or acknowledged, ends the call as "
+    "outcome unknown, reason not_observed, nothing measured and no run stored; its next names the job to follow and "
+    "says to call again (a new run renders again; only measurements of files with identical content come from the "
+    "cache). A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
     "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
     "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "
