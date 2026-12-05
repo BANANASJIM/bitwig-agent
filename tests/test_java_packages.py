@@ -3,8 +3,6 @@
 import re
 from pathlib import Path
 
-import pytest
-
 JAVA = Path(__file__).resolve().parents[1] / "extension/src/main/java"
 BASE = JAVA / "dev/bitwigagent"
 COMPOSITION = {"BitwigAgentExtension", "BitwigAgentExtensionDefinition", "HostBridge"}
@@ -24,11 +22,21 @@ def sources() -> list[Path]:
     return sorted(BASE.rglob("*.java"))
 
 
-@pytest.mark.parametrize("path", sources(), ids=lambda p: p.relative_to(BASE).as_posix())
-def test_package_declaration_matches_directory(path):
-    declared = re.search(r"^package ([\w.]+);", path.read_text(encoding="utf-8"), re.M)
-    assert declared
-    assert declared.group(1) == ".".join(("dev", "bitwigagent", *path.parent.relative_to(BASE).parts))
+def text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def name(path: Path) -> str:
+    return path.relative_to(BASE).as_posix()
+
+
+def test_package_declaration_matches_directory():
+    wrong = []
+    for path in sources():
+        declared = re.search(r"^package ([\w.]+);", text(path), re.M)
+        if not declared or declared.group(1) != ".".join(("dev", "bitwigagent", *path.parent.relative_to(BASE).parts)):
+            wrong.append(name(path))
+    assert not wrong
 
 
 def test_root_package_is_composition_and_each_host_has_only_its_loader_class():
@@ -39,23 +47,27 @@ def test_root_package_is_composition_and_each_host_has_only_its_loader_class():
         assert [path.name for path in version.iterdir()] == [loader + ".java"]
 
 
-@pytest.mark.parametrize("path", sources(), ids=lambda p: p.relative_to(BASE).as_posix())
-def test_only_nativehost_reflects_into_the_host(path):
-    if package(path) != "nativehost":
-        assert not NATIVE.search(path.read_text(encoding="utf-8")), (
-            f"{path.name} binds host internals outside nativehost"
-        )
+def test_only_nativehost_reflects_into_the_host():
+    binding = [name(path) for path in sources() if package(path) != "nativehost" and NATIVE.search(text(path))]
+    assert not binding
 
 
-@pytest.mark.parametrize("path", sorted((BASE / "rpc").glob("*.java")), ids=lambda p: p.name)
-def test_rpc_imports_only_core(path):
-    for match in INTERNAL_IMPORT.finditer(path.read_text(encoding="utf-8")):
-        assert match.group(1) == "core.", f"{path.name} imports dev.bitwigagent.{match.group(1)}"
+def test_rpc_imports_only_core():
+    wrong = [
+        f"{name(path)} imports dev.bitwigagent.{match.group(1)}"
+        for path in sorted((BASE / "rpc").glob("*.java"))
+        for match in INTERNAL_IMPORT.finditer(text(path))
+        if match.group(1) != "core."
+    ]
+    assert not wrong
 
 
-@pytest.mark.parametrize("path", sources(), ids=lambda p: p.relative_to(BASE).as_posix())
-def test_only_composition_names_native_adapters(path):
-    if package(path) != "nativehost" and path.stem not in COMPOSITION:
-        assert "dev.bitwigagent.nativehost." not in path.read_text(encoding="utf-8"), (
-            f"{path.name} uses nativehost, not its port"
-        )
+def test_only_composition_names_native_adapters():
+    wrong = [
+        name(path)
+        for path in sources()
+        if package(path) != "nativehost"
+        and path.stem not in COMPOSITION
+        and "dev.bitwigagent.nativehost." in text(path)
+    ]
+    assert not wrong

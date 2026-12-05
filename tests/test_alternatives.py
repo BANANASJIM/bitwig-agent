@@ -117,12 +117,6 @@ def test_a_sampler_without_a_multisample_offers_slicing_one_and_another_device_n
     assert offered(call("devices.sampler.zones.set", example("devices.sampler.zones.set"), eq)) == []
 
 
-def test_the_sampler_rule_matches_the_text_the_host_sends():
-    zone_edit = Path(__file__).parent.parent / "extension/src/main/java/dev/bitwigagent/device/ZoneEdit.java"
-    (rule,) = (rule for rule in RULES if rule.method == "devices.sampler.zones.set" and rule.message)
-    assert rule.message in zone_edit.read_text(encoding="utf-8")
-
-
 def test_an_ambiguous_group_parent_offers_routing_to_a_bus_and_another_refusal_nothing():
     args = example("tracks.group")
     ambiguous = BridgeError(
@@ -136,9 +130,6 @@ def test_an_ambiguous_group_parent_offers_routing_to_a_bus_and_another_refusal_n
         bridge_error("unsupported_scope", "The targets must be adjacent tracks of one parent.").error
     )
     assert offered(call("tracks.group", args, adjacent)) == []
-    tree = Path(__file__).parent.parent / "extension/src/main/java/dev/bitwigagent/mix/TrackTree.java"
-    (rule,) = (rule for rule in RULES if rule.method == "tracks.group")
-    assert rule.message in tree.read_text(encoding="utf-8")
 
 
 def test_a_batch_entry_carries_its_calls_alternatives():

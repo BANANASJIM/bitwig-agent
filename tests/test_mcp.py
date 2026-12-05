@@ -1,12 +1,19 @@
+from typing import Any
+
 import pytest
 from fakes import LAYER_UNKNOWN_RESULT, assert_rejected_before_tcp
 from mcp.shared.exceptions import MCPError
+from mcp.types import CallToolRequestParams
 
+from bitwig_agent.core import views
+from bitwig_agent.frontends.mcp import call_tool
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS
 from bitwig_agent.protocol.base import REASONS
 from bitwig_agent.protocol.launcher import CLIP_REF, SLOT_REF
 
 pytestmark = pytest.mark.anyio
+
+NO_CONTEXT: Any = None
 
 TRACK = "12345678-1234-1234-1234-123456789abc"
 TARGET = {"trackId": TRACK, "deviceIndex": 2, "expectedDeviceName": "Polymer"}
@@ -14,6 +21,10 @@ TRACK_REF = {"kind": "track", "id": TRACK, "name": "Lead"}
 DEVICE = {"kind": "device", "track": TRACK_REF, "index": 2, "name": "Polymer"}
 MODULATOR = {"kind": "modulator", "device": DEVICE, "id": TRACK, "name": "LFO"}
 SET = {"target": {"kind": "parameter", "owner": DEVICE, "id": "cutoff"}, "value": 0.75}
+
+
+async def test_real_stdio_handshake_carries_the_instructions(mcp_session):
+    assert mcp_session.initialize_result.instructions == views.instructions()
 
 
 async def test_real_stdio_preserves_partial_domain_results(mcp_session, host):
@@ -49,9 +60,9 @@ async def test_real_stdio_preserves_partial_domain_results(mcp_session, host):
         lambda request: ('{"id":"' + request["id"] + '","result":{"observedValue":1e9999}}\n').encode(),
     ],
 )
-async def test_malformed_host_result_is_structured_unknown(mcp_session, host, reply):
+async def test_malformed_host_result_is_structured_unknown(core, host, reply):
     host.reply = reply
-    response = await mcp_session.call_tool("parameters.set", SET)
+    response = await core.call_tool("parameters.set", SET)
     assert response.is_error is True
     assert response.structured_content["outcome"] == "unknown"
     assert response.structured_content["reason"] == "transport"
@@ -62,12 +73,12 @@ async def test_malformed_host_result_is_structured_unknown(mcp_session, host, re
     ("outcome", "is_error"),
     [("applied", False), ("already_matched", False), ("sent", False), ("not_applied", True), ("unknown", True)],
 )
-async def test_is_error_follows_the_outcome(mcp_session, host, outcome, is_error):
+async def test_is_error_follows_the_outcome(core, host, outcome, is_error):
     host.reply = lambda request: {"id": request["id"], "result": {"outcome": outcome}}
-    response = await mcp_session.call_tool("parameters.set", SET)
+    response = await core.call_tool("parameters.set", SET)
     assert response.is_error is is_error
     host.reply = lambda request: {"id": request["id"], "result": {"tracks": []}}
-    assert (await mcp_session.call_tool("tracks.list", {})).is_error is False, "reads carry no outcome"
+    assert (await core.call_tool("tracks.list", {})).is_error is False, "reads carry no outcome"
 
 
 @pytest.mark.parametrize(
@@ -86,15 +97,16 @@ async def test_is_error_follows_the_outcome(mcp_session, host, outcome, is_error
         {"parameterId": "cutoff"},
     ],
 )
-async def test_invalid_arguments_never_reach_tcp(mcp_session, host, override):
-    response = await mcp_session.call_tool("parameters.set", {**SET, **override})
+async def test_invalid_arguments_never_reach_tcp(core, host, override):
+    response = await core.call_tool("parameters.set", {**SET, **override})
     assert response.is_error is True
     assert_rejected_before_tcp(response.structured_content, host)
 
 
-async def test_unknown_tool_does_not_open_tcp(mcp_session, host):
+async def test_unknown_tool_does_not_open_tcp(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
     with pytest.raises(MCPError, match=r"Unknown method: project\.delete"):
-        await mcp_session.call_tool("project.delete", {})
+        await call_tool(NO_CONTEXT, CallToolRequestParams(name="project.delete", arguments={}))
     assert host.connections == 0
 
 
@@ -110,8 +122,8 @@ async def test_unknown_tool_does_not_open_tcp(mcp_session, host):
         ("actions.list", {"extra": True}),
     ],
 )
-async def test_invalid_action_arguments_never_reach_tcp(mcp_session, host, method, params):
-    response = await mcp_session.call_tool(method, params)
+async def test_invalid_action_arguments_never_reach_tcp(core, host, method, params):
+    response = await core.call_tool(method, params)
     assert response.is_error is True
     assert host.connections == 0
 
@@ -125,11 +137,11 @@ async def test_unknown_action_id_preserves_host_rejection(mcp_session, host):
     assert host.connections == 1
 
 
-async def test_absent_fields_and_explicit_nullable_fields_remain_distinct_over_mcp(mcp_session, host):
-    response = await mcp_session.call_tool("tracks.set", {"target": TRACK_REF, "mute": True})
+async def test_absent_fields_and_explicit_nullable_fields_remain_distinct_over_mcp(core, host):
+    response = await core.call_tool("tracks.set", {"target": TRACK_REF, "mute": True})
     assert not response.is_error
     assert host.requests[-1]["params"] == {"target": TRACK_REF, "mute": True}
-    response = await mcp_session.call_tool(
+    response = await core.call_tool(
         "notes.set", {"target": CLIP_REF, "notes": [{"beat": 0, "pitch": 60, "velocity": 40}]}
     )
     assert not response.is_error
@@ -172,8 +184,8 @@ async def test_absent_fields_and_explicit_nullable_fields_remain_distinct_over_m
         ("notes.set", {"target": CLIP_REF, "notes": [{"beat": 0, "pitch": 60, "velocity": None}]}),
     ],
 )
-async def test_invalid_domain_edits_are_not_dispatched(mcp_session, host, method, params):
-    response = await mcp_session.call_tool(method, params)
+async def test_invalid_domain_edits_are_not_dispatched(core, host, method, params):
+    response = await core.call_tool(method, params)
     assert response.is_error
     assert_rejected_before_tcp(response.structured_content, host)
 
@@ -210,8 +222,8 @@ async def test_mcp_discovery_publishes_the_device_ref_contracts(mcp_session):
     "parent",
     [None, {}, TARGET, {**DEVICE, "index": 1.0}, {**DEVICE, "index": True}, {**DEVICE, "layerId": TRACK}],
 )
-async def test_invalid_parent_never_reaches_tcp(mcp_session, host, method, parent):
-    response = await mcp_session.call_tool(method, {"target": parent})
+async def test_invalid_parent_never_reaches_tcp(core, host, method, parent):
+    response = await core.call_tool(method, {"target": parent})
     assert response.is_error
     assert_rejected_before_tcp(response.structured_content, host)
 
@@ -238,14 +250,14 @@ async def test_device_write_mcp_preserves_unknown_without_retry(mcp_session, hos
         {"expect": {}},
     ],
 )
-async def test_modulator_control_write_rejects_invalid_args_before_tcp(mcp_session, host, changes):
+async def test_modulator_control_write_rejects_invalid_args_before_tcp(core, host, changes):
     params = {"target": {"kind": "parameter", "owner": MODULATOR, "id": "RATE"}, "value": 0.25, **changes}
-    response = await mcp_session.call_tool("parameters.set", params)
+    response = await core.call_tool("parameters.set", params)
     assert response.is_error
     assert_rejected_before_tcp(response.structured_content, host)
 
 
-async def test_modulator_mcp_preserves_partial_inventory_without_inventing_contents(mcp_session, host):
+async def test_modulator_mcp_preserves_partial_inventory_without_inventing_contents(core, host):
     result = {
         "scope": "primary_modulators_on_root_device",
         "window": {"offset": 0, "limit": 1, "total": 2, "returned": 1},
@@ -254,17 +266,17 @@ async def test_modulator_mcp_preserves_partial_inventory_without_inventing_conte
         ],
     }
     host.reply = lambda request: {"id": request["id"], "result": result}
-    response = await mcp_session.call_tool("modulators.list", {"target": DEVICE, "limit": 1})
+    response = await core.call_tool("modulators.list", {"target": DEVICE, "limit": 1})
     assert response.is_error is False
     assert response.structured_content == result
     assert len(host.requests) == host.connections == 1
 
 
 @pytest.mark.parametrize("error_code", ["native_unavailable", "out_of_bounds", "unsupported_scope", "target_not_found"])
-async def test_modulator_mcp_preserves_read_errors_without_retry(mcp_session, host, error_code):
+async def test_modulator_mcp_preserves_read_errors_without_retry(core, host, error_code):
     error = {"code": REASONS[error_code].value, "reason": error_code, "message": "Read rejected"}
     host.reply = lambda request: {"id": request["id"], "error": error}
-    response = await mcp_session.call_tool("modulators.get", {"target": MODULATOR})
+    response = await core.call_tool("modulators.get", {"target": MODULATOR})
     assert response.is_error
     assert response.structured_content == error
     assert len(host.requests) == host.connections == 1
@@ -281,7 +293,7 @@ async def test_modulator_mcp_preserves_read_errors_without_retry(mcp_session, ho
         ("limit", 129),
     ],
 )
-async def test_modulator_mcp_pagination_rejects_coercion_before_tcp(mcp_session, host, field, value):
-    response = await mcp_session.call_tool("modulators.list", {"target": DEVICE, field: value})
+async def test_modulator_mcp_pagination_rejects_coercion_before_tcp(core, host, field, value):
+    response = await core.call_tool("modulators.list", {"target": DEVICE, field: value})
     assert response.is_error
     assert_rejected_before_tcp(response.structured_content, host)

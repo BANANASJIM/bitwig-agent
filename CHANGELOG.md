@@ -17,6 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `<verb> --help` prints each field description whole; only the verb index of `<resource> --help` stays one line per verb.
 - The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.
 - The Skill no longer ships `references/visual-assistance.md`: operating the GUI is the agent's own Computer Use.
+- Removes `scripts/smoke-native.py`, `scripts/evidence_mix.py`, `scripts/evidence_audio.py` and the `native` layer of `scripts/check.py`; native runs go through the `scripts/native` harness. The Python suite runs about a third faster: MCP validation cases run against the core instead of one stdio subprocess each (ten real stdio tests remain), and per-file Java package checks are one test per rule.
 
 ### Added
 

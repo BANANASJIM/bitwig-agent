@@ -2,48 +2,16 @@
 
 import asyncio
 import wave
-from typing import Any
 
 import pytest
-import test_configured_insert
+from composed_support import API, ARRANGER, EMPTY, TEMPORARY, TO, import_host, slots
 
 from bitwig_agent import file_import
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.errors import bridge_error, unknown_result
 from bitwig_agent.protocol.base import leaf_rule_holds
-from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SLOT_REF, TRACK_REF
-
-API = {"outcome": "applied", "verification": "api_readback"}
-NATIVE = {"outcome": "applied", "verification": "native_readback"}
-SLOT: dict[str, Any] = SLOT_REF
-EMPTY = {**SLOT, "scene": {**SLOT["scene"], "index": 1}}
-TEMPORARY = {**CLIP_REF, "slot": {"scene": EMPTY["scene"]}, "name": "beat"}
-ARRANGER = {**ARRANGER_CLIP_REF, "start": 8, "name": "beat"}
-TO = {"track": TRACK_REF, "start": 8}
-
-
-def slots(*content, complete=True, offset=0):
-    rows = [
-        {"ref": {**SLOT, "scene": {**SLOT["scene"], "index": offset + i}}, "hasContent": full}
-        for i, full in enumerate(content)
-    ]
-    listed = {"ref": TRACK_REF, "slots": rows, "complete": complete}
-    return listed if complete else {**listed, "next": {"sceneOffset": offset + len(content)}}
-
-
-def Host(**overrides):
-    """The fake extension of the configured-insert tests, answering the methods an arranger import calls."""
-    defaults = {
-        "arranger.list": {
-            "clips": [{"start": 0, "length": 8, "name": "intro"}, {"start": 12, "length": 4, "name": "x"}]
-        },
-        "launcher.list": slots(True, False),
-        "clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False},
-        "clips.copy": {**NATIVE, "ref": ARRANGER, "clip": {"start": 8, "length": 4, "name": "beat"}},
-        "clips.delete": API,
-    }
-    return test_configured_insert.Host(**{**defaults, **overrides})
+from bitwig_agent.protocol.launcher import SLOT_REF, TRACK_REF
 
 
 def run(host, args):
@@ -73,7 +41,7 @@ def beat(tmp_path):
 
 
 def test_an_arranger_import_goes_through_the_first_empty_slot_then_copies_and_deletes(beat):
-    host = Host()
+    host = import_host()
     result = call(host, {"to": TO, "path": beat})
     assert host.calls == [
         ("arranger.list", {"target": TRACK_REF}),
@@ -92,7 +60,7 @@ def test_an_arranger_import_goes_through_the_first_empty_slot_then_copies_and_de
 
 
 def test_a_long_import_timeout_waits_on_the_import_only(beat):
-    host = Host()
+    host = import_host()
     assert call(host, {"to": TO, "path": beat, "timeoutMs": 60000})["outcome"] == "applied"
     assert [method for method, _ in host.calls] == [
         "arranger.list",
@@ -106,14 +74,14 @@ def test_a_long_import_timeout_waits_on_the_import_only(beat):
 
 
 def test_a_slot_import_is_the_plain_host_call():
-    host = Host()
+    host = import_host()
     result = call(host, {"to": SLOT_REF, "path": "/absolute/path/audio.wav"})
     assert host.calls == [("clips.import", {"to": SLOT_REF, "path": "/absolute/path/audio.wav"})]
     assert result == host.answers["clips.import"]
 
 
 def test_the_empty_slot_is_searched_through_every_scene_window():
-    host = Host(**{"launcher.list": [slots(True, True, complete=False), slots(False, offset=2)]})
+    host = import_host(**{"launcher.list": [slots(True, True, complete=False), slots(False, offset=2)]})
     call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert host.calls[1:3] == [
         ("launcher.list", {"target": TRACK_REF}),
@@ -123,7 +91,7 @@ def test_the_empty_slot_is_searched_through_every_scene_window():
 
 
 def test_a_track_without_an_empty_slot_is_refused_before_anything_is_written():
-    host = Host(**{"launcher.list": slots(True, True)})
+    host = import_host(**{"launcher.list": slots(True, True)})
     envelope = run(host, {"to": TO, "path": "/samples/beat.wav"})
     assert isinstance(envelope, Error)
     assert envelope.error["reason"] == "limit_reached"
@@ -132,7 +100,7 @@ def test_a_track_without_an_empty_slot_is_refused_before_anything_is_written():
 
 
 def test_a_clip_covering_start_is_refused_before_anything_is_written():
-    host = Host(**{"arranger.list": {"clips": [{"start": 6, "length": 2.5, "name": "Nya"}]}})
+    host = import_host(**{"arranger.list": {"clips": [{"start": 6, "length": 2.5, "name": "Nya"}]}})
     envelope = run(host, {"to": TO, "path": "/samples/beat.wav"})
     assert isinstance(envelope, Error)
     assert envelope.error["reason"] == "overlap"
@@ -142,7 +110,9 @@ def test_a_clip_covering_start_is_refused_before_anything_is_written():
 
 
 def test_an_import_error_is_the_call_error():
-    host = Host(**{"clips.import": bridge_error("invalid_file", "Import requires a readable regular local file.")})
+    host = import_host(
+        **{"clips.import": bridge_error("invalid_file", "Import requires a readable regular local file.")}
+    )
     envelope = run(host, {"to": TO, "path": "/samples/missing.wav"})
     assert isinstance(envelope, Error)
     assert envelope.error["reason"] == "invalid_file"
@@ -150,7 +120,7 @@ def test_an_import_error_is_the_call_error():
 
 def test_an_unknown_import_runs_nothing_else():
     unknown = unknown_result("not_observed", "No slot content transition.", next="Inspect launcher.list, then ack.")
-    host = Host(**{"clips.import": unknown})
+    host = import_host(**{"clips.import": unknown})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert steps(result) == [
         ("import", "unknown", "not_observed"),
@@ -163,7 +133,7 @@ def test_an_unknown_import_runs_nothing_else():
 
 
 def test_a_refused_copy_deletes_the_launcher_clip_again():
-    host = Host(**{"clips.copy": bridge_error("overlap", "Range 8..12 overlaps arranger clip 2 (11..13).")})
+    host = import_host(**{"clips.copy": bridge_error("overlap", "Range 8..12 overlaps arranger clip 2 (11..13).")})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert steps(result) == [
         ("import", "applied", None),
@@ -181,7 +151,7 @@ def test_a_refused_copy_deletes_the_launcher_clip_again():
 
 
 def test_a_refused_copy_whose_cleanup_is_refused_names_the_launcher_clip():
-    host = Host(
+    host = import_host(
         **{
             "clips.copy": bridge_error("overlap", "Another clip is there."),
             "clips.delete": bridge_error("busy", "Another write is running."),
@@ -194,7 +164,7 @@ def test_a_refused_copy_whose_cleanup_is_refused_names_the_launcher_clip():
 
 
 def test_a_refused_copy_whose_cleanup_is_unknown_says_to_inspect_the_slot():
-    host = Host(
+    host = import_host(
         **{
             "clips.copy": bridge_error("overlap", "Another clip is there."),
             "clips.delete": unknown_result("not_observed", "Clip delete was not observed."),
@@ -212,7 +182,7 @@ def test_a_refused_copy_whose_cleanup_is_unknown_says_to_inspect_the_slot():
 
 def test_an_unknown_copy_says_to_inspect_the_arranger_before_anything_else():
     unknown = unknown_result("not_observed", "The arranger copy was not observed.", next="arranger.list")
-    host = Host(**{"clips.copy": unknown})
+    host = import_host(**{"clips.copy": unknown})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert steps(result) == [
         ("import", "applied", None),
@@ -229,7 +199,7 @@ def test_an_unknown_copy_says_to_inspect_the_arranger_before_anything_else():
 
 def test_an_unknown_delete_says_to_inspect_the_slot_never_to_resend_the_delete():
     unknown = unknown_result("not_observed", "Clip delete was not observed.")
-    host = Host(**{"clips.delete": unknown})
+    host = import_host(**{"clips.delete": unknown})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert result["outcome"] == "unknown"
     assert result["ref"] == ARRANGER
@@ -242,7 +212,7 @@ def test_an_unknown_delete_says_to_inspect_the_slot_never_to_resend_the_delete()
 
 
 def test_a_refused_delete_names_the_slot_clip_to_delete():
-    host = Host(**{"clips.delete": bridge_error("busy", "Another write is running.")})
+    host = import_host(**{"clips.delete": bridge_error("busy", "Another write is running.")})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert result["ref"] == ARRANGER
     assert result["next"].endswith(f"the launcher clip {dumps(TEMPORARY)} remains: delete it with clips.delete.")
@@ -258,7 +228,7 @@ AUDIO = {"events": [{"stretchMode": "raw", "beats": 26.61, "seconds": 13.305, "t
 
 
 def test_an_arranger_import_passes_the_stretch_to_the_slot_import_and_reports_its_audio(beat):
-    host = Host(**{"clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False, "audio": AUDIO}})
+    host = import_host(**{"clips.import": {**API, "ref": TEMPORARY, "requestedFileVerified": False, "audio": AUDIO}})
     result = call(host, {"to": TO, "path": beat, "stretch": "raw"})
     assert host.calls[2] == ("clips.import", {"to": EMPTY, "path": beat, "stretch": "raw"})
     assert result["audio"] == AUDIO
@@ -267,18 +237,18 @@ def test_an_arranger_import_passes_the_stretch_to_the_slot_import_and_reports_it
 
 def test_a_stretch_is_for_audio_files_only():
     assert (
-        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/song.mid", "stretch": "raw"}).error["code"]
+        run(import_host(), {"to": SLOT_REF, "path": "/absolute/path/song.mid", "stretch": "raw"}).error["code"]
         == "invalid_params"
     )
     assert (
-        run(Host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"]
+        run(import_host(), {"to": SLOT_REF, "path": "/absolute/path/a.wav", "stretch": "half"}).error["code"]
         == "invalid_params"
     )
 
 
 @pytest.mark.parametrize("outcome", ["sent", "already_matched"])
 def test_an_unverified_copy_keeps_the_launcher_clip(outcome):
-    host = Host(**{"clips.copy": {"outcome": outcome, "ref": ARRANGER}})
+    host = import_host(**{"clips.copy": {"outcome": outcome, "ref": ARRANGER}})
     result = call(host, {"to": TO, "path": "/samples/beat.wav"})
     assert steps(result)[1:] == [("copy", outcome, None), ("delete", "not_applied", "not_reached")]
     assert "clips.delete" not in [method for method, _ in host.calls]

@@ -894,7 +894,7 @@ Full MIDI preservation failed in a native connection case: a sentinel note was o
 
 `NativeHost` is lazy/shared through `NativeRuntime`, centralizing exact version, loaded CodeSource/hash/ClassLoader, descriptor checks and document dispatch while keeping domain errors and bindings independent. `DeviceSources.Native`/`NativeDeviceTargetAccess` share native target/track-alias/UUID corroboration; `NativeReadContext`/`NativeReadContextAccess` share lifecycle and owning-context checks. Initialization, root equality and default Dt remain observations rather than new read gates. `NativeStringPanelAccess` is the shared exact native string-panel reader; Grid additionally uses its separately bound `btw.hUR(String)` write operation, which modulator reads do not. Grid retains its own edit-context, writers, quarantine and asynchronous cleanup; modulator reads do not couple to those write paths.
 
-Offline client tests, simulated-host Java tests, transported MCP fixtures, native read-only preflight and independent musical/UI/persistence E2E are different evidence layers. Passing one does not promote another to passed. Native preflight verifies exact loopback socket ownership (including Linux IPv4-mapped TCP6 entries); project-name equality alone cannot establish which full project path is loaded.
+Offline client tests, simulated-host Java tests, transported MCP fixtures and independent musical/UI/persistence E2E are different evidence layers. Passing one does not promote another to passed. Project-name equality alone cannot establish which full project path is loaded.
 
 ### Launcher clips: timing, Next Action and the scene window
 

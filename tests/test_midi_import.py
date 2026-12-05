@@ -3,37 +3,19 @@
 import asyncio
 
 import pytest
-import test_configured_insert
+from composed_support import BASS, LEAD, NATIVE, NEW_CLIP, UNKNOWN, call_composed, midi_host, note
 from fakes import write_midi
 
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.errors import bridge_error, unknown_result
+from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.base import leaf_rule_holds
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SLOT_REF, TRACK_REF
 from bitwig_agent.protocol.limits import MAX_CLIP_BEATS
 
-NATIVE = {"outcome": "applied", "verification": "native_readback"}
-NEW_CLIP = {**CLIP_REF, "name": "Lead"}
-UNKNOWN = unknown_result("not_observed", "No callback.", next="Inspect launcher.list, then ack.")
-
-
-def note(start, end, pitch, velocity=100, channel=0):
-    return [(start, "note_on", channel, pitch, velocity), (end, "note_off", channel, pitch, 0)]
-
-
-LEAD = {"name": "Lead", "events": note(0, 240, 72) + note(480, 960, 74, 90)}
-BASS = {"name": "Bass", "events": note(0, 1920, 36)}
-
-
-def Host(**overrides):
-    return test_configured_insert.Host(
-        **{"clips.insert": {**NATIVE, "ref": NEW_CLIP}, "notes.set": NATIVE, "transport.set": NATIVE, **overrides}
-    )
-
 
 def call(host, args):
-    return test_configured_insert.call(host, "clips.import", args)
+    return call_composed(host, "clips.import", args)
 
 
 def failed(host, args):
@@ -55,7 +37,7 @@ def song(tmp_path):
 
 def test_a_track_becomes_a_new_launcher_clip_in_whole_bars(tmp_path):
     path = write_midi(tmp_path / "lead.MID", [LEAD])
-    host = Host()
+    host = midi_host()
     result = call(host, {"to": SLOT_REF, "path": path})
     assert host.calls == [
         (
@@ -84,7 +66,7 @@ def test_a_track_becomes_a_new_launcher_clip_in_whole_bars(tmp_path):
 
 
 def test_several_tracks_with_notes_need_track(song):
-    error = refused(Host(), {"to": SLOT_REF, "path": song})
+    error = refused(midi_host(), {"to": SLOT_REF, "path": song})
     assert error["reason"] == "invalid_params"
     assert error["details"]["tracks"] == [
         {"index": 1, "name": "Lead", "notes": 2},
@@ -93,13 +75,13 @@ def test_several_tracks_with_notes_need_track(song):
 
 
 def test_a_track_without_notes_is_refused(song):
-    error = refused(Host(), {"to": SLOT_REF, "path": song, "track": 0})
+    error = refused(midi_host(), {"to": SLOT_REF, "path": song, "track": 0})
     assert error["reason"] == "invalid_params"
     assert "no track 0" in error["message"]
 
 
 def test_the_chosen_track_goes_on_the_arranger_and_tempo_sets_the_first_tempo_and_meter(song):
-    host = Host(**{"clips.insert": {**NATIVE, "ref": ARRANGER_CLIP_REF}})
+    host = midi_host(**{"clips.insert": {**NATIVE, "ref": ARRANGER_CLIP_REF}})
     to = {"track": TRACK_REF, "start": 8}
     result = call(host, {"to": to, "path": song, "track": 2, "tempo": True})
     assert host.calls == [
@@ -120,7 +102,7 @@ def test_the_chosen_track_goes_on_the_arranger_and_tempo_sets_the_first_tempo_an
 
 
 def test_a_clip_ref_gets_the_tracks_notes_in_place_of_its_own(song):
-    host = Host(**{"notes.set": {**NATIVE, "ref": CLIP_REF}})
+    host = midi_host(**{"notes.set": {**NATIVE, "ref": CLIP_REF}})
     result = call(host, {"to": CLIP_REF, "path": song, "track": 1})
     assert host.calls == [
         (
@@ -150,7 +132,7 @@ def test_notes_follow_the_note_rules(tmp_path):
         key=lambda event: event[0],
     )
     path = write_midi(tmp_path / "rules.mid", [{"events": [*events, (1920, "note_on", 0, 70, 0)]}])
-    host = Host()
+    host = midi_host()
     result = call(host, {"to": SLOT_REF, "path": path})
     assert host.calls[0][1]["notes"] == [
         {"beat": 0, "pitch": 60, "velocity": 100, "duration": 1},
@@ -171,23 +153,23 @@ BAD_KEY = bytes.fromhex("4d546864000000060001000101e04d54726b0000000c00ff590209f
 def test_an_unreadable_file_is_refused(tmp_path, content):
     path = tmp_path / "bad.mid"
     path.write_bytes(content)
-    assert refused(Host(), {"to": SLOT_REF, "path": str(path)})["reason"] == "invalid_file"
+    assert refused(midi_host(), {"to": SLOT_REF, "path": str(path)})["reason"] == "invalid_file"
 
 
 def test_a_file_without_notes_is_refused(tmp_path):
     path = write_midi(tmp_path / "empty.mid", [{"name": "Empty", "events": []}], tempos=[(0, 90)])
-    error = refused(Host(), {"to": SLOT_REF, "path": path})
+    error = refused(midi_host(), {"to": SLOT_REF, "path": path})
     assert error["reason"] == "invalid_file"
     assert "clips.insert" in error["next"]
 
 
 def test_notes_longer_than_a_clip_are_refused(tmp_path):
     path = write_midi(tmp_path / "long.mid", [{"events": note(0, 480 * (MAX_CLIP_BEATS + 1), 60)}])
-    assert refused(Host(), {"to": SLOT_REF, "path": path})["reason"] == "limit_reached"
+    assert refused(midi_host(), {"to": SLOT_REF, "path": path})["reason"] == "limit_reached"
 
 
 def test_a_long_import_timeout_is_cut_to_each_step_method_ceiling(song):
-    host = Host(**{"clips.insert": {**NATIVE, "ref": ARRANGER_CLIP_REF}})
+    host = midi_host(**{"clips.insert": {**NATIVE, "ref": ARRANGER_CLIP_REF}})
     result = call(
         host, {"to": {"track": TRACK_REF, "start": 8}, "path": song, "track": 2, "tempo": True, "timeoutMs": 60000}
     )
@@ -195,20 +177,20 @@ def test_a_long_import_timeout_is_cut_to_each_step_method_ceiling(song):
 
 
 def test_a_write_error_is_the_call_error(song):
-    host = Host(**{"clips.insert": bridge_error("target_exists", "The slot is occupied.")})
+    host = midi_host(**{"clips.insert": bridge_error("target_exists", "The slot is occupied.")})
     assert failed(host, {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})["reason"] == "target_exists"
     assert [method for method, _ in host.calls] == ["clips.insert"]
 
 
 def test_an_unknown_write_sets_no_tempo(song):
-    result = call(Host(**{"clips.insert": UNKNOWN}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
+    result = call(midi_host(**{"clips.insert": UNKNOWN}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
     assert [(e["step"], e["outcome"]) for e in result["entries"]] == [("clip", "unknown"), ("tempo", "not_applied")]
     assert result["reason"] == "not_observed"
     assert result["next"] == UNKNOWN["next"]
 
 
 def test_an_unknown_tempo_is_never_resent(song):
-    result = call(Host(**{"transport.set": UNKNOWN}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
+    result = call(midi_host(**{"transport.set": UNKNOWN}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
     assert result["outcome"] == "unknown"
     assert result["ref"] == NEW_CLIP
     assert "never resend transport.set or clips.import" in result["next"]
@@ -216,7 +198,7 @@ def test_an_unknown_tempo_is_never_resent(song):
 
 def test_a_refused_tempo_says_how_to_finish(song):
     refusal = bridge_error("unsafe_state", "Recording is on.")
-    result = call(Host(**{"transport.set": refusal}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
+    result = call(midi_host(**{"transport.set": refusal}), {"to": SLOT_REF, "path": song, "track": 1, "tempo": True})
     assert result["outcome"] == "not_applied"
     assert result["reason"] == "unsafe_state"
     assert result["next"].startswith("The notes are written; the tempo was not set")

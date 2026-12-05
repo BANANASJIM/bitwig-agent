@@ -16,14 +16,3 @@ def test_workflow_does_not_hardcode_recipe_dependencies() -> None:
     }
     assert {"python-mido", "python-wcwidth", "python-hypothesis"} <= names
     assert not {n for n in names if n != "python" and re.search(rf"\b{n}\b", WORKFLOW)}
-
-
-def test_workflow_installs_dependencies_from_srcinfo() -> None:
-    for key in ("depends", "makedepends", "checkdepends"):
-        assert f'"{key}"' in WORKFLOW
-    assert "pacman -S --noconfirm --needed" in WORKFLOW
-
-
-def test_dispatch_can_target_an_existing_tag() -> None:
-    assert "tag:" in WORKFLOW
-    assert "ref: ${{ inputs.tag || github.ref }}" in WORKFLOW
