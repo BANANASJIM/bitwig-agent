@@ -126,7 +126,16 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         ProjectModule projectModule =
                 new ProjectModule(scheduler, application, project, projectState, natives.saveAs(), holds);
         register(new DiscoveryModule(
-                host, application, transport, window, projectState, dialogs, specs, holds, domains));
+                host,
+                application,
+                transport,
+                window,
+                projectState,
+                dialogs,
+                specs,
+                holds,
+                domains,
+                natives::provenance));
         register(new DeviceListModule(window, trackRefs, chains));
         register(new DeviceChainModule(scheduler, window, trackRefs, sources, chains, transportSafety, remotes));
         register(new ChainModule(scheduler, chains, transportSafety));

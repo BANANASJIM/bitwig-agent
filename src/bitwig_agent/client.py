@@ -66,15 +66,16 @@ _TIER_NOTE = {
 }
 
 
-def bitwig_support(version: object) -> dict[str, str]:
+def bitwig_support(status: dict[str, Any]) -> dict[str, str]:
+    sha = status.get("nativeJarSha256")
     for entry in shared("host"):
-        if entry["version"] == version:
+        if entry["jarSha256"] == sha:
             return {"version": entry["version"], "tier": entry["tier"], "note": _TIER_NOTE[entry["tier"]]}
     return {
-        "version": str(version),
+        "version": str(status.get("hostVersion")),
         "tier": "none",
-        "note": "No name table for this Bitwig version: private features are unavailable, the public API works.",
-        "next": "Update bitwig-agent to a release that lists this version in supportedBitwig, or report it at "
+        "note": "The loaded Bitwig jar matches no name table: private features are unavailable, the public API works.",
+        "next": "Update bitwig-agent to a release that lists this Bitwig in supportedBitwig, or report it at "
         "https://github.com/BANANASJIM/bitwig-agent/issues.",
     }
 
@@ -156,7 +157,7 @@ def _parse_response(raw: bytes, request_id: str, method: str) -> dict[str, Any]:
     if method == "status":
         _flag_extension_mismatch(response["result"])
         response["result"]["supportedBitwig"] = supported_bitwig()
-        response["result"]["bitwigSupport"] = bitwig_support(response["result"].get("hostVersion"))
+        response["result"]["bitwigSupport"] = bitwig_support(response["result"])
     return response["result"]
 
 

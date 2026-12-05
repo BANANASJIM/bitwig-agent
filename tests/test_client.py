@@ -239,20 +239,26 @@ def test_composed_set_matches_handlers():
 
 def test_every_host_entry_has_a_known_tier():
     for entry in shared("host"):
-        support = bitwig_support(entry["version"])
+        support = bitwig_support({"hostVersion": "x", "nativeJarSha256": entry["jarSha256"]})
+        assert support["version"] == entry["version"]
         assert support["tier"] == entry["tier"] in {"maintained", "best-effort", "untested"}
 
 
-def test_status_says_what_support_the_host_version_has(monkeypatch):
+def test_the_tier_follows_the_loaded_jar_not_the_reported_version(monkeypatch):
     monkeypatch.setattr(
         "bitwig_agent.client.shared",
-        lambda name: [{"version": "9.9.9", "tier": "untested"}, {"version": "9.9.8", "tier": "maintained"}],
+        lambda name: [
+            {"version": "9.9.9", "tier": "untested", "jarSha256": "aa"},
+            {"version": "9.9.8", "tier": "maintained", "jarSha256": "bb"},
+        ],
     )
-    untested = bitwig_support("9.9.9")
+    untested = bitwig_support({"hostVersion": "9.9.8", "nativeJarSha256": "aa"})
+    assert untested["version"] == "9.9.9"
     assert untested["tier"] == "untested"
     assert "not yet natively verified" in untested["note"]
     assert "report" in untested["note"]
-    assert bitwig_support("9.9.8")["tier"] == "maintained"
-    unknown = bitwig_support("1.0.0")
-    assert unknown["tier"] == "none"
-    assert "report it" in unknown["next"]
+    assert bitwig_support({"hostVersion": "1.0.0", "nativeJarSha256": "bb"})["tier"] == "maintained"
+    unmatched = bitwig_support({"hostVersion": "9.9.8", "nativeJarSha256": "cc"})
+    assert unmatched["tier"] == "none"
+    assert "report it" in unmatched["next"]
+    assert bitwig_support({"hostVersion": "9.9.8"})["tier"] == "none"

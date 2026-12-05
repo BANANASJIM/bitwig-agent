@@ -113,6 +113,10 @@ public final class NativeHost {
             out.addProperty("nativeJarSha256", actualHash);
         }
 
+        public void provenanceIfOpen(JsonObject out) {
+            if (gateError == null) provenance(out);
+        }
+
         public String gateError() {
             return gateError;
         }

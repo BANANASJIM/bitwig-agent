@@ -131,6 +131,10 @@ public final class NativeHostTest {
                         return table;
                     });
             assertNull(relabelled.access().gateError());
+            JsonObject opened = new JsonObject();
+            relabelled.access().provenanceIfOpen(opened);
+            assertEquals("9.9.9", opened.get("nativeVersion").getAsString());
+            assertEquals(hash, opened.get("nativeJarSha256").getAsString());
             assertEquals("9.9.9", relabelled.access().hostVersion(), "the entry's version names the adapter");
             JsonArray unlisted = JsonParser.parseString(
                             "[{\"version\":\"0.0.1\",\"jarSha256\":\"0\",\"names\":\"none\"}]")
@@ -139,6 +143,9 @@ public final class NativeHostTest {
                     new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, unlisted, name -> {
                         throw new AssertionError("a hash mismatch must close the gate before any binding");
                     });
+            JsonObject closedStatus = new JsonObject();
+            other.access().provenanceIfOpen(closedStatus);
+            assertEquals(0, closedStatus.size(), "a closed gate reports no jar");
             String gate = other.access().gateError();
             assertTrue(
                     gate != null && gate.startsWith("Loaded host JAR SHA-256 matches no supported Bitwig"),
