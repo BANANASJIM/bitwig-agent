@@ -13,6 +13,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- Fixed caps that only bounded what an agent can ask for were removed or raised, each in `protocol/limits.py` (the Java host reads the bundle): `grid.get` reads the whole graph by default (`moduleLimit` up to 4096), `grid.connections.set` and `grid.parameters.set` batches take any number of entries and stop at the deadline (the entries not reached are `not_applied` / `deadline`), sends per track 8 to 32, cue-marker window 64 to 1024, `clips.transform`, `clips.split`, `clips.consolidate` targets, `arranger.time` tracks and `arranger.selection.set` clips to 1024 each, `presets.search` `limit` to 1000, `meters.get` `windowMs` to 59700, and `audio.capture` and `grid.probe` `seconds` to 1800.
+- Grid, automation and modulator responses are bounded by the 16 MiB message cap (less a margin) instead of 240000 characters; `automation.points.get` and the result of an automation write list as many points as fit and say `truncated`, instead of the 1024-point cut.
 - MCP tool descriptions are advertised whole (with the first example): the 600-character cap and the hand-written summaries it needed are gone, so no tool needs a `help` call to recover its semantics.
 - `<verb> --help` prints each field description whole; only the verb index of `<resource> --help` stays one line per verb.
 - The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.

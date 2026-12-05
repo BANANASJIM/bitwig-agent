@@ -7,6 +7,7 @@ from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import TRACK
 from bitwig_agent.protocol.capabilities import PARTIAL
 from bitwig_agent.protocol.grid import DEVICE, TARGET
+from bitwig_agent.protocol.limits import GRID_MODULES
 
 
 @pytest.mark.parametrize(
@@ -27,7 +28,7 @@ def test_grid_catalog_rejects_unbounded_or_coerced_queries(field, values):
     ("field", "values"),
     [
         ("moduleOffset", [-1, 100001, 0.0, "0", True, None]),
-        ("moduleLimit", [0, 257, 1.0, "1", False, None]),
+        ("moduleLimit", [0, GRID_MODULES + 1, 1.0, "1", False, None]),
         ("includeParameters", [0, 1, "true", None, []]),
     ],
 )
@@ -458,7 +459,7 @@ def test_grid_parameter_set_accepts_a_batch_and_preserves_each_raw_entry():
     assert params == {**TARGET, "writes": writes}
     assert type(params["writes"][1]["value"]) is bool
     assert validate_call(
-        "grid.parameters.set", {**TARGET, "writes": [{**GRID_WRITE, "parameterId": str(i)} for i in range(64)]}
+        "grid.parameters.set", {**TARGET, "writes": [{**GRID_WRITE, "parameterId": str(i)} for i in range(300)]}
     )
 
 
@@ -466,7 +467,6 @@ def test_grid_parameter_set_accepts_a_batch_and_preserves_each_raw_entry():
     "changes",
     [
         {"writes": []},
-        {"writes": [{**GRID_WRITE, "parameterId": str(i)} for i in range(65)]},
         {"writes": [GRID_WRITE, GRID_WRITE]},
         {"writes": [GRID_WRITE, {**GRID_WRITE, "moduleId": TRACK.upper()}]},
         {"writes": [{**GRID_WRITE, "value": "0.5"}]},
@@ -542,7 +542,7 @@ def test_grid_connection_batch_preserves_each_entry_and_explicit_nulls():
     params, _ = validate_call("grid.connections.set", {**TARGET, "connections": edits, "graph": "full"})
     assert params == {**TARGET, "connections": edits, "graph": "full"}
     assert validate_call(
-        "grid.connections.set", {**TARGET, "connections": [{**GRID_EDIT, "targetPortKey": str(i)} for i in range(32)]}
+        "grid.connections.set", {**TARGET, "connections": [{**GRID_EDIT, "targetPortKey": str(i)} for i in range(300)]}
     )
 
 
@@ -550,7 +550,6 @@ def test_grid_connection_batch_preserves_each_entry_and_explicit_nulls():
     "changes",
     [
         {"connections": []},
-        {"connections": [{**GRID_EDIT, "targetPortKey": str(i)} for i in range(33)]},
         {"connections": [GRID_EDIT, GRID_EDIT]},
         {"connections": [GRID_EDIT, {**GRID_EDIT, "targetModuleId": TRACK.upper()}]},
         {"connections": [{key: value for key, value in GRID_EDIT.items() if key != "source"}]},

@@ -4,7 +4,12 @@ TRACK_WINDOW = 1024
 # Launcher slot proxies are tracks x scenes, so the scene window stays small while the track window is large.
 SCENE_WINDOW = 16
 DEVICE_WINDOW = 16
-SEND_WINDOW = 8
+SEND_WINDOW = 32
+MARKER_WINDOW = 1024
+GRID_MODULES = 4096
+BATCH_ITEMS = 1024
+PRESET_PAGE = 1000
+CAPTURE_MAX_SECONDS = 1800
 REMOTE_PAGE_SLOTS = 8
 # MIDI automation lanes: channels 1..MIDI_CHANNELS, Control Change numbers 0..MIDI_CC_MAX (120..127 are channel modes).
 MIDI_CHANNELS = 16
@@ -57,6 +62,8 @@ def bundle_limits() -> dict[str, int | float]:
         "sceneWindow": SCENE_WINDOW,
         "deviceWindow": DEVICE_WINDOW,
         "sendWindow": SEND_WINDOW,
+        "markerWindow": MARKER_WINDOW,
+        "gridModules": GRID_MODULES,
         "remotePageSlots": REMOTE_PAGE_SLOTS,
         "parameterResolution": PARAMETER_RESOLUTION,
         "normalizedTolerance": NORMALIZED_TOLERANCE,

@@ -15,6 +15,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
+from bitwig_agent.protocol.limits import CAPTURE_MAX_SECONDS
 from bitwig_agent.protocol.refs import TrackRef
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, Seconds, SpanArgs
 
@@ -38,7 +39,7 @@ def audio_path(value: str) -> str:
 
 
 class AudioCaptureArgs(StatusArgs):
-    seconds: float = Field(ge=0.5, le=120)
+    seconds: float = Field(ge=0.5, le=CAPTURE_MAX_SECONDS)
     outPath: Nonempty
     overwrite: bool = omitted(description="Replace an existing file; refused by default.")
     fromStart: bool = omitted(

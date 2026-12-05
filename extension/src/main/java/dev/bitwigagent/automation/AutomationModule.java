@@ -701,7 +701,10 @@ public final class AutomationModule implements HostModule {
                     for (Map.Entry<String, JsonElement> field : read.provenance.entrySet())
                         out.add(field.getKey(), field.getValue());
                     return BoundedJson.serialize(
-                            out, 240000, Reason.OUT_OF_BOUNDS, "Automation lanes exceed the bounded transport size.");
+                            out,
+                            HostLimits.RESPONSE_CHARS,
+                            Reason.OUT_OF_BOUNDS,
+                            "Automation lanes exceed the bounded transport size.");
                 },
                 out -> out.add("ref", trackRef));
     }
@@ -832,7 +835,7 @@ public final class AutomationModule implements HostModule {
                     } else result = read(bridge.read(proxy, id, target, List.of(), check), range);
                     return BoundedJson.serialize(
                             result,
-                            240000,
+                            HostLimits.RESPONSE_CHARS,
                             Reason.OUT_OF_BOUNDS,
                             "Automation response exceeds the bounded transport size; pass a smaller range.");
                 },

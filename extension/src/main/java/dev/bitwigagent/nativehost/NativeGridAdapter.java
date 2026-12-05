@@ -714,11 +714,12 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     public JsonObject setParameters(
             DeviceSources.Source source,
             java.util.List<GridParameterWriter.Entry> writes,
+            java.util.function.LongSupplier timeLeft,
             Runnable check,
             Runnable dispatch) {
         require(gateError, "gate");
         require(writeError, "parameter write");
-        return parameterWriter.setAll(source, writes, check, dispatch);
+        return parameterWriter.setAll(source, writes, timeLeft, check, dispatch);
     }
 
     @Override
@@ -779,13 +780,14 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     public void setConnections(
             DeviceSources.Source source,
             java.util.List<GridConnectionWriter.Request> requests,
+            java.util.function.LongSupplier timeLeft,
             Runnable check,
             Runnable dispatch,
             Consumer<JsonObject> complete,
             Consumer<Throwable> fail) {
         require(gateError, "gate");
         require(connectionError, "connection write");
-        connectionWriter.setAll(source, requests, check, dispatch, complete, fail);
+        connectionWriter.setAll(source, requests, timeLeft, check, dispatch, complete, fail);
     }
 
     @Override

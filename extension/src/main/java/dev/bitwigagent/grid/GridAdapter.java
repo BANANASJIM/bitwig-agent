@@ -49,6 +49,7 @@ public interface GridAdapter {
     JsonObject setParameters(
             DeviceSources.Source source,
             java.util.List<GridParameterWriter.Entry> writes,
+            java.util.function.LongSupplier timeLeft,
             Runnable check,
             Runnable dispatch);
 
@@ -81,6 +82,7 @@ public interface GridAdapter {
     void setConnections(
             DeviceSources.Source source,
             java.util.List<GridConnectionWriter.Request> requests,
+            java.util.function.LongSupplier timeLeft,
             Runnable check,
             Runnable dispatch,
             Consumer<JsonObject> complete,

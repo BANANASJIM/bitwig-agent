@@ -101,7 +101,7 @@ def probe(host, **extra):
 
 def test_registered_client_side_and_validated():
     assert "grid.probe" in CLIENT_SIDE
-    for bad in ({"seconds": 0.1}, {"seconds": 21}, {"mode": "other"}, {"port": "x"}):
+    for bad in ({"seconds": 0.1}, {"seconds": 1801}, {"mode": "other"}, {"port": "x"}):
         with pytest.raises(ValueError, match=re.escape("1 validation error for GridProbeArgs")):
             validate_call("grid.probe", {**TARGET, "port": "P: osc.OUT", "seconds": 1, "mode": "onsets", **bad})
     assert (

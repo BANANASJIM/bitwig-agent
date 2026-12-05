@@ -5,6 +5,7 @@ import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
@@ -25,7 +26,7 @@ import java.util.function.BooleanSupplier;
  */
 public final class MarkerModule implements HostModule {
     static final Set<String> METHODS = Set.of("markers.list", "markers.insert", "markers.set", "markers.delete");
-    public static final int WINDOW = 64;
+    public static final int WINDOW = HostLimits.MARKERS;
     static final double BEAT_TOLERANCE = 1e-6;
     private final Scheduler scheduler;
     private final Transport transport;

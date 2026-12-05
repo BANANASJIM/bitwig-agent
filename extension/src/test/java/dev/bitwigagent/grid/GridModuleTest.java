@@ -9,6 +9,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.BoundedJson;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -54,7 +55,7 @@ public final class GridModuleTest {
         p.remove("target");
         assertRpcError("invalid_params", f.host.submit(f.module, "grid.get", p));
         p = target();
-        p.addProperty("moduleLimit", 257);
+        p.addProperty("moduleLimit", HostLimits.GRID_MODULES + 1);
         assertRpcError("invalid_params", f.host.submit(f.module, "grid.get", p));
         p = target();
         p.addProperty("includeParameters", "false");
@@ -440,7 +441,7 @@ public final class GridModuleTest {
                 "native Error completes uncertain result instead of escaping the callback");
         Fixture serialization = new Fixture();
         serialization.adapter.afterWrite =
-                () -> serialization.adapter.last.addProperty("oversized", "x".repeat(240000));
+                () -> serialization.adapter.last.addProperty("oversized", "x".repeat(HostLimits.RESPONSE_CHARS));
         op = serialization.startWrite();
         serialization.adapter.next();
         assertTrue(
@@ -851,6 +852,20 @@ public final class GridModuleTest {
     }
 
     @Test
+    void getReadsTheWholeGraphUnlessAskedForAPage() {
+        Fixture f = new Fixture();
+        f.start(target());
+        f.adapter.next();
+        assertEquals(HostLimits.GRID_MODULES, f.adapter.last.get("limit").getAsInt());
+        Fixture paged = new Fixture();
+        JsonObject page = target();
+        page.addProperty("moduleLimit", 7);
+        paged.start(page);
+        paged.adapter.next();
+        assertEquals(7, paged.adapter.last.get("limit").getAsInt());
+    }
+
+    @Test
     void batchAndReadOptionsValidateAndDispatch() {
         Fixture f = new Fixture();
         GridModule.validateParams("grid.parameters.set", batchTarget("LOCAL_ID", "OTHER"));
@@ -859,7 +874,7 @@ public final class GridModuleTest {
         nullValue.getAsJsonArray("writes").get(0).getAsJsonObject().add("value", JsonNull.INSTANCE);
         JsonObject badKind = batchTarget("LOCAL_ID");
         badKind.getAsJsonArray("writes").get(0).getAsJsonObject().addProperty("expectedKind", "string");
-        String[] limit = new String[64];
+        String[] limit = new String[200];
         for (int i = 0; i < limit.length; i++) limit[i] = "P" + i;
         GridModule.validateParams("grid.parameters.set", batchTarget(limit));
         for (JsonObject bad : List.of(dup, nullValue, badKind))
@@ -1668,6 +1683,7 @@ public final class GridModuleTest {
         public JsonObject setParameters(
                 DeviceSources.Source source,
                 java.util.List<GridParameterWriter.Entry> writes,
+                java.util.function.LongSupplier timeLeft,
                 Runnable check,
                 Runnable dispatch) {
             last = writer.setAll(writes, check, dispatch);
@@ -1788,11 +1804,12 @@ public final class GridModuleTest {
         public void setConnections(
                 DeviceSources.Source source,
                 java.util.List<GridConnectionWriter.Request> requests,
+                java.util.function.LongSupplier timeLeft,
                 Runnable check,
                 Runnable dispatch,
                 java.util.function.Consumer<JsonObject> complete,
                 java.util.function.Consumer<Throwable> failure) {
-            connections.editAll(requests, check, dispatch, complete, failure);
+            connections.editAll(requests, timeLeft, check, dispatch, complete, failure);
         }
 
         @Override

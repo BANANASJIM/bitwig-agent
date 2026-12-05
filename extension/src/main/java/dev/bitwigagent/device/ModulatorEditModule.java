@@ -3,6 +3,7 @@ package dev.bitwigagent.device;
 import com.google.gson.*;
 import dev.bitwigagent.core.BoundedJson;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
@@ -25,7 +26,7 @@ import java.util.function.Consumer;
 public final class ModulatorEditModule implements HostModule {
     public static final Set<String> METHODS = Set.of(
             "modulators.insert", "modulators.delete", "modulators.map", "modulators.unmap", "modulators.steps.set");
-    static final int MAX_RESPONSE_CHARS = 240000;
+    static final int MAX_RESPONSE_CHARS = HostLimits.RESPONSE_CHARS;
     private final Scheduler scheduler;
     private final DeviceSources sources;
     private final TransportSafety transportSafety;

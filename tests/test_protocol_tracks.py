@@ -99,7 +99,7 @@ def test_send_ref_value_and_expect():
     for bad in (
         {"target": SEND},
         {"target": SEND, "value": 1.1},
-        {"target": {**SEND, "index": 8}, "value": 0.1},
+        {"target": {**SEND, "index": 32}, "value": 0.1},
         {"target": {**SEND, "index": -1}, "value": 0.1},
         {"target": TRACK, "value": 0.1},
         {"target": SEND, "value": {"display": ""}},
@@ -174,7 +174,7 @@ def test_meters_arguments():
         {"targets": [], "windowMs": 500},
         {"targets": [TRACK, {**TRACK, "name": "Again"}], "windowMs": 500},
         {"targets": [TRACK], "windowMs": 49},
-        {"targets": [TRACK], "windowMs": 5001},
+        {"targets": [TRACK], "windowMs": 59701},
         {"targets": [TRACK["id"]], "windowMs": 100},
         {"trackIds": [TRACK["id"]], "windowMs": 100},
     ):

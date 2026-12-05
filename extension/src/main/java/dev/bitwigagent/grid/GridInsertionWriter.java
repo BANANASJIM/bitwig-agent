@@ -315,10 +315,6 @@ public final class GridInsertionWriter {
         return failures + 1;
     }
 
-    /** Minimum time left before the RPC deadline to start another batch entry (a load plus its delivery). */
-    static final long NEXT_ENTRY_MARGIN_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1500);
-    /** The next entry also needs this many times the slowest entry so far: verification reads grow with the graph. */
-    static final int SLOWEST_ENTRY_FACTOR = 2;
     /** Monotonic clock for entry durations; replaceable by host-free tests. */
     java.util.function.LongSupplier clock = System::nanoTime;
 
@@ -399,7 +395,7 @@ public final class GridInsertionWriter {
                 return;
             }
             // Stop cleanly while per-entry results can still be delivered; slow entries (large graphs) stop earlier.
-            if (i > 0 && timeLeft.getAsLong() < Math.max(NEXT_ENTRY_MARGIN_NANOS, SLOWEST_ENTRY_FACTOR * slowest)) {
+            if (i > 0 && GridDeadline.tooLate(timeLeft, slowest)) {
                 JsonObject cut = item(requests.get(i));
                 GridDiff.notApplied(cut, Reason.DEADLINE);
                 items.add(cut);

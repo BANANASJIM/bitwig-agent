@@ -11,6 +11,7 @@ import dev.bitwigagent.HostBridge;
 import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.ScheduledTasks;
 import dev.bitwigagent.core.Holds;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
@@ -193,9 +194,37 @@ public final class AutomationModuleTest {
                 "range all echoes as all");
         JsonObject whole = AutomationLane.json(new JsonObject(), lane, null);
         assertTrue(
-                whole.getAsJsonArray("points").size() == AutomationLane.MAX_READ
-                        && whole.get("truncated").getAsBoolean(),
-                "listing is bounded");
+                whole.getAsJsonArray("points").size() == 1500
+                        && !whole.get("truncated").getAsBoolean(),
+                "a dense lane lists every point");
+    }
+
+    @Test
+    void aWriteWhoseResultWouldBeOversizeStillReportsItsOutcomeWithTruncatedPoints() {
+        Fixture f = new Fixture(false);
+        f.lane.display = value -> "x".repeat(100000);
+        List<JsonObject> many = new ArrayList<>();
+        for (int i = 0; i < 200; i++) many.add(point(i, 0.5, "hold"));
+        JsonArray array = new JsonArray();
+        many.forEach(array::add);
+        JsonObject write = set(array);
+        write.remove("expect");
+        JsonObject result = f.call("automation.points.set", write);
+        assertEquals(
+                "applied",
+                result.get("outcome").getAsString(),
+                result.toString().substring(0, Math.min(700, result.toString().length())));
+        assertTrue(result.get("truncated").getAsBoolean(), "truncated");
+        assertTrue(
+                result.getAsJsonArray("points").size() < 200,
+                "points " + result.getAsJsonArray("points").size());
+        assertEquals(200, result.getAsJsonObject("lane").get("count").getAsInt());
+        assertTrue(
+                result.toString().length() < HostLimits.RESPONSE_CHARS,
+                "size " + result.toString().length());
+        assertTrue(f.lane.writes == 1, "the write happened once");
+        JsonObject again = f.call("automation.points.set", write);
+        assertTrue(again.get("outcome").getAsString().equals("already_matched"), "no quarantine blocks the next write");
     }
 
     @Test

@@ -23,7 +23,6 @@ from bitwig_agent.protocol.base import Verification
 from bitwig_agent.protocol.limits import MAX_TIMEOUT_MS
 
 AUDIO_OUT = "Audio Out"
-MAX_EDITS = 32  # one grid.connections.set batch: all expectedSource checks first, then in order
 PASS_THROUGH = ("bpm", "skipSeconds", "threshold", "method", "windowSeconds", "key")
 CAPTURE_FIELDS = (
     "durationSeconds",
@@ -83,9 +82,8 @@ class _Rewire:
         ]
 
     async def _set(self, edits: list[dict[str, Any]]) -> None:
-        for start in range(0, len(edits), MAX_EDITS):
-            result = await self.write("grid.connections.set", {"connections": edits[start : start + MAX_EDITS]})
-            pipewire.require_success("grid.connections.set", result)
+        result = await self.write("grid.connections.set", {"connections": edits})
+        pipewire.require_success("grid.connections.set", result)
 
     async def _current(self) -> dict[Input, Source]:
         return _incoming((await read_graph(self.read)).cables, set(self.original))
@@ -206,11 +204,6 @@ def _plan_rewire(
     chosen = _chosen_audio_out(outs, original)
     probing: dict[Input, Source] = dict.fromkeys(original)
     probing[(chosen["instanceId"], chosen["inputs"][0]["key"])] = (source["instanceId"], port_key)
-    changing = sum(1 for k in original if original[k] != probing[k])
-    if changing > MAX_EDITS:
-        raise bridge_error(
-            "invalid_params", f"{changing} Audio Out inputs would change; at most {MAX_EDITS} are supported"
-        )
     return chosen, original, probing
 
 

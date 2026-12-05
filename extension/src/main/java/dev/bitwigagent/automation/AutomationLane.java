@@ -18,7 +18,8 @@ import java.util.function.DoubleUnaryOperator;
 public final class AutomationLane {
     private AutomationLane() {}
 
-    public static final int MAX_READ = 1024, MAX_LANE = 65536;
+    public static final int MAX_LANE = 65536;
+    static final int ROW_CHARS = HostLimits.RESPONSE_CHARS / 2;
     /** The whole lane as a range: {@code range:"all"}. */
     public static final double[] ALL = {Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY};
 
@@ -344,11 +345,14 @@ public final class AutomationLane {
             out.add("range", r);
         }
         JsonArray rows = new JsonArray();
-        int inRange = 0;
+        int inRange = 0, rowChars = 0;
         for (Point point : lane.points) {
             if (!inRange(point.beat, range)) continue;
             inRange++;
-            if (rows.size() < MAX_READ) rows.add(point.json(lane.display));
+            if (rowChars > ROW_CHARS) continue;
+            JsonObject row = point.json(lane.display);
+            rowChars += row.toString().length() + 1;
+            rows.add(row);
         }
         out.add("points", rows);
         out.addProperty("pointsInRange", inRange);

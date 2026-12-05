@@ -7,10 +7,8 @@ from pydantic import Field, model_validator
 from bitwig_agent.protocol.annotations import EDIT, STEER
 from bitwig_agent.protocol.base import STOPPED, StatusArgs, StrictModel, ToolSpec, omitted
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, TRACK_REF
+from bitwig_agent.protocol.limits import BATCH_ITEMS, TRACK_WINDOW
 from bitwig_agent.protocol.refs import ArrangerClipRef, Beats, TrackRef
-
-MAX_TIME_TRACKS = 16
-"""How many tracks one arranger.time call takes."""
 
 
 class ArrangerListArgs(StatusArgs):
@@ -36,7 +34,7 @@ ARRANGER_LIST_DESCRIPTION = (
 
 
 class TimeRange(StrictModel):
-    tracks: Annotated[list[TrackRef], Field(min_length=1, max_length=MAX_TIME_TRACKS)] = Field(
+    tracks: Annotated[list[TrackRef], Field(min_length=1, max_length=TRACK_WINDOW)] = Field(
         description="Audio/instrument/hybrid tracks from tracks.list; only their main clip lanes change."
     )
     start: Beats
@@ -74,18 +72,14 @@ ARRANGER_TIME_DESCRIPTION = (
 )
 
 
-MAX_SELECTED_CLIPS = 64
-"""How many clips one arranger.selection.set selects."""
-
-
 class SelectionRange(TimeRange):
-    tracks: Annotated[list[TrackRef], Field(min_length=1, max_length=MAX_TIME_TRACKS)] = Field(
+    tracks: Annotated[list[TrackRef], Field(min_length=1, max_length=TRACK_WINDOW)] = Field(
         description="Audio/instrument/hybrid tracks whose main clip lanes the time selection covers."
     )
 
 
 class ArrangerSelectionSetArgs(StatusArgs):
-    clips: Annotated[list[ArrangerClipRef], Field(max_length=MAX_SELECTED_CLIPS)] = omitted(
+    clips: Annotated[list[ArrangerClipRef], Field(max_length=BATCH_ITEMS)] = omitted(
         description="Arranger clips (lane refs) to select, replacing the clip selection; [] clears it. The time "
         "selection is emptied first."
     )
