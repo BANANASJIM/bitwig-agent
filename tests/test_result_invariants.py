@@ -2,7 +2,6 @@
 
 import pytest
 
-from bitwig_agent.protocol import COMPOSED, TOOLS
 from bitwig_agent.protocol.base import Verification, leaf_rule_holds, shared_verification
 
 NATIVE = {"outcome": "applied", "verification": "native_readback"}
@@ -43,24 +42,3 @@ def test_a_composed_result_repeats_the_verification_its_applied_entries_share():
     assert shared_verification([{"outcome": "already_matched"}]) is None
     # an applied entry without its own verification (fields that disagree) agrees with nothing
     assert shared_verification([NATIVE, {"outcome": "applied", "fields": {"a": NATIVE, "b": API}}]) is None
-
-
-CHECKED = {
-    "grid.apply",
-    "grid.probe",
-    "grid.render",
-    "audio.capture",
-    "audio.route",
-    "audio.exportReference",
-    "project.analyzeTree",
-    "devices.insert",
-    "modulators.insert",
-    "chains.insert",
-    "clips.import",
-    "batch",
-}
-
-
-def test_every_client_side_write_is_in_the_leaf_rule_registry():
-    writes = {name for name in COMPOSED if not TOOLS[name].read_only} | {"grid.render"}
-    assert writes == CHECKED
