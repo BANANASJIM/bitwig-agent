@@ -26,7 +26,8 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public static final class Clip {
         public double start, length, loopStart, loopLength, playStart, playStop;
         public String name, kind = "instrument";
-        public boolean loopEnabled = true;
+        public boolean loopEnabled = true, shuffle;
+        public double accent = 0.5;
         public final List<Note> notes = new ArrayList<>();
         /** An audio clip's beat markers: {sample time, tempo}. */
         public final List<double[]> markers = new ArrayList<>();
@@ -114,6 +115,10 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
                         SettableBooleanValue.class,
                         c -> skew.containsKey("loopEnabled") != c.loopEnabled,
                         (c, v) -> c.loopEnabled = (Boolean) v));
+        cursor.on(
+                "getShuffle",
+                a -> setting(SettableBooleanValue.class, c -> c.shuffle, (c, v) -> c.shuffle = (Boolean) v));
+        cursor.on("getAccent", a -> accent());
         cursor.on("getLoopStart", a -> beats("loopStart", c -> c.loopStart, (c, v) -> c.loopStart = v));
         cursor.on("getLoopLength", a -> beats("loopLength", c -> c.loopLength, (c, v) -> c.loopLength = v));
         cursor.on("getPlayStart", a -> beats("playStart", c -> c.playStart, (c, v) -> c.playStart = v));
@@ -173,6 +178,17 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
                 SettableBeatTimeValue.class,
                 c -> get.apply(c) + skew.getOrDefault(field, 0.0),
                 (c, v) -> set.set(c, (Double) v));
+    }
+
+    private SettableRangedValue accent() {
+        FakeHost value = FakeHost.of(SettableRangedValue.class, "accent");
+        value.on("get", a -> followed() == null ? 0.0 : followed().accent);
+        value.on("setImmediately", a -> {
+            cursorWrites++;
+            if (applyCursor) followed().accent = (Double) a[0];
+            return null;
+        });
+        return value.proxy(SettableRangedValue.class);
     }
 
     private interface Write {

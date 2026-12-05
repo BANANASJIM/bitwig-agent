@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from bitwig_agent import configured_insert, file_import, modulator_docs, presets
+from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, presets
 from bitwig_agent.analysis_tree import audio_compare, execute
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import batch, jobs
@@ -47,6 +47,7 @@ async def presets_search(client: Any, args: dict[str, Any], timeout_ms: int) -> 
 
 HANDLERS = {
     "batch": batch_calls,
+    "devices.catalog": device_catalog.catalog,
     "devices.insert": configured_insert.devices_insert,
     "chains.insert": configured_insert.chains_insert,
     "clips.import": file_import.clips_import,
