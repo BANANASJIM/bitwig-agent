@@ -191,6 +191,29 @@ class NotePatch(NoteFeatures, NotePatchFields):
     """One listed note of notes.set: a note at (channel, pitch, beat) gets the fields given; a new one needs all."""
 
 
+class NoteUpdate(NoteFeatures):
+    """Fields applied to every note the range matches; the note's other fields stay."""
+
+    velocity: Velocity = omitted(
+        description="Set every matched note to this velocity (before velocityScale and velocityAdd)."
+    )
+    velocityScale: Annotated[float, Field(gt=0, le=16)] = omitted(
+        description="Multiply each matched note's velocity, after velocity (result rounded, kept within 1..127)."
+    )
+    velocityAdd: Annotated[int, Field(ge=-126, le=126)] = omitted(
+        description="Add to each matched note's velocity, after velocityScale (result kept within 1..127)."
+    )
+    pitchShift: Annotated[int, Field(ge=-127, le=127)] = omitted(
+        description="Transpose each matched note by this many semitones; the result must stay within 0..127."
+    )
+
+    @model_validator(mode="after")
+    def validate_update(self) -> Self:
+        if not self.model_fields_set:
+            raise ValueError("update names no field")
+        return self
+
+
 class Span(NamedTuple):
     position: int
     channel: int
@@ -961,14 +984,24 @@ class NotesGetArgs(AnyClipTargetArgs):
 
 class NotesSetArgs(AnyClipTargetArgs):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
-    notes: list[NotePatch] = Field(
+    notes: list[NotePatch] = omitted(
         description="Without range: written in place (inserted or updated), nothing removed. With range: the notes "
         "of the range become exactly these."
     )
     range: Range = omitted()
+    update: NoteUpdate = omitted(
+        description="Needs range, no notes. Applies these fields to every existing note of the range in one write; "
+        "the range's other notes and the matched notes' other fields stay. Result summary.matched counts them."
+    )
 
     @model_validator(mode="after")
     def validate_notes(self) -> Self:
+        if self.update is not None:
+            if self.notes is not None or "range" not in self.model_fields_set:
+                raise ValueError("update takes range and no notes: it changes the notes of that range")
+            return self
+        if self.notes is None:
+            raise ValueError("notes is required without update")
         if "range" not in self.model_fields_set and not self.notes:
             raise ValueError('notes is empty: give range (e.g. "all") to clear that range, or list notes to write')
         refuse_violations("notes", note_violations(self.notes, "notes", range_=self.range))
@@ -1416,6 +1449,9 @@ NOTES_SET_DESCRIPTION = (
     "(unnamed operators off, expressions neutral; omitted velocity and duration still kept). A new note needs "
     "velocity and duration; a listed note may not "
     "overlap a note left in place, and every written note must end within the clip loop. "
+    "update (with range, no notes) instead patches the notes already in the range: {velocity, velocityScale, "
+    "velocityAdd, pitchShift, operators and expressions as a note record}; summary.matched counts them. Native "
+    "path only; a pitchShift onto a note outside the range is refused. "
     + NOTE_RULES
     + NOTE_PATHS
     + "Result: outcome (already_matched when nothing differs, so a replay converges), summary {inserted, updated, "
@@ -1671,6 +1707,11 @@ SPECS: dict[str, ToolSpec] = {
             },
             {"target": CLIP_REF, "range": "all", "notes": []},
             {"target": ARRANGER_CLIP_REF, "range": "all", "notes": [_NOTE]},
+            {
+                "target": ARRANGER_CLIP_REF,
+                "range": {"start": 8, "end": 16},
+                "update": {"velocityScale": 0.7, "pitchShift": -12},
+            },
             {
                 "target": CLIP_REF,
                 "notes": [
