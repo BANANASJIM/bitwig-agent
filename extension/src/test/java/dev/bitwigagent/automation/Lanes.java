@@ -26,6 +26,15 @@ final class Lanes {
             DoubleFunction<String> display,
             Values values,
             DoubleUnaryOperator snap) {
-        return new Observed(exists, points, parsed, display, new JsonObject(), values, snap, n -> n, n -> n, List.of());
+        return new Observed(
+                exists,
+                points,
+                parsed,
+                display,
+                new JsonObject(),
+                values,
+                snap,
+                shown -> Parsed.UNPARSEABLE,
+                List.of());
     }
 }

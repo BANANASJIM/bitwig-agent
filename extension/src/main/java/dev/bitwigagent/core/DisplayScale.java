@@ -1,5 +1,7 @@
 package dev.bitwigagent.core;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
 import java.util.regex.*;
 
 /** Host-free reading of the display strings Bitwig shows for mixer values. No curve is assumed: only text is read. */
@@ -86,6 +88,33 @@ public final class DisplayScale {
         boolean leftBig = a > b;
         double big = leftBig ? a : b, small = leftBig ? b : a;
         return new Quantity(big / small, RATIO_UNIT, tolerance(leftBig ? left : right) / small);
+    }
+
+    private static final Pattern SHOWN =
+            Pattern.compile("^\\s*([+\\-−]?)\\s*(\\d+(?:[.,]\\d+)?|[.,]\\d+)\\s*([a-zA-Z%°µ]*)\\s*$");
+
+    public static String restated(String shown, double base) {
+        Matcher m = SHOWN.matcher(shown == null ? "" : shown);
+        if (!m.matches()) return null;
+        double factor = 1;
+        switch (m.group(3).toLowerCase(java.util.Locale.ROOT)) {
+            case "khz":
+                factor = 1000;
+                break;
+            case "ms":
+                factor = 1e-3;
+                break;
+            case "µs":
+            case "us":
+                factor = 1e-6;
+                break;
+            default:
+        }
+        String number = new BigDecimal(base / factor)
+                .round(new MathContext(8))
+                .stripTrailingZeros()
+                .toPlainString();
+        return m.group(3).isEmpty() ? number : number + " " + m.group(3);
     }
 
     /** Whether two display texts are numbers in different units ("800 Hz" and "-6 dB"); false when either has none. */

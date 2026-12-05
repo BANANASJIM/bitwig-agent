@@ -154,24 +154,39 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
                     "A stepped lane (time signature or options) has no number to offset or scale; write its points.");
         if (lane.points.isEmpty())
             throw Errors.notApplied(Reason.TARGET_NOT_FOUND, "The lane has no points to shift; nothing was written.");
-        DoubleUnaryOperator map = normalized -> {
-            double plain = lane.plain.applyAsDouble(normalized);
-            return Double.isInfinite(plain) ? normalized : lane.normalize.applyAsDouble(moved(plain));
+        Map<Double, Parsed> moved = new HashMap<>();
+        Function<Double, Parsed> move = value -> moved.computeIfAbsent(value, v -> moved(lane, v));
+        DoubleUnaryOperator map = value -> {
+            Parsed parsed = move.apply(value);
+            return parsed == null ? value : parsed.normalized;
         };
         int clamped = (int) lane.points.stream()
                 .filter(point -> AutomationLane.inRange(point.beat, range))
                 .filter(point -> {
-                    double plain = lane.plain.applyAsDouble(point.value);
-                    return !Double.isInfinite(plain)
-                            && outside(
-                                    moved(plain), lane.plain.applyAsDouble(lane.normalize.applyAsDouble(moved(plain))));
+                    Parsed parsed = move.apply(point.value);
+                    return parsed != null && outside(parsed.plain, parsed.restored);
                 })
                 .count();
         return new Write(lane.points, AutomationShift.listed(lane.points, range[0], range[1], map), range, clamped);
     }
 
-    private double moved(double plain) {
-        return plain * shift[1] + shift[0];
+    private Parsed moved(Observed lane, double value) {
+        String shown = lane.display.apply(value);
+        DisplayScale.Quantity quantity = DisplayScale.quantity(shown);
+        if (quantity == null)
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The parameter displays \"" + shown + "\", which is not a number to offset or scale; write its"
+                            + " points.");
+        if (quantity.value <= DisplayScale.MINUS_INF) return null;
+        String text = DisplayScale.restated(shown, quantity.value * shift[1] + shift[0]);
+        Parsed parsed = text == null ? Parsed.UNPARSEABLE : lane.parse.apply(text);
+        if (!parsed.parsed || DisplayScale.otherUnit(text, parsed.shown))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The parameter does not read back \"" + text + "\" as the shifted \"" + shown
+                            + "\"; write its points.");
+        return parsed;
     }
 
     /**

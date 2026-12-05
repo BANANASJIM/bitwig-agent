@@ -121,26 +121,101 @@ final class AutomationShiftTest {
                 () -> AutomationPlan.shifting(null, new double[] {0, 8}, 1, 1).apply(stepped));
     }
 
+    static List<String> shown(HostScales scale, AutomationPlan.Write write) {
+        return write.desired.stream()
+                .map(point -> scale.display.apply(point.value))
+                .collect(java.util.stream.Collectors.toList());
+    }
+
+    static AutomationPlan.Write shift(HostScales scale, List<Point> lane, double offset, double scale2) {
+        return AutomationPlan.shifting(null, new double[] {8, 16}, offset, scale2)
+                .apply(scale.observed(lane));
+    }
+
     @Test
-    void aPointAtMinusInfinityStaysAndTheExpectedHashIsHonoured() {
-        Observed silent = new Observed(
+    void aVolumeLaneMovesByDecibelsThroughItsNonlinearScaleAndAMinusInfinityPointStays() {
+        HostScales v = HostScales.VOLUME;
+        AutomationPlan.Write write = shift(
+                v,
+                List.of(v.at(0, "-6 dB"), v.at(8, "-1 dB"), v.at(12, "-5 dB"), v.at(16, "-1 dB"), v.at(24, "-1 dB")),
+                -3,
+                1);
+        assertEquals(
+                List.of("-6.0 dB", "-1.0 dB", "-4.0 dB", "-8.0 dB", "-4.0 dB", "-1.0 dB", "-1.0 dB"), shown(v, write));
+        AutomationPlan.Write silent = shift(v, List.of(v.at(0, "-inf dB"), v.at(8, "-1 dB"), v.at(16, "-1 dB")), -3, 1);
+        assertEquals("-inf dB", v.display.apply(silent.desired.get(0).value));
+        assertEquals("-4.0 dB", v.display.apply(silent.desired.get(2).value));
+        AutomationPlan.Write up = shift(v, List.of(v.at(8, "-1 dB"), v.at(16, "-1 dB")), 10, 1);
+        assertEquals(2, up.clamped, "+9 dB is past the +6 dB the volume reaches");
+        assertEquals("6.0 dB", v.display.apply(up.desired.get(1).value));
+    }
+
+    @Test
+    void aFrequencyLaneScalesTheDisplayedHertzAcrossTheKilohertzSwitch() {
+        HostScales f = HostScales.FREQUENCY;
+        AutomationPlan.Write halved = shift(f, List.of(f.at(8, "320 Hz"), f.at(16, "2 kHz")), 0, 0.5);
+        assertEquals(List.of("320 Hz", "160 Hz", "1.00 kHz", "2.00 kHz"), shown(f, halved));
+        AutomationPlan.Write raised = shift(f, List.of(f.at(8, "800 Hz"), f.at(16, "800 Hz")), 400, 1);
+        assertEquals("1.20 kHz", f.display.apply(raised.desired.get(1).value));
+    }
+
+    @Test
+    void aPercentLaneShiftsPercentagePointsAndCountsWhatTheRangeClamped() {
+        HostScales p = HostScales.PERCENT;
+        AutomationPlan.Write write = shift(p, List.of(p.at(8, "50 %"), p.at(16, "95 %")), 10, 1);
+        assertEquals(List.of("50.0 %", "60.0 %", "100.0 %", "95.0 %"), shown(p, write));
+        assertEquals(1, write.clamped);
+    }
+
+    @Test
+    void aDisplayWithoutANumberCannotBeShifted() {
+        Observed named = new Observed(
                 true,
-                List.of(new Point(0, 0, true, 0), at(8, -6, true)),
+                List.of(new Point(0, 0.5, true, 0)),
                 Map.of(),
-                v -> "x",
+                v -> "LP 24",
                 new JsonObject(),
                 Values.CONTINUOUS,
                 v -> v,
-                v -> v == 0 ? Double.NEGATIVE_INFINITY : -60 + 66 * v,
-                plain -> Math.max(0, Math.min(1, (plain + 60) / 66)),
+                shown -> AutomationLane.Parsed.UNPARSEABLE,
                 List.of());
-        AutomationPlan.Write write =
-                AutomationPlan.shifting(null, new double[] {0, 8}, -3, 1).apply(silent);
-        assertEquals(0.0, write.desired.get(0).value);
-        assertEquals(n(-9), write.desired.get(1).value, 1e-9);
+        assertRpcError(
+                "unsupported_scope",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 1, 1).apply(named));
+        HostScales f = HostScales.FREQUENCY;
+        Observed unreadable = new Observed(
+                true,
+                List.of(f.at(0, "320 Hz")),
+                Map.of(),
+                f.display,
+                new JsonObject(),
+                Values.CONTINUOUS,
+                v -> v,
+                shown -> AutomationLane.Parsed.UNPARSEABLE,
+                List.of());
+        assertRpcError(
+                "unsupported_scope",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 1, 1).apply(unreadable));
+        Observed ratio = new Observed(
+                true,
+                List.of(new Point(0, 0.5, true, 0)),
+                Map.of(),
+                v -> "1:2.00",
+                new JsonObject(),
+                Values.CONTINUOUS,
+                v -> v,
+                shown -> AutomationLane.Parsed.UNPARSEABLE,
+                List.of());
+        assertRpcError(
+                "unsupported_scope",
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 1, 1).apply(ratio));
+    }
+
+    @Test
+    void theExpectedHashIsHonoured() {
         assertRpcError(
                 "target_changed",
                 () -> AutomationPlan.shifting(AutomationPlanTest.EMPTY, new double[] {0, 8}, -3, 1)
-                        .apply(silent));
+                        .apply(HostScales.VOLUME.observed(List.of(HostScales.VOLUME.at(0, "-6 dB")))));
     }
 }
