@@ -12,7 +12,10 @@ async def catalog(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[st
     if not wanted:
         return result
     status = await client.call("status", {"detail": "full"}, timeout_ms)
-    known = device_parameters(status["grid"].get("hostVersion"))
+    version = status["grid"].get("hostVersion")
+    known = device_parameters(version)
+    if not known:
+        result["parametersUnavailable"] = version
     for row in result["devices"]:
         measured = known.get(PurePath(row.get("insert", {}).get("path", "")).name)
         if measured is not None:

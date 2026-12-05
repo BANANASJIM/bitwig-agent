@@ -66,6 +66,9 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         rename = a.exactMethod("clip.rename", void.class, false, String.class);
         muted = a.exactMethod("note.muted", boolean.class, false);
         setMuted = a.exactMethod("note.setMuted", void.class, false, boolean.class);
+        if (!muted.getDeclaringClass().isAssignableFrom(clipType)
+                || !setMuted.getDeclaringClass().isAssignableFrom(clipType))
+            throw new NoSuchMethodException("The mute accessors are not declared on the arranger clip class.");
         setStart = a.exactMethod("event.timed.setStart", void.class, false, double.class);
         setLength = a.exactMethod("event.enduring.setLength", void.class, false, double.class);
         insert = a.exactMethod(

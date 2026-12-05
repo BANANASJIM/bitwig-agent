@@ -40,5 +40,6 @@ def measured_notes(connected: str | None = None) -> dict[str, Any]:
 
 
 def device_parameters(connected: str | None = None) -> dict[str, Any]:
-    path = f"data/device_parameters_{host_version(connected).replace('.', '_')}.json"
-    return _load(path) if resources.files("bitwig_agent").joinpath(path).is_file() else {}
+    tables = _load("data/device_parameters.json")["tables"]
+    version = host_version(connected)
+    return next((table["devices"] for table in tables if version in table["versions"]), {})

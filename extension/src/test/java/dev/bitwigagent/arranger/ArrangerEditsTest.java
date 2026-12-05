@@ -264,6 +264,37 @@ final class ArrangerEditsTest {
     }
 
     @Test
+    void grooveOfTwoLookAlikeClipsGoesToTheNamedClipWhileTheCursorLags() {
+        ArrangerTimeline.Clip first = timeline.add(20, 4, "Twin A");
+        ArrangerTimeline.Clip second = timeline.add(28, 4, "Twin B");
+        for (ArrangerTimeline.Clip twin : List.of(first, second)) {
+            twin.loopStart = verse.loopStart;
+            twin.loopLength = verse.loopLength;
+            twin.playStart = verse.playStart;
+            twin.playStop = verse.playStop;
+        }
+        first.accent = 0.9;
+        timeline.lagMs = 100;
+        JsonObject a = f.call("clips.set", params("target", ref(first.start, first.name), "accent", 0.9));
+        assertEquals("already_matched", a.get("outcome").getAsString(), a.toString());
+        JsonObject b = f.call("clips.set", params("target", ref(second.start, second.name), "accent", 0.2));
+        assertEquals("applied", b.get("outcome").getAsString(), b.toString());
+        assertEquals(0.9, first.accent);
+        assertEquals(0.2, second.accent);
+    }
+
+    @Test
+    void aMixedSetReportsAFieldThatAlreadyMatchedAsSuch() {
+        JsonObject out = f.call("clips.set", params("target", verse(), "accent", 0.5, "shuffle", true));
+        JsonObject fields = out.getAsJsonObject("fields");
+        assertEquals(
+                "already_matched",
+                fields.getAsJsonObject("accent").get("outcome").getAsString());
+        assertEquals("applied", fields.getAsJsonObject("shuffle").get("outcome").getAsString());
+        assertEquals("applied", out.get("outcome").getAsString());
+    }
+
+    @Test
     void grooveThatDoesNotReadBackIsUnknownPerField() {
         timeline.applyCursor = false;
         JsonObject out = f.call("clips.set", params("target", verse(), "accent", 0.9));

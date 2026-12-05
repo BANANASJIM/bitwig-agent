@@ -2,7 +2,7 @@ import asyncio
 from typing import Any
 
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.grid.bundled import device_parameters
+from bitwig_agent.grid.bundled import device_parameters, shared
 from bitwig_agent.protocol import validate_call
 
 ROWS: list[dict[str, Any]] = [
@@ -54,3 +54,15 @@ def test_the_shipped_measurements_list_names_and_ids_per_factory_device_file():
     for file, entry in measured.items():
         assert file.endswith(".bwdevice")
         assert entry.keys() == {"names", "ids"}
+
+
+def test_a_version_without_a_table_is_named_in_the_result(monkeypatch):
+    monkeypatch.setattr("bitwig_agent.device_catalog.device_parameters", lambda version: {})
+    result = catalog(Host(), {"parameters": True})
+    assert result["parametersUnavailable"] == "6.1.10"
+    assert all("parameters" not in row for row in result["devices"])
+
+
+def test_every_supported_host_has_a_measured_table():
+    for host in shared("host"):
+        assert device_parameters(host["version"]), host["version"]

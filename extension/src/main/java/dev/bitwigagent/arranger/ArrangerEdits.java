@@ -460,19 +460,22 @@ public final class ArrangerEdits {
                 (step, located, row) -> {
                     boolean groove = GROOVE.stream().anyMatch(p::has);
                     if (!groove && matches(p, row)) {
-                        step.result.complete(fields(p, row, Outcome.ALREADY_MATCHED));
+                        step.result.complete(fields(p, row, requested(p)));
                         return;
                     }
                     awaitCursor(step, s, row, () -> {
-                        if (groove && matches(p, grooved(row))) {
-                            step.result.complete(fields(p, grooved(row), Outcome.ALREADY_MATCHED));
+                        JsonObject current = grooved(row);
+                        Set<String> already = new HashSet<>();
+                        for (String key : requested(p)) if (matches(key, p.get(key), current)) already.add(key);
+                        if (already.equals(requested(p))) {
+                            step.result.complete(fields(p, current, already));
                             return;
                         }
                         s.beforeWrite.run();
                         writeTiming(p);
                         awaitRow(step, s, ref, access, p, now -> {
                             s.settled();
-                            return fields(p, now, Outcome.APPLIED);
+                            return fields(p, now, already);
                         });
                     });
                 },
@@ -539,15 +542,26 @@ public final class ArrangerEdits {
     }
 
     /** Every requested field with {@code outcome}, compared with {@code row}. */
-    private static JsonObject fields(JsonObject p, JsonObject row, Outcome outcome) {
+    private static Set<String> requested(JsonObject p) {
+        Set<String> keys = new LinkedHashSet<>();
+        for (String key : TIMING) if (p.has(key)) keys.add(key);
+        return keys;
+    }
+
+    private static JsonObject fields(JsonObject p, JsonObject row, Set<String> already) {
         JsonObject fields = new JsonObject();
-        for (String key : TIMING)
-            if (p.has(key))
-                fields.add(
-                        key,
-                        Results.field(p.get(key), observed(key, p.get(key), row), outcome, null, verification(key)));
+        for (String key : requested(p))
+            fields.add(
+                    key,
+                    Results.field(
+                            p.get(key),
+                            observed(key, p.get(key), row),
+                            already.contains(key) ? Outcome.ALREADY_MATCHED : Outcome.APPLIED,
+                            null,
+                            verification(key)));
         JsonObject out = new JsonObject();
-        Results.stamp(out, outcome, fields.asMap().values());
+        Results.stamp(
+                out, Results.worst(fields.asMap().values()), fields.asMap().values());
         out.add("fields", fields);
         return out;
     }
