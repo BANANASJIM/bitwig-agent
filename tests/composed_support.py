@@ -9,7 +9,7 @@ from bitwig_agent.protocol.devices import DEVICE_REF, TRACK_REF
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SLOT_REF
 from bitwig_agent.protocol.modulators import DEVICE_REF as GRID_DEVICE
 
-FILTER = {"kind": "file", "path": "/devices/Filter+.bwdevice"}
+FILTER = {"kind": "file", "path": "/devices/Synthetic.bwdevice"}
 NEW_DEVICE = {**DEVICE_REF, "index": 1, "name": "Filter+"}
 LFO = {"kind": "modulator", "device": GRID_DEVICE, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}
 
@@ -38,6 +38,7 @@ class ConfiguredHost:
         self.calls = []
         self.answers = {
             "devices.insert": {**APPLIED_NATIVE, "ref": NEW_DEVICE, "inserted": {"index": 1}},
+            "status": {"grid": {"hostVersion": "6.1.10"}},
             "parameters.list": {"parameters": DEVICE_ROWS},
             "parameters.set": APPLIED_NATIVE,
             "modulators.insert": {**APPLIED_NATIVE, "ref": LFO, "modulator": LFO_ROW},

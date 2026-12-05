@@ -148,7 +148,7 @@ def test_a_stopping_insert_that_already_created_its_device_is_never_resent():
     assert "send it again" not in hint
     assert hint.endswith("Calls 2-3 were not run.")
     assert envelope.result["entries"][0]["ref"] == NEW_DEVICE
-    assert [method for method, _ in host.calls] == ["devices.insert", "parameters.list", "parameters.set"]
+    assert [method for method, _ in host.calls] == ["status", "devices.insert", "parameters.list", "parameters.set"]
 
 
 def test_mcp_refuses_a_timeout_inside_a_call_and_takes_malformed_calls_to_validation():

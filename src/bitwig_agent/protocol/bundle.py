@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.protocol.base import vocabulary
+from bitwig_agent.protocol.base import timeout_ceiling, timeout_default, vocabulary
 from bitwig_agent.protocol.clips import NEXT_ACTION_NAMES, bundle_clip_ops
 from bitwig_agent.protocol.limits import bundle_limits
 from bitwig_agent.protocol.refs import bundle_refs
@@ -25,8 +25,8 @@ def export_bundle() -> dict[str, Any]:
                 "projectWrite": spec.project_write,
                 "requires": list(spec.requires),
                 "inspect": spec.inspect,
-                "defaultTimeoutMs": spec.default_timeout_ms,
-                "maxTimeoutMs": spec.max_timeout_ms,
+                "defaultTimeoutMs": timeout_default(spec.host_model),
+                "maxTimeoutMs": timeout_ceiling(spec.host_model),
                 "description": spec.wire_description or spec.description,
                 "inputSchema": spec.host_model.model_json_schema(),
             }

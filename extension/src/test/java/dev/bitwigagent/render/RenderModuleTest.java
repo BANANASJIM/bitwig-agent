@@ -371,6 +371,24 @@ public final class RenderModuleTest {
     }
 
     @Test
+    void jobsGetReturnsTheWarningsAndNextOfTheOriginalExport() throws IOException {
+        Sim bare = new Sim();
+        bare.launcherContent = true;
+        bare.finish = false;
+        HostOperation op = bare.start("export.audio", export(bare.dir.toString(), "master", A), 200);
+        bare.drainUntil(op);
+        assertRunning(op);
+        bare.complete();
+        JsonObject job = bare.job("render:t:1");
+        assertTrue(
+                job.get("outcome").getAsString().equals("applied")
+                        && job.get("mayOpenFileManager").getAsBoolean()
+                        && job.getAsJsonArray("warnings").size() == 1
+                        && job.get("next").getAsString().contains("clips.copy"),
+                "the ended result keeps the export's warnings, next and mayOpenFileManager");
+    }
+
+    @Test
     void exportWarnsWhenALauncherTrackHasNoArrangerClipInTheRange() throws IOException {
         Sim bare = new Sim();
         bare.launcherContent = true;
@@ -538,26 +556,27 @@ public final class RenderModuleTest {
                         .equals(ref(A)),
                 "rows keep source order");
         assertTrue(sim.holds().isEmpty(), "a completed job holds nothing");
-        JsonObject job = sim.job("render:1");
+        JsonObject job = sim.job("render:t:1");
+        JsonObject meta = job.getAsJsonObject("job");
         assertTrue(
-                job.get("id").getAsString().equals("render:1")
-                        && job.get("method").getAsString().equals("export.audio")
-                        && job.get("state").getAsString().equals("completed")
+                meta.get("id").getAsString().equals("render:t:1")
+                        && meta.get("method").getAsString().equals("export.audio")
+                        && meta.get("state").getAsString().equals("completed")
                         && job.get("outcome").getAsString().equals("applied")
                         && job.getAsJsonArray("files").size() == 2,
-                "jobs.get re-verifies a completed job");
+                "jobs.get returns the export's own result with job attached");
         long elapsed = job.get("elapsedMs").getAsLong();
         sim.fixture.tasks.advance(10_000_000_000L);
         assertEquals(
-                elapsed, sim.job("render:1").get("elapsedMs").getAsLong(), "a completed job's elapsedMs is frozen");
+                elapsed, sim.job("render:t:1").get("elapsedMs").getAsLong(), "a completed job's elapsedMs is frozen");
         HostOperation again = sim.start("export.audio", export(sim.dir.toString(), "master", A), 5000);
         sim.drainUntil(again);
         assertRpcError("target_exists", again);
         assertTrue(sim.dispatches == 1, "existing files refused before dispatch");
         assertTrue(
-                sim.job("render:1").get("outcome").getAsString().equals("applied"),
+                sim.job("render:t:1").get("outcome").getAsString().equals("applied"),
                 "a job refused before dispatch keeps the previous job current");
-        assertRpcError("target_not_found", sim.jobsGet("render:2"));
+        assertUnknown("not_observed", sim.jobsGet("render:t:2"));
 
         Sim playing = new Sim();
         playing.fixture.transport.child("isPlaying").emit(true);
@@ -573,32 +592,35 @@ public final class RenderModuleTest {
         sim.finish = false;
         HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 200);
         sim.drainUntil(op);
-        JsonObject result = assertUnknown("deadline", op);
+        JsonObject result = assertRunning(op);
+        JsonObject handle = result.getAsJsonObject("job");
         assertTrue(
-                result.get("job").getAsString().equals("render:1")
-                        && result.get("next").getAsString().contains("jobs.get render:1")
-                        && result.get("nativeCompletion").getAsString().equals("pending")
-                        && result.getAsJsonArray("plannedFiles").size() == 1
-                        && !result.has("status")
-                        && !result.has("poll"),
-                "no latch within the deadline: unknown/deadline with the job id");
+                handle.get("id").getAsString().equals("render:t:1")
+                        && handle.get("method").getAsString().equals("export.audio")
+                        && handle.getAsJsonObject("progress")
+                                .get("phase")
+                                .getAsString()
+                                .equals("rendering")
+                        && handle.getAsJsonObject("progress").get("elapsedMs").getAsLong() >= 0
+                        && result.get("next").getAsString().contains("jobs.get render:t:1"),
+                "no latch within the deadline: a running handle with the job id and progress");
         assertTrue(
                 sim.holds().size() == 1
                         && sim.holds().get(0).ackable
-                        && sim.holds().get(0).description.contains("jobs.get render:1"),
+                        && sim.holds().get(0).description.contains("jobs.get render:t:1"),
                 "a running job whose request returned is a job hold ack may give up");
         HostOperation busy = sim.start("tracks.bounce", bounce(A), 5000);
         sim.drainUntil(busy);
-        assertTrue(assertRpcError("busy", busy).next.contains("jobs.get render:1"), "busy points at jobs.get");
-        assertTrue(sim.job("render:1").get("state").getAsString().equals("running"), "jobs.get reports running");
-        assertTrue(!sim.job("render:1").has("outcome"), "a running job has no outcome yet");
-        assertRpcError("target_not_found", sim.jobsGet("render:9"));
-        assertRpcError("target_not_found", sim.jobsGet("saveAs:1"));
+        assertTrue(assertRpcError("busy", busy).next.contains("jobs.get render:t:1"), "busy points at jobs.get");
+        assertTrue(state(sim.job("render:t:1")).equals("running"), "jobs.get reports running");
+        assertTrue(!sim.job("render:t:1").has("outcome"), "a running job has no outcome yet");
+        assertUnknown("not_observed", sim.jobsGet("render:t:9"));
+        assertRpcError("target_not_found", sim.jobsGet("saveAs:t:1"));
         assertRpcError("target_not_found", sim.jobsGet("render"));
         sim.complete();
-        JsonObject job = sim.job("render:1");
+        JsonObject job = sim.job("render:t:1");
         assertTrue(
-                job.get("state").getAsString().equals("completed")
+                state(job).equals("completed")
                         && job.get("outcome").getAsString().equals("applied")
                         && sim.holds().isEmpty(),
                 "after the latch the job verifies and nothing is held");
@@ -612,12 +634,31 @@ public final class RenderModuleTest {
         HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(op);
         assertTrue(!assertRpcError("needs_confirmation", op).unknown, "native preflight refusal changes nothing");
-        assertRpcError("target_not_found", sim.jobsGet("render:1"));
+        assertUnknown("not_observed", sim.jobsGet("render:t:1"));
         assertTrue(sim.holds().isEmpty(), "a refused job leaves no job or hold");
         sim.refusal = null;
         HostOperation next = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(next);
         assertOutcome("applied", next);
+    }
+
+    @Test
+    void jobsGetWhileDispatchingReportsARunningHandle() throws IOException {
+        Sim sim = new Sim();
+        sim.probe = true;
+        HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
+        sim.drainUntil(op);
+        assertOutcome("applied", op);
+        assertTrue(
+                state(sim.dispatching).equals("running")
+                        && !sim.dispatching.has("outcome")
+                        && sim.dispatching
+                                .getAsJsonObject("job")
+                                .getAsJsonObject("progress")
+                                .get("phase")
+                                .getAsString()
+                                .equals("dispatching"),
+                "before Bitwig returns a native job the handle says dispatching and keeps the caller waiting");
     }
 
     @Test
@@ -627,10 +668,13 @@ public final class RenderModuleTest {
         HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(op);
         assertUnknown("job_failed", op);
-        JsonObject job = sim.job("render:1");
+        JsonObject job = sim.job("render:t:1");
         assertTrue(
-                job.get("state").getAsString().equals("unknown") && job.has("hint") && !job.has("outcome"),
-                "a dispatched call without a native job is state unknown");
+                state(job).equals("unknown")
+                        && job.get("outcome").getAsString().equals("unknown")
+                        && job.get("reason").getAsString().equals("not_observed")
+                        && job.get("next").getAsString().contains("never retry"),
+                "a dispatched call without a native job is an unknown result, state unknown");
         assertTrue(sim.holds().isEmpty(), "a lost export does not quarantine");
 
         Sim bounce = new Sim();
@@ -650,10 +694,13 @@ public final class RenderModuleTest {
         bounce.lost = true;
         HostOperation op = bounce.start("tracks.bounce", bounce(A), 5000);
         bounce.drainUntil(op);
-        assertEquals("render:1", assertUnknown("job_failed", op).get("job").getAsString(), "it names its job");
+        assertEquals(
+                "render:t:1",
+                assertUnknown("job_failed", op).getAsJsonObject("job").get("id").getAsString(),
+                "it names its job");
         bounce.fixture.services.holds.ack("render.quarantine");
         bounce.lost = false;
-        bounce.job("render:1");
+        bounce.job("render:t:1");
         assertTrue(bounce.holds().isEmpty(), "nothing is held after the ack");
         HostOperation export = bounce.start("export.audio", export(bounce.dir.toString(), "master"), 5000);
         bounce.drainUntil(export);
@@ -667,7 +714,7 @@ public final class RenderModuleTest {
         HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(op);
         assertTrue(!assertRpcError("job_failed", op).unknown, "latch without files: nothing was written");
-        JsonObject job = sim.job("render:1");
+        JsonObject job = sim.job("render:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("not_applied")
                         && job.get("reason").getAsString().equals("job_failed"),
@@ -677,7 +724,7 @@ public final class RenderModuleTest {
         op = garbage.start("export.audio", export(garbage.dir.toString(), "master"), 5000);
         garbage.drainUntil(op);
         assertUnknown("job_failed", op);
-        job = garbage.job("render:1");
+        job = garbage.job("render:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("unknown")
                         && job.get("reason").getAsString().equals("job_failed"),
@@ -728,7 +775,7 @@ public final class RenderModuleTest {
                 "applied only with one new audio clip over the range");
         sim.clips.put(A, lanes(clip(64, 4, "Other", "instrument")));
         assertTrue(
-                sim.job("render:1").get("outcome").getAsString().equals("unknown")
+                sim.job("render:t:1").get("outcome").getAsString().equals("unknown")
                         && sim.holds().isEmpty(),
                 "re-reading a reported job reports, never quarantines");
 
@@ -760,17 +807,49 @@ public final class RenderModuleTest {
         op = slow.start("tracks.bounce", bounce(A), 200);
         slow.drainUntil(op);
         assertTrue(
-                assertUnknown("deadline", op)
-                        .get("nativeCompletion")
+                assertRunning(op)
+                        .getAsJsonObject("job")
+                        .getAsJsonObject("progress")
+                        .get("phase")
                         .getAsString()
-                        .equals("completed"),
+                        .equals("verifying"),
                 "a finished bounce whose lane has not changed within the deadline is followed with jobs.get");
-        JsonObject job = slow.job("render:1");
+        JsonObject early = slow.job("render:t:1");
+        assertTrue(
+                state(early).equals("running")
+                        && !early.has("outcome")
+                        && early.getAsJsonObject("job")
+                                .getAsJsonObject("progress")
+                                .get("phase")
+                                .getAsString()
+                                .equals("verifying"),
+                "jobs.get inside the apply grace keeps verifying instead of deciding");
+        slow.fixture.tasks.advance(3_000_000_000L);
+        JsonObject job = slow.job("render:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("not_applied")
                         && job.get("reason").getAsString().equals("job_failed")
+                        && job.get("message").getAsString().contains("without changing any lane")
                         && slow.holds().isEmpty(),
-                "jobs.get decides it: nothing changed");
+                "jobs.get decides it once the grace passed: nothing changed");
+    }
+
+    @Test
+    void aBounceWhoseLaneChangesAfterTheRequestReturnedIsAppliedByJobsGet() throws IOException {
+        Sim slow = new Sim();
+        HostOperation op = slow.start("tracks.bounce", bounce(A), 200);
+        slow.drainUntil(op);
+        assertRunning(op);
+        assertTrue(state(slow.job("render:t:1")).equals("running"), "inside the grace the job is not decided");
+        slow.clips.put(A, lanes(clip(0, 16, "Bounce", "audio")));
+        JsonObject job = slow.job("render:t:1");
+        assertTrue(
+                job.get("outcome").getAsString().equals("applied")
+                        && state(job).equals("completed")
+                        && job.get("nativeUndo").getAsBoolean()
+                        && job.getAsJsonArray("tracks").get(0).getAsJsonObject().has("trackTypeBefore"),
+                "the late lane change is applied with the original call's bounce fields");
+        assertTrue(slow.holds().isEmpty(), "an applied bounce holds nothing");
     }
 
     @Test
@@ -847,11 +926,11 @@ public final class RenderModuleTest {
         slow.finish = false;
         op = slow.start("tracks.bounce", newTrack(A), 200);
         slow.drainUntil(op);
-        assertUnknown("deadline", op);
+        assertRunning(op);
         slow.completeBounce();
         assertEquals(
                 "applied",
-                slow.job("render:1").get("outcome").getAsString(),
+                slow.job("render:t:1").get("outcome").getAsString(),
                 "jobs.get verifies a late bounce against the track list read now");
 
         Sim none = new Sim();
@@ -962,7 +1041,7 @@ public final class RenderModuleTest {
         sim.drainUntil(op);
         assertRpcError("deadline", op);
         assertTrue(sim.dispatches == 0 && sim.holds().isEmpty(), "nothing was dispatched or held");
-        assertRpcError("target_not_found", sim.jobsGet("render:1"));
+        assertUnknown("not_observed", sim.jobsGet("render:t:1"));
     }
 
     @Test
@@ -971,10 +1050,22 @@ public final class RenderModuleTest {
         sim.finish = false;
         HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 200);
         sim.drainUntil(op);
-        assertUnknown("deadline", op);
+        assertRunning(op);
         sim.fixture.services.holds.ack("render.job");
-        assertTrue(sim.holds().isEmpty(), "ack released the running job");
-        assertTrue(sim.job("render:1").get("acknowledged").getAsBoolean(), "jobs.get still reports it");
+        assertTrue(
+                sim.holds().size() == 1
+                        && sim.holds().get(0).id.equals("render.abandoned")
+                        && !sim.holds().get(0).ackable,
+                "ack released the job hold; the native render still shows as an abandoned one");
+        assertTrue(
+                sim.job("render:t:1").getAsJsonObject("job").get("acknowledged").getAsBoolean(),
+                "jobs.get still reports it");
+        assertTrue(
+                assertRpcError("busy", () -> sim.fixture.services.holds.ack("render.abandoned"))
+                        .next
+                        .contains("extension restarts"),
+                "the abandoned hold says when it clears");
+        assertUnknown("not_observed", sim.jobsGet("render:other:1"));
         sim.finish = true;
         HostOperation next = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(next);
@@ -989,10 +1080,12 @@ public final class RenderModuleTest {
         HostOperation op = sim.start("tracks.bounce", bounce(A), 200);
         sim.drainUntil(op);
         assertTrue(
-                assertUnknown("deadline", op).get("next").getAsString().contains("jobs.get render:1"),
-                "the deadline result names the job");
+                assertRunning(op).get("next").getAsString().contains("jobs.get render:t:1"),
+                "the running handle names the job");
         sim.fixture.services.holds.ack("render.job");
-        assertTrue(sim.holds().isEmpty(), "the running bounce was given up");
+        assertTrue(
+                sim.holds().size() == 1 && sim.holds().get(0).id.equals("render.abandoned"),
+                "the running bounce was given up");
         sim.completeBounce();
         assertTrue(
                 sim.holds().size() == 1 && sim.holds().get(0).id.equals("render.finished"),
@@ -1000,7 +1093,7 @@ public final class RenderModuleTest {
         HostOperation again = sim.start("tracks.bounce", bounce(B), 5000);
         sim.drainUntil(again);
         assertRpcError("busy", again);
-        assertTrue(sim.job("render:1").get("outcome").getAsString().equals("applied"), "jobs.get verifies it");
+        assertTrue(sim.job("render:t:1").get("outcome").getAsString().equals("applied"), "jobs.get verifies it");
         assertTrue(sim.holds().isEmpty(), "verification clears the hold");
         sim.finish = true;
         again = sim.start("tracks.bounce", bounce(B), 5000);
@@ -1016,27 +1109,27 @@ public final class RenderModuleTest {
         HostOperation op = sim.start("tracks.bounce", bounce(A), 200);
         sim.drainUntil(op);
         assertTrue(
-                assertUnknown("deadline", op).get("job").getAsString().equals("render:1"),
+                assertRunning(op).getAsJsonObject("job").get("id").getAsString().equals("render:t:1"),
                 "bounce without latch by the deadline returns its job");
-        JsonObject running = sim.job("render:1");
+        JsonObject running = sim.job("render:t:1");
         assertTrue(
-                running.get("method").getAsString().equals("tracks.bounce")
-                        && running.get("state").getAsString().equals("running"),
+                running.getAsJsonObject("job").get("method").getAsString().equals("tracks.bounce")
+                        && state(running).equals("running"),
                 "jobs.get reports the new method name while the job runs");
         sim.completeBounce();
         assertTrue(
                 sim.holds().size() == 1
                         && sim.holds().get(0).ackable
-                        && sim.holds().get(0).description.contains("jobs.get render:1"),
+                        && sim.holds().get(0).description.contains("jobs.get render:t:1"),
                 "a finished but unverified bounce is held until jobs.get or ack");
         HostOperation again = sim.start("tracks.bounce", bounce(B), 5000);
         sim.drainUntil(again);
-        assertTrue(assertRpcError("busy", again).next.contains("jobs.get render:1"), "verify first");
+        assertTrue(assertRpcError("busy", again).next.contains("jobs.get render:t:1"), "verify first");
         HostOperation export = sim.start("export.audio", export(sim.dir.toString(), "master"), 5000);
         sim.drainUntil(export);
         assertRpcError("busy", export);
         assertTrue(
-                sim.job("render:1").get("outcome").getAsString().equals("applied")
+                sim.job("render:t:1").get("outcome").getAsString().equals("applied")
                         && sim.holds().isEmpty(),
                 "jobs.get verifies and clears it");
         sim.finish = true;
@@ -1052,7 +1145,7 @@ public final class RenderModuleTest {
         op = wrong.start("tracks.bounce", bounce(A), 200);
         wrong.drainUntil(op);
         wrong.completeBounce();
-        JsonObject job = wrong.job("render:1");
+        JsonObject job = wrong.job("render:t:1");
         assertTrue(
                 job.get("outcome").getAsString().equals("unknown")
                         && job.get("reason").getAsString().equals("readback_mismatch")
@@ -1074,7 +1167,8 @@ public final class RenderModuleTest {
         /** What a bounce leaves in each bounced lane; null: in place empties it, to a new track leaves it. */
         java.util.function.Function<List<JsonObject>, List<JsonObject>> afterBounce;
 
-        boolean finish = true, write = true, garbage, deleteOld, done, lost, codecs = true;
+        boolean finish = true, write = true, garbage, deleteOld, done, lost, codecs = true, probe;
+        JsonObject dispatching;
         /** What the launcher reports for every track: null = unobserved. */
         Boolean launcherContent;
         /** Launcher clip playing/queued and launcher-stopped, for every track: null = unobserved. */
@@ -1160,6 +1254,7 @@ public final class RenderModuleTest {
                             if (refusal != null) throw Errors.notApplied(refusal, "simulated refusal");
                             before.run();
                             dispatches++;
+                            if (probe) dispatching = job("render:t:1");
                             if (lost) throw Errors.unknown(Reason.JOB_FAILED, "simulated: no job registered");
                             sources = s;
                             paths = basePaths;
@@ -1255,7 +1350,7 @@ public final class RenderModuleTest {
         }
 
         JsonObject job(String id) {
-            return jobsGet(id).result.join().getAsJsonObject("job");
+            return jobsGet(id).result.join();
         }
 
         List<Holds.View> holds() {
@@ -1269,6 +1364,10 @@ public final class RenderModuleTest {
                 else if (!fixture.tasks.isEmpty()) fixture.next();
             }
         }
+    }
+
+    private static String state(JsonObject result) {
+        return result.getAsJsonObject("job").get("state").getAsString();
     }
 
     private static JsonObject export(String dir, String... sources) {

@@ -277,6 +277,17 @@ def accepts(model: type[BaseModel], arguments: dict[str, Any]) -> bool:
     return True
 
 
+def timeout_default(model: type[BaseModel]) -> int:
+    return int(model.model_fields["timeoutMs"].default)
+
+
+def timeout_ceiling(model: type[BaseModel]) -> int:
+    for constraint in model.model_fields["timeoutMs"].metadata:
+        if getattr(constraint, "le", None) is not None:
+            return int(constraint.le)
+    return MAX_TIMEOUT_MS
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     model: type[BaseModel]
@@ -315,14 +326,11 @@ class ToolSpec:
 
     @property
     def default_timeout_ms(self) -> int:
-        return int(self.model.model_fields["timeoutMs"].default)
+        return timeout_default(self.model)
 
     @property
     def max_timeout_ms(self) -> int:
-        for constraint in self.model.model_fields["timeoutMs"].metadata:
-            if getattr(constraint, "le", None) is not None:
-                return int(constraint.le)
-        return MAX_TIMEOUT_MS
+        return timeout_ceiling(self.model)
 
     def bound(self, timeout_ms: int) -> int:
         """The wait a child read of a longer call may use: the call's, up to this method's own ceiling."""

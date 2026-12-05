@@ -76,6 +76,9 @@ class TreeHost:
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
         self.hat_noise: dict[int, float] = {}  # export number -> noise of the Hat in it (default 0.003)
+        self.running = 0
+        self.follows = False
+        self.finished: dict = {}
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
@@ -138,7 +141,21 @@ class TreeHost:
             path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
             sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
             files.append({"source": source, "file": str(path)})
-        return {"outcome": "applied", "files": files}
+        result = {"outcome": "applied", "files": files}
+        if not self.follows:
+            return result
+        self.finished = result
+        return self.handle()
+
+    def handle(self):
+        job = {"id": "render:1", "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
+        return {"job": job, "next": "Follow it with jobs.get render:1; never resend it."}
+
+    def jobs_get(self, params):
+        if self.running > 0:
+            self.running -= 1
+            return self.handle()
+        return {**self.finished, "job": {"id": params["id"], "method": "export.audio", "state": "completed"}}
 
 
 def reference_file(folder: Path) -> str:
@@ -212,15 +229,93 @@ def test_one_job_renders_the_mix_the_group_and_every_playing_track_and_each_is_c
     assert 0 <= cost["renderWallSeconds"] <= cost["wallSeconds"]
 
 
-def test_a_render_waits_up_to_its_own_ceiling_and_a_read_keeps_its_own_ceiling(tmp_path):
+def test_a_render_waits_for_what_is_left_of_the_budget_and_a_read_keeps_its_own_ceiling(tmp_path):
     host = TreeHost(tmp_path)
     params, _ = validate_call(
-        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 3600000}
+        "project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8, "timeoutMs": 600000}
     )
-    asyncio.run(execute.analyze_tree(host, params, 3600000))
-    assert host.waits["export.audio"] == TOOLS["export.audio"].max_timeout_ms == 600000
+    asyncio.run(execute.analyze_tree(host, params, 600000))
+    assert 590000 < host.waits["export.audio"] <= TOOLS["export.audio"].max_timeout_ms == 600000
     reads = {m: w for m, w in host.waits.items() if m != "export.audio"}
     assert reads == {m: TOOLS[m].max_timeout_ms for m in reads}
+
+
+def test_a_render_that_outlives_its_wait_is_followed_with_jobs_get_until_it_ends(tmp_path, monkeypatch):
+    async def instant(seconds):
+        return None
+
+    monkeypatch.setattr(execute.jobs, "sleep", instant)
+    host = TreeHost(tmp_path)
+    host.follows, host.running = True, 2
+    _, result = run(tmp_path, host)
+    assert result["outcome"] == "applied"
+    assert host.calls.count("export.audio") == 1
+    assert host.calls.count("jobs.get") == 3
+    assert result["cost"]["jobs"] == 1
+    assert result["summary"]["nodes"] == 5
+
+
+def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_unknown(tmp_path, monkeypatch):
+    now = [0.0]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(execute.jobs, "sleep", sleep)
+    monkeypatch.setattr(execute.jobs, "clock", lambda: now[0])
+    host = TreeHost(tmp_path)
+    host.follows, host.running = True, 10**9
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "job" not in result
+    assert "jobs.get render:1" in result["next"]
+    assert "not reused" in result["next"]
+    assert now[0] == 5.0
+    assert host.calls.count("export.audio") == 1
+
+
+def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    host.follows, host.running = True, 10**9
+    handle = host.handle()
+    handle["job"]["acknowledged"] = True
+    monkeypatch.setattr(host, "handle", lambda: handle)
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "acknowledged" in result["message"]
+    assert "jobs.get" not in host.calls
+
+
+def test_a_followed_render_that_ends_in_an_error_stops_the_run_with_that_error(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    host.follows = True
+
+    def gone(self, params):
+        raise bridge_error("target_not_found", "No current job has id render:1.")
+
+    monkeypatch.setattr(TreeHost, "jobs_get", gone)
+    with pytest.raises(BridgeError) as stopped:
+        run(tmp_path, host)
+    assert stopped.value.error["reason"] == "target_not_found"
+
+
+def test_a_followed_render_that_ends_unknown_is_never_retried(tmp_path, monkeypatch):
+    host = TreeHost(tmp_path)
+    host.follows = True
+    unknown = {"outcome": "unknown", "reason": "readback_mismatch", "message": "m", "next": "Inspect the files."}
+
+    def ended(self, params):
+        return {**unknown, "job": {"id": "render:1", "method": "export.audio", "state": "completed"}}
+
+    monkeypatch.setattr(TreeHost, "jobs_get", ended)
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host)
+    assert stopped.value.result["outcome"] == "unknown"
+    assert host.calls.count("export.audio") == 1
 
 
 def test_a_cached_measurement_is_bound_to_the_file_of_this_run(tmp_path):
@@ -501,7 +596,7 @@ def test_nodes_only_one_run_has_are_listed_and_the_changes_page_from_the_stored_
         validate_call("project.analyzeTree", {"run": full["runId"], "since": first["runId"]})
 
 
-def test_a_render_that_does_not_complete_is_an_unknown_result_and_is_never_retried(tmp_path):
+def test_a_render_that_ends_unknown_is_an_unknown_result_and_is_never_retried(tmp_path):
     answer = {
         "outcome": "unknown",
         "reason": "deadline",

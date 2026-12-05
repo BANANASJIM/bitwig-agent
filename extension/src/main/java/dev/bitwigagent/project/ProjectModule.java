@@ -28,6 +28,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -88,6 +89,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     private static final String PENDING = "project.saveAs";
 
     private volatile SaveJob job;
+    private final String session;
     private int sequence;
 
     public ProjectModule(
@@ -96,7 +98,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             Project project,
             ProjectState projectState,
             PortHandle<SaveAsAccess> access,
-            Holds holds) {
+            Holds holds,
+            String session) {
+        this.session = session;
         this.scheduler = scheduler;
         this.application = application;
         this.project = project;
@@ -412,11 +416,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
 
     /** One project.saveAs or project.save {collect}: its plan once resolved, and Bitwig's completion callback. */
     private final class SaveJob implements Completion {
-        final String id = JobsModule.id(kind(), ++sequence);
+        final String id = JobsModule.id(kind(), session, ++sequence);
         final String method, target;
+        final long started = scheduler.now();
         final Collect collect;
         volatile ProjectSaveAsPlan plan;
-        volatile boolean dispatched, done, refused, returned;
+        volatile boolean dispatched, done, refused, returned, abandoned;
         volatile String failure;
 
         SaveJob(String method, String target, Collect collect) {
@@ -522,7 +527,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         job = next;
         String held = "A " + next.method + " to " + next.target
                 + " has no native completion callback yet; follow it with jobs.get " + next.id + ".";
-        holds.job(PENDING, () -> held, () -> next.returned, () -> holds.release(PENDING));
+        holds.job(PENDING, () -> held, () -> next.returned, () -> {
+            next.abandoned = true;
+            holds.release(PENDING);
+        });
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
             bridge.execute(() -> {
@@ -544,10 +552,11 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                             () -> {
                                 scheduler.check(op);
                                 op.markDispatched();
-                                op.job = next.id;
+                                op.job = JobsModule.job(next.id, next.method, "unknown");
                                 next.dispatched = true;
                             },
                             next);
+                    op.pending = () -> running(next, next.done ? "verifying" : "saving");
                     scheduler.schedule(op, () -> awaitSaveAs(op, next, bridge), 0);
                 } catch (RuntimeException | Error error) {
                     if (!next.dispatched) {
@@ -604,19 +613,22 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                                 : ". Bitwig restores a previous file from its backup, but the open project may already carry the new name/path and the project folder may exist; inspect status and the folder.")));
             return;
         }
-        JsonObject result;
         if (done && saveObserved(current.plan)) {
-            result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
-        } else {
-            result = JobsModule.deadline(
-                    current.id,
-                    done
-                            ? "Bitwig reported completion but not every observation matched; inspect the file, status.projectName and projectModified."
-                            : "Bitwig has not reported completion (plugin state collection or a large copy can be slow); further project saves stay busy until it does.");
-            result.addProperty("nativeCompletion", done ? "completed" : "pending");
+            JsonObject result = Results.outcome(Outcome.APPLIED, Verification.FILE_READBACK);
+            evidence(result, current, bridge);
+            op.result.complete(result);
+            return;
         }
-        evidence(result, current, bridge);
-        op.result.complete(result);
+        op.result.complete(running(current, done ? "verifying" : "saving"));
+    }
+
+    private JsonObject running(SaveJob current, String phase) {
+        return JobsModule.running(
+                current.id,
+                current.method,
+                phase,
+                TimeUnit.NANOSECONDS.toMillis(scheduler.now() - current.started),
+                current.abandoned);
     }
 
     private void evidence(JsonObject result, SaveJob current, SaveAsAccess bridge) {
@@ -653,30 +665,31 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         return "saveAs";
     }
 
-    /** The current save: running until Bitwig's callback, then its outcome evaluated now. */
+    /** The current save: a running handle until Bitwig's callback, then the original call's result evaluated now. */
     @Override
     public void job(HostOperation op, String id) {
         scheduler.check(op);
         SaveJob current = job;
-        if (current == null || !current.dispatched || !current.id.equals(id)) throw JobsModule.unknownJob(id);
+        if (current == null || !current.dispatched || !current.id.equals(id)) {
+            JobsModule.lost(op, id);
+            return;
+        }
+        if (!current.done) {
+            op.result.complete(running(current, "saving"));
+            return;
+        }
         SaveAsAccess bridge = access.get(op);
         JsonObject row = new JsonObject();
-        row.addProperty("id", current.id);
-        row.addProperty("method", current.method);
-        boolean done = current.done;
-        row.addProperty("state", done ? "completed" : "running");
-        if (done) {
-            String failure = current.failure;
-            Outcome outcome = failure != null
-                    ? current.refused ? Outcome.NOT_APPLIED : Outcome.UNKNOWN
-                    : saveObserved(current.plan) ? Outcome.APPLIED : Outcome.UNKNOWN;
-            Results.stamp(row, outcome, Verification.FILE_READBACK);
-            if (failure != null) {
-                row.addProperty("reason", (current.refused ? Reason.HOST_REFUSED : Reason.JOB_FAILED).wire());
-                row.addProperty("failure", failure);
-            } else if (outcome == Outcome.UNKNOWN) row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
-        }
+        String failure = current.failure;
+        Outcome outcome = failure != null
+                ? current.refused ? Outcome.NOT_APPLIED : Outcome.UNKNOWN
+                : saveObserved(current.plan) ? Outcome.APPLIED : Outcome.UNKNOWN;
+        Results.stamp(row, outcome, Verification.FILE_READBACK);
+        if (failure != null) {
+            row.addProperty("reason", (current.refused ? Reason.HOST_REFUSED : Reason.JOB_FAILED).wire());
+            row.addProperty("failure", failure);
+        } else if (outcome == Outcome.UNKNOWN) row.addProperty("reason", Reason.READBACK_MISMATCH.wire());
         evidence(row, current, bridge);
-        op.result.complete(JobsModule.job(row));
+        op.result.complete(JobsModule.ended(row, current.id, current.method, "completed", current.abandoned));
     }
 }

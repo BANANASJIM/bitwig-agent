@@ -1,7 +1,7 @@
 """batch: N writes in order under the batch rule, exactly N entries out, for every front end.
 
 Every call is checked first; one refusal refuses the batch and runs nothing. Then each call runs through the single
-call path, in order: applied, already_matched and sent continue; the first error or other outcome stops it, and
+call path, in order: applied, already_matched and sent continue; the first error, other outcome or still-running job stops it, and
 every later call is not_reached. The result is the calls' own results in input order, under the worst outcome.
 """
 
@@ -68,7 +68,7 @@ def next_hint(calls: Sequence[Mapping[str, Any]], stop: int, stopped: Mapping[st
     """What to do after the stop: the stopping call's own next when it has one, on the entry or on its kept error (a
     composed call that already created something says not to repeat it; a stale ref names tracks.list), else fix or inspect it; the calls after it were not run."""
     method, left = calls[stop]["method"], remaining(calls, stop)
-    unknown = stopped["outcome"] == Outcome.UNKNOWN
+    unknown = stopped.get("outcome") == Outcome.UNKNOWN
     never = " Never resend it." if unknown else ""
     own = stopped.get("next") or stopped.get("error", {}).get("next")
     if own:
@@ -86,6 +86,9 @@ def next_hint(calls: Sequence[Mapping[str, Any]], stop: int, stopped: Mapping[st
 def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelope]) -> dict[str, Any]:
     """Outcome the worst entry, verification by the leaf rule, reason and next at a stop, then the N entries."""
     entries = [entry(envelope) for envelope in envelopes]
+    stop = next((i for i, envelope in enumerate(envelopes) if envelope.stops), None)
+    if stop is not None and isinstance(envelopes[stop], call_path.Running):
+        return {"job": entries[stop]["job"], "next": next_hint(calls, stop, entries[stop]), "entries": entries}
     result: dict[str, Any] = {}
     outcomes = [e["outcome"] for e in entries if "outcome" in e]  # a dry run carries none
     if outcomes:
@@ -94,7 +97,6 @@ def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelop
         shared = shared_verification(entries) if outcome is Outcome.APPLIED else None
         if shared is not None:
             result["verification"] = shared.value
-    stop = next((i for i, envelope in enumerate(envelopes) if envelope.failed), None)
     if stop is not None:
         stopped = entries[stop]
         if "reason" in stopped:
@@ -113,7 +115,7 @@ async def run(
         return refused(calls, refusals)
     envelopes: list[call_path.Envelope] = []
     for call in calls:
-        if envelopes and envelopes[-1].failed:
+        if envelopes and envelopes[-1].stops:
             envelope: call_path.Envelope = call_path.Result(dict(NOT_REACHED))
         else:
             if start is not None:
@@ -122,7 +124,7 @@ async def run(
         envelopes.append(envelope)
         if emit is not None:
             emit(envelope)
-    return call_path.Result(report(calls, envelopes))
+    return call_path.wrap(report(calls, envelopes))
 
 
 def refuse_call_timeouts(args: Mapping[str, Any]) -> call_path.Error | None:

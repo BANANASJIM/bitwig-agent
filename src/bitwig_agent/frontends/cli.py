@@ -25,6 +25,7 @@ from bitwig_agent.core import shaping, text_views, views
 from bitwig_agent.core.invoke import (
     Envelope,
     Error,
+    Running,
     check,
     decode,
     invalid_params,
@@ -42,7 +43,7 @@ START_FLAGS = ("-h", "--help", "--version")
 EXIT_INTERRUPTED = 130
 EXIT_PIPE_CLOSED = 141
 USAGE_CODES = frozenset({"invalid_params", "unknown_method"})
-EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_UNKNOWN = 0, 1, 2, 3
+EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_UNKNOWN, EXIT_RUNNING = 0, 1, 2, 3, 4
 # Width of one row of the verb index; a verb's own --help prints its description and fields whole.
 SUMMARY_WIDTH = 90
 BATCH_USAGE = "batch [-|@file]"
@@ -56,7 +57,7 @@ BATCH_HELP = "\n".join(
         "params is optional; blank lines are skipped. Every line is validated before the first call is sent;",
         "reads, ack and batch are refused (call them on their own). stdout gets one result line per line: it",
         "continues past applied|already_matched|sent and stops at the first error (stderr, prefixed with the",
-        "line number) or other outcome (that result is printed), then prints",
+        "line number), other outcome or still-running job (that result is printed), then prints",
         '{"outcome":"not_applied","reason":"not_reached"} for each later line and exits with that call\'s code.',
         "Nothing is retried or run in parallel. A later line cannot use a ref an earlier one returns: send it",
         "in a second batch.",
@@ -69,6 +70,7 @@ EXIT_TABLE = (
     "1  error other than invalid_params/unknown_method, or outcome not_applied (nothing changed, or not every entry)",
     "2  usage: invalid_params or unknown_method; fix the command",
     "3  outcome unknown: stop, inspect the real state, then ack; never resend",
+    "4  still running: a long job outlived its wait, not an error; follow it with jobs.get <id>",
     "130  interrupted (Ctrl-C): if a write was in flight its state is unknown; inspect before retrying",
     "141  stdout closed during batch: no further call was sent; the last result was not delivered",
 )
@@ -126,6 +128,8 @@ def text_line(value: Any, pretty: bool = False) -> str:
 def exit_code(envelope: Envelope) -> int:
     if isinstance(envelope, Error):
         return EXIT_USAGE if envelope.error["code"] in USAGE_CODES else EXIT_ERROR
+    if isinstance(envelope, Running):
+        return EXIT_RUNNING
     if not envelope.failed:
         return EXIT_OK
     return EXIT_UNKNOWN if envelope.result["outcome"] == "unknown" else EXIT_ERROR
@@ -211,7 +215,7 @@ def overview() -> str:
             "  same result (never an input: write with the JSON records).",
             '  A partial list adds one {"warning"} line to stderr and still exits 0.',
             'Batch: runs JSON Lines of writes {"method":"a.b","params":{}} in order and stops at the first error',
-            "  or outcome not in applied|already_matched|sent; each later line prints",
+            "  or outcome not in applied|already_matched|sent, or a job still running; each later line prints",
             '  {"outcome":"not_applied","reason":"not_reached"}.',
             "",
             "Exit codes:",
@@ -482,7 +486,7 @@ class BatchRows:
 
     def put(self, envelope: Envelope) -> None:
         index, self.seen = self.seen, self.seen + 1
-        if self.verdict is None or not self.verdict.failed:  # a call that ran, not a not_reached row
+        if self.verdict is None or not self.verdict.stops:  # a call that ran, not a not_reached row
             self.ran, self.verdict = index, envelope
             self.progress.inflight = None
             self.progress.completed += 1
