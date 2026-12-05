@@ -111,6 +111,7 @@ For New Project, a launcher-clip Bounce, export options beyond `export.audio`, o
 | 1 | An error other than `invalid_params` or `unknown_method`, or `outcome: not_applied` (nothing changed, or not every entry applied) |
 | 2 | Usage: `invalid_params` or `unknown_method`; fix the command |
 | 3 | `outcome: unknown`: stop, inspect the real state, then `ack`; never resend |
+| 4 | Still running: a long job outlived its wait and the result is a handle `{job, next}`; not an error and not unknown, follow it with `jobs.get <id>` (`batch` stops at it) |
 | 130 | Interrupted (Ctrl-C) |
 | 141 | `batch` only: stdout was closed (reader gone); no further call was sent and the last result was not delivered, so a write's outcome is unknown |
 

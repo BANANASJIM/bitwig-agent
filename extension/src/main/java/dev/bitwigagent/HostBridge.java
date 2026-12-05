@@ -123,8 +123,9 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         ParameterResolver parameterResolver = new ParameterResolver(sources, trackRefs, window, parameters, remotes);
         remotes.nativeValues = new NativeRemoteValues(natives.remotePages(), chains);
         register(remotes);
+        String jobSession = JobsModule.newSession();
         ProjectModule projectModule =
-                new ProjectModule(scheduler, application, project, projectState, natives.saveAs(), holds);
+                new ProjectModule(scheduler, application, project, projectState, natives.saveAs(), holds, jobSession);
         register(new DiscoveryModule(
                 host, application, transport, window, projectState, dialogs, specs, holds, domains));
         register(new DeviceListModule(window, trackRefs, chains));
@@ -164,7 +165,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets, launchClock);
         register(new LauncherModule(launcher, trackRefs, application, transport));
         RenderModule render = new RenderModule(
-                scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher);
+                scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher, jobSession);
         MarkerModule markers = new MarkerModule(host, transport, scheduler, transportSafety, holds);
         ArrangerModule arranger = new ArrangerModule(
                 scheduler,

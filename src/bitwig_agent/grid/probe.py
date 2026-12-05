@@ -258,7 +258,7 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     module, port_key = _parse_port(args["port"])
     await _require_silent(allow_audible)
     keep = _checked_keep_path(args)
-    await pipewire.require_engine(client, timeout_ms)  # before any cable is touched
+    await pipewire.require_ready(client, timeout_ms)  # before any cable is touched
     short = min(timeout_ms, MAX_TIMEOUT_MS)  # only topology edits may wait longer
     playing = await _playing(client, short)
     target = device_target(args)
