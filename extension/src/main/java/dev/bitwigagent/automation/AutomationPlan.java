@@ -10,6 +10,7 @@ import dev.bitwigagent.core.RangeEdit;
 import dev.bitwigagent.core.Reason;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
 
 /**
@@ -57,8 +58,14 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
         public final List<Object> delete = new ArrayList<>();
         final List<Object> kept = new ArrayList<>();
         public final boolean empty;
+        final Integer clamped;
 
         Write(List<Point> current, List<Point> listed, double[] range) {
+            this(current, listed, range, null);
+        }
+
+        Write(List<Point> current, List<Point> listed, double[] range, Integer clamped) {
+            this.clamped = clamped;
             change = RangeEdit.plan(
                     current,
                     listed,
@@ -87,6 +94,7 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
             out.addProperty("updated", applied ? change.update.size() : 0);
             out.addProperty("removed", applied ? change.remove.size() : 0);
             out.addProperty("unchanged", change.unchanged);
+            if (clamped != null) out.addProperty("clamped", applied ? clamped : 0);
             return out;
         }
     }
@@ -94,12 +102,22 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
     private final String expectedHash;
     private final List<Request> requests;
     private final double[] range;
+    private final double[] shift;
 
     /** {@code expectedHash} is null without expect; {@code range} null without one, else as the module parses it. */
     AutomationPlan(String expectedHash, List<Request> requests, double[] range) {
+        this(expectedHash, requests, range, null);
+    }
+
+    private AutomationPlan(String expectedHash, List<Request> requests, double[] range, double[] shift) {
         this.expectedHash = expectedHash;
         this.requests = requests;
         this.range = range;
+        this.shift = shift;
+    }
+
+    static AutomationPlan shifting(String expectedHash, double[] range, double offset, double scale) {
+        return new AutomationPlan(expectedHash, List.of(), range, new double[] {offset, scale});
     }
 
     /** The display texts the adapter must resolve on the lane's parameter before planning. */
@@ -112,6 +130,7 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
     @Override
     public Write apply(Observed lane) {
         requireExpected(lane.points, expectedHash);
+        if (shift != null) return shifted(lane);
         Map<Object, Point> byKey = new HashMap<>();
         Map<Double, Integer> onLane = new HashMap<>(), asked = new HashMap<>();
         for (Point point : lane.points) {
@@ -126,6 +145,52 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
             listed.add(written(inPlace, request, value(lane, request), lane.values));
         }
         return new Write(lane.points, listed, range);
+    }
+
+    private Write shifted(Observed lane) {
+        if (lane.values.stepped())
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "A stepped lane (time signature or options) has no number to offset or scale; write its points.");
+        if (lane.points.stream().noneMatch(point -> AutomationLane.inRange(point.beat, range)))
+            throw Errors.notApplied(
+                    Reason.TARGET_NOT_FOUND,
+                    "The lane has no points in range; shift moves points, it does not draw. Nothing was written.");
+        int[] clamped = {0};
+        Map<Double, Parsed> cache = new HashMap<>();
+        DoubleUnaryOperator map = value -> {
+            Parsed parsed = cache.computeIfAbsent(value, v -> moved(lane, v));
+            if (parsed == null) return value;
+            if (outside(parsed.plain, parsed.restored)) clamped[0]++;
+            return parsed.normalized;
+        };
+        List<Point> listed = AutomationShift.listed(lane.points, range[0], range[1], map);
+        return new Write(lane.points, listed, range, clamped[0]);
+    }
+
+    private Parsed moved(Observed lane, double value) {
+        String shown = lane.display.apply(value);
+        DisplayScale.Quantity quantity = DisplayScale.quantity(shown);
+        if (!DisplayScale.shiftable(quantity))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The parameter displays \"" + shown + "\", which is not a plain number in dB, %, Hz, s, st, ct,"
+                            + " oct or bpm to offset or scale; write its points.");
+        if (quantity.value <= DisplayScale.MINUS_INF) return null;
+        double number = quantity.value * shift[1] + shift[0];
+        if (!Double.isFinite(number))
+            throw Errors.invalid("The shifted value of \"" + shown + "\" is not a finite number.");
+        String text = DisplayScale.restated(shown, number);
+        Parsed parsed = text == null ? Parsed.UNPARSEABLE : lane.parse.apply(text);
+        boolean clamps = parsed.parsed && outside(parsed.plain, parsed.restored);
+        if (!parsed.parsed
+                || DisplayScale.otherUnit(text, parsed.shown)
+                || !clamps && !DisplayScale.reads(text, parsed.shown))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The parameter does not read back \"" + text + "\" as the shifted \"" + shown
+                            + "\"; write its points.");
+        return parsed;
     }
 
     /**

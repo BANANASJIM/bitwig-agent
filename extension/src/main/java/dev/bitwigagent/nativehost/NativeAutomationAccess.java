@@ -750,6 +750,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                         provenance,
                         AutomationLane.Values.CONTINUOUS,
                         DoubleUnaryOperator.identity(),
+                        shown -> AutomationLane.Parsed.UNPARSEABLE,
                         automationClips());
             Object r = valueRange();
             Values values = new Values(r);
@@ -764,6 +765,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
                     provenance,
                     values.kind,
                     values::snap,
+                    values::parse,
                     automationClips());
         }
 

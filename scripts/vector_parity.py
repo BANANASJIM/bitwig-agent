@@ -75,6 +75,11 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for f in ("start", "end")
     },
     **{
+        ("automation.points.set", f"shift.range.{f}", "accept"): "end must exceed start, so start at the beat cap and "
+        "end at 0 have no partner; rejects still run"
+        for f in ("start", "end")
+    },
+    **{
         (
             m,
             f,

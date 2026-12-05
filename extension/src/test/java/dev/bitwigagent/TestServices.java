@@ -185,6 +185,7 @@ public final class TestServices {
                     new JsonObject(),
                     AutomationLane.Values.CONTINUOUS,
                     n -> n,
+                    shown -> AutomationLane.Parsed.UNPARSEABLE,
                     List.of());
         });
     }

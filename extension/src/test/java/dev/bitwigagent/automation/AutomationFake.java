@@ -94,7 +94,15 @@ final class AutomationFake implements AutomationModule.Access {
         Map<String, Parsed> parsed = new HashMap<>();
         for (String text : displays) parsed.put(text, parse(text));
         return new Observed(
-                exists, points, parsed, display, new JsonObject(), AutomationLane.Values.CONTINUOUS, n -> n, clips);
+                exists,
+                points,
+                parsed,
+                display,
+                new JsonObject(),
+                AutomationLane.Values.CONTINUOUS,
+                n -> n,
+                AutomationFake::parse,
+                clips);
     }
 
     /** The arranger automation clips on the lane, and each one's own points. */

@@ -153,6 +153,7 @@ TAXONOMY = (
     Capability("devices.move", "Move a device in its chain", tier="medium"),
     Capability("automation.read", "Read arranger automation"),
     Capability("automation.write", "Draw and replace arranger automation, linear and hold"),
+    Capability("automation.shift", "Offset or scale an existing automation lane over a beat range", tier="medium"),
     Capability("automation.any-parameter", "Automate any device or Remote Controls parameter"),
     Capability("automation.write-mode", "Arm automation writing in write, latch or touch mode", weight=3),
     Capability("automation.overdub", "Overdub automation"),
@@ -404,6 +405,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     ),
     "automation.points.set": (
         "automation.write",
+        "automation.shift",
         "automation.any-parameter",
         "automation.midi-lanes",
         "arrange.transport-lanes",

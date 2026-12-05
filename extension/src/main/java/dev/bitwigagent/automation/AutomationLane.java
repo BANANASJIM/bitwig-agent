@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleFunction;
 import java.util.function.DoubleUnaryOperator;
+import java.util.function.Function;
 
 /** What an automation lane holds, as the native adapter reads it, and how it is reported. */
 public final class AutomationLane {
@@ -273,6 +274,7 @@ public final class AutomationLane {
         public final JsonObject provenance;
         public final Values values;
         public final DoubleUnaryOperator snap;
+        public final Function<String, Parsed> parse;
         public final List<ArrangerClip> clips;
 
         public Observed(
@@ -283,6 +285,7 @@ public final class AutomationLane {
                 JsonObject provenance,
                 Values values,
                 DoubleUnaryOperator snap,
+                Function<String, Parsed> parse,
                 List<ArrangerClip> clips) {
             this.exists = exists;
             this.points = Collections.unmodifiableList(ordered(points));
@@ -291,6 +294,7 @@ public final class AutomationLane {
             this.provenance = provenance;
             this.values = values;
             this.snap = snap;
+            this.parse = parse;
             this.clips = clips;
         }
     }

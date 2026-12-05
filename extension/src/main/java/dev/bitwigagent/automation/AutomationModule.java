@@ -354,9 +354,18 @@ public final class AutomationModule implements HostModule {
 
     /** What the schema cannot say: the range is ordered. Bounds snap to the beat grid; {@code "all"} is ALL. */
     static double[] range(JsonObject p) {
+        if (p.has("shift")) {
+            if (p.has("range")) throw Errors.invalid("shift carries its own range; omit range");
+            double[] shifted = bounds(p.getAsJsonObject("shift").getAsJsonObject("range"));
+            if (shifted[0] == shifted[1]) throw Errors.invalid("shift.range.start must be less than shift.range.end");
+            return shifted;
+        }
         if (!p.has("range")) return null;
         if (p.get("range").isJsonPrimitive()) return AutomationLane.ALL;
-        JsonObject r = p.getAsJsonObject("range");
+        return bounds(p.getAsJsonObject("range"));
+    }
+
+    private static double[] bounds(JsonObject r) {
         double start = AutomationLane.Point.beat(r.get("start").getAsDouble()),
                 end = AutomationLane.Point.beat(r.get("end").getAsDouble());
         if (start > end) throw Errors.invalid("range.start must not exceed range.end");
@@ -390,6 +399,7 @@ public final class AutomationModule implements HostModule {
     static List<AutomationPlan.Request> points(JsonObject p) {
         double[] range = range(p);
         List<AutomationPlan.Request> out = new ArrayList<>();
+        if (!p.has("points")) return out;
         for (JsonElement item : p.getAsJsonArray("points")) {
             JsonObject n = item.getAsJsonObject();
             double beat = AutomationLane.Point.beat(n.get("beat").getAsDouble());
@@ -815,14 +825,19 @@ public final class AutomationModule implements HostModule {
                                 bridge.insert(proxy, id, target, before -> create(target, before), check, beforeWrite));
                     else if (write) {
                         List<AutomationPlan.Request> requests = points(p);
-                        AutomationPlan plan = new AutomationPlan(
-                                p.has("expect")
-                                        ? p.getAsJsonObject("expect")
-                                                .get("pointsHash")
-                                                .getAsString()
-                                        : null,
-                                requests,
-                                range);
+                        String expected = p.has("expect")
+                                ? p.getAsJsonObject("expect").get("pointsHash").getAsString()
+                                : null;
+                        JsonObject shift = p.has("shift") ? p.getAsJsonObject("shift") : null;
+                        AutomationPlan plan = shift == null
+                                ? new AutomationPlan(expected, requests, range)
+                                : AutomationPlan.shifting(
+                                        expected,
+                                        range,
+                                        shift.has("offset")
+                                                ? shift.get("offset").getAsDouble()
+                                                : 0,
+                                        shift.has("scale") ? shift.get("scale").getAsDouble() : 1);
                         Function<Observed, AutomationPlan.Write> planned =
                                 target.clip == null && target.automationClip == null
                                         ? lane -> {
