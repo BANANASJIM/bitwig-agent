@@ -78,7 +78,9 @@ def load_metric(project: Path, key: str) -> dict[str, Any] | None:
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
     folder = project / METRICS
     folder.mkdir(exist_ok=True)
-    (folder / f"{key}.json").write_text(json.dumps(results), encoding="utf-8")
+    partial = folder / f"{key}.{os.getpid()}.tmp"
+    partial.write_text(json.dumps(results), encoding="utf-8")
+    partial.replace(folder / f"{key}.json")
 
 
 def find_run(parent: Path, run_id: str) -> Path | None:

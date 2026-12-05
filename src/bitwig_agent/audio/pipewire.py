@@ -596,9 +596,14 @@ async def _record(
     }
 
 
-async def analyze(args: dict[str, Any]) -> dict[str, Any]:
+def analyze_sync(args: dict[str, Any]) -> dict[str, Any]:
     analysis = load_analysis()
     try:
-        return await asyncio.to_thread(analysis.analyze, args)
+        result: dict[str, Any] = analysis.analyze(args)
+        return result
     except analysis.WavError as exc:
         raise bridge_error("invalid_params", str(exc)) from exc
+
+
+async def analyze(args: dict[str, Any]) -> dict[str, Any]:
+    return await asyncio.to_thread(analyze_sync, args)

@@ -14,6 +14,9 @@ class BridgeError(Exception):
         self.error = error
         super().__init__(error["message"])
 
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (BridgeError, (self.error,))
+
 
 class HostChanged(Exception):
     """A composed step after which the host has, or may have, changed: the call returns this result, never an error."""
