@@ -166,7 +166,7 @@ def _transport_failure(exc: Exception, method: str, dispatched: bool) -> dict[st
     reason = "deadline" if isinstance(exc, TimeoutError) else "transport"
     hint = ""
     if method == "grid.get" and (isinstance(exc, asyncio.LimitOverrunError) or RESPONSE_TOO_LARGE in str(exc)):
-        hint = f" The grid.get response exceeded the {mebibytes(MAX_MESSAGE_BYTES)} client cap: lower moduleLimit (64 works with includeParameters) or set includeParameters=false."
+        hint = f" The grid.get response exceeded the {mebibytes(MAX_MESSAGE_BYTES)} client cap: lower moduleLimit or set includeParameters=false."
     message = f"{type(exc).__name__}: {exc}.{hint}"
     if dispatched and not TOOLS[method].read_only:
         return unknown_result(reason, message + " The request was not retried.", TOOLS[method].inspect)

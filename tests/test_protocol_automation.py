@@ -120,7 +120,7 @@ def test_set_upsert_range_all_and_clear():
         {"expect": {}},
         {"expectedHash": EMPTY_HASH},
         {"trackId": TRACK["id"]},
-        {"points": [{"beat": i, "value": 0, "interpolation": "hold"} for i in range(1025)]},
+        {"points": [{"beat": i, "value": 0, "interpolation": "hold"} for i in range(65537)]},
     ],
 )
 def test_set_rejects_invalid(changes):

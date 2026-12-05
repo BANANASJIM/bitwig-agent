@@ -58,7 +58,7 @@ public final class MeterModuleTest {
                 "{\"targets\":" + targets(a) + "}",
                 "{\"targets\":[],\"windowMs\":100}",
                 "{\"targets\":" + targets(a) + ",\"windowMs\":49}",
-                "{\"targets\":" + targets(a) + ",\"windowMs\":5001}",
+                "{\"targets\":" + targets(a) + ",\"windowMs\":59701}",
                 "{\"targets\":[\"" + a + "\"],\"windowMs\":100}",
                 "{\"targets\":" + targets(a) + ",\"windowMs\":100,\"x\":1}",
                 "{\"trackIds\":[\"" + a + "\"],\"windowMs\":100}")) {

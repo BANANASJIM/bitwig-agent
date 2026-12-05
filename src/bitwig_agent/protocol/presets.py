@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 from bitwig_agent.protocol.annotations import ADD
 from bitwig_agent.protocol.base import NOT_RECORDING, Nonempty, StatusArgs, ToolSpec, omitted, validate_local_path
 from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE
+from bitwig_agent.protocol.limits import PRESET_PAGE
 from bitwig_agent.protocol.refs import DeviceRef
 
 
@@ -29,7 +30,7 @@ class PresetSearchArgs(StatusArgs):
         max_length=4096,
         description="Preset/device category from readable metadata, or a folder name (e.g. Synth Bass, Drums).",
     )
-    limit: int = Field(default=25, ge=1, le=200)
+    limit: int = Field(default=25, ge=1, le=PRESET_PAGE)
     offset: int = Field(default=0, ge=0, le=1000000)
 
 

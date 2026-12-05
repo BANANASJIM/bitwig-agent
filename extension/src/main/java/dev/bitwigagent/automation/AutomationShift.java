@@ -15,7 +15,8 @@ final class AutomationShift {
                 .collect(java.util.stream.Collectors.toList());
         boolean startOnPoint = !inside.isEmpty() && inside.get(0).beat == start,
                 endOnPoint = !inside.isEmpty() && inside.get(inside.size() - 1).beat == end;
-        double[] moved = inside.stream().mapToDouble(p -> map.applyAsDouble(p.value)).toArray();
+        double[] moved =
+                inside.stream().mapToDouble(p -> map.applyAsDouble(p.value)).toArray();
         List<Point> out = new ArrayList<>();
         double left = valueAt(lane, start);
         double first = startOnPoint ? moved[0] : map.applyAsDouble(left);

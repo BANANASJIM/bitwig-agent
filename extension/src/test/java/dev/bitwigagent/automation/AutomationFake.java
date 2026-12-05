@@ -9,6 +9,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.DoubleFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Matcher;
@@ -76,6 +77,15 @@ final class AutomationFake implements AutomationModule.Access {
 
     static Observed observed(
             boolean exists, List<Native> lane, List<String> displays, List<AutomationLane.ArrangerClip> clips) {
+        return observed(exists, lane, displays, clips, AutomationFake::display);
+    }
+
+    static Observed observed(
+            boolean exists,
+            List<Native> lane,
+            List<String> displays,
+            List<AutomationLane.ArrangerClip> clips,
+            DoubleFunction<String> display) {
         List<Point> points = new ArrayList<>();
         for (Native n : lane) {
             Point p = n.point;
@@ -87,7 +97,7 @@ final class AutomationFake implements AutomationModule.Access {
                 exists,
                 points,
                 parsed,
-                AutomationFake::display,
+                display,
                 new JsonObject(),
                 AutomationLane.Values.CONTINUOUS,
                 n -> n,
@@ -99,6 +109,8 @@ final class AutomationFake implements AutomationModule.Access {
     List<AutomationLane.ArrangerClip> clips = new ArrayList<>();
 
     final Map<AutomationLane.Span, List<Native>> clipPoints = new HashMap<>();
+
+    DoubleFunction<String> display = AutomationFake::display;
 
     /** The points {@code target} reads: an arranger automation clip's own, else the lane's. */
     private List<Native> points(AutomationModule.Target target) {
@@ -115,11 +127,11 @@ final class AutomationFake implements AutomationModule.Access {
      * clip is at its place.
      */
     private Observed observed(AutomationModule.Target target, List<Native> points, List<String> displays) {
-        if (target.clip != null) return observed(exists, points, displays, null);
+        if (target.clip != null) return observed(exists, points, displays, null, display);
         boolean there = target.automationClip == null
                 ? exists
                 : clips.stream().anyMatch(clip -> clip.span.equals(target.automationClip));
-        return observed(there, points, displays, List.copyOf(clips));
+        return observed(there, points, displays, List.copyOf(clips), display);
     }
 
     @Override

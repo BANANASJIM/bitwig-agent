@@ -143,7 +143,7 @@ def test_truncated_or_garbage_headers_do_not_raise():
 
 def test_tool_is_client_side_with_bounded_args(library, monkeypatch):
     assert "presets.search" in CLIENT_SIDE
-    for bad in ({"limit": 0}, {"limit": 201}, {"deviceType": "synth"}, {"query": ""}, {"extra": 1}):
+    for bad in ({"limit": 0}, {"limit": 1001}, {"deviceType": "synth"}, {"query": ""}, {"extra": 1}):
         with pytest.raises(ValidationError):
             validate_call("presets.search", bad)
     monkeypatch.setenv("BITWIG_PRESET_ROOTS", str(library[0][1]))

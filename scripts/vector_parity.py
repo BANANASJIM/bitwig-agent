@@ -554,7 +554,7 @@ def python_verdict(method, params):
 
 
 async def java_verdict(port, method, params):
-    reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=1 << 21)
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=1 << 25)
     try:
         request = {"id": "parity", "method": method, "params": params, "timeoutMs": 5000, "protocol": PROTOCOL}
         writer.write((json.dumps(request, separators=(",", ":")) + "\n").encode())

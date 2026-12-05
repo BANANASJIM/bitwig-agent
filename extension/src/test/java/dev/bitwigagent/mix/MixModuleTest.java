@@ -53,7 +53,7 @@ public final class MixModuleTest {
         assertEquals(.25, send.getAsJsonObject("value").get("value").getAsDouble());
         assertEquals("-18 dB", send.getAsJsonObject("value").get("display").getAsString());
         assertTrue(send.get("enabled").getAsBoolean() && !send.get("preFader").getAsBoolean());
-        assertEquals(8, result.getAsJsonObject("sendWindow").get("capacity").getAsInt());
+        assertEquals(32, result.getAsJsonObject("sendWindow").get("capacity").getAsInt());
         assertEquals(1, f.host.calls("createTrackBank"), "mix never creates a duplicate track bank");
     }
 

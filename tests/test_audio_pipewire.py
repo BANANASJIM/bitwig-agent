@@ -501,7 +501,7 @@ def test_a_refusal_after_a_failed_solo_restore_is_an_unknown_result(tmp_path, mo
 def test_capture_validation():
     for bad in (
         {"seconds": 0.1, "outPath": "/tmp/a.wav"},
-        {"seconds": 200, "outPath": "/tmp/a.wav"},
+        {"seconds": 1801, "outPath": "/tmp/a.wav"},
         {"seconds": 1, "outPath": "a.wav"},
         {"seconds": 1, "outPath": "/tmp/a.flac"},
     ):

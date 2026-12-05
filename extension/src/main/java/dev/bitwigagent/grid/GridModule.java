@@ -5,6 +5,7 @@ import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.core.BoundedJson;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Params;
@@ -173,7 +174,7 @@ public final class GridModule implements HostModule {
                 deviceRef(p);
                 if (p.has("full")) Params.bool(p, "full");
                 if (p.has("moduleOffset")) Params.integer(p, "moduleOffset", 0, 100000);
-                if (p.has("moduleLimit")) Params.integer(p, "moduleLimit", 1, 256);
+                if (p.has("moduleLimit")) Params.integer(p, "moduleLimit", 1, HostLimits.GRID_MODULES);
                 if (p.has("includeParameters")) Params.bool(p, "includeParameters");
                 if (p.has("diagnostics")) Params.bool(p, "diagnostics");
                 if (p.has("moduleIds")) moduleIds(p);
@@ -304,7 +305,8 @@ public final class GridModule implements HostModule {
         final String parameterId =
                 scalarWriting && !batching ? p.get("parameterId").getAsString() : null;
         final int offset = integer(p, target == null ? "offset" : "moduleOffset", 0);
-        final int limit = integer(p, target == null ? "limit" : "moduleLimit", 64);
+        final int limit =
+                integer(p, target == null ? "limit" : "moduleLimit", target == null ? 64 : HostLimits.GRID_MODULES);
         final boolean parameters =
                 !p.has("includeParameters") || p.get("includeParameters").getAsBoolean();
         final boolean diagnostics = p.has("diagnostics") && p.get("diagnostics").getAsBoolean();
@@ -339,7 +341,15 @@ public final class GridModule implements HostModule {
                         adapter.insertModule(source, insertion, check, dispatch, complete, op::fail);
                     else if (renaming)
                         adapter.renameModule(source, moduleId, name, check, dispatch, complete, op::fail);
-                    else if (cableBatch) adapter.setConnections(source, cables, check, dispatch, complete, op::fail);
+                    else if (cableBatch)
+                        adapter.setConnections(
+                                source,
+                                cables,
+                                () -> op.deadline - scheduler.now(),
+                                check,
+                                dispatch,
+                                complete,
+                                op::fail);
                     else if (connection) adapter.setConnection(source, cable, check, dispatch, complete, op::fail);
                     else if (moving) adapter.moveModule(source, moduleId, move, check, dispatch, complete, op::fail);
                     else adapter.deleteModule(source, moduleId, check, dispatch, complete, op::fail);
@@ -371,7 +381,11 @@ public final class GridModule implements HostModule {
                                                                         })
                                                                 : batching
                                                                         ? adapter.setParameters(
-                                                                                source, entries, check, () -> {
+                                                                                source,
+                                                                                entries,
+                                                                                () -> op.deadline - scheduler.now(),
+                                                                                check,
+                                                                                () -> {
                                                                                     check.run();
                                                                                     op.markDispatched();
                                                                                 })
@@ -459,7 +473,7 @@ public final class GridModule implements HostModule {
         // No native model, stream, or mutable JSON crosses the document-to-controller boundary.
         final String serialized = BoundedJson.serialize(
                 value,
-                240000,
+                HostLimits.RESPONSE_CHARS,
                 Reason.OUT_OF_BOUNDS,
                 "Grid response exceeds bounded transport size; reduce moduleLimit or exclude parameters.");
         check.run();

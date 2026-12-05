@@ -16,7 +16,7 @@ from bitwig_agent.protocol.base import (
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import MAX_TIMEOUT_MS, MIN_TIMEOUT_MS, TRACK_WINDOW
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS, TRACK_WINDOW
 from bitwig_agent.protocol.positions import TrackPosition
 from bitwig_agent.protocol.refs import SendRef, TrackRef
 from bitwig_agent.protocol.values import Expect, Normalized
@@ -92,14 +92,14 @@ class TrackSendSetArgs(StatusArgs):
         return self
 
 
-METERS_MAX_WINDOW_MS = 5000
 METERS_SETTLE_MS = 300
+METERS_MAX_WINDOW_MS = LONG_TIMEOUT_MS - METERS_SETTLE_MS
 
 
 class MetersGetArgs(StatusArgs):
     targets: list[TrackRef] = Field(min_length=1, max_length=TRACK_WINDOW)
     windowMs: int = Field(ge=50, le=METERS_MAX_WINDOW_MS)
-    timeoutMs: int = Field(default=METERS_MAX_WINDOW_MS + METERS_SETTLE_MS, ge=MIN_TIMEOUT_MS, le=MAX_TIMEOUT_MS)
+    timeoutMs: int = Field(default=LONG_TIMEOUT_MS, ge=MIN_TIMEOUT_MS, le=LONG_TIMEOUT_MS)
 
     @model_validator(mode="after")
     def unique_tracks(self) -> Self:

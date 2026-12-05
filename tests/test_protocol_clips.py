@@ -14,12 +14,12 @@ from bitwig_agent.protocol.clips import (
     MAX_FADE_LEVEL,
     MAX_GAIN_DB,
     MAX_PITCH_SEMITONES,
-    MAX_TRANSFORM_TARGETS,
     MIN_EVENT_TEMPO,
     TRANSFORM_OPS,
     NextActionName,
 )
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
+from bitwig_agent.protocol.limits import BATCH_ITEMS
 
 SLOT = SLOT_REF
 START = {"track": TRACK_REF, "start": 16}
@@ -361,7 +361,7 @@ def test_quantize_and_transform():
     assert validate_call("clips.transform", args)[0] == args
     for bad in (
         {"targets": [], "op": "doubleContent"},
-        {"targets": [CLIP_REF] * (MAX_TRANSFORM_TARGETS + 1), "op": "doubleContent"},
+        {"targets": [CLIP_REF] * (BATCH_ITEMS + 1), "op": "doubleContent"},
         {"targets": [CLIP_REF], "op": "consolidate"},
         {"targets": [ARRANGER_CLIP_REF], "op": "doubleContent"},
         {"target": CLIP_REF, "op": "doubleContent"},

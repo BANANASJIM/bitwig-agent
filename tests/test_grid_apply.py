@@ -75,9 +75,14 @@ def test_topology_writes_get_the_long_timeout():
     by_method: dict[str, set[int]] = {}
     for method, timeout in host.timeouts:
         by_method.setdefault(method, set()).add(timeout)
-    for method in ("grid.modules.insert", "grid.modules.set", "grid.modules.move", "grid.connections.set"):
+    for method in (
+        "grid.modules.insert",
+        "grid.modules.set",
+        "grid.modules.move",
+        "grid.connections.set",
+        "grid.parameters.set",
+    ):
         assert by_method[method] == {60000}, method
-    assert by_method["grid.parameters.set"] == {10000}
     assert by_method["grid.get"] == {5000}
 
 
