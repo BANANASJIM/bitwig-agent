@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
 import dev.bitwigagent.automation.AutomationLane.Observed;
+import dev.bitwigagent.automation.AutomationLane.Parsed;
 import dev.bitwigagent.automation.AutomationLane.Point;
 import dev.bitwigagent.automation.AutomationLane.Values;
 import java.util.List;
@@ -219,19 +220,22 @@ final class AutomationShiftTest {
                 "unsupported_scope",
                 () -> AutomationPlan.shifting(null, new double[] {0, 8}, 20, 1).apply(sided));
         HostScales f = HostScales.FREQUENCY;
-        Observed ignoresKilo = new Observed(
+        Observed misreads = new Observed(
                 true,
-                List.of(f.at(0, "2 kHz")),
+                List.of(f.at(0, "320 Hz")),
                 Map.of(),
                 f.display,
                 new JsonObject(),
                 Values.CONTINUOUS,
                 v -> v,
-                text -> f.parse(text.replace("kHz", "Hz")),
+                text -> {
+                    Parsed read = f.parse(text);
+                    return new Parsed(read.plain, read.normalized, read.restored, f.display.apply(read.normalized / 2));
+                },
                 List.of());
         assertRpcError(
                 "unsupported_scope",
-                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 0, 0.5).apply(ignoresKilo));
+                () -> AutomationPlan.shifting(null, new double[] {0, 8}, 0, 0.5).apply(misreads));
         assertRpcError(
                 "invalid_params",
                 () -> AutomationPlan.shifting(null, new double[] {0, 8}, Double.MAX_VALUE, 1e300)
