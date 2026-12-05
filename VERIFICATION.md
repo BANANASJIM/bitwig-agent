@@ -146,6 +146,8 @@ Rules the harness enforces: one run at a time and only its owner may change it. 
 
 Each run writes `<state_root>/runs/<time>-<host>/`: `run.json` (host, jar and extension sha256, extension build, commit, port, pid, quit kind), `bwrap-argv.txt`, `/proc/<pid>/mountinfo` (structural isolation proof), real-directory snapshots before and after with their diff, the PipeWire link monitor log (any Bitwig link outside `bwtest`, and whether `pw-dump` ran throughout), `pw-link.txt`, `silent-route.json`, `cli.log`, `verdicts.jsonl`, Bitwig's output and log, and screenshots. `pixi run native-proof [RUN]` summarises them as PASS/FAIL lines. A passing proof establishes isolation and silence for that run only; it is not evidence of the behaviour under test.
 
+Boot note: On an isolated headless display the Recover Projects dialog after a forced exit is dismissed with `xdotool windowactivate` plus Escape (keys work, mouse clicks do not).
+
 ### Native 6.1.4 production check — pre-release candidates
 
 An isolated Linux / Bitwig **6.1.4 / API 25** session exercised the public clip, note and transport path. Creation and exact eight-note window readback were observed; the saved eight-beat phrase was then reopened and independently verified with the final transport candidate. The temporary installed Python consumer came from commit `8d5137a`; the private candidate extension SHA-256 was `5488139de5fcef455a6f1057ab109d6afc327e881bc8ff6d8e8ca29c7d16f95f`.

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from scipy.signal import butter, sosfiltfilt
 
+from bitwig_agent.audio import subnormal
 from bitwig_agent.audio.source import Signal, WavError
 
 DEFAULT_BANDS: tuple[tuple[float, float], ...] = ((0, 120), (120, 500), (500, 2000), (2000, 6000), (6000, 16000))
@@ -66,8 +67,7 @@ def bandpass(x: Signal, rate: int, band: Band) -> Signal:
         sos = butter(ORDER, band.hi / nyquist, btype="lowpass", output="sos")
     else:
         sos = butter(ORDER, [band.lo / nyquist, band.hi / nyquist], btype="bandpass", output="sos")
-    filtered: Signal = sosfiltfilt(sos, x)
-    return filtered
+    return subnormal.filtered(lambda signal: sosfiltfilt(sos, signal), x)
 
 
 def lead_samples(bands: Sequence[Band], rate: int) -> int:
