@@ -115,7 +115,7 @@ Names can change, same-metadata replacement can be ambiguous, and module/modulat
 
 ## Bounded coverage and compatibility
 
-- Track and scene windows come from `src/bitwig_agent/protocol/limits.py` through the protocol bundle; root devices are 16 per track and sends eight. Chains of layer devices are not observed through proxies: `NativeChains` walks them in the native document from a verified root device on every request. There is no general project paging.
+- Track and scene windows come from `src/bitwig_agent/protocol/limits.py` through the protocol bundle; root devices are 16 per track and sends eight. Chains of layer devices are not observed through proxies: `NativeChains` walks them in the native document from a verified root device on every request. `project.read` pages track rows (`offset`/`limit`); other reads keep their own windows.
 - A Grid page's `window.complete` is page coverage. Whole-result coverage may still be partial, and stored connections are not proof of the active DSP graph.
 - MIDI reads use explicit channel/grid/window bounds and do not establish lossless arbitrary-clip export; selection/grid settling is not a general acknowledgement barrier.
 - String panels are written only through `grid.parameters.set`/`grid.apply` (Grid modules, e.g. Comment TEXT). Arranger clips (`arranger.list` and the arranger forms of `clips.*`), automation points on the arranger and in automation clips, a clip's own included (`automation.points.*`, `automation.clips.insert`) and track routing/device sidechains (`tracks.routing.*`, `devices.sidechain.*`, bank tracks only; hardware inputs by id, hardware outputs deferred) use version-gated native access; dedicated master/cue tools are outside the structured surface.

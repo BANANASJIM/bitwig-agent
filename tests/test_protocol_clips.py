@@ -773,3 +773,28 @@ def test_arranger_selection_set_takes_clips_or_time():
     for bad in ({}, {"clips": [], "time": time}, {"time": {**time, "end": 4}}):
         with pytest.raises(ValidationError):
             validate_call("arranger.selection.set", bad)
+
+
+def test_notes_update_patches_the_notes_of_a_range_and_forwards_only_what_is_given():
+    update = {"velocityScale": 0.8, "pitchShift": -12, "chance": None}
+    params, _ = validate_call("notes.set", {"target": CLIP_REF, "range": {"start": 0, "end": 4}, "update": update})
+    assert params["update"] == update
+    assert "notes" not in params
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"update": {"velocity": 5}},
+        {"range": "all", "update": {}},
+        {"range": "all", "update": {"velocity": 5}, "notes": []},
+        {"range": "all", "update": {"velocityScale": 0}},
+        {"range": "all", "update": {"pitchShift": 128}},
+        {"range": "all", "update": {"beat": 1}},
+        {"range": "all"},
+        {},
+    ],
+)
+def test_notes_update_rules_are_refused_before_dispatch(args):
+    with pytest.raises(ValidationError):
+        validate_call("notes.set", {"target": CLIP_REF, **args})

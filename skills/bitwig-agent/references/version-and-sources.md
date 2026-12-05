@@ -15,7 +15,7 @@ Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releas
 | 6.1.4 | Maintenance fixes; rekordbox integration on Windows and macOS | No rekordbox on Linux. A host update alone does not adapt the bridge's private bindings. |
 | 6.1.5 to 6.1.7 | Plug-in, Sampler, modulator and PipeWire/Wayland fixes; macOS multitouch (not validated by this bridge) | 6.1.7 is supported with its own exact-JAR gate; on 6.1.5 and 6.1.6 private Grid/modulator access stays unavailable. |
 
-Private Grid and modulator access is gated to an exact host version and loaded JAR. A mismatch means the capability is unavailable, so do not bypass it: guide the user through the GUI for a known gap. Upgrade the Python package and extension together.
+Private Grid and modulator access is gated to an exact host version and loaded JAR. A mismatch means the capability is unavailable; do not bypass it, because a wrong obfuscated binding can corrupt the project. For a known gap, use the GUI yourself if you can within the user's permission, or tell the user. Upgrade the Python package and extension together.
 
 ## Source order
 

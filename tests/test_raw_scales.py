@@ -146,15 +146,30 @@ def test_midi_pitch_cutoff_display_is_converted_client_side():
     assert "display" not in writes[0]
 
 
-def test_describe_exposes_schema_facts_scales_footprint_and_category():
-    grid_docs._cache.clear()
-    try:
-        desc = grid_docs.describe({"type": "Amplify"})
-    except grid_docs.DocsUnavailable:
-        pytest.skip("Bitwig install not present")
+@pytest.fixture
+def docs_root(tmp_path, monkeypatch):
+    directory = tmp_path / "resources" / "localization"
+    directory.mkdir(parents=True)
+    (directory / "Module-descriptions-resources.properties").write_text(
+        "module-category.Filter.desc=Filters\n"
+        "module.svf.desc=State variable filter\n"
+        "module.low-pass.desc=Low-pass filter\n"
+        "module-category.Math.desc=Math\n"
+        "module.amplify.desc=Amplifier\n"
+        "module.lag.desc=Lag\n"
+        "module.attenuate.desc=Attenuator\n",
+        encoding="utf-8",
+    )
+    (directory / "Modules-resources.properties").write_text("", encoding="utf-8")
+    monkeypatch.setattr(grid_docs, "_cache", {})
+    monkeypatch.setenv("BITWIG_INSTALLATION_ROOT", str(tmp_path))
+
+
+def test_describe_exposes_schema_facts_scales_footprint_and_category(docs_root):
+    desc = grid_docs.describe({"type": "Amplify"})
     value = next(p for p in desc["parameters"] if p["id"] == "VALUE")
     assert desc["footprint"] == {"width": 1, "height": 1}
-    assert desc["category"]
+    assert desc["category"] == "Math"
     assert value["rawScale"]["scale"] == "cbrt_gain"
     assert value["minimum"] == 0.0
     assert value["default"] == 1.0
@@ -166,11 +181,8 @@ def test_describe_exposes_schema_facts_scales_footprint_and_category():
     assert next(p for p in attenuate["parameters"] if p["id"] == "VALUE")["rawScale"]["scale"] == "linear_fraction"
 
 
-def test_query_returns_category_and_finds_filters_by_category():
-    try:
-        matches = grid_docs.describe({"query": "filter", "limit": 10})["matches"]
-    except grid_docs.DocsUnavailable:
-        pytest.skip("Bitwig install not present")
+def test_query_returns_category_and_finds_filters_by_category(docs_root):
+    matches = grid_docs.describe({"query": "filter", "limit": 10})["matches"]
     assert all("category" in m for m in matches)
     assert {"SVF", "Low-pass"} <= {m["name"] for m in matches}
 

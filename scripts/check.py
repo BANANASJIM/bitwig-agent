@@ -4,7 +4,7 @@
 From an existing development environment:
   python scripts/check.py --layer offline
   python scripts/check.py --layer coverage  # not default: repeats the offline and java test runs
-  python scripts/check.py  # BITWIG_API_JAR=/path/to/bitwig.jar selects the installed host jar
+  python scripts/check.py --layer extension  # BITWIG_API_JAR=/path/to/bitwig.jar selects the host jar
 
 Default layers: lint, offline Python, Java simulated-host, Java/MCP fixture. Missing
 requested prerequisites fail, never skip-to-green. No layer launches a native host.
@@ -22,13 +22,12 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 LAYERS = ("lint", "offline", "java", "fixture", "extension", "coverage")
-HOST_JAR = Path(os.environ.get("BITWIG_API_JAR") or "/opt/bitwig-studio/bin/bitwig.jar")
 DESCRIPTIONS = {
     "lint": "Static gates: ruff, mypy, Java format, duplicate detection; no API jar or native host",
     "offline": "Python unit/adapter fixtures; no JVM or native host",
     "java": "Java transport and simulated-host tests; installed or pinned public API jar",
     "fixture": "Real MCP/Python/Java protocol + registry fixture; NOT native editing",
-    "extension": "Builds the extension against the installed host jar; runs by default only when that jar exists",
+    "extension": "Opt-in: builds the extension against the host jar named by BITWIG_API_JAR or installed",
     "coverage": "Opt-in: re-runs Python and Java tests; changed lines must be at least 90% covered",
 }
 
@@ -44,11 +43,6 @@ def main() -> int:
     if child_env.get("BITWIG_API_JAR"):
         child_env["BITWIG_API_JAR"] = str(Path(child_env["BITWIG_API_JAR"]).resolve())
     selected = set(args.layer or ("lint", "offline", "java", "fixture"))
-    if not args.layer:
-        if HOST_JAR.is_file():
-            selected.add("extension")
-        else:
-            print(f"NOTE: {HOST_JAR} not found; the extension is not compiled against the real host jar", flush=True)
     outcomes = []
     for layer in LAYERS:
         if layer not in selected:
