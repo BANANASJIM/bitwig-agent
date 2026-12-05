@@ -369,7 +369,7 @@ def insert_args(params):
 
 def test_a_name_a_measured_device_does_not_have_refuses_before_anything_is_inserted(monkeypatch):
     monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: MEASURED)
-    host = Host()
+    host = ConfiguredHost()
     error = refusal(host, "devices.insert", insert_args({"Cutof": 0.5, "Resonance": 0.2}))
     assert error["reason"] == "unknown_name"
     assert "nothing was inserted" in error["message"]
@@ -384,21 +384,21 @@ def test_a_measured_device_without_parameters_says_so(monkeypatch):
         "bitwig_agent.configured_insert.device_parameters",
         lambda version: {"Synthetic.bwdevice": {"names": [], "ids": []}},
     )
-    error = refusal(Host(), "devices.insert", insert_args({"Cutoff": 0.5}))
+    error = refusal(ConfiguredHost(), "devices.insert", insert_args({"Cutoff": 0.5}))
     assert error["message"].endswith("It has no parameters.")
 
 
 def test_measured_names_and_ids_go_on_to_the_insert(monkeypatch):
     monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: MEASURED)
-    host = Host()
-    result = call(host, "devices.insert", insert_args({"Cutoff": 0.5, "RESONANCE": 0.2}))
+    host = ConfiguredHost()
+    result = call_composed(host, "devices.insert", insert_args({"Cutoff": 0.5, "RESONANCE": 0.2}))
     assert result["outcome"] == "applied"
     assert [method for method, _ in host.calls][:2] == ["status", "devices.insert"]
 
 
 def test_a_device_without_measured_names_is_inserted_and_the_names_are_resolved_after(monkeypatch):
     monkeypatch.setattr("bitwig_agent.configured_insert.device_parameters", lambda version: {})
-    result = call(Host(), "devices.insert", insert_args({"Cutof": 0.5}))
+    result = call_composed(ConfiguredHost(), "devices.insert", insert_args({"Cutof": 0.5}))
     assert result["outcome"] == "not_applied"
     assert result["ref"] == NEW_DEVICE
     assert result["entries"][0]["outcome"] == "applied"
@@ -407,6 +407,6 @@ def test_a_device_without_measured_names_is_inserted_and_the_names_are_resolved_
 
 
 def test_an_insert_without_params_or_of_a_plug_in_asks_for_no_names():
-    host = Host()
-    call(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER})
+    host = ConfiguredHost()
+    call_composed(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER})
     assert [method for method, _ in host.calls] == ["devices.insert"]
