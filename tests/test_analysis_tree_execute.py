@@ -26,6 +26,15 @@ from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
 
 
+@pytest.fixture(autouse=True)
+def in_process_pool(monkeypatch):
+    async def completed(fn, tasks):
+        for key, args in tasks.items():
+            yield key, fn(*args)
+
+    monkeypatch.setattr(execute.pool, "completed", completed)
+
+
 def uuid(n):
     return f"00000000-0000-4000-8000-{n:012d}"
 
