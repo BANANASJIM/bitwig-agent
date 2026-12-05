@@ -18,6 +18,8 @@ The Python package and the Java extension are released as a matched pair: update
 - The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.
 - The Skill no longer ships `references/visual-assistance.md`: operating the GUI is the agent's own Computer Use.
 
+- Docs: CONTRIBUTING now says the code repository has no comments (reasons go in commit and PR text) and that tests use synthetic data, never dogfood artifacts or one machine's files; the Skill teaches `devices insert --params` plus batch writes, and no GUI scripting; `docs/architecture.md` no longer says the project has no paging (`project.read` pages).
+
 ### Added
 
 - `song.view level=3` adds the mix per track (fader, pan and sends from `project.mixer`; the root devices with bypass (`devices.get`) and sidechain sources; every automation lane's direction, start, end, range and ramp per section), `format=intent` emits it as `mix` (device names, the sidechain source, the automation shape per device parameter and cue-marker section), and `song.diff` compares `mix` (`devices` as an ordered subsequence, `sidechain`, `automation` direction and range within `tolerance.parameter`) with findings and validated suggestions (`devices.insert`, `devices.sidechain.set`, `automation.points.set`) that are withheld when an edit might not take effect (a lane with automation clips, a full device window, a track feeding itself); `levels` takes 3 and defaults to `[0, 1, 2, 3]` (decision 0010, slice S7).
