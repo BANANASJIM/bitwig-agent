@@ -2,7 +2,6 @@
 
 import asyncio
 import math
-from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -12,7 +11,6 @@ from bitwig_agent.protocol import validate_call
 
 RATE = 48000
 BPM = 120.0  # two beats per second
-V3 = Path.home() / "Dev/bitwig-hosts/showcase/kawaii-bass-v3/kawaii-bass-v3.wav"
 
 
 def tone(seconds, db=-6.0, hz=997.0, rate=RATE):

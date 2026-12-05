@@ -12,7 +12,7 @@ These guides describe the public implementation and supported user workflows. Th
 | Choose persistent pipx, one-off pipx run or Arch/AUR installation | [pipx alternatives](../INSTALL.md#persistent-pipx-installation-and-one-off-runs) · [Arch/AUR](../INSTALL.md#arch-linux-aur) |
 | Connect an MCP client without changing global settings automatically | [MCP connection](../README.md#3-connect-your-mcp-client) |
 | Operate tracks/devices/MIDI/Grid safely | [Usage and safety](../USAGE.md) |
-| Get production guidance, screenshot help, diagnosis and controlled A/B | [Portable agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) |
+| Get production guidance, diagnosis and controlled A/B | [Portable agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) |
 | Understand interfaces, state ownership and failure boundaries | [Architecture](architecture.md) |
 | Look up exact schemas, bounds and side effects | [Protocol](../PROTOCOL.md) |
 | Understand package contents, AUR maintenance and PyPI promotion | [Packaging and releases](packaging.md) |

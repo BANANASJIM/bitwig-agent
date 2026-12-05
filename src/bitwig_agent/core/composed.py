@@ -8,7 +8,7 @@ from typing import Any
 from bitwig_agent import configured_insert, file_import, modulator_docs, presets
 from bitwig_agent.analysis_tree import audio_compare, execute
 from bitwig_agent.audio import pipewire
-from bitwig_agent.core import batch
+from bitwig_agent.core import batch, jobs
 from bitwig_agent.diagnostics import diagnostics
 from bitwig_agent.grid import docs as grid_docs
 from bitwig_agent.grid.apply import apply as grid_apply
@@ -57,6 +57,7 @@ HANDLERS = {
     "grid.probe": grid_probe,
     "grid.describe": grid_describe,
     "grid.render": grid_render,
+    "jobs.get": jobs.get,
     "audio.route": audio_route,
     "audio.capture": pipewire.capture,
     "audio.analyze": audio_analyze,

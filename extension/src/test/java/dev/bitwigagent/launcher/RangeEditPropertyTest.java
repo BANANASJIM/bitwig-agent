@@ -254,7 +254,7 @@ final class RangeEditPropertyTest {
             patches.add(patch);
         }
         RangeEdit.Change<Note> change =
-                new NotePlan(NotePlan.listed(patches), null, true).plan(observed, Long.MAX_VALUE);
+                new NotePlan(NotePlan.listed(patches), null, true, null).plan(observed, Long.MAX_VALUE);
         assertTrue(change.remove.isEmpty() && change.insert.isEmpty());
         assertEquals(patches.size(), change.update.size() + change.unchanged);
         for (RangeEdit.Update<Note> u : change.update) {
@@ -268,7 +268,7 @@ final class RangeEditPropertyTest {
         patches.add(fresh);
         RpcException error = assertThrows(
                 RpcException.class,
-                () -> new NotePlan(NotePlan.listed(patches), null, true).plan(observed, Long.MAX_VALUE));
+                () -> new NotePlan(NotePlan.listed(patches), null, true, null).plan(observed, Long.MAX_VALUE));
         assertTrue(error.getMessage().contains("is a new note"), error.getMessage());
     }
 
@@ -280,7 +280,7 @@ final class RangeEditPropertyTest {
         JsonArray listed = new JsonArray();
         for (Note n : read) listed.add(n.json());
         RangeEdit.Change<Note> change =
-                new NotePlan(NotePlan.listed(listed), NoteRange.ALL, true).plan(current, Long.MAX_VALUE);
+                new NotePlan(NotePlan.listed(listed), NoteRange.ALL, true, null).plan(current, Long.MAX_VALUE);
         assertEquals(set(read), set(RangeEdit.apply(current, change)));
     }
 
@@ -319,7 +319,7 @@ final class RangeEditPropertyTest {
             patches.add(patch);
         }
         RangeEdit.Change<Note> change =
-                new NotePlan(NotePlan.listed(patches), null, true).plan(observed, Long.MAX_VALUE);
+                new NotePlan(NotePlan.listed(patches), null, true, null).plan(observed, Long.MAX_VALUE);
         assertTrue(change.remove.isEmpty() && change.insert.isEmpty());
         for (RangeEdit.Update<Note> u : change.update) {
             assertEquals(NoteFeatures.f32(chance) == 1f ? null : NoteFeatures.f32(chance), u.after.features.chance);
@@ -330,7 +330,7 @@ final class RangeEditPropertyTest {
             assertEquals(u.before.features.occurrence, u.after.features.occurrence);
         }
         List<Note> after = RangeEdit.apply(observed, change);
-        assertTrue(new NotePlan(NotePlan.listed(patches), null, true)
+        assertTrue(new NotePlan(NotePlan.listed(patches), null, true, null)
                 .plan(after, Long.MAX_VALUE)
                 .isEmpty());
     }

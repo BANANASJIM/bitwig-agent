@@ -169,7 +169,6 @@ SPECS: dict[str, ToolSpec] = {
         TRACKS_GET_DESCRIPTION,
         True,
         examples=({"target": EXAMPLE_TRACK},),
-        summary="Read one track's mix state: volume and pan {value, display, ref}, mute, solo, arm, monitor and cross-fade modes, sends (ref, value, mode, effectTrack), midiLanes (refs of its MIDI automation lanes) and controls (its Track Controls ref). Inspect observationsComplete.",
     ),
     "tracks.set": ToolSpec(
         TrackSetArgs,
@@ -181,7 +180,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": EXAMPLE_TRACK, "volume": {"display": "-6 dB"}, "pan": 0.5},
             {"target": EXAMPLE_TRACK, "pan": {"display": "-25 %"}, "expect": {"pan": 0.5}},
         ),
-        summary='Set only the given fields of a track by its ref; omitted fields stay unchanged. volume and pan take the 0..1 value tracks.get returned (pan 0.5 is centre, 0 hard left) or {display: "-6 dB"} / {display: "-25 %"}. expect compares bare current values first. Returns ref, the worst field outcome and a per-field outcome with reason; never retry unknown.',
     ),
     "tracks.sends.set": ToolSpec(
         TrackSendSetArgs,
@@ -192,7 +190,6 @@ SPECS: dict[str, ToolSpec] = {
             {"target": EXAMPLE_SEND, "value": {"display": "-12 dB"}, "enabled": True, "expect": {"value": 0.25}},
             {"target": EXAMPLE_SEND, "mode": "PRE"},
         ),
-        summary='Set one send by the send ref tracks.get returned. value is normalized 0..1 or {display: "-12 dB"}; a level write turns a disabled send on; mode sets the pre/post-fader tap. expect compares bare current values first. Check fields[].outcome; never retry unknown.',
     ),
     "meters.get": ToolSpec(
         MetersGetArgs, METERS_GET_DESCRIPTION, True, examples=({"targets": [EXAMPLE_TRACK], "windowMs": 1000},)
@@ -209,7 +206,6 @@ SPECS: dict[str, ToolSpec] = {
             {"file": "/samples/Kick.wav", "position": {"after": EXAMPLE_TRACK}},
         ),
         requires=PROJECT_READY + NOT_RECORDING,
-        summary='Insert a top-level track: type and name, or file alone (an audio file: Bitwig makes an instrument track named after it with a Sampler holding it). position is "start", "end" (default) or {before|after: trackRef} of a top-level track of the same list. Returns ref of the new track. An unresolved insertion holds further inserts; inspect, never blindly retry.',
     ),
     "tracks.group": ToolSpec(
         TrackGroupArgs,

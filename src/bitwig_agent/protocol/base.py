@@ -149,7 +149,14 @@ REASONS: dict[str, ErrorCode] = {reason: code for code, names in _REASONS_BY_COD
 """The closed reason list: each reason belongs to one error code and also explains a result entry."""
 
 
-class ReasonError(ValueError):
+class InputError(ValueError):
+    """A call's own input is wrong: the one ValueError a handler raises that is invalid_params, not a toolkit failure."""
+
+    reason = "invalid_params"
+    next: str | None = None
+
+
+class ReasonError(InputError):
     """A validator's refusal with an invalid_params reason more specific than invalid_params, and maybe a next."""
 
     def __init__(self, reason: str, message: str, next: str | None = None):
@@ -270,6 +277,17 @@ def accepts(model: type[BaseModel], arguments: dict[str, Any]) -> bool:
     return True
 
 
+def timeout_default(model: type[BaseModel]) -> int:
+    return int(model.model_fields["timeoutMs"].default)
+
+
+def timeout_ceiling(model: type[BaseModel]) -> int:
+    for constraint in model.model_fields["timeoutMs"].metadata:
+        if getattr(constraint, "le", None) is not None:
+            return int(constraint.le)
+    return MAX_TIMEOUT_MS
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     model: type[BaseModel]
@@ -280,7 +298,6 @@ class ToolSpec:
     host: bool = True
     expose: bool = True
     annotations: Annotations | None = None
-    summary: str = ""
     records: str | None = None
     views: tuple[str, ...] = ()
     """Named read-only text views of the result (format=<name>), rendered client-side from the same records."""
@@ -309,14 +326,11 @@ class ToolSpec:
 
     @property
     def default_timeout_ms(self) -> int:
-        return int(self.model.model_fields["timeoutMs"].default)
+        return timeout_default(self.model)
 
     @property
     def max_timeout_ms(self) -> int:
-        for constraint in self.model.model_fields["timeoutMs"].metadata:
-            if getattr(constraint, "le", None) is not None:
-                return int(constraint.le)
-        return MAX_TIMEOUT_MS
+        return timeout_ceiling(self.model)
 
     def bound(self, timeout_ms: int) -> int:
         """The wait a child read of a longer call may use: the call's, up to this method's own ceiling."""

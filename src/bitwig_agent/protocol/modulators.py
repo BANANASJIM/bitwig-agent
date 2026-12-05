@@ -239,7 +239,6 @@ SPECS: dict[str, ToolSpec] = {
         True,
         examples=({"target": DEVICE_REF, "offset": 0, "limit": 64},),
         records="modulators",
-        summary="Read every modulator of one root device: ref, typeId, name, parameters {ref, value {value, display, kind, minimum, maximum, options?}}, string panels and outputs with mappings (target ref, amount in the target's units, modulationRange, depth, transfer, enabled). offset/limit page; complete=false lists unsupported controls.",
     ),
     "modulators.describe": ToolSpec(
         ModulatorsDescribeArgs,
@@ -265,7 +264,6 @@ SPECS: dict[str, ToolSpec] = {
                 "map": [{"target": GRID_PARAMETER_REF, "depth": 0.3}],
             },
         ),
-        summary="Add one device modulator (typeName from modulators.describe, or typeId) to the root device `to`; params? {name: value} sets its controls and map? [{target, amount or depth, outputId?, transfer?, enabled?}] maps it, in one call. On a failed later step finish with parameters.set / modulators.map on the returned ref; never re-insert. Needs a stopped transport.",
         wire=ModulatorsInsertArgs,
         wire_description=MODULATORS_INSERT_DESCRIPTION,
         requires=STOPPED,
@@ -299,7 +297,6 @@ SPECS: dict[str, ToolSpec] = {
                 "expect": {"amount": 0.5},
             },
         ),
-        summary="Set a mapping from a modulator output to a control (upsert): source modulator ref, target a parameter ref of its device, a Grid module or modulator of it, or of another device (also inside a chain), amount in the target's own units up to its modulationRange, or depth -1..1 of that range; an omitted transfer or enabled keeps an existing mapping's value. expect {amount} guards the current amount. Needs a stopped transport.",
         requires=STOPPED,
     ),
     "modulators.unmap": ToolSpec(

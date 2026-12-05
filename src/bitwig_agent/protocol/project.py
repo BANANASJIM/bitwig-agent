@@ -151,7 +151,7 @@ PROJECT_SAVE_DESCRIPTION = (
     + ". Results, busy, ack and jobs.get as for project.saveAs."
 )
 PROJECT_SAVE_AS_DESCRIPTION = (
-    "Save the current project to an explicit path without a dialog (also an untitled one), through Bitwig's own Save Project pipeline; the open project then lives there (name = file name). path is the final file: <projects>/<Name>/<Name>.bwproject creates the project folder <Name>, or name a .bwproject inside an existing project folder. Refused before dispatch (an error, nothing changed): a path outside Bitwig's projects folder unless allowAnyPath, an existing file unless overwrite, an existing non-project folder, auto-backups. outcome applied only with Bitwig's completion callback, the file written (nonempty, new or changed), projectModified=false and projectName = Name. host_refused (an error, nothing written) when Bitwig refused (recording, already saving); job_failed is outcome unknown; no confirmation before the deadline is outcome unknown, reason deadline and job: follow it with jobs.get (project saves are busy until Bitwig's callback, or until you ack the job hold after inspecting). Inspect the file and status, never retry. Files in the old or another project folder are copied in (the dialog default); other external samples stay referenced. status detail=full projectSaveAs says whether the binding is available. The call waits up to "
+    "Save the current project to an explicit path without a dialog (also an untitled one), through Bitwig's own Save Project pipeline; the open project then lives there (name = file name). path is the final file: <projects>/<Name>/<Name>.bwproject creates the project folder <Name>, or name a .bwproject inside an existing project folder. Refused before dispatch (an error, nothing changed): a path outside Bitwig's projects folder unless allowAnyPath, an existing file unless overwrite, an existing non-project folder, auto-backups. outcome applied only with Bitwig's completion callback, the file written (nonempty, new or changed), projectModified=false and projectName = Name. host_refused (an error, nothing written) when Bitwig refused (recording, already saving); job_failed is outcome unknown; no confirmation before the wait ends is still running, not unknown: {job:{id, method, state:running, progress}, next}; follow it with jobs.get, which returns this call's own result (project saves are busy until Bitwig's callback, or until you ack the job hold after inspecting). Never resend it; inspect the file and status when a result is unknown. Files in the old or another project folder are copied in (the dialog default); other external samples stay referenced. status detail=full projectSaveAs says whether the binding is available. The call waits up to "
     + str(LONG_DEFAULT_TIMEOUT_MS)
     + " ms."
 )
@@ -196,7 +196,6 @@ SPECS: dict[str, ToolSpec] = {
         PROJECT_READ_DESCRIPTION,
         True,
         examples=({}, {"include": ["mixer", "devices", "automation"], "offset": 50}),
-        summary="Read tracks, arranger clips, every instrument clip's notes and the transport lanes in one host job; include adds mixer, devices (routing, modulators, sidechains) and automation. Each entry of reads holds one method's result or its error; page with offset from truncated.nextOffset.",
         records="reads",
     ),
     "project.save": ToolSpec(

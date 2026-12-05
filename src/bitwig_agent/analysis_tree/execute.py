@@ -15,6 +15,7 @@ stem's render cannot be proved unchanged. Files and `tree.json` live in the run 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import time
@@ -25,16 +26,18 @@ from typing import Any
 
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
-from bitwig_agent.analysis_tree import cache, classify, compare, findings, plan
+from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan, pool
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import pipewire
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.core import jobs
+from bitwig_agent.errors import HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
-from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 from bitwig_agent.song import view as song_view
 
 DEFAULT_MODES = ["loudness", "spectrum"]
@@ -46,14 +49,33 @@ HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that t
 
 
 class Host:
-    """The bridge client, counting what the run reads and renders. Each call waits as long as the request's timeoutMs
-    allows, up to that method's own ceiling (the request's ceiling is for the whole run, a render's is lower)."""
+    """The bridge client, counting what the run reads and renders. The request's timeoutMs is the wall budget of the
+    whole call: each call waits as long as what is left allows, up to that method's own ceiling, and a render still
+    running when it is spent (or acknowledged) ends the call as unknown."""
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, timeout_ms: int) -> None:
         self.client = client
+        self.timeout_ms = timeout_ms
+        self.until = jobs.clock() + timeout_ms / 1000
         self.reads = 0
         self.renders = 0
         self.render_seconds = 0.0
+
+    def remaining_ms(self) -> int:
+        return max(MIN_TIMEOUT_MS, int((self.until - jobs.clock()) * 1000))
+
+    def unfinished(self, handle: dict[str, Any]) -> dict[str, Any]:
+        job = handle["job"]["id"]
+        why = (
+            "was acknowledged" if handle["job"].get("acknowledged") else f"is still running after {self.timeout_ms} ms"
+        )
+        return unknown_result(
+            "not_observed",
+            f"The render of the tree ({job}) {why}, so nothing was measured and no run was stored.",
+            f"Follow the render with jobs.get {job}; once it has ended, call project.analyzeTree again with the same "
+            "arguments (timeoutMs is the whole call). A new run renders again: the files this render writes are not "
+            "reused, only measurements of files with identical content come from the cache (cost.cacheHits).",
+        )
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         timeout_ms = TOOLS[method].bound(timeout_ms)
@@ -63,7 +85,11 @@ class Host:
         self.renders += 1
         began = time.monotonic()
         try:
-            return await self.client.call(method, params, timeout_ms)
+            first = await self.client.call(method, params, min(timeout_ms, self.remaining_ms()))
+            done = await jobs.follow(self.client, first, self.remaining_ms())
+            if jobs.is_running(done):
+                raise HostChanged(self.unfinished(done))
+            return done
         finally:
             self.render_seconds += time.monotonic() - began
 
@@ -136,31 +162,32 @@ async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[
     return files, [await render(host, job, repeat_folder(run, i)) for i in range(1, REPEATS + 1)] if calibrate else []
 
 
-async def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
-    """The audio.analyze envelope of each mode (the one measurement path), unchanged."""
-    results = {}
-    for mode in modes:
-        params, _ = validate_call("audio.analyze", {**measuring, "path": path, "mode": mode})
-        results[mode] = await pipewire.analyze(params)
-    return results
+def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
+    """The audio.analyze envelope of each mode, as a pool worker measures one file."""
+    return {
+        mode: pipewire.analyze_sync(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
+        for mode in modes
+    }
 
 
 async def measure(
     files: dict[str, Path], modes: list[str], measuring: dict[str, Any], project: Path
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """The envelopes of each file, measured or taken from the metric cache; and how many came from it."""
-    out, hits = {}, 0
+    """The envelopes of each file, from the metric cache or a pool worker, and how many came from the cache."""
+    out: dict[str, dict[str, Any]] = {}
+    keys, tasks = {}, {}
     for node_id, path in files.items():
         key = cache.metric_key(cache.sha256(path), modes, measuring)
         found = cache.load_metric(project, key)
-        hits += found is not None
         if found is not None:
-            found = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}  # this run's file
+            out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
         else:
-            found = await analyze_modes(str(path), modes, measuring)
-            cache.store_metric(project, key, found)
-        out[node_id] = found
-    return out, hits
+            keys[node_id], tasks[node_id] = key, (str(path), modes, measuring)
+    async with contextlib.aclosing(pool.completed(analyze_modes, tasks)) as finished:
+        async for node_id, found in finished:
+            cache.store_metric(project, keys[node_id], found)
+            out[node_id] = found
+    return {node_id: out[node_id] for node_id in files}, len(files) - len(tasks)
 
 
 def calibration(
@@ -364,7 +391,7 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     earlier = load_since(args) if "since" in args else None
     if earlier is not None:
         args = inherit(args, earlier)
-    host = Host(client)
+    host = Host(client, timeout_ms)
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))

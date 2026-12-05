@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from bitwig_agent.protocol.base import ReasonError
+from bitwig_agent.protocol.refs import READS
 from bitwig_agent.protocol.registry import TOOLS
 
 # Names an agent tends to guess (often the output-side name) -> the accepted input field(s). Hint only, never an alias:
@@ -33,8 +34,8 @@ def _models_in(annotation: Any) -> list[type[BaseModel]]:
     return [m for arg in typing.get_args(annotation) for m in _models_in(arg)]
 
 
-def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
-    """Accepted field names of the model(s) found by walking `parent` (a pydantic loc minus its last key) from the tool's args."""
+def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
+    """The model(s) found by walking `parent` (a pydantic loc minus its last key) from the tool's args."""
     models = [TOOLS[method].model]
     for part in parent:
         if isinstance(part, int):
@@ -48,6 +49,12 @@ def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
             ]
         else:  # a union member appears in the loc by its class name
             models = [model for model in models if model.__name__ == part] or models
+    return models
+
+
+def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
+    """Accepted field names of the model(s) found by walking `parent` from the tool's args."""
+    models = _models_at(method, parent)
     return list(dict.fromkeys(name for model in models for name in model.model_fields if name != "timeoutMs"))
 
 
@@ -95,14 +102,48 @@ def _problem(method: str, error: Any) -> str:
     return f"{_path(loc) or method}: {error['msg']}"
 
 
+def _kinds(tags: Sequence[str]) -> str:
+    return " or ".join(f"{tag} (read with {READS[tag]})" for tag in tags)
+
+
+def _or_fields(method: str, field: tuple[Any, ...]) -> str:
+    """The other shapes a field takes besides a ref (clips.insert to: an arranger {track, start})."""
+    others = [m for m in _models_at(method, field) if "kind" not in m.model_fields]
+    return "".join(f", or an object with {', '.join(m.model_fields)}" for m in others)
+
+
+def _wrong_ref(method: str, error: Any) -> tuple[tuple[Any, ...], str] | None:
+    """A ref of the wrong kind: the field it was passed in and a message naming the kind it takes and the read that
+    returns it. The loc is the field's own (union-member names dropped) so the member errors under it are replaced."""
+    loc, ctx = tuple(error["loc"]), error.get("ctx") or {}
+    if error["type"] == "union_tag_invalid":
+        tags = re.findall(r"'([^']+)'", ctx.get("expected_tags", ""))
+        if loc and tags and all(tag in READS for tag in tags) and ctx.get("tag"):
+            return loc, f"{_path(loc)}: expected a ref of kind {_kinds(tags)}; got a {ctx['tag']} ref"
+    elif error["type"] == "literal_error" and loc[-1:] == ("kind",) and len(loc) > 1 and "input" in error:
+        tag = str(ctx.get("expected", "")).strip("'")
+        field = loc[:-1] if loc[-2] in _fields_at(method, loc[:-2]) else loc[:-2]
+        if tag in READS and field:
+            return (
+                field,
+                f"{_path(field)}: expected a ref of kind {_kinds([tag])}{_or_fields(method, field)}; got a {error['input']} ref",
+            )
+    return None
+
+
 def invalid_params_message(method: str, exc: Exception) -> str:
     """Compact validation text: unknown fields get the closest accepted name at their own level; no pydantic URLs or input echoes."""
     errors = getattr(exc, "errors", None)
     if method not in TOOLS or not callable(errors):
         return str(exc)
-    items = errors(include_url=False, include_input=False)
+    items = errors(include_url=False)
+    wrong = [found for e in items if (found := _wrong_ref(method, e))]
+    if wrong:
+        fields = {field for field, _ in wrong}
+        items = [e for e in items if not any(tuple(e["loc"][: len(f)]) == f for f in fields)]
     unknown = [tuple(e["loc"]) for e in items if e.get("type") == "extra_forbidden" and e.get("loc")]
     parts = [unknown_arguments_message(method, unknown)] if unknown else []
+    parts += list(dict.fromkeys(message for _, message in wrong))
     parts += [_problem(method, e) for e in items if e.get("type") != "extra_forbidden"]
     return "; ".join(parts) or str(exc)
 

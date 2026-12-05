@@ -794,7 +794,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         annotations=SET,
-        summary="Set a Remote Controls page of a device from its own or its Grid modules' parameter refs.",
         requires=NOT_RECORDING,
     ),
     "devices.remote.delete": ToolSpec(
@@ -849,7 +848,6 @@ SPECS: dict[str, ToolSpec] = {
             },
         ),
         annotations=EDIT,
-        summary="Replace one Grid module in place with another type, or reload it from a file, keeping its position and the cords of shared port keys.",
         requires=PROJECT_READY + STOPPED,
         expose=False,
     ),

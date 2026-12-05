@@ -1,8 +1,7 @@
-"""grid.describe: parser, mapping and search on synthetic fixtures; coverage against a real install when present."""
+"""grid.describe: parser, mapping and search on synthetic fixtures; real-install coverage is the opt-in `local_resource` test."""
 
 import asyncio
 import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,12 +10,6 @@ from fakes import execute_cli as execute
 from bitwig_agent.grid import docs as grid_docs
 from bitwig_agent.grid.bundled import bundled_schema
 from bitwig_agent.protocol import validate_call
-
-REAL_ROOT = Path("/opt/bitwig-studio")
-real = pytest.mark.skipif(
-    not (REAL_ROOT / "resources/localization/Module-descriptions-resources.properties").is_file(),
-    reason="Bitwig install not present",
-)
 
 DESCRIPTIONS = """\
 #comment
@@ -159,11 +152,11 @@ def test_overrides_and_aliases_name_real_schema_modules():
     assert set(grid_docs.PREFIX_ALIASES) <= set(modules)
 
 
-@real
-def test_real_install_maps_nearly_every_module():
-    report = grid_docs.mapping_report(REAL_ROOT)
+@pytest.mark.local_resource
+def test_real_install_maps_nearly_every_module(install_root):
+    report = grid_docs.mapping_report(install_root)
     assert report["mapped"] >= 200, report["unmapped"]
-    docs = grid_docs.get_docs(REAL_ROOT)
+    docs = grid_docs.get_docs(install_root)
     modules = bundled_schema()["modules"]
     select = grid_docs.describe_module(docs, "Select In", modules["Select In"])
     assert "selector" in select["description"].lower()

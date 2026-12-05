@@ -15,6 +15,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.signal import freqz_sos, resample_poly, sosfilt
 
+from bitwig_agent.audio import subnormal
+
 Energies = NDArray[np.float64]
 
 OFFSET = -0.691  # BS.1770 constant: K-weighted energy -> LKFS
@@ -75,7 +77,8 @@ def sub_block_energies(x: Energies, rate: int) -> Energies:
     """Mean square of the K-weighted signal per 100 ms sub-block (full sub-blocks only)."""
     size = max(1, round(SUB_BLOCK_SECONDS * rate))
     count = len(x) // size
-    weighted = sosfilt(_sos(rate), x[: count * size])
+    sos = _sos(rate)
+    weighted = subnormal.filtered(lambda signal: sosfilt(sos, signal), x[: count * size])
     energies: Energies = np.mean((weighted * weighted).reshape(count, size), axis=1)
     return energies
 

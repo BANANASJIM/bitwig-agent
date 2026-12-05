@@ -35,12 +35,6 @@ BATCH_DESCRIPTION = (
     "batch cannot be batched. Later calls cannot use refs an earlier call returns: send those in a second batch."
 )
 
-BATCH_SUMMARY = (
-    "Run writes in order as one call; all are validated first and one refusal runs none. They continue past "
-    "applied/already_matched/sent and stop at the first error or other outcome; entries has one result per call, "
-    "in order, not_reached after the stop. No reads, ack or batch; a ref a call returns needs a second batch."
-)
-
 SPECS: dict[str, ToolSpec] = {
     "batch": ToolSpec(
         BatchArgs,
@@ -56,6 +50,5 @@ SPECS: dict[str, ToolSpec] = {
         ),
         host=False,
         annotations=EDIT,
-        summary=BATCH_SUMMARY,
     ),
 }

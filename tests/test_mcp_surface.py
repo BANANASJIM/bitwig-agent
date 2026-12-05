@@ -15,7 +15,6 @@ from bitwig_agent.frontends.mcp import call_tool, create_server, list_tools
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.annotations import VERBS, resolve, verb
 from bitwig_agent.protocol.base import TRACK
-from bitwig_agent.protocol.limits import DESCRIPTION_LIMIT
 from bitwig_agent.protocol.topics import LOOP, TOPICS
 
 pytestmark = pytest.mark.anyio
@@ -73,40 +72,34 @@ def test_tools_that_write_files_or_retrigger_are_not_read_only_or_idempotent():
 
 
 @pytest.mark.parametrize("name", EXPOSED)
-def test_advertised_description_fits_the_limit_and_keeps_its_example(name):
+def test_advertised_description_is_the_whole_description_and_first_example(name):
     spec = TOOLS[name]
     advertised = next(view.description for view in views.tools() if view.name == name)
-    assert len(advertised) <= DESCRIPTION_LIMIT
-    assert "…" not in advertised
-    example = json.dumps(spec.examples[0], ensure_ascii=False) if spec.examples[0] else ""
-    if len(example) > views.ADVERTISED_EXAMPLE_LIMIT:
-        assert "Example arguments" not in advertised
-        assert views.HELP_POINTER.format(name=name) in advertised, "a hidden example is found with help"
-        example = ""
-    assert example in advertised
-    if len(spec.description) + len(example) > DESCRIPTION_LIMIT:
-        assert views.HELP_POINTER.format(name=name) in advertised
+    assert advertised.startswith(spec.description)
+    assert "Full guide" not in advertised
+    if spec.examples[0]:
+        assert advertised.endswith(json.dumps(spec.examples[0], ensure_ascii=False))
+    else:
+        assert advertised == spec.description
 
 
-def test_core_write_tools_carry_hand_written_summaries_with_their_call_critical_facts():
+def test_core_write_tools_advertise_their_call_critical_facts():
     expected = {
         "notes.set": ("velocity", "range", "already_matched"),
-        "clips.set": ("first failure", "stopped"),
-        "notes.get": ("range", "exact", "onsets snapped"),
+        "clips.set": ("stopped",),
+        "notes.get": ("range", "exact"),
         "devices.insert": ("requestedIdentifierVerified",),
-        "tracks.set": ("pan 0.5", "display"),
+        "tracks.set": ("display",),
         "grid.apply": ("dryRun", "customName"),
     }
     for name, words in expected.items():
         advertised = next(view.description for view in views.tools() if view.name == name)
-        assert TOOLS[name].summary
         for word in words:
             assert word in advertised, (name, word)
 
 
 def agent_texts(with_help=False):
     texts = {f"description of {name}": TOOLS[name].description for name in EXPOSED}
-    texts |= {f"summary of {name}": TOOLS[name].summary for name in EXPOSED}
     texts |= {f"topic {name}": text for name, text in TOPICS.items()}
     if with_help:
         texts["tool help"] = views.HELP_DESCRIPTION
@@ -177,7 +170,6 @@ async def test_surface_lists_exposed_tools_with_help_and_no_timeout(mcp_session)
     for tool in listed:
         assert "timeoutMs" not in tool.input_schema["properties"]
         assert "timeoutMs" not in tool.input_schema.get("required", [])
-        assert len(tool.description) <= DESCRIPTION_LIMIT
     by_name = {tool.name: tool for tool in listed}
     assert by_name["tracks.list"].annotations.read_only_hint is True
     assert by_name["tracks.delete"].annotations.destructive_hint is True

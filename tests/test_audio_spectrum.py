@@ -1,8 +1,5 @@
 """audio.spectrum on synthetic signals with a known answer, and (when present) the v5 master against its measured reference."""
 
-import json
-from pathlib import Path
-
 import numpy as np
 import pytest
 from audio_support import BPM, RATE, run, tone, write
@@ -184,48 +181,3 @@ def test_arguments_are_validated():
             validate_call("audio.analyze", {**base, **bad})
     with pytest.raises(ValidationError, match="spectrum only"):
         validate_call("audio.analyze", {"path": "/tmp/a.wav", "mode": "level", "spikeDb": 6})
-
-
-V5 = Path.home() / "Dev/bitwig-hosts/showcase/kawaii-bass-v5"
-REF = V5 / "analysis/highs"
-V5_SECTIONS = [  # (name, start beat, end beat), beat 4 at the file start, as when the reference was measured
-    ("IA", 4, 20),
-    ("IB", 20, 36),
-    ("VA", 36, 68),
-    ("VB", 68, 100),
-    ("BU", 100, 132),
-    ("D1A", 132, 164),
-    ("D1B", 164, 196),
-    ("BRA", 196, 228),
-    ("BRB", 228, 260),
-    ("BU2", 260, 292),
-    ("D2A", 292, 324),
-    ("D2B", 324, 356),
-    ("D2C", 356, 388),
-    ("OUT", 388, 420),
-]
-
-
-# The reference (hi.py, hi2.py in the v5 analysis folder) used a causal 4-12 kHz filter and 2048-point STFT frames, so
-# its p50 reads up to about 1 dB higher (the causal filter's skirts let bass through) and its spike count is lower
-# (longer frames smooth the envelope); the LTAS is computed the same way and matches exactly.
-@pytest.mark.skipif(not (V5 / "kawaii-bass-v5.wav").exists(), reason="kawaii-bass-v5 master not on this machine")
-def test_v5_master_matches_its_measured_highs():
-    ref = json.loads((REF / "highs.json").read_text(encoding="utf-8"))["v5"]
-    timed = json.loads((REF / "highs_time.json").read_text(encoding="utf-8"))["v5"]
-    args = {"bpm": 155, "offsetBeats": 4, "maxSpikes": 3}
-    whole = run(V5 / "kawaii-bass-v5.wav", mode="spectrum", **args)
-    assert np.allclose(whole["ltasDb"], ref["whole_ltas"], atol=0.01)
-    assert whole["hfP99MinusP50Db"] == pytest.approx(ref["whole"]["hf_p99_minus_p50"], abs=1.0)  # 18.1
-    assert whole["hfSpikes"] == pytest.approx(timed["n_spikes_gt8dB"], rel=0.2)  # 354
-    out = run(
-        V5 / "kawaii-bass-v5.wav",
-        mode="spectrum",
-        sections=[{"name": n, "startBeat": a, "endBeat": b} for n, a, b in V5_SECTIONS],
-        **args,
-    )
-    for row in out["sections"]:
-        assert row["hfP99MinusP50Db"] == pytest.approx(ref["secs"][row["name"]]["hf_p99_minus_p50"], abs=3.5)
-        assert np.allclose(row["ltasDb"], ref["secs"][row["name"]]["ltas"], atol=0.01)
-    spread = {r["name"]: r["hfP99MinusP50Db"] for r in out["sections"]}
-    assert max(spread, key=lambda n: spread[n]) == "BU2"  # the widest section in the reference too

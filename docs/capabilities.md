@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 92 of 122 common tasks (75%).**
+**Verified on Bitwig 6.1.10 (Linux): 88 of 122 common tasks (72%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 92 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 88 |
+| ◔ Available, not yet verified | 5 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -35,8 +35,8 @@ Tasks marked † are less common and not counted above.
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
-| [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
+| [Notes](#notes) | 8 | 4 | 3 | 1 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◑◑` |
+| [Note operators](#note-operators) | 2 | 1 | 1 | 0 | 0 | `●●●●●●●●●●◔◔◔◔◔◔◔◔◔◔` |
 | [Notes and audio](#notes-and-audio) | 3 | 1 | 1 | 1 | 0 | `●●●●●●●◔◔◔◔◔◔◑◑◑◑◑◑◑` |
 | [Projects and export](#projects-and-export) | 6 | 5 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [The Grid](#the-grid) | 13 | 12 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -96,7 +96,7 @@ Tasks marked † are less common and not counted above.
 | Split a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Consolidate timeline clips into one | ● 6.1.10 · 6.1.7 | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
 | Set a timeline clip's loop on/off, start and length | ● 6.1.10 · 6.1.7 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Edit the notes of an existing timeline clip | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Edit the notes of an existing timeline clip | ◑ 6.1.10 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
 | Transpose a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
@@ -200,11 +200,11 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Draw notes in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Draw notes in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Read a launcher clip's notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Set note velocity in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Set note chance in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Edit note expressions in a launcher clip, by MIDI channel too | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Set note velocity in a launcher clip | ● 6.1.10 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Set note chance in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Edit note expressions in a launcher clip, by MIDI channel too | ◔ not yet | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Transpose a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
 | Quantize a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
 | Quantize notes to the key | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
@@ -213,7 +213,7 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Set note repeats in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Set note repeats in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 | Read note operator values in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule) |
 
 ## Notes and audio

@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import cast
@@ -188,11 +187,8 @@ def test_png_uses_converter_or_errors_clearly(tmp_path, monkeypatch):
     assert "rsvg-convert or magick" in err.value.error["message"]
     assert host.calls == []
     monkeypatch.undo()
-    if grid_render._converter() is None:
-        pytest.skip("no SVG converter installed")
     run(host, tmp_path, "a.png", fileType="png")
     assert (tmp_path / "a.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert shutil.which("rsvg-convert") or shutil.which("magick")
 
 
 def test_empty_device_is_invalid_params(tmp_path):

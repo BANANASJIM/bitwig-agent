@@ -6,11 +6,14 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.RangeEdit;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The domain rules of a note write, host-free. {@link #rules} judges the listed notes on their own, with the Python
@@ -82,6 +85,46 @@ public final class NotePlan {
         }
     }
 
+    /** The fields of a notes.set {@code update}, applied to every existing note of the range. */
+    static final class Update {
+        final Integer velocity, velocityAdd, pitchShift;
+        final Double velocityScale;
+        final NoteFeatures.Patch features;
+
+        Update(JsonObject u) {
+            this.velocity = u.has("velocity") ? u.get("velocity").getAsInt() : null;
+            this.velocityScale = u.has("velocityScale") ? u.get("velocityScale").getAsDouble() : null;
+            this.velocityAdd = u.has("velocityAdd") ? u.get("velocityAdd").getAsInt() : null;
+            this.pitchShift = u.has("pitchShift") ? u.get("pitchShift").getAsInt() : null;
+            this.features = NoteFeatures.Patch.of(u);
+        }
+
+        static Update of(JsonObject p) {
+            return p.has("update") ? new Update(p.getAsJsonObject("update")) : null;
+        }
+
+        String problem(Note n, int index) {
+            String at = "update (note " + index + " at beat " + plain(n.beat) + ", pitch " + n.pitch + ") ";
+            int pitch = n.pitch + (pitchShift == null ? 0 : pitchShift);
+            if (pitch < 0 || pitch > 127)
+                return at + "would move to pitch " + pitch + ": narrow range.pitches or shift by less";
+            String features = this.features.problem(n.features);
+            return features == null ? null : at + features;
+        }
+
+        Note apply(Note n) {
+            double base = velocity != null ? velocity : n.velocity;
+            int v = (int) Math.max(
+                    1,
+                    Math.min(
+                            127,
+                            Math.round(base * (velocityScale == null ? 1 : velocityScale)
+                                    + (velocityAdd == null ? 0 : velocityAdd))));
+            Note moved = n.with(v, n.duration, features.apply(n.features));
+            return pitchShift == null ? moved : moved.transposed(pitchShift);
+        }
+    }
+
     static List<Listed> listed(JsonArray notes) {
         List<Listed> out = new ArrayList<>(notes.size());
         for (int i = 0; i < notes.size(); i++)
@@ -93,16 +136,21 @@ public final class NotePlan {
     private final NoteRange range;
     /** The change the last {@link #plan} chose, for the result's summary. */
     RangeEdit.Change<Note> change;
+
+    private final Update update;
+    /** The notes an update matched; -1 for a plain write. */
+    int matched = -1;
     /**
      * "about " when the observed notes are read at their cell's start (the public grid), so messages do not present
      * a cell value as the note's real time; empty when they are exact.
      */
     private final String about;
 
-    NotePlan(List<Listed> listed, NoteRange range, boolean exact) {
+    NotePlan(List<Listed> listed, NoteRange range, boolean exact, Update update) {
         this.listed = listed;
         this.range = range;
         this.about = exact ? "" : "about ";
+        this.update = update;
     }
 
     static String plain(BigDecimal value) {
@@ -200,6 +248,7 @@ public final class NotePlan {
      * channel and pitch. Pure: the native adapter calls it inside its transaction.
      */
     RangeEdit.Change<Note> plan(List<Note> observed, long loopEnd) {
+        if (update != null) return planUpdate(observed);
         Map<Long, Note> byKey = new HashMap<>();
         for (Note n : observed) byKey.putIfAbsent(n.key(), n);
         List<Object[]> out = new ArrayList<>();
@@ -238,15 +287,87 @@ public final class NotePlan {
         return planned;
     }
 
+    /**
+     * The change that applies the update to every observed note of the range: a note that moves to another pitch is
+     * removed and written at the new one. Refused together: observed notes sharing a key, a note landing on a note outside the range, or a shifted note
+     * sustaining into or under a neighbour that stays on its new pitch.
+     */
+    private RangeEdit.Change<Note> planUpdate(List<Note> observed) {
+        List<Note> in = new ArrayList<>();
+        for (Note n : observed) if (range.test(n)) in.add(n);
+        in.sort(Note.ORDER);
+        matched = in.size();
+        Set<Long> seen = new HashSet<>();
+        List<Object[]> duplicates = new ArrayList<>();
+        for (int i = 0; i < in.size(); i++) {
+            Note n = in.get(i);
+            if (!seen.add(n.key()))
+                add(
+                        duplicates,
+                        i,
+                        "the clip holds two notes at beat " + plain(n.beat) + ", pitch " + n.pitch
+                                + (n.channel == 0 ? "" : ", channel " + n.channel)
+                                + ": notes.get the range and resolve the duplicate with a plain notes.set first");
+        }
+        refuse(duplicates);
+        Map<Long, Note> outside = new HashMap<>();
+        for (Note n : observed) if (!range.test(n)) outside.putIfAbsent(n.key(), n);
+        List<Object[]> out = new ArrayList<>();
+        List<Note> moved = new ArrayList<>(in.size());
+        Set<Note> movedSet = new HashSet<>();
+        for (int i = 0; i < in.size(); i++) {
+            Note n = in.get(i);
+            String problem = update.problem(n, i);
+            if (problem != null) {
+                add(out, i, problem);
+                continue;
+            }
+            Note after = update.apply(n);
+            Note clash = outside.get(after.key());
+            if (clash != null)
+                add(
+                        out,
+                        i,
+                        "update (note " + i + " at beat " + plain(n.beat) + ", pitch " + n.pitch
+                                + ") would land on the note outside the range at pitch " + after.pitch
+                                + ": widen range.pitches to include it, or shift by another amount");
+            moved.add(after);
+            movedSet.add(after);
+        }
+        refuse(out);
+        RangeEdit.Change<Note> planned =
+                RangeEdit.plan(observed, moved, n -> range.test(n) || movedSet.contains(n), Note.KIND);
+        for (List<Note> row : rows(RangeEdit.apply(observed, planned))) {
+            for (int k = 0; k + 1 < row.size(); k++) {
+                Note a = row.get(k), b = row.get(k + 1);
+                if (update.pitchShift != null && a.end() > b.beat && movedSet.contains(a) != movedSet.contains(b))
+                    add(
+                            out,
+                            k,
+                            "update would make the note at beat " + plain(a.beat) + " on pitch " + a.pitch
+                                    + " sustain into the note at beat " + plain(b.beat)
+                                    + ": narrow range.pitches or shift by another amount");
+            }
+        }
+        refuse(out);
+        change = planned;
+        return planned;
+    }
+
+    /** The notes of each channel and pitch, in onset order. */
+    private static Collection<List<Note>> rows(List<Note> notes) {
+        Map<Integer, List<Note>> rows = new HashMap<>();
+        for (Note n : notes)
+            rows.computeIfAbsent(n.channel * 128 + n.pitch, k -> new ArrayList<>())
+                    .add(n);
+        for (List<Note> row : rows.values()) row.sort(Comparator.comparingLong(n -> n.beat));
+        return rows.values();
+    }
+
     /** Each written note against its neighbours on its channel and pitch: none may sustain into the next onset. */
     private static void overlaps(
             List<Note> after, Map<Note, Integer> written, boolean ranged, String about, List<Object[]> out) {
-        Map<Integer, List<Note>> rows = new HashMap<>();
-        for (Note n : after)
-            rows.computeIfAbsent(n.channel * 128 + n.pitch, k -> new ArrayList<>())
-                    .add(n);
-        for (List<Note> row : rows.values()) {
-            row.sort(Comparator.comparingLong(n -> n.beat));
+        for (List<Note> row : rows(after)) {
             for (int k = 0; k + 1 < row.size(); k++) {
                 Note a = row.get(k), b = row.get(k + 1);
                 if (a.end() <= b.beat) continue;
