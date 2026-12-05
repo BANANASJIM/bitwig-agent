@@ -205,6 +205,7 @@ public final class GridParameterWriter {
         boolean stopped = false;
         int written = 0;
         long slowest = 0;
+        int processed = 0;
         for (Entry entry : entries) {
             JsonObject item = new JsonObject();
             item.addProperty("moduleId", entry.moduleId.toString());
@@ -214,11 +215,12 @@ public final class GridParameterWriter {
                 GridDiff.notApplied(item, Reason.NOT_REACHED);
                 continue;
             }
-            if (written > 0 && GridDeadline.tooLate(timeLeft, slowest)) {
+            if (processed > 0 && GridDeadline.tooLate(timeLeft, slowest)) {
                 GridDiff.notApplied(item, Reason.DEADLINE);
                 stopped = true;
                 continue;
             }
+            processed++;
             boolean[] sent = {false};
             long started = System.nanoTime();
             try {

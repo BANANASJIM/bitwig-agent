@@ -1249,6 +1249,15 @@ public final class GridSnapshotReaderTest {
     }
 
     @Test
+    void aDeadlineAfterAlreadyMatchedEntriesStillReportsThemAndTheRestNotApplied() {
+        WriterFixture f = batchFixture();
+        f.timeLeft = () -> 0;
+        JsonObject result = batch(f, entry("LOCAL_ID", "true", "true"), entry("OTHER_ID", "true", "false"));
+        assertEquals(List.of("already_matched", "not_applied/deadline"), outcomes(result.getAsJsonArray("writes")));
+        assertTrue(f.calls == 0 && result.get("written").getAsInt() == 0, "nothing is dispatched");
+    }
+
+    @Test
     void batchStopsAtFirstFailureAndNeverRetries() {
         WriterFixture f = batchFixture();
         int[] seen = {0};

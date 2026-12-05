@@ -66,6 +66,7 @@ public final class MethodSpecs {
                 sendWindow,
                 markerWindow,
                 gridModules,
+                lanePoints,
                 remotePageSlots,
                 parameterResolution,
                 minTimeoutMs,
@@ -83,6 +84,7 @@ public final class MethodSpecs {
             sendWindow = integer(object, "sendWindow");
             markerWindow = integer(object, "markerWindow");
             gridModules = integer(object, "gridModules");
+            lanePoints = integer(object, "lanePoints");
             remotePageSlots = integer(object, "remotePageSlots");
             parameterResolution = integer(object, "parameterResolution");
             minTimeoutMs = integer(object, "minTimeoutMs");
@@ -96,7 +98,10 @@ public final class MethodSpecs {
             normalizedTolerance = object.get("normalizedTolerance").getAsDouble();
             maxCurve = object.get("maxCurve").getAsDouble();
             if (Math.min(Math.min(trackWindow, sceneWindow), Math.min(deviceWindow, sendWindow)) < 1
-                    || Math.min(Math.min(markerWindow, gridModules), Math.min(remotePageSlots, minTimeoutMs)) < 1
+                    || Math.min(
+                                    Math.min(markerWindow, gridModules),
+                                    Math.min(lanePoints, Math.min(remotePageSlots, minTimeoutMs)))
+                            < 1
                     || parameterResolution < 2
                     || maxMessageBytes < 1
                     || defaultPort < 1

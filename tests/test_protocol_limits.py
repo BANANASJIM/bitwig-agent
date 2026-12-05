@@ -3,6 +3,7 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.base import TRACK
+from bitwig_agent.protocol.grid import TARGET
 from bitwig_agent.protocol.limits import (
     CAPTURE_MAX_SECONDS,
     GRID_MODULES,
@@ -53,3 +54,15 @@ def test_arranger_time_takes_a_track_window_of_tracks():
     assert validate_call("arranger.time", {"range": {**span, "tracks": refs(TRACK_WINDOW)}, "op": "remove"})
     with pytest.raises(ValidationError):
         validate_call("arranger.time", {"range": {**span, "tracks": refs(TRACK_WINDOW + 1)}, "op": "remove"})
+
+
+def test_grid_parameter_batches_take_the_long_timeout():
+    args = {
+        **TARGET,
+        "moduleId": TRACK,
+        "parameterId": "P",
+        "expectedKind": "float",
+        "expectedValue": 0.1,
+        "value": 0.2,
+    }
+    assert validate_call("grid.parameters.set", {**args, "timeoutMs": LONG_TIMEOUT_MS})[1] == LONG_TIMEOUT_MS

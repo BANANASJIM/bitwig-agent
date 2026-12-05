@@ -133,7 +133,7 @@ public final class AutomationModuleTest {
         count.addProperty("expectedCount", 0);
         bad("automation.points.set", count);
         JsonArray many = new JsonArray();
-        for (int i = 0; i <= 1024; i++) many.add(point(i, 0.5, "hold"));
+        for (int i = 0; i <= HostLimits.LANE_POINTS; i++) many.add(point(i, 0.5, "hold"));
         bad("automation.points.set", set(many));
     }
 

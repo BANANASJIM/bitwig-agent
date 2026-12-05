@@ -8,6 +8,7 @@ SEND_WINDOW = 32
 MARKER_WINDOW = 1024
 GRID_MODULES = 4096
 BATCH_ITEMS = 1024
+LANE_POINTS = 65536
 PRESET_PAGE = 1000
 CAPTURE_MAX_SECONDS = 1800
 REMOTE_PAGE_SLOTS = 8
@@ -64,6 +65,7 @@ def bundle_limits() -> dict[str, int | float]:
         "sendWindow": SEND_WINDOW,
         "markerWindow": MARKER_WINDOW,
         "gridModules": GRID_MODULES,
+        "lanePoints": LANE_POINTS,
         "remotePageSlots": REMOTE_PAGE_SLOTS,
         "parameterResolution": PARAMETER_RESOLUTION,
         "normalizedTolerance": NORMALIZED_TOLERANCE,

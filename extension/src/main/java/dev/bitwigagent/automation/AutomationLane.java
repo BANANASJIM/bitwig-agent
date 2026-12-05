@@ -18,7 +18,7 @@ import java.util.function.DoubleUnaryOperator;
 public final class AutomationLane {
     private AutomationLane() {}
 
-    public static final int MAX_LANE = 65536;
+    public static final int MAX_LANE = HostLimits.LANE_POINTS;
     static final int ROW_CHARS = HostLimits.RESPONSE_CHARS / 2;
     /** The whole lane as a range: {@code range:"all"}. */
     public static final double[] ALL = {Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY};
