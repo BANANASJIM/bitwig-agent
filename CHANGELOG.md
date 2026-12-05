@@ -17,6 +17,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `<verb> --help` prints each field description whole; only the verb index of `<resource> --help` stays one line per verb.
 - The loop (CLI startup and MCP instructions) and the Skill lead with `context.get`, `project.read`, `song.view`, `song.diff`, `project.analyzeTree` and `audio.compare`, and the Skill gains a which-tool-when table; `docs/recipes.md` points at the one-call reads.
 - The Skill no longer ships `references/visual-assistance.md`: operating the GUI is the agent's own Computer Use.
+- Docs: CONTRIBUTING now says the code repository has no comments (reasons go in commit and PR text) and that tests use synthetic data, never dogfood artifacts or one machine's files; the Skill teaches `devices insert --params` plus batch writes, and no GUI scripting; `docs/architecture.md` no longer says the project has no paging (`project.read` pages).
 
 ### Added
 
