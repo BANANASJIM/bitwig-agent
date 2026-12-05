@@ -544,9 +544,9 @@ NEXT_ACTION = (
 )
 LAUNCH = ("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference")
 GROOVE = ("shuffle", "accent")
-LAUNCHER_ONLY = ("color", *GROOVE, *NEXT_ACTION, *LAUNCH)
-ARRANGER_ONLY = ("length", "loopEnabled")
-SETTINGS = ("name", "loop", *ARRANGER_ONLY, *LAUNCHER_ONLY)
+LAUNCHER_ONLY = ("color", *NEXT_ACTION, *LAUNCH)
+ARRANGER_ONLY = ("length", "loopEnabled", "muted")
+SETTINGS = ("name", "loop", *GROOVE, *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
 
 class ClipSetArgs(StatusArgs):
@@ -560,11 +560,12 @@ class ClipSetArgs(StatusArgs):
     )
     loop: SetLoop = omitted(description="Launcher clip: {length}. Arranger clip: {start?, length?}.")
     loopEnabled: bool = omitted(description="Arranger clip only: loop on or off.")
-    shuffle: bool = omitted(
-        description="Launcher clip: the clip follows the project groove's shuffle. Selects the clip."
+    muted: bool = omitted(
+        description="Arranger clip only: mute or unmute the whole clip, as Bitwig's Mute does; arranger.list reads it."
     )
+    shuffle: bool = omitted(description="The clip follows the project groove's shuffle. Selects the clip.")
     accent: Unit = omitted(
-        description="Launcher clip: the clip's accent amount, normalized 0..1 as the API reports it (a new clip reads 0.5). Selects the clip."
+        description="The clip's accent amount, normalized 0..1 as the API reports it (a new clip reads 0.5). Selects the clip."
     )
     nextAction: NextActionName = omitted(
         description="Bitwig's Next Action function: stop, return_to_arrangement, return_to_previous_clip (Return to Last Clip), play_next/previous/first/last/random/other, round_robin, and the clip block ones (play_first/last/random/other_in_block, round_robin_in_block, play_first/random_in_previous/next/other_block)."
@@ -594,7 +595,7 @@ class ClipSetArgs(StatusArgs):
             wrong = [key for key in LAUNCHER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {*LAUNCHER_ONLY, "loop"}
             ]
-            hint = "an arranger clip takes name, length, loop {start, length} and loopEnabled"
+            hint = "an arranger clip takes name, length, muted, loop {start, length}, loopEnabled, shuffle and accent"
         else:
             wrong = [key for key in ARRANGER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {"length"}
@@ -1098,7 +1099,9 @@ CLIPS_SET_DESCRIPTION = (
     "options lists the host's own values) and shuffle, accent (the clip's groove: select the clip); clips.get does not report "
     "the launch and groove fields, the per-field outcomes are the evidence. Release actions and the ALT launch settings are "
     "not available. Arranger clip: name, length (the start stays; overlap is refused), "
-    "and loop {start, length} and loopEnabled (arranger.list reads them) through the arranger cursor clip (play start "
+    "muted (the whole clip is silent while true, notes untouched; one native Undo step, read back from the clip), "
+    "and loop {start, length}, loopEnabled (arranger.list reads them), shuffle and accent (read back from the cursor clip) "
+    "through the arranger cursor clip (play start "
     "and stop are not written: Bitwig's cursor-clip setters do not set them in clip time): "
     + ARRANGER_CURSOR
     + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
@@ -1489,6 +1492,8 @@ SPECS: dict[str, ToolSpec] = {
             },
             {"target": CLIP_REF, "launchQuantization": "1/4", "useLoopStartAsQuantizationReference": True},
             {"target": ARRANGER_CLIP_REF, "length": 8},
+            {"target": ARRANGER_CLIP_REF, "muted": True},
+            {"target": ARRANGER_CLIP_REF, "shuffle": True, "accent": 0.7},
             {"target": ARRANGER_CLIP_REF, "loopEnabled": True, "loop": {"start": 0, "length": 4}},
         ),
     ),

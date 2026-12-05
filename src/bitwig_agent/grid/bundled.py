@@ -37,3 +37,8 @@ def bundled_schema(connected: str | None = None) -> dict[str, Any]:
 
 def measured_notes(connected: str | None = None) -> dict[str, Any]:
     return _versioned("grid_notes", connected)
+
+
+def device_parameters(connected: str | None = None) -> dict[str, Any]:
+    path = f"data/device_parameters_{host_version(connected).replace('.', '_')}.json"
+    return _load(path) if resources.files("bitwig_agent").joinpath(path).is_file() else {}

@@ -60,8 +60,8 @@ public final class ClipModule implements HostModule {
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
     /** The clip's own groove settings (Inspector: Shuffle on/off, Accent amount), through the cursor clip. */
-    static final List<String> GROOVE_FIELDS = List.of("shuffle", "accent");
-    /** Written on the bound cursor clip after the launch fields, in this order. */
+    private static final Map<String, String> ARRANGER_EDITS = arrangerEdits();
+
     private static final List<String> CURSOR_FIELDS = List.of("name", "color", "loop", "shuffle", "accent");
 
     private static final Map<String, ValueMatch> EXPECT = Map.of(
@@ -326,15 +326,20 @@ public final class ClipModule implements HostModule {
                 : List.of();
     }
 
+    private static Map<String, String> arrangerEdits() {
+        Map<String, String> edits = new LinkedHashMap<>();
+        edits.put("length", "resize");
+        edits.put("name", "rename");
+        edits.put("muted", "mute");
+        return Collections.unmodifiableMap(edits);
+    }
+
     private static void validateSet(JsonObject p) {
         boolean arranger = isArranger(p.getAsJsonObject("target"));
         List<String> launcherOnly = new ArrayList<>(List.of("color"));
-        launcherOnly.addAll(GROOVE_FIELDS);
         launcherOnly.addAll(NEXT_ACTION);
         launcherOnly.addAll(LAUNCH_FIELDS);
-        List<String> arrangerOnly = new ArrayList<>(List.of("length"));
-        arrangerOnly.addAll(ArrangerEdits.TIMING);
-        arrangerOnly.remove("loop");
+        List<String> arrangerOnly = new ArrayList<>(List.of("length", "muted", "loopEnabled"));
         for (String key : arranger ? launcherOnly : arrangerOnly)
             if (p.has(key))
                 throw Errors.notApplied(
@@ -971,7 +976,7 @@ public final class ClipModule implements HostModule {
         JsonObject expect = p.has("expect") ? p.getAsJsonObject("expect") : null;
         JsonObject fields = new JsonObject();
         Deque<String> keys = new ArrayDeque<>();
-        for (String key : List.of("length", "name")) if (p.has(key)) keys.add(key);
+        for (String key : ARRANGER_EDITS.keySet()) if (p.has(key)) keys.add(key);
         List<String> order = new ArrayList<>(keys);
         for (String key : ArrangerEdits.TIMING) if (p.has(key)) order.add(key);
         JsonObject[] last = new JsonObject[1];
@@ -987,14 +992,14 @@ public final class ClipModule implements HostModule {
             JsonObject args = new JsonObject();
             args.add(key, p.get(key));
             if (expect != null && fields.size() == 0) args.add("expect", expect);
-            arranger.edit(op, ref, key.equals("name") ? "rename" : "resize", args, result -> {
+            arranger.edit(op, ref, ARRANGER_EDITS.get(key), args, result -> {
                 last[0] = result;
                 JsonObject clip = result.getAsJsonObject("clip");
                 fields.add(
                         key,
                         Results.field(
                                 p.get(key),
-                                clip == null ? null : clip.get(key.equals("name") ? "name" : "length"),
+                                clip == null ? null : clip.get(key),
                                 Results.outcomeOf(result),
                                 null,
                                 Verification.NATIVE_READBACK));

@@ -250,6 +250,33 @@ final class ArrangerEditsTest {
     }
 
     @Test
+    void grooveFieldsAreWrittenThroughTheCursorClipAndReadBackFromIt() {
+        selectingMovesThePosition();
+        JsonObject out = f.call("clips.set", params("target", verse(), "shuffle", true, "accent", 0.75));
+        assertEquals("applied", out.get("outcome").getAsString(), out.toString());
+        assertTrue(verse.shuffle);
+        assertEquals(0.75, verse.accent);
+        assertEquals("restored", out.get("selectionSideEffect").getAsString());
+        assertEquals(verse(), out.get("ref"));
+        out = f.call("clips.set", params("target", verse(), "shuffle", true, "accent", 0.75));
+        assertEquals("already_matched", out.get("outcome").getAsString(), out.toString());
+        assertEquals(2, timeline.cursorWrites);
+    }
+
+    @Test
+    void grooveThatDoesNotReadBackIsUnknownPerField() {
+        timeline.applyCursor = false;
+        JsonObject out = f.call("clips.set", params("target", verse(), "accent", 0.9));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals(
+                "readback_mismatch",
+                out.getAsJsonObject("fields")
+                        .getAsJsonObject("accent")
+                        .get("reason")
+                        .getAsString());
+    }
+
+    @Test
     void anExpectOnTheTimingAloneIsComparedBeforeAnythingIsSelected() {
         assertRpcError(
                 "target_changed",
