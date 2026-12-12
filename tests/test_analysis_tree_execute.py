@@ -341,7 +341,8 @@ def test_the_tree_file_holds_every_node_with_its_values_and_the_file_it_was_meas
     assert Path(kick["file"]).exists()
     assert "values" in kick
     assert kick["values"]["loudness.integratedLufs"] == pytest.approx(-20.0, abs=0.1)
-    assert not {"values", "metrics"} & by_id(result)["track:Kick"].keys()  # the result pages the rows without them
+    assert by_id(result)["track:Kick"]["values"] == kick["values"]  # the paged row carries the measured values
+    assert not {"metrics", "thresholds"} & by_id(result)["track:Kick"].keys()  # but not the envelopes
     assert kick["metrics"]["loudness"]["units"]["integratedLufs"] == "LUFS"  # the envelope as audio.analyze gave it
     assert set(kick["metrics"]) == {"loudness", "spectrum"}
     assert "provenance" in kick["metrics"]["loudness"]
@@ -391,6 +392,8 @@ def test_the_next_page_is_read_from_the_stored_run_and_nothing_is_rendered_or_re
     assert (len(host.exports), len(host.calls)) == (exports, calls)
     assert page2["stored"] is True
     assert page2["runId"] == page1["runId"]
+    saved = {n["id"]: n for n in json.loads(Path(page1["tree"]["path"]).read_text(encoding="utf-8"))["nodes"]}
+    assert all(n["values"] == saved[n["id"]]["values"] for n in page2["tree"]["nodes"])
     full = run(tmp_path, host, reference=ref, limit=10)[1]["findings"]  # a new run: random Hat, but ranking stays
     assert page1["truncated"]["nextOffset"] == 1
     assert page2["truncated"]["total"] == page1["truncated"]["total"]

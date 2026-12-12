@@ -173,8 +173,8 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "{jobs, renderedSeconds, renderWallSeconds, wallSeconds, reads, cacheHits, writes}, findings ranked by range widths outside (limit/offset; "
     "truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution "
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
-    "{path, total, nodes (paged by nodeLimit/nodeOffset)}: tree.json in the run folder holds every node with its refs, "
-    "role, level, file, the unchanged audio.analyze envelopes (metrics) and their flattened values. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
+    "{path, total, nodes (paged by nodeLimit/nodeOffset)}: each node carries its values ({mode.field: number}, per-band and per-frequency entries included), so tracks and groups compare from this one call without audio.analyze per stem; "
+    "tree.json in the run folder holds every node with its refs, role, level, file, the values and the unchanged audio.analyze envelopes (metrics). Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
     "noise per node. timeoutMs (default and ceiling "
     + str(RENDER_TIMEOUT_MS)
     + ") is the wall budget of the whole call, renders included: a render that outlives its wait is followed with "
@@ -186,7 +186,8 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
     "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "
     "their noise, ranked by how many times over it; limit/offset; truncated)}; call calibrate on the first run (or on both) "
-    "so the changes have a noise, and render once after project.open before the first run."
+    "so the changes have a noise, and render once after project.open before the first run. To compare two runs call again with since=<runId> and read compare.changes; do not diff nodes by hand. "
+    "audio.compare fits files outside a run, or reference ranges, when there is no earlier run to compare with."
 )
 
 PROJECT_ANALYZE_DESCRIPTION = (
