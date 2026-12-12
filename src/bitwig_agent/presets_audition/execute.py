@@ -373,13 +373,6 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
             await steps.build_item(host, manifest, i, setup)
         except steps.Unfinished as unfinished_write:
             stop = unfinished_write.result
-            row = manifest.rows[i]
-            row.update(outcome=Outcome.UNKNOWN.value, reason=steps.reason_of(stop), message=steps.message_of(stop))
-            if "track" not in row:
-                steps.cleanup_state(manifest)["leftovers"].append(
-                    {"item": i, "step": unfinished_write.method, "reason": "not_observed", "next": "tracks.list"}
-                )
-            manifest.save()
             break
     manifest.data["fileEnd"] = max((r["plan"]["end"] for r in ready(manifest)), default=0.0) + line.tail
     if stop is not None:

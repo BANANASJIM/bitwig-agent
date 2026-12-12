@@ -479,7 +479,19 @@ def test_an_item_has_insert_or_track_never_both_or_neither():
             validate_call("presets.audition", {"items": [item]})
 
 
-SECRETS = ("Warm", "Lead", "Audition ", "Sends", "Reverb", "Bus", "/presets/", "requested", "presetName")
+SECRETS = (
+    "Warm",
+    "Lead",
+    "Audition ",
+    "Sends",
+    "Reverb",
+    "Bus",
+    "/presets/",
+    "Hidden Name",
+    "requested",
+    "presetName",
+)
+LIAR = Preset("Warm B", db=-20.0, shows_as="Hidden Name")
 
 
 def assert_blind(result, host):
@@ -496,16 +508,17 @@ def stage(tmp_path, **more):
         "Sends", Preset("Sends Sound"), sends=({"name": "Reverb", "display": "-6.0 dB", "enabled": True},)
     )
     group = Original("Bus", Preset("Bus Sound"), type="Group", is_group=True)
-    host, (lead, sends, bus), _, play = audition(
-        tmp_path, originals=(LEAD, sending, group), presets=(POLYMER_A, POLYMER_B)
-    )
+    host, (lead, sends, bus), _, play = audition(tmp_path, originals=(LEAD, sending, group), presets=(POLYMER_A, LIAR))
     return host, (lead, sends, bus), lambda items, **extra: play(items, blind=True, **{**more, **extra})
 
 
 def test_a_blind_result_names_nothing_however_the_run_ended(tmp_path, clock):
     host, (lead, sends, bus), play = stage(tmp_path)
-    mixed = [POLYMER_A, {"track": lead}, {"track": sends}, {"track": bus}, POLYMER_B]
+    mixed = [POLYMER_A, {"track": lead}, {"track": sends}, {"track": bus}, LIAR]
     assert_blind(play(mixed), host)
+    host.export_warnings = ["{track}, Warm A, Hidden Name and /presets/Warm B.bwpreset were rendered."]
+    assert_blind(play(mixed), host)
+    host.export_warnings = []
     host.export_answer = {"outcome": "not_applied", "reason": "busy", "message": "A render runs for Lead 2 and Warm A."}
     assert_blind(play(mixed), host)
     host.export_answer = {"outcome": "unknown", "reason": "not_observed", "message": "Nothing seen for Audition 1."}
@@ -594,3 +607,71 @@ def test_a_ringing_partial_last_window_ends_the_stem_at_the_file_end_and_is_a_cu
         measure.TAIL_RIGHT: channel([-90.0, -40.0, -50.0, -20.0]),
     }
     assert measure.release(found) == {"releaseSeconds": 0.35, "fileSeconds": 1.35, "tailCut": True}
+
+
+def test_a_blind_warning_that_names_a_preset_its_file_or_a_track_is_rewritten_by_item_tag(tmp_path):
+    host, (lead, _, _), play = stage(tmp_path)
+    host.export_warnings = ["{track}, Warm B, Hidden Name and /presets/Warm B.bwpreset were rendered."]
+    result = assert_blind(play([{"track": lead}, LIAR]), host)
+    (warning,) = result["warnings"]
+    tags = {"item 01", "item 02"}
+    assert set(warning.replace(" were rendered.", "").replace(" and ", ", ").split(", ")) <= tags
+
+
+def test_a_track_with_sends_beyond_the_window_or_an_enabled_send_without_a_display_is_refused(tmp_path):
+    reverb = {"name": "Reverb", "display": "-6.0 dB", "enabled": True}
+    beyond = Original("Beyond", Preset("B"), sends=(), sends_window=False)
+    blank = Original("Blank", Preset("K"), sends=({**reverb, "hide_display": True},))
+    off = Original("Off", Preset("O"), sends=({**reverb, "enabled": False, "hide_display": True},))
+    host, (a, b, c), _, play = audition(tmp_path, originals=(beyond, blank, off))
+    first, second, third = play([{"track": a}, {"track": b}, {"track": c}])["items"]
+    assert (first["reason"], second["reason"]) == ("sends_not_supported", "sends_not_supported")
+    assert "not fully observed" in first["message"]
+    assert "not fully observed" in second["message"]
+    assert third["outcome"] == "applied"
+    assert host.methods().count("tracks.duplicate") == 1
+
+
+def test_automation_clips_on_a_lane_that_cannot_be_addressed_refuse_the_row_before_any_write(tmp_path):
+    chain = Original("Chain", Preset("C"), lanes=({"name": "Filter", "count": 2, "unmapped": True, "clips": 1},))
+    host, (ref,), before, play = audition(tmp_path, originals=(chain,))
+    row = play([{"track": ref}])["items"][0]
+    assert (row["reason"], row["step"]) == ("unsupported_scope", "automation.points.set")
+    assert "Filter" in row["message"]
+    assert "automation.points.set" not in host.methods()
+    assert host.tracks == before
+
+
+def saved_state(host, rows, unknown):
+    """What a saved manifest must hold: every write that was answered is in a row, unless a write is pending."""
+    cleared = [r.get("cleared", {}) for r in rows]
+    return any("pending" in r for r in rows) or (
+        len(host.deleted_clips) <= sum(c.get("clips", 0) for c in cleared)
+        and len(host.cleared_lanes) <= sum(c.get("lanes", 0) for c in cleared)
+        and all(r.get("reason") != "not_reached" for r in rows if "track" in r and r["track"]["id"] in host.notes)
+        and unknown[0] <= sum(1 for r in rows if r["outcome"] == "unknown")
+    )
+
+
+@pytest.mark.parametrize("unknown_lane", [False, True])
+def test_no_answered_write_is_ever_missing_from_a_saved_manifest(tmp_path, monkeypatch, unknown_lane):
+    host, (lead,), _, play = audition(tmp_path)
+    unknown = [0]
+    if unknown_lane:
+
+        def lost(params):
+            unknown[0] += 1
+            return {"outcome": "unknown", "reason": "not_observed"}
+
+        host.automation_points_set = lost
+    seen = []
+    save = Manifest.save
+
+    def checked(self):
+        seen.append(saved_state(host, self.rows, unknown))
+        save(self)
+
+    monkeypatch.setattr(Manifest, "save", checked)
+    play([POLYMER_A, {"track": lead}])
+    assert seen
+    assert all(seen)

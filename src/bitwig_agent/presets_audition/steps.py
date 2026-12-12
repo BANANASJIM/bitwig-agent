@@ -97,18 +97,59 @@ async def write(  # noqa: PLR0913, PLR0917 - the host, the run, the row, the cal
         result: dict[str, Any] = await host.call(method, params, host.remaining_ms())
     except BridgeError as exc:
         row.pop("pending")
+        row.update(not_applied(exc.error["reason"], exc.error["message"], step=method))
         manifest.save()
         raise Rejected(method, exc.error["reason"], exc.error["message"]) from exc
-    outcome = result.get("outcome")
-    if record is not None and outcome in SUCCEEDED:
-        record(result)
+    ended = answered(manifest, row, method, result, record)
     row.pop("pending")
     manifest.save()
-    if outcome == Outcome.NOT_APPLIED:
-        raise Rejected(method, reason_of(result), message_of(result))
-    if outcome not in SUCCEEDED:
-        raise Unfinished(method, result)
+    if ended is not None:
+        raise ended
     return result
+
+
+def answered(
+    manifest: Manifest,
+    row: dict[str, Any],
+    method: str,
+    result: dict[str, Any],
+    record: Callable[[dict[str, Any]], None] | None,
+) -> Rejected | Unfinished | None:
+    """What a write's answer changes in the row, recorded before pending is cleared: what an applied one gives, how a
+    refused or an unobserved one ended the item, and the leftover an unobserved one may have made."""
+    outcome = result.get("outcome")
+    if outcome in SUCCEEDED:
+        if record is not None:
+            record(result)
+        return None
+    if outcome == Outcome.NOT_APPLIED:
+        row.update(not_applied(reason_of(result), message_of(result), step=method))
+        return Rejected(method, reason_of(result), message_of(result))
+    row.update(outcome=Outcome.UNKNOWN.value, reason=reason_of(result), message=message_of(result))
+    if "track" not in row:
+        cleanup_state(manifest)["leftovers"].append(
+            {"item": row["index"], "step": method, "reason": "not_observed", "next": "tracks.list"}
+        )
+    return Unfinished(method, result)
+
+
+def counted(row: dict[str, Any], what: str) -> Callable[[dict[str, Any]], None]:
+    """The record of a write that clears something of the copy: one more of `what` in the row's cleared."""
+
+    def record(_: dict[str, Any]) -> None:
+        row.setdefault("cleared", {"clips": 0, "lanes": 0})[what] += 1
+
+    return record
+
+
+def made_ready(row: dict[str, Any]) -> Callable[[dict[str, Any]], None]:
+    """The record of the notes: the row is ready to render."""
+
+    def record(_: dict[str, Any]) -> None:
+        row.update(ready=True)
+        row.pop("reason")
+
+    return record
 
 
 def identity(requested: dict[str, Any], preset: str | None) -> str:
@@ -151,12 +192,25 @@ async def open_preset(host: Host, manifest: Manifest, row: dict[str, Any], setup
     return device
 
 
+def sends_known(got: dict[str, Any]) -> bool:
+    """Whether every send of a tracks.get read, and the window they are in, was observed: an enabled send needs the
+    display of its level, which the host leaves out when it could not read it."""
+    return bool(
+        got.get("sendObservationsComplete")
+        and (got.get("sendWindow") or {}).get("complete")
+        and all(
+            s.get("enabled") is False or (s.get("enabled") and (s.get("value") or {}).get("display") is not None)
+            for s in got["sends"]
+        )
+    )
+
+
 def active_sends(sends: list[dict[str, Any]]) -> list[str]:
     """The sends of a tracks.get read that feed an effect track: enabled, and not at minus infinity."""
     return [
         f"{(s.get('effectTrack') or {}).get('name') or 'an effect track'} ({s['value']['display']})"
         for s in sends
-        if s.get("enabled") and not silent(s["value"].get("display"))
+        if s["enabled"] and not silent(s["value"]["display"])
     ]
 
 
@@ -164,7 +218,7 @@ async def refuse_sends(host: Host, source: dict[str, Any]) -> None:
     """A copy keeps its sends, and the audio they return is not in a stem of the copy: such a track is not auditioned.
     So is one whose sends were not fully observed."""
     got = await read(host, "tracks.get", {"target": source})
-    if not got.get("sendObservationsComplete"):
+    if not sends_known(got):
         raise Rejected(
             "tracks.get",
             SENDS_NOT_SUPPORTED,
@@ -212,7 +266,7 @@ async def clear_clips(host: Host, manifest: Manifest, row: dict[str, Any], copy:
     render and go with the copy."""
     listed = await read(host, "arranger.list", {"target": copy})
     for clip in listed.get("clips", ()):
-        await write(host, manifest, row, "clips.delete", {"target": clip["ref"]})
+        await write(host, manifest, row, "clips.delete", {"target": clip["ref"]}, counted(row, "clips"))
 
 
 def automation_left(lanes: list[dict[str, Any]]) -> list[str]:
@@ -230,7 +284,7 @@ async def clear_automation(host: Host, manifest: Manifest, row: dict[str, Any], 
     any lane is written: Bitwig plays the clip instead of the lane and refuses a write that reaches behind it."""
     lanes = (await read(host, "automation.lanes.list", {"target": copy}))["lanes"]
     moving = [lane for lane in lanes if lane.get("target") is not None and automation_left([lane])]
-    if held := [lane.get("name") or "an unnamed lane" for lane in moving if lane["automationClips"]]:
+    if held := [lane.get("name") or "an unnamed lane" for lane in lanes if lane["automationClips"]]:
         raise Rejected(
             "automation.points.set",
             "unsupported_scope",
@@ -238,9 +292,8 @@ async def clear_automation(host: Host, manifest: Manifest, row: dict[str, Any], 
             "cannot be cleared here (automation: keep plays them).",
         )
     for lane in moving:
-        await write(
-            host, manifest, row, "automation.points.set", {"target": lane["target"], "range": "all", "points": []}
-        )
+        clearing = {"target": lane["target"], "range": "all", "points": []}
+        await write(host, manifest, row, "automation.points.set", clearing, counted(row, "lanes"))
     return [lane.get("name") or "an unnamed lane" for lane in lanes if lane.get("target") is None]
 
 
@@ -313,9 +366,7 @@ async def build_item(host: Host, manifest: Manifest, index: int, setup: Setup) -
         pads = await pads_of(host, device) if device["name"] == plan.DRUM_MACHINE else []
         item = plan.item_plan(setup.line, pads)
         row["plan"] = dataclasses.asdict(item)
-        await write(host, manifest, row, "clips.insert", plan.clip_request(row["track"], item))
-        row.update(ready=True)
-        row.pop("reason")
+        await write(host, manifest, row, "clips.insert", plan.clip_request(row["track"], item), made_ready(row))
     except Rejected as stop:
         row.update(not_applied(stop.reason, stop.message, step=stop.step))
     manifest.save()

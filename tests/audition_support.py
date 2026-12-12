@@ -48,6 +48,7 @@ class Original:
     queued: bool = False
     no_instrument: bool = False
     sends_observed: bool = True
+    sends_window: bool = True
 
 
 @dataclass
@@ -183,7 +184,10 @@ class AuditionHost(ProjectReads, RunningRender):
         sends = [
             {
                 "ref": {"kind": "send", "track": params["target"], "index": i, "name": send["name"]},
-                "value": {"value": 0.0 if send["display"].startswith("-Inf") else 0.5, "display": send["display"]},
+                "value": {
+                    "value": 0.0 if send["display"].startswith("-Inf") else 0.5,
+                    **({} if send.get("hide_display") else {"display": send["display"]}),
+                },
                 "enabled": send["enabled"],
                 "preFader": False,
                 "mode": {"value": "post", "options": ["pre", "post"]},
@@ -195,6 +199,7 @@ class AuditionHost(ProjectReads, RunningRender):
             "ref": params["target"],
             "sends": sends,
             "sendObservationsComplete": original.sends_observed,
+            "sendWindow": {"offset": 0, "capacity": 8, "total": len(sends), "complete": original.sends_window},
             "observationsComplete": original.sends_observed,
         }
 

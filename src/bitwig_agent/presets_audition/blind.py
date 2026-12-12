@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import PurePath
 from typing import Any
 
 from bitwig_agent.analysis_tree import cache
@@ -88,12 +89,22 @@ def row_view(row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def names(row: dict[str, Any]) -> list[str]:
+    """What names an item: the name and file of a requested preset, the preset its device reports, and the id and name
+    of its track and of the track it was copied from."""
+    requested = row["requested"]
+    path = (requested.get("insert") or {}).get("path")
+    found = [requested.get("name"), row.get("presetName"), path, path and PurePath(path).stem]
+    for track in (row.get("track"), row.get("source"), requested.get("track")):
+        found += [] if track is None else [track["id"], track["name"]]
+    return [n for n in found if n]
+
+
 def hide(text: str, manifest: Manifest) -> str:
-    """text with every track of the run (its id and its name) replaced by its item's tag."""
+    """text with everything that names an item replaced by the item's tag, the longest names first."""
     for row in manifest.rows:
-        for track in (row.get("track"), row.get("source")):
-            if track is not None:
-                text = text.replace(track["id"], tag(row)).replace(track["name"], tag(row))
+        for name in sorted(names(row), key=len, reverse=True):
+            text = text.replace(name, tag(row))
     return text
 
 
