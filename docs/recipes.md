@@ -35,7 +35,7 @@ Only the end edge moves through `clips.set` `length`. To start a clip later, wit
 
 ## Wrap automation as a clip
 
-Bitwig's Wrap as Automation Clip is not offered. `automation.clips.insert` with scope `{automationClip: {start, length}}` creates an arranger automation clip on one parameter's lane (Bitwig's Insert Clip), and `automation.points.set` with that scope writes into it. Observed on 6.1.7 and 6.1.4, Insert Clip copies the lane's automation over the range into the clip and keeps the lane outside playing as before ([protocol: arranger automation clips](../PROTOCOL.md#arranger-automation-points-version-gated)). Find the lanes with `automation.lanes.list` (then `automation.points.get`); a range that overlaps another automation clip is refused as `overlap`.
+Bitwig's Wrap as Automation Clip is not offered. `automation.clips.insert` with scope `{automationClip: {start, length}}` creates an arranger automation clip on one parameter's lane (Bitwig's Insert Clip), and `automation.points.set` with that scope writes into it. Observed on 6.1.7 and 6.1.4, Insert Clip copies the lane's automation over the range into the clip and keeps the lane outside playing as before ([protocol: arranger automation clips](../PROTOCOL.md#automationpointsset)). Find the lanes with `automation.lanes.list` (then `automation.points.get`); a range that overlaps another automation clip is refused as `overlap`.
 
 ## Add zones to a multisample
 

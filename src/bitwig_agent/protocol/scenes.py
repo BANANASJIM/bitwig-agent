@@ -36,7 +36,10 @@ SCENES_LIST_DESCRIPTION = (
     "List every scene of the launcher: rows {ref, clipCount (occupied slots on the observed tracks)}. An unnamed "
     "scene has name null in its ref, so it has no rename protection: name scenes you address repeatedly. Scenes are "
     "read in windows; if the deadline passes first the result has complete=false and next={sceneOffset}: call again "
-    "with it. Does not select or move the cursor."
+    "with it. Does not select or move the cursor. Every tool that acts on an existing scene addresses it by its ref {kind scene, index, name}; "
+    "scenes.list and scenes.insert take none. The name is compared on every call, so a rename since the read is stale/target_changed with current. Bitwig labels "
+    "an unnamed scene by position, which shifts on insert or delete, so verification then relies on the count and on "
+    "named neighbours. A write to an existing scene while another operation holds the scene window at a different position, or exclusively, is busy with nothing changed; operations at the same position can share the window, and scenes.insert does not need it."
 )
 SCENES_INSERT_DESCRIPTION = (
     f"Append empty scene(s) at the END of the scene list (count 1..{MAX_SCENES_PER_INSERT}, default 1), so existing "
@@ -61,12 +64,15 @@ SCENES_DUPLICATE_DESCRIPTION = (
     "Duplicate one scene with its clips; the copy goes directly after the source (Bitwig's Duplicate) and its ref is "
     "returned. Verified by the scene count and the neighbouring names inside the scene window: outcome applied; "
     "otherwise unknown (reason not_observed): inspect scenes.list, never blindly repeat. Needs a settled project and "
-    "no pending launcher operation; an unresolved launcher mutation refuses it until you inspect and ack the hold."
+    "no pending launcher operation (busy/unresolved while a launcher cursor operation is pending or a launcher mutation "
+    "is unresolved, because it shifts the slot rows holds are keyed on: inspect and ack the hold). The result carries "
+    "sceneCountBefore."
 )
 SCENES_DELETE_DESCRIPTION = (
     "Delete one scene AND the clips in its row (Bitwig's Delete; clipsDeleted in the result says how many). Needs a "
-    "stopped transport, recording/automation off, none of the scene's clips playing, queued or recording, and at "
-    "least two scenes. Later scenes shift up, so refs of them change. Verified by the count and the remaining names "
+    "stopped transport, recording/automation off, none of the scene's clips playing, queued or recording (else "
+    "unsafe_state), and at least two scenes (else limit_reached); busy/unresolved while a launcher cursor operation is "
+    "pending or a launcher mutation is unresolved. Later scenes shift up, so refs of them change. Verified by the count and the remaining names "
     "inside the scene window: outcome applied; otherwise unknown (reason not_observed): inspect scenes.list, never "
     "blindly repeat."
 )
