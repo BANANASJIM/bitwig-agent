@@ -1,0 +1,350 @@
+{
+  "format": 1,
+  "date": "2026-12-12",
+  "host": {
+    "version": "6.1.10",
+    "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
+    "platform": "linux"
+  },
+  "extension": {
+    "commit": "0902fd1d",
+    "build": "0902fd1d+58e2bd7c2781"
+  },
+  "checks": [
+    {
+      "capability": "browser.preset-search",
+      "methods": {
+        "presets.search": "sha256:cfec7cc9597b35b87ec1a9d3eef433a30aa59f28d0489d50eef123cbf5b155eb"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.sends",
+      "methods": {
+        "tracks.sends.set": "sha256:df04e1ed3e154a2cab62f464bd187f5fcf4fd17a4913b6e64ed16de0ebf9e68d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "mix.send-mode",
+      "methods": {
+        "tracks.sends.set": "sha256:df04e1ed3e154a2cab62f464bd187f5fcf4fd17a4913b6e64ed16de0ebf9e68d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.read",
+      "methods": {
+        "automation.lanes.list": "sha256:abce81ec8890cf8e82608fcf0fb299f250f2516856e6139c7ab7eb97c71ba986",
+        "automation.points.get": "sha256:3676139fa1622d83e6cc8800f49c7832b0f2678e0d74060ae4d6da9b71a160f0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.write",
+      "methods": {
+        "automation.points.set": "sha256:969e0eefb7c0856d0d7c2b85d366c1413e6791f8c40ee5e1671e8e510dfd620e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.any-parameter",
+      "methods": {
+        "automation.points.set": "sha256:969e0eefb7c0856d0d7c2b85d366c1413e6791f8c40ee5e1671e8e510dfd620e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.transport-lanes",
+      "methods": {
+        "automation.points.get": "sha256:3676139fa1622d83e6cc8800f49c7832b0f2678e0d74060ae4d6da9b71a160f0",
+        "automation.points.set": "sha256:969e0eefb7c0856d0d7c2b85d366c1413e6791f8c40ee5e1671e8e510dfd620e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.midi-lanes",
+      "methods": {
+        "tracks.get": "sha256:24014fcdcb59680d7eaea28b94410296ce9ce2d5456e137e841aad5e9f3bb96c",
+        "automation.points.get": "sha256:3676139fa1622d83e6cc8800f49c7832b0f2678e0d74060ae4d6da9b71a160f0",
+        "automation.points.set": "sha256:969e0eefb7c0856d0d7c2b85d366c1413e6791f8c40ee5e1671e8e510dfd620e"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.clips",
+      "methods": {
+        "automation.clips.insert": "sha256:03bd14b713efc958f5f0048af3099fd9a94aff8ad1ecc7119484501de7292447"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "automation.in-clips",
+      "methods": {
+        "automation.points.get": "sha256:3676139fa1622d83e6cc8800f49c7832b0f2678e0d74060ae4d6da9b71a160f0",
+        "automation.points.set": "sha256:969e0eefb7c0856d0d7c2b85d366c1413e6791f8c40ee5e1671e8e510dfd620e",
+        "automation.clips.insert": "sha256:03bd14b713efc958f5f0048af3099fd9a94aff8ad1ecc7119484501de7292447"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.to-arranger",
+      "methods": {
+        "clips.copy": "sha256:43fa20a6f15f4d80b888f551dffbd8bcd6ce2145d3165dc86b210dea0ff0d68d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.arranger-copy",
+      "methods": {
+        "clips.copy": "sha256:43fa20a6f15f4d80b888f551dffbd8bcd6ce2145d3165dc86b210dea0ff0d68d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.copy",
+      "methods": {
+        "clips.copy": "sha256:43fa20a6f15f4d80b888f551dffbd8bcd6ce2145d3165dc86b210dea0ff0d68d"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.alias",
+      "methods": {
+        "clips.copy": "sha256:43fa20a6f15f4d80b888f551dffbd8bcd6ce2145d3165dc86b210dea0ff0d68d",
+        "clips.transform": "sha256:05a81a0a961a8f1b909d1d03d78bff132a6ca250e763b2550808ff4139032e52"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.resize",
+      "methods": {
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.loop",
+      "methods": {
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.delete-rename",
+      "methods": {
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b",
+        "clips.delete": "sha256:bc95d62bdf8a14734bb2ab62eb7ab1d3549c9f8690cf7dbbc76335d75d885b99"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.split",
+      "methods": {
+        "clips.split": "sha256:3a946d53d9a00499543e7ecd51aa3a586bd1a23ad9336438563ad80dd4738117"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arranger-clips.consolidate",
+      "methods": {
+        "clips.consolidate": "sha256:1fb9011e3a4058f40389f32e3950e1cab83275fce64c61648c32de28c1ff93e5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.time-selection",
+      "methods": {
+        "arranger.selection.get": "sha256:57b92f6ca4bf29a0f79fb2f9b939bf6b468a9c97b578e38f856d7d6c2258747b",
+        "arranger.selection.set": "sha256:16eed847c63145be82f886648bcf2aa1e3f83cf8f0c61eb160d42e0099c8c09f"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.time-menu",
+      "methods": {
+        "arranger.time": "sha256:10bc6a298c740c518f8144ed01e4017866d32d064a9e84a22995a8a7d33d3698"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-name-color",
+      "methods": {
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-timing",
+      "methods": {
+        "clips.get": "sha256:0433f518041cf70c270594c7a2603c2e09afc8b2718e5eabe8ac1246b1ceda08",
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.clip-groove",
+      "methods": {
+        "clips.set": "sha256:03bd66e49b14c26242f9024b825eae38f32a7178cb31ba267a0430b0edb9c22b"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "launcher.double-content",
+      "methods": {
+        "clips.transform": "sha256:05a81a0a961a8f1b909d1d03d78bff132a6ca250e763b2550808ff4139032e52"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.draw",
+      "methods": {
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.chance",
+      "methods": {
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes.expression",
+      "methods": {
+        "notes.get": "sha256:76892c8520075b3d7478cf24a6b3078aa1a4b9f2d27b5f8797cdad5a4f02b5c4",
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "operators.repeats",
+      "methods": {
+        "notes.set": "sha256:f2ec4a61a90237eccf4db4da5578cc49d4d28c8e95d807d5bad648703ced8b94"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.insert-in-group",
+      "methods": {
+        "tracks.insert": "sha256:7148acbf2ee0527643a7f0e20587a40a8f9e03180ccf7ad3bc8418b41544f5fc"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.meter",
+      "methods": {
+        "meters.get": "sha256:d9f130d3a2b9007972a06472ad37321c79bd0b4f6c77f972c9748b98126865d5"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "project.export-audio",
+      "methods": {
+        "export.audio": "sha256:633b092771a08c02b4b4982a759e8dcceb571ac69bbbc66ac311661e65b85f85"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.bounce-new-track",
+      "methods": {
+        "tracks.bounce": "sha256:2663fb9b85427b8015f54c142197533b041cb85c7411f2254549ef530a0a83f3"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "notes-audio.bounce-in-place",
+      "methods": {
+        "tracks.bounce": "sha256:2663fb9b85427b8015f54c142197533b041cb85c7411f2254549ef530a0a83f3"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.reverse-pitch",
+      "methods": {
+        "clips.transform": "sha256:05a81a0a961a8f1b909d1d03d78bff132a6ca250e763b2550808ff4139032e52",
+        "clips.pitch": "sha256:4ea311e90a9e863adcc52d8423180590c29e8d4e9fe71932f66284ba92bb9b08"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.event-tempo",
+      "methods": {
+        "clips.transform": "sha256:05a81a0a961a8f1b909d1d03d78bff132a6ca250e763b2550808ff4139032e52",
+        "clips.stretch": "sha256:29274b988481a098f7ee767df88e456954fee5c0e5687a974c6c6bd58852cb33"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "audio.fades",
+      "methods": {
+        "clips.transform": "sha256:05a81a0a961a8f1b909d1d03d78bff132a6ca250e763b2550808ff4139032e52",
+        "clips.fades.set": "sha256:7c7a31573fc130dbc4bfd1c94bee686d0ecf49fd6c230c2a56454d54b89438dc"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.delete",
+      "methods": {
+        "tracks.delete": "sha256:17c7ee7cf02380761115aecb6f5d997f19319185d82b7b7492890425f350e0c0"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.ungroup",
+      "methods": {
+        "tracks.ungroup": "sha256:570192330909350b88db4af9e5dc4fb40a55443e5d21e89d0cedd6d8fe2596f2"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    },
+    {
+      "capability": "arrange.tracks.group",
+      "methods": {
+        "tracks.group": "sha256:491992ef6e826af6c3deb87cf730a11f0f4e2b2b2f4a4b3303e9acae331d55e8"
+      },
+      "result": "pass",
+      "judgement": "agent"
+    }
+  ],
+  "evidence": "sha256:941f20f5040106b2"
+}
