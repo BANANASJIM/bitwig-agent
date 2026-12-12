@@ -44,7 +44,7 @@ verse  bars 9-24   Drums A, Bass A, Pad
 drop   bars 25-32  Drums B, Bass B, Pad
 ```
 
-Then send it as one `batch`, one call per line, positions in beats (4/4: bar 9 is beat 32). Clip refs come from `launcher list`, track refs from `tracks list`. `clips.copy` only copies onto the clip's own track (another track is `unsupported_scope`), so each `to.track` must be the track that holds its `from` clip; a section on another track needs a clip made there (`clips.insert`):
+Then send it as one `batch`, one call per line, positions in beats (4/4: bar 9 is beat 32). Clip refs come from `launcher list`, track refs from `tracks list`. `clips.copy` of a launcher clip only copies onto the clip's own track (another track is `unsupported_scope`; an arranger clip can go to any track, see below), so each `to.track` must be the track that holds its `from` clip; a section on another track needs a clip made there (`clips.insert`):
 
 ```sh
 bitwig-agent batch <<'EOF'

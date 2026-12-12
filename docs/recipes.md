@@ -7,6 +7,7 @@ What each method does and refuses is in its `bitwig-agent help <method>`; what i
 | Goal | Direct path | Other path | What it costs | Verify |
 |---|---|---|---|---|
 | [Set a parameter to a value it shows](#set-a-parameter-to-a-value-it-shows) | `parameters.set` `{display: "-3 dB"}` | `parameters.list`, then `parameters.set` with a normalized value, adjusted until the display matches | You search the value; works while playing | The display Bitwig shows after each write |
+| [Duck a section by N dB](#duck-a-section-by-n-db) | `automation.points.set` `shift: {range, offset: -3}` | `automation.points.set` with `points` over the range | Steps at the range edges; a lane with no points is drawn, not shifted | `automation.points.get` before and after, and the lane's `pointsHash` |
 | [Export in real time](#export-in-real-time) | none | `export.audio` (offline) | Hardware audio paths are not rendered | The files exist and measure as expected (`audio.analyze`) |
 | [Move a timeline clip's start](#move-a-timeline-clips-start) | none (`clips.set` `length` moves the end) | `clips.split` at the new start, then `clips.delete` the first part (transport stopped) | Later only; the part before the cut is deleted | The timeline shows the clip starting at the cut, ending where it did |
 | [Wrap automation as a clip](#wrap-automation-as-a-clip) | none | `automation.clips.insert` `{automationClip: {start, length}}` per lane | One parameter per call | The new clip's points, and the lane playing as before around it |
