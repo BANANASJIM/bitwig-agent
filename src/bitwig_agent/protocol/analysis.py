@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
-from bitwig_agent.protocol.annotations import EDIT
+from bitwig_agent.protocol.annotations import STEER
 from bitwig_agent.protocol.audio import Range, json_path
 from bitwig_agent.protocol.base import (
     Nonempty,
@@ -162,7 +162,7 @@ class ProjectAnalyzeTreeArgs(StrictModel):
 
 PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "Hierarchical audio analysis of the open project in one pass (client-side; needs the optional audio extra and the "
-    "transport stopped): reads the tracks, clips, notes and devices (nothing in the project is written or selected), "
+    "transport stopped): reads the tracks, clips, notes and devices (nothing in the project is written or selected; the only files it writes are the renders and the run folder under cacheDir), "
     "classifies each track and group, then renders the mix, every group and every track that plays in the span in ONE "
     "export.audio job (FLAC 24-bit, post_fader; tailBeats extra render after end, analysed only up to end), measures each "
     "stem with audio.analyze (modes) and compares it with the range of its reference level: mix, group:<role>, "
@@ -174,7 +174,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution "
     "{parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree "
     "{path, total, nodes (paged by nodeLimit/nodeOffset)}: each node carries its values ({mode.field: number}, per-band and per-frequency entries included), so tracks and groups compare from this one call without audio.analyze per stem; "
-    "tree.json in the run folder holds every node with its refs, role, level, file, the values and the unchanged audio.analyze envelopes (metrics). Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
+    "tree.json in the run folder holds every node with its refs, role, level, file, the values and the unchanged audio.analyze envelopes (metrics). --format=jsonl|csv|tsv [--fields=label,role.role,values.loudness.integratedLufs] prints one row per tree node. Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds "
     "noise per node. timeoutMs (default and ceiling "
     + str(RENDER_TIMEOUT_MS)
     + ") is the wall budget of the whole call, renders included: a render that outlives its wait is followed with "
@@ -234,6 +234,7 @@ SPECS: dict[str, ToolSpec] = {
             {"start": 32, "end": 64, "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}},
         ),
         host=False,
-        annotations=EDIT,
+        annotations=STEER,
+        records="tree.nodes",
     ),
 }

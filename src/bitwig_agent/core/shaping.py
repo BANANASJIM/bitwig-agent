@@ -76,20 +76,22 @@ def split(name: str, arguments: Mapping[str, Any]) -> tuple[dict[str, Any], Shap
     return arguments, shape
 
 
-def is_partial(result: dict[str, Any], returned: int) -> bool:
-    """A window decides alone: its complete flag, else offset + returned < total; top-level complete only without one."""
+def is_partial(result: dict[str, Any], key: str, returned: int) -> bool:
+    """A window decides alone: its complete flag, else offset + returned < total; without one, the complete flag or
+    a truncated note beside the records."""
     window = result.get("window")
     if not isinstance(window, dict):
-        return result.get("complete") is False
+        beside = rows.lookup(result, key.rpartition(".")[0])[1] if "." in key else result
+        return result.get("complete") is False or (isinstance(beside, dict) and "truncated" in beside)
     if "complete" in window:
         return window["complete"] is False
     offset, total = window.get("offset", 0), window.get("total")
     return isinstance(offset, int) and isinstance(total, int) and offset + returned < total
 
 
-def partial_warning(name: str, result: dict[str, Any], returned: int) -> tuple[dict[str, str], ...]:
+def partial_warning(name: str, result: dict[str, Any], key: str, returned: int) -> tuple[dict[str, str], ...]:
     """One warning when a record list covers only part of what exists."""
-    if not is_partial(result, returned):
+    if not is_partial(result, key, returned):
         return ()
     paging = [f["name"] for f in views.fields(name) if PAGING.search(f["name"])]
     how = f"page with {' / '.join(paging)}" if paging else "this method has no paging fields: narrow the request"
@@ -97,24 +99,29 @@ def partial_warning(name: str, result: dict[str, Any], returned: int) -> tuple[d
 
 
 def apply(name: str, result: dict[str, Any], shape: Shape) -> Shaped:
-    """The result in the requested shape; ValueError when it lacks what the shape needs."""
-    if shape.plain or "outcome" in result:
+    """The result in the requested shape: a result whose record list is not there (a running handle, a failure that
+    came after the read) is returned as it is. ValueError when a text view lacks what it needs."""
+    if shape.plain:
         return Shaped(result)
     if shape.format in views.text_views_of(name):
+        if "outcome" in result:
+            return Shaped(result)
         return Shaped(
             result, text_views.render(name, shape.format, result), text_views.warnings(name, shape.format, result)
         )
     key = str(views.records(name))
-    records = rows.records_of(result, key)
+    records = rows.records_at(result, key)
+    if records is None:
+        return Shaped(result)
     warnings: tuple[dict[str, str], ...] = ()
     if shape.fields:
         records, unknown = rows.project(records, shape.fields)
         if unknown:
             warnings = ({"warning": "unknown_field", "message": "No record has: " + "; ".join(unknown)},)
     if shape.format == JSON:
-        return Shaped({**result, key: records}, warnings=warnings)
+        return Shaped(rows.replace_at(result, key, records), warnings=warnings)
     text = rows.lines(records) if shape.format == "jsonl" else rows.table(shape.format, records, shape.fields)
-    return Shaped(result, text, warnings + partial_warning(name, result, len(records)))
+    return Shaped(result, text, warnings + partial_warning(name, result, key, len(records)))
 
 
 def warning_lines(shaped: Shaped) -> str:
