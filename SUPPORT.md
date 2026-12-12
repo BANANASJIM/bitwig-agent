@@ -11,3 +11,4 @@ There is no paid support or response-time commitment; issues are answered as tim
 Questions about Bitwig Studio itself (licensing, the GUI, sound design) belong with [Bitwig's own support](https://www.bitwig.com/support/). Questions about your MCP client belong with that client's project.
 
 Participation follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
