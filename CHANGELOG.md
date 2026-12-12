@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Changed
+
+- `project.analyzeTree` nodes now carry their measured `values` (`{mode.field: number}`) in the paged result and in `run=` paging, so one call compares tracks and groups without `audio.analyze` per stem; the description says to compare two runs with `since=` (and `calibrate`) and when `audio.compare` fits.
+
 ### Breaking changes
 
 - A long job (`export.audio`, `tracks.bounce`, `project.saveAs`, `project.save {collect}`) that outlives its wait returns a running handle `{job:{id, method, state:"running", progress:{phase, elapsedMs}}, next}` with no `outcome`, not `{outcome:"unknown", reason:"deadline", job:"<id>"}`. CLI exit code 4 means still running (it was 3); MCP `isError` is false; `batch` stops at the handle and returns it as the batch result. `unknown` is left for genuine uncertainty (no native job, a readback mismatch, a transport break after dispatch, which carries `job:{id, method, state:"unknown"}`).

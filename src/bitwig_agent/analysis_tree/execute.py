@@ -45,7 +45,7 @@ FILE_TYPE = "flac"
 BIT_DEPTH = 24
 TREE = "tree.json"
 RESULT = "result.json"
-HEAVY = ("values", "metrics", "thresholds")  # per-node data of tree.json that the paged rows leave out
+HEAVY = ("metrics", "thresholds")  # per-node data of tree.json that the paged rows leave out
 
 
 class Host:
