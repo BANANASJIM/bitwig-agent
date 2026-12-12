@@ -34,6 +34,8 @@ BOUNDS = (
     ("maxLength", "length ≤"),
     ("minItems", "items ≥"),
     ("maxItems", "items ≤"),
+    ("minProperties", "entries ≥"),
+    ("maxProperties", "entries ≤"),
 )
 BAR = 20
 PATTERN_WIDTH = 40
@@ -74,14 +76,19 @@ def cell(text: object) -> str:
 
 
 def limits(prop: dict[str, Any]) -> list[str]:
-    """The bounds a schema property states itself or through its non-null union branches, and a short const."""
+    """The bounds a schema property states itself, per non-null union branch when it has several, and a short const."""
     out = [f"{symbol} {prop[key]}" for key, symbol in BOUNDS if key in prop]
     if "const" in prop:
         out.append(f"= {json.dumps(prop['const'])}")
     if len(prop.get("pattern", "")) <= PATTERN_WIDTH and "pattern" in prop:
         out.append(f"pattern `{prop['pattern']}`")
-    for branch in prop.get("anyOf", ()):
-        out += [item for item in limits(branch) if item not in out]
+    branches = [branch for branch in prop.get("anyOf", ()) if branch.get("type") != "null"]
+    for branch in branches:
+        found = limits(branch)
+        if len(branches) > 1 and found:
+            out.append(f"{views.type_label(branch)}: {', '.join(found)}")
+        else:
+            out += [item for item in found if item not in out]
     if isinstance(prop.get("items"), dict):
         out += [f"each {item}" for item in limits(prop["items"])]
     return out
@@ -131,7 +138,7 @@ def type_section(name: str, definition: dict[str, Any], types: dict[str, Any]) -
 def method_section(name: str, spec: ToolSpec, types: dict[str, Any]) -> list[str]:
     facts = [
         views.effect(name),
-        "host call" if spec.host else "client-side, no host call",
+        "host call" if spec.host else "client-side, may call the host",
         *([f"requires {', '.join(f'`{item}`' for item in spec.requires)}"] if spec.requires else []),
         *([f"rows under `{spec.records}`"] if spec.records else []),
         *([f"views {', '.join(f'`format={view}`' for view in spec.views)}"] if spec.views else []),

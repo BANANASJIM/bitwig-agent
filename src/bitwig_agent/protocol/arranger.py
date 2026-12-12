@@ -61,7 +61,7 @@ class ArrangerTimeArgs(StatusArgs):
 
 ARRANGER_TIME_DESCRIPTION = (
     "Bitwig's arranger Time menu on a beat range of some tracks' main clip lanes: insertSilence (Insert Silence), "
-    "remove (Remove Time) or duplicate (Duplicate Time). A clip that crosses "
+    "remove (Remove Time) or duplicate (Duplicate Time). range.tracks lists each track once and range.end is after range.start. A clip that crosses "
     "range.start (or range.end, for remove and duplicate) is refused before anything changes (clips.split it "
     "first) as invalid_params; a track that is not audio, instrument or hybrid is unsupported_scope. insertSilence "
     "moves clips from start on later by end - start; remove deletes the clips inside [start, end) and moves later "

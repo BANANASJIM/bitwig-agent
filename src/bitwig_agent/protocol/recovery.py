@@ -29,7 +29,7 @@ ACK_DESCRIPTION = (
     "first re-reads the device graph and stays if it is inconsistent. In-flight holds (ackable=false) are refused "
     "as busy. A long job's hold becomes ackable once its request returned: ack then gives the job up so the domain "
     "admits writes again while the native work may still finish (jobs.get keeps reporting it, acknowledged:true). "
-    'Result {outcome:"applied", id, released}; an unknown id is stale/unknown_hold. Holds live in the extension\'s memory: reloading it clears them without settling the pending native work, except Grid device holds, which survive a reload until acked.'
+    'Result {outcome:"applied", id, released}; a Grid device hold returns {outcome:"applied", recorded?, found {moduleCount, modulesBefore?, connectionCount, module?}, next, target} instead, and an inconsistent graph is readback_mismatch with the hold kept; an unknown id is stale/unknown_hold. Holds live in the extension\'s memory: reloading it clears them without settling the pending native work, except Grid device holds, which survive a reload until acked.'
 )
 JOBS_GET_DESCRIPTION = (
     "Follow a long job (export.audio, tracks.bounce, project.saveAs) that outlived its wait: that call returned "
