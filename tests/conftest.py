@@ -9,6 +9,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from bitwig_agent.analysis_tree import pool
 from bitwig_agent.core.invoke import invoke
 from bitwig_agent.frontends.mcp import envelope_result
 from bitwig_agent.protocol import TOOLS
@@ -115,3 +116,12 @@ class CoreCaller:
 async def core(host, all_methods, monkeypatch):
     monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
     return CoreCaller()
+
+
+@pytest.fixture
+def in_process_pool(monkeypatch):
+    async def completed(fn, tasks):
+        for key, args in tasks.items():
+            yield key, fn(*args)
+
+    monkeypatch.setattr(pool, "completed", completed)

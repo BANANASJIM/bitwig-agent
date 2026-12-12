@@ -963,3 +963,68 @@ class ReadsProject:
         if method == "project.read":
             return await project_read(self.read, params)
         return await self.read(method, params, timeout_ms)
+
+
+class RunningRender:
+    """What a host that renders in a job answers: the result itself, or while `follows` a running handle that
+    jobs.get returns for `running` more calls and then ends as the original result."""
+
+    JOB = "render:a1b2c3:1"
+    follows = False
+    running = 0
+    finished: dict[str, Any]
+
+    def followed(self, result):
+        if not self.follows:
+            return result
+        self.finished = result
+        return self.handle()
+
+    def rendered(self, params, signals):
+        """The export.audio result: one stereo FLAC per source, in order, each reported with its source."""
+        import numpy as np  # noqa: PLC0415 - the optional audio extra
+        import soundfile as sf  # noqa: PLC0415 - the optional audio extra
+
+        files = []
+        for i, (source, signal) in enumerate(zip(params["sources"], signals, strict=True)):
+            path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
+            sf.write(path, np.stack([signal, signal], axis=1), 48000, subtype="PCM_24")
+            files.append({"source": source, "file": str(path)})
+        return self.followed({"outcome": "applied", "files": files})
+
+    def handle(self):
+        job = {"id": self.JOB, "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
+        return {"job": job, "next": f"Follow it with jobs.get {self.JOB}; never resend it."}
+
+    def jobs_get(self, params):
+        if params["id"] != self.JOB:
+            raise bridge_error("target_not_found", f"No current job has id {params['id']}.")
+        if self.running > 0:
+            self.running -= 1
+            return self.handle()
+        return {**self.finished, "job": {"id": params["id"], "method": "export.audio", "state": "completed"}}
+
+
+ARRANGER_FRAME = {
+    "markers": [],
+    "markersComplete": True,
+    "tempo": 120,
+    "timeSignature": "4/4",
+    "window": {"complete": True},
+}
+
+
+class ProjectReads:
+    """The reads of a project that a song acquisition makes, besides the track and arranger lists."""
+
+    async def read(self, method, params):
+        return getattr(self, method.replace(".", "_"))(params)
+
+    def arranger_list(self, params):
+        return {"clips": [], **ARRANGER_FRAME}
+
+    def project_key_get(self, params):
+        return {"root": {"label": "F"}, "scale": {"label": "Major"}, "scaleName": None}
+
+    def automation_points_get(self, params):
+        return {"points": [], "truncated": False}

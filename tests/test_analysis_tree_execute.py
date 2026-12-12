@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from audio_support import RATE, tone
-from fakes import project_read, track_ref
+from fakes import ARRANGER_FRAME, ProjectReads, RunningRender, project_read, track_ref
 
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
@@ -25,14 +25,7 @@ from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
 
-
-@pytest.fixture(autouse=True)
-def in_process_pool(monkeypatch):
-    async def completed(fn, tasks):
-        for key, args in tasks.items():
-            yield key, fn(*args)
-
-    monkeypatch.setattr(execute.pool, "completed", completed)
+pytestmark = pytest.mark.usefixtures("in_process_pool")
 
 
 def uuid(n):
@@ -57,15 +50,11 @@ def clip(track, start, length=8):
 
 ARRANGER = {
     "clips": [clip(KICK, 0), clip(HAT, 0), clip(BASS, 0), clip(IDLE, 64, 4), clip(MUTED, 0)],
-    "markers": [],
-    "markersComplete": True,
-    "tempo": 120,
-    "timeSignature": "4/4",
-    "window": {"complete": True},
+    **ARRANGER_FRAME,
 }
 
 
-class TreeHost:
+class TreeHost(ProjectReads, RunningRender):
     """tracks.list, arranger.list, notes, devices and routing of a small grouped project, and export.audio."""
 
     def __init__(self, folder: Path, answer=None):
@@ -76,9 +65,6 @@ class TreeHost:
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
         self.hat_noise: dict[int, float] = {}  # export number -> noise of the Hat in it (default 0.003)
-        self.running = 0
-        self.follows = False
-        self.finished: dict = {}
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
@@ -86,9 +72,6 @@ class TreeHost:
         if method == "project.read":
             return await project_read(self.read, params)
         return await self.read(method, params)
-
-    async def read(self, method, params):
-        return getattr(self, method.replace(".", "_"))(params)
 
     def status(self, params):
         return {"projectName": "Tree Test"}
@@ -114,12 +97,6 @@ class TreeHost:
         pitch = {KICK["id"]: 36, HAT["id"]: 42, BASS["id"]: 36}.get(params["target"]["track"]["id"], 60)
         return {"notes": [{"beat": 0, "pitch": pitch, "velocity": 90, "duration": 1}], "complete": True}
 
-    def project_key_get(self, params):
-        return {"root": {"label": "F"}, "scale": {"label": "Major"}, "scaleName": None}
-
-    def automation_points_get(self, params):
-        return {"points": [], "truncated": False}
-
     def devices_list(self, params):
         return {"devices": []}
 
@@ -132,30 +109,14 @@ class TreeHost:
         self.exports.append(params)
         seconds = (params["end"] - params["start"]) * 0.5
         count = len(self.exports)
-        files = []
-        for i, source in enumerate(params["sources"]):
+        signals = []
+        for source in params["sources"]:
             key = "master" if source == "master" else source["id"]
             signal = tone(seconds, self.levels[key])
             if key == HAT["id"]:  # a random element: every render differs
                 signal = signal + np.random.default_rng(count).normal(0, self.hat_noise.get(count, 0.003), signal.shape)
-            path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
-            sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
-            files.append({"source": source, "file": str(path)})
-        result = {"outcome": "applied", "files": files}
-        if not self.follows:
-            return result
-        self.finished = result
-        return self.handle()
-
-    def handle(self):
-        job = {"id": "render:1", "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
-        return {"job": job, "next": "Follow it with jobs.get render:1; never resend it."}
-
-    def jobs_get(self, params):
-        if self.running > 0:
-            self.running -= 1
-            return self.handle()
-        return {**self.finished, "job": {"id": params["id"], "method": "export.audio", "state": "completed"}}
+            signals.append(signal)
+        return self.rendered(params, signals)
 
 
 def reference_file(folder: Path) -> str:
@@ -270,7 +231,7 @@ def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_
     result = stopped.value.result
     assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
     assert "job" not in result
-    assert "jobs.get render:1" in result["next"]
+    assert f"jobs.get {host.JOB}" in result["next"]
     assert "not reused" in result["next"]
     assert now[0] == 5.0
     assert host.calls.count("export.audio") == 1
@@ -290,17 +251,19 @@ def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
     assert "jobs.get" not in host.calls
 
 
-def test_a_followed_render_that_ends_in_an_error_stops_the_run_with_that_error(tmp_path, monkeypatch):
+def test_a_followed_render_whose_job_cannot_be_read_ends_unknown_not_as_an_error(tmp_path, monkeypatch):
     host = TreeHost(tmp_path)
     host.follows = True
 
     def gone(self, params):
-        raise bridge_error("target_not_found", "No current job has id render:1.")
+        raise bridge_error("target_not_found", f"No current job has id {self.JOB}.")
 
     monkeypatch.setattr(TreeHost, "jobs_get", gone)
-    with pytest.raises(BridgeError) as stopped:
+    with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.error["reason"] == "target_not_found"
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "target_not_found")
+    assert "never resend" in result["next"]
 
 
 def test_a_followed_render_that_ends_unknown_is_never_retried(tmp_path, monkeypatch):
@@ -309,7 +272,7 @@ def test_a_followed_render_that_ends_unknown_is_never_retried(tmp_path, monkeypa
     unknown = {"outcome": "unknown", "reason": "readback_mismatch", "message": "m", "next": "Inspect the files."}
 
     def ended(self, params):
-        return {**unknown, "job": {"id": "render:1", "method": "export.audio", "state": "completed"}}
+        return {**unknown, "job": {"id": self.JOB, "method": "export.audio", "state": "completed"}}
 
     monkeypatch.setattr(TreeHost, "jobs_get", ended)
     with pytest.raises(HostChanged) as stopped:
@@ -603,14 +566,14 @@ def test_a_render_that_ends_unknown_is_an_unknown_result_and_is_never_retried(tm
     answer = {
         "outcome": "unknown",
         "reason": "deadline",
-        "job": "render:1",
+        "job": TreeHost.JOB,
         "message": "still running",
-        "next": "Follow job render:1 with jobs.get.",
+        "next": f"Follow job {TreeHost.JOB} with jobs.get.",
     }
     host = TreeHost(tmp_path, answer)
     with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.result["job"] == "render:1"
+    assert stopped.value.result["job"] == TreeHost.JOB
     assert stopped.value.result["outcome"] == "unknown"
     assert host.calls.count("export.audio") == 1
 
@@ -771,6 +734,10 @@ def test_cache_runs_metrics_and_the_cap(tmp_path, monkeypatch):
     project.mkdir()
     old, _ = cache.new_run(project, "abcdef123456")
     (project / old / "x.bin").write_bytes(b"x" * 100)
+    (project / old / execute.RESULT).write_text("{}", encoding="utf-8")
+    foreign = project / "not-a-run"
+    foreign.mkdir()
+    (foreign / "mine.bin").write_bytes(b"z" * 500)
     newer = project / "z-newer"
     newer.mkdir()
     (newer / "y.bin").write_bytes(b"y" * 100)
@@ -779,9 +746,10 @@ def test_cache_runs_metrics_and_the_cap(tmp_path, monkeypatch):
     assert cache.load_metric(project, key) is None
     cache.store_metric(project, key, measured)
     assert cache.load_metric(project, key) == measured
-    assert cache.prune(project, newer, cap=10**9) == []
-    assert cache.prune(project, newer, cap=150) == [old]
+    assert cache.prune(project, newer, execute.finished_run, cap=10**9) == []
+    assert cache.prune(project, newer, execute.finished_run, cap=150) == [old]
     assert not (project / old).exists()
+    assert (foreign / "mine.bin").exists()
     assert newer.exists()
     assert (project / cache.METRICS).exists()
 

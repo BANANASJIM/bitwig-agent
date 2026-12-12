@@ -1,0 +1,433 @@
+"""presets.audition: put each preset on its own temporary track of the open project, play the same phrase and key sweep
+on all of them, render every stem in one export.audio job, delete exactly the tracks the run inserted and measure.
+
+Order of one run: the baseline (song.view's hash and the track ids), the tracks (`steps`), one export.audio, the
+deletion, the same baseline again, the measurements (`measure`) and the equal-loudness copies (`match`). Each write is
+recorded in manifest.json before it is dispatched and settled after: a write left pending in a stored run is unknown
+and is never done again. A render that outlives the call's budget returns its running job and the runId; `run=`
+follows that job, deletes, measures and presents, and never inserts or renders again.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from bitwig_agent.analysis import paging
+from bitwig_agent.analysis_tree import cache
+from bitwig_agent.analysis_tree.execute import Host, export_params, files_by_source, measure_stems, tempo_args
+from bitwig_agent.audio import pipewire
+from bitwig_agent.core import jobs
+from bitwig_agent.errors import NOT_REACHED, BridgeError, HostChanged, bridge_error, not_applied, unknown_result
+from bitwig_agent.presets_audition import match, measure, plan, steps
+from bitwig_agent.presets_audition.manifest import DISPATCHING, DONE, EXPORTING, RENDERED, WRITING, Manifest, finished
+from bitwig_agent.protocol import invalid_params_message, validate_call
+from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
+from bitwig_agent.protocol.devices import TRACK_REF
+from bitwig_agent.protocol.presets import AUDITION_PAGE
+from bitwig_agent.song import view as song_view
+
+AUDITION = "audition"
+RENDER = "render"
+TAP = "post_fader"
+SEVERITY = list(Outcome)
+
+
+class AuditionHost(Host):
+    """The bridge client of one call. A render still running at the end of the budget is a running handle, not
+    unknown; its job is written to the manifest the moment the export answers, before it is followed."""
+
+    run_id = ""
+    directory: str | None = None
+    manifest: Manifest | None = None
+
+    def follow_with(self) -> str:
+        return f"presets.audition run={self.run_id}" + (f" directory={self.directory}" if self.directory else "")
+
+    def dispatched(self, handle: dict[str, Any]) -> None:
+        if self.manifest is not None and jobs.is_running(handle):
+            self.manifest.data["job"] = handle["job"]
+            self.manifest.stage(EXPORTING)
+
+    def unfinished(self, handle: dict[str, Any]) -> dict[str, Any]:
+        job = handle["job"]["id"]
+        return {
+            **handle,
+            "runId": self.run_id,
+            "message": f"The render ({job}) is still running; the tracks stay until it has ended.",
+            "next": self.follow_with(),
+        }
+
+    def lost(self, handle: dict[str, Any], exc: BridgeError) -> dict[str, Any]:
+        result = super().lost(handle, exc)
+        return {**result, "runId": self.run_id, "next": f"{result['next']} Then {self.follow_with()}."}
+
+
+async def baseline(host: Host, timeout_ms: int) -> tuple[Any, dict[str, Any]]:
+    """What song.view reads of the project: the song, the hash of the view and the ids of the tracks."""
+    reading = await song_view.read(host, timeout_ms)
+    view = song_view.build(reading, {})
+    return reading.song, {
+        "viewHash": view["source"]["viewHash"],
+        "trackIds": sorted(r["ref"]["id"] for r in reading.song.track_rows),
+    }
+
+
+def refuse_non_instruments(items: list[dict[str, Any]]) -> None:
+    bad = [i for i, item in enumerate(items) if item.get("deviceType", plan.INSTRUMENT) != plan.INSTRUMENT]
+    if bad:
+        raise bridge_error(
+            "invalid_params", f"items {bad} are not instrument presets (deviceType); nothing was written."
+        )
+
+
+def refuse_unplayable(line: plan.Timeline) -> None:
+    """The notes every track will get, checked as clips.insert checks them, before anything is written."""
+    try:
+        validate_call("clips.insert", plan.clip_request(TRACK_REF, plan.item_plan(line, [])))
+    except ValueError as exc:
+        raise bridge_error("invalid_params", invalid_params_message("clips.insert", exc)) from exc
+
+
+def shape(row: dict[str, Any]) -> dict[str, Any]:
+    """A row as the result shows it: the plan's sweep facts in place of the plan."""
+    out = {k: v for k, v in row.items() if k not in ("plan", "ready", "pending")}
+    if row.get("plan"):
+        sweep = row["plan"]
+        out.update(
+            {
+                k: v
+                for k, v in (
+                    ("scanSource", sweep["source"]),
+                    ("scanVelocity", sweep["scan_velocity"]),
+                    ("scanDuration", sweep["scan_duration"]),
+                )
+                if v is not None
+            }
+        )
+    return out
+
+
+def present(manifest: Manifest, args: dict[str, Any], stored: bool) -> dict[str, Any]:
+    shown, cut = paging.page([shape(r) for r in manifest.rows], args.get("offset", 0), args.get("limit", AUDITION_PAGE))
+    return {
+        **manifest.data["result"],
+        "items": shown,
+        **({"truncated": cut} if cut else {}),
+        **({"stored": True} if stored else {}),
+    }
+
+
+def ready(manifest: Manifest) -> list[dict[str, Any]]:
+    return [r for r in manifest.rows if r.get("ready")]
+
+
+def settle_ready(manifest: Manifest, ended: dict[str, Any]) -> None:
+    """The rows that were set up but whose stem was never measured end as `ended`."""
+    for row in ready(manifest):
+        row.pop("ready")
+        row.update(ended)
+
+
+def verdict(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The outcome of the call: the worst of its rows' outcomes, with the verification of an applied one and the reason
+    of the first row of a worse one."""
+    worst = max((r["outcome"] for r in rows), key=lambda o: SEVERITY.index(Outcome(o)))
+    if worst == Outcome.APPLIED:
+        return {"outcome": worst, "verification": Verification.FILE_READBACK.value}
+    first = next(r for r in rows if r["outcome"] == worst)
+    return {
+        "outcome": worst,
+        "reason": first["reason"],
+        "message": f"{sum(r['outcome'] == worst for r in rows)} of {len(rows)} items ended {worst}; see items.",
+    }
+
+
+async def measured(manifest: Manifest, files: dict[str, str]) -> None:
+    """The measurements of every rendered stem, through the metric cache and the process pool, and the equal-loudness
+    copies."""
+    stems = {}
+    for row in ready(manifest):
+        if row["track"]["id"] not in files:
+            row.pop("ready")
+            row.update(not_applied("not_rendered", "The export reported no file for this stem.", step="export.audio"))
+            continue
+        row["file"] = files[row["track"]["id"]]
+        stems[str(row["index"])] = (
+            Path(row["file"]),
+            measure.requests(row["plan"], manifest.data["tempo"], manifest.data["fileEnd"]),
+        )
+    found, _ = await measure_stems(stems, manifest.folder.parent)
+    by_index = {str(r["index"]): r for r in manifest.rows}
+    for key, envelopes in found.items():
+        row = by_index[key]
+        row.pop("ready")
+        row.update(measure.summarize(envelopes), outcome=Outcome.APPLIED.value)
+        if notes := measure.warnings(row):
+            row["warnings"] = notes
+        row["verification"] = Verification.FILE_READBACK.value
+    if manifest.data["match"]:
+        match.write_copies([r for r in manifest.rows if r.get("outcome") == Outcome.APPLIED])
+
+
+async def finish(host: Host, manifest: Manifest, started: float) -> None:
+    """After the render: delete the tracks, read the baseline again, measure; then the run is done."""
+    data = manifest.data
+    original: dict[str, Any] = {}
+    if not data["keep"]:
+        await steps.delete_tracks(host, manifest)
+        _, after = await baseline(host, host.timeout_ms)
+        before = data["baseline"]
+        original = {
+            "viewHashBefore": before["viewHash"],
+            "viewHashAfter": after["viewHash"],
+            "equal": before["viewHash"] == after["viewHash"],
+            "trackIdsEqual": before["trackIds"] == after["trackIds"],
+            "projectModified": True,
+        }
+    await measured(manifest, data["files"])
+    data["cost"] = accumulated(data.get("cost"), host, started)
+    data["stage"] = DONE
+    data["result"] = {
+        **verdict(manifest.rows),
+        "runId": data["runId"],
+        "folder": str(manifest.folder),
+        "manifest": str(manifest.path),
+        **({"original": original} if original else {"kept": [r["track"] for r in manifest.rows if "track" in r]}),
+        "cleanup": steps.cleanup_state(manifest),
+        "cost": data["cost"],
+    }
+    manifest.save()
+
+
+def accumulated(before: dict[str, Any] | None, host: Host, started: float) -> dict[str, Any]:
+    now = {
+        "calls": host.reads + host.renders,
+        "renders": host.renders,
+        "renderWallSeconds": round(host.render_seconds, 1),
+        "wallSeconds": round(time.monotonic() - started, 1),
+    }
+    return {k: round(now[k] + (before or {}).get(k, 0), 1) for k in now}
+
+
+def conclude(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
+    """The run ends without a render's stems: the host's own answer and what the run holds are its stored result."""
+    manifest.data["result"] = {
+        **result,
+        "runId": manifest.data["runId"],
+        "folder": str(manifest.folder),
+        "manifest": str(manifest.path),
+        "cleanup": steps.cleanup_state(manifest),
+        "tracks": [r["track"] for r in manifest.rows if "track" in r],
+    }
+    manifest.stage(DONE)
+    return {**manifest.data["result"], "items": [shape(r) for r in manifest.rows]}
+
+
+def unrendered(result: dict[str, Any]) -> dict[str, Any]:
+    """How a set-up row ends when its render did not: unknown with the render's own reason, else not rendered."""
+    if result.get("outcome") == Outcome.UNKNOWN:
+        return {"outcome": result["outcome"], "reason": result["reason"], "message": result["message"]}
+    return not_applied("not_rendered", "The render did not produce this stem.", step="export.audio")
+
+
+async def failed_render(host: Host, manifest: Manifest, result: dict[str, Any], started: float) -> dict[str, Any]:
+    """A render that ended without files, or a write that did not finish. An unknown ending may still be running or
+    holding, so its tracks stay; any other ending deletes them."""
+    settle_ready(manifest, unrendered(result))
+    if result.get("outcome") != Outcome.UNKNOWN:
+        await steps.delete_tracks(host, manifest)
+    manifest.data["cost"] = accumulated(manifest.data.get("cost"), host, started)
+    return conclude(manifest, {**result, "cost": manifest.data["cost"]})
+
+
+def listing(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
+    """A result of a run that stays open: where it is stored, without ending it."""
+    return {**result, "runId": manifest.data["runId"], "folder": str(manifest.folder), "manifest": str(manifest.path)}
+
+
+async def render_and_finish(
+    host: AuditionHost, manifest: Manifest, args: dict[str, Any], started: float
+) -> dict[str, Any]:
+    data = manifest.data
+    folder = manifest.folder / RENDER
+    folder.mkdir(exist_ok=True)
+    params = export_params([r["track"] for r in ready(manifest)], folder, 0, data["fileEnd"], TAP)
+    manifest.stage(DISPATCHING)
+    host.manifest = manifest
+    try:
+        done = pipewire.require_success("export.audio", await host.call("export.audio", params, host.remaining_ms()))
+    except HostChanged as stop:
+        if jobs.is_running(stop.result) or "job" in data:
+            data["cost"] = accumulated(data.get("cost"), host, started)
+            manifest.save()
+            return listing(manifest, stop.result)
+        return await failed_render(host, manifest, stop.result, started)
+    except BridgeError as exc:
+        return await failed_render(host, manifest, not_applied(exc.error["reason"], exc.error["message"]), started)
+    return await after_render(host, manifest, done, args, started)
+
+
+async def after_render(
+    host: Host, manifest: Manifest, done: dict[str, Any], args: dict[str, Any], started: float
+) -> dict[str, Any]:
+    by_source = files_by_source(done)
+    manifest.data["files"] = {
+        r["track"]["id"]: str(by_source[r["track"]["id"]]) for r in ready(manifest) if r["track"]["id"] in by_source
+    }
+    manifest.stage(RENDERED)
+    await finish(host, manifest, started)
+    if manifest.data["directory"] is None:
+        cache.prune(manifest.folder.parent, manifest.folder, finished)
+    return present(manifest, args, stored=False)
+
+
+async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    started = time.monotonic()
+    items = args["items"]
+    refuse_non_instruments(items)
+    host = AuditionHost(client, timeout_ms)
+    host.directory = args.get("directory")
+    song, before = await baseline(host, timeout_ms)
+    line = plan.timeline(args, song.meter.beat_of(2) - song.meter.beat_of(1))
+    refuse_unplayable(line)
+    await pipewire.require_ready(host, timeout_ms, "audition")
+    transport = await host.call("transport.get", {}, timeout_ms)
+    if transport.get("playing"):
+        raise bridge_error(
+            "not_ready", "The transport is playing; stop it before auditioning.", "transport.set playing=false"
+        )
+    project = cache.project_dir(cache.root(args.get("directory"), AUDITION), transport.get("projectName") or "project")
+    project.mkdir(parents=True, exist_ok=True)
+    run_id, folder = cache.new_run(project, cache.fingerprint(items, args.get("phrase"), args.get("scan"), before))
+    host.run_id = run_id
+    manifest = Manifest.create(
+        folder,
+        {
+            "runId": run_id,
+            "stage": WRITING,
+            "directory": args.get("directory"),
+            "baseline": before,
+            "tempo": tempo_args(song),
+            "keep": bool(args.get("keep")),
+            "match": args.get("match", True),
+            "items": [{"index": i, "requested": item, **NOT_REACHED} for i, item in enumerate(items)],
+        },
+    )
+    position = args.get("position", "end")
+    stop: dict[str, Any] | None = None
+    for i in range(len(items)):
+        try:
+            await steps.build_item(host, manifest, i, line, position)
+        except steps.Unfinished as unfinished_write:
+            stop = unfinished_write.result
+            row = manifest.rows[i]
+            row.update(outcome=Outcome.UNKNOWN.value, **{k: v for k, v in stop.items() if k in ("reason", "message")})
+            row.setdefault("reason", "not_observed")
+            if "track" not in row:
+                steps.cleanup_state(manifest)["leftovers"].append(
+                    {"item": i, "step": "tracks.insert", "reason": "not_observed", "next": "tracks.list"}
+                )
+            manifest.save()
+            break
+    manifest.data["fileEnd"] = max((r["plan"]["end"] for r in ready(manifest)), default=0.0) + line.tail
+    if stop is not None:
+        settle_ready(manifest, not_applied("not_rendered", "A write did not finish; nothing was rendered."))
+        return await failed_render(host, manifest, stop, started)
+    if not ready(manifest):
+        return await failed_render(
+            host, manifest, not_applied("nothing_to_render", "No item has an instrument with its notes."), started
+        )
+    return await render_and_finish(host, manifest, args, started)
+
+
+async def follow_render(host: Host, manifest: Manifest, args: dict[str, Any], started: float) -> dict[str, Any]:
+    began = time.monotonic()
+    try:
+        result = await jobs.get(host, {"id": manifest.data["job"]["id"]}, host.remaining_ms())
+    except BridgeError as exc:
+        return listing(
+            manifest,
+            {
+                **unknown_result(exc.error["reason"], exc.error["message"]),
+                "next": "Inspect status; the run's tracks stay.",
+            },
+        )
+    finally:
+        host.render_seconds += time.monotonic() - began
+    if jobs.is_running(result):
+        manifest.data["cost"] = accumulated(manifest.data.get("cost"), host, started)
+        manifest.save()
+        return {**host.unfinished(result), "folder": str(manifest.folder)}
+    if result.get("outcome") not in SUCCEEDED:
+        return await failed_render(host, manifest, result, started)
+    return await after_render(host, manifest, result, args, started)
+
+
+def abandoned(manifest: Manifest) -> dict[str, Any]:
+    ended = {
+        "outcome": Outcome.UNKNOWN.value,
+        "reason": "not_observed",
+        "message": "The run stopped as its render was dispatched; Bitwig may be rendering it.",
+    }
+    settle_ready(manifest, ended)
+    return conclude(
+        manifest,
+        {**ended, "next": "status; tracks.list; delete the tracks of this run's manifest once no render is running"},
+    )
+
+
+async def resume(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    started = time.monotonic()
+    found = cache.find_run(cache.root(args.get("directory"), AUDITION), args["run"])
+    if found is None:
+        raise bridge_error(
+            "invalid_params", f"No stored run {args['run']}; its folder was pruned or directory differs."
+        )
+    manifest = Manifest.load(found)
+    stage = manifest.data["stage"]
+    if stage == DONE:
+        return present(manifest, args, stored=True)
+    host = AuditionHost(client, timeout_ms)
+    host.run_id = manifest.data["runId"]
+    host.directory = manifest.data["directory"]
+    host.manifest = manifest
+    settled = steps.settle_pending(manifest)
+    if stage == EXPORTING:
+        return await follow_render(host, manifest, args, started)
+    if stage == DISPATCHING:
+        return abandoned(manifest)
+    if stage == RENDERED:
+        await finish(host, manifest, started)
+        return present(manifest, args, stored=False)
+    if settled:
+        settle_ready(
+            manifest,
+            {
+                "outcome": Outcome.UNKNOWN.value,
+                "reason": "not_observed",
+                "message": "The run stopped before its render.",
+            },
+        )
+        return conclude(
+            manifest,
+            unknown_result(
+                "not_observed",
+                "The run stopped while a write was in flight; its tracks stay.",
+                "Inspect tracks.list; the manifest lists this run's tracks and the write that was left.",
+            ),
+        )
+    await steps.delete_tracks(host, manifest)
+    settle_ready(manifest, not_applied("not_rendered", "The run stopped before its render."))
+    return conclude(
+        manifest,
+        not_applied(
+            "interrupted", "The run stopped before its render; its tracks were deleted and nothing was rendered."
+        ),
+    )
+
+
+async def audition(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    pipewire.load_analysis()
+    return await (resume if "run" in args else start)(client, args, timeout_ms)

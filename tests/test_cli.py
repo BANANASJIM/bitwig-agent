@@ -21,7 +21,7 @@ from bitwig_agent.protocol.grid import DEVICE
 from bitwig_agent.protocol.grid import TARGET as GRID
 from bitwig_agent.protocol.launcher import CLIP_REF, SLOT_REF, TRACK_REF
 from bitwig_agent.protocol.refs import TrackRef
-from bitwig_agent.protocol.registry import changes_content
+from bitwig_agent.protocol.registry import ROW_WRITERS, changes_content
 
 TARGET_FLAG = "--target=" + json.dumps(TRACK_REF)
 
@@ -802,7 +802,11 @@ def test_record_keys_are_declared_once_on_reads():
     assert views.records("tracks.list") == "tracks"
     assert views.records("grid.get") == "modules"
     assert views.records("status") is None
-    assert not any(changes_content(name, spec) for name, spec in TOOLS.items() if spec.records or spec.views)
+    assert not any(
+        changes_content(name, spec)
+        for name, spec in TOOLS.items()
+        if (spec.records or spec.views) and name not in ROW_WRITERS
+    )
 
 
 async def test_row_options_on_a_write_are_refused_before_the_call(host, monkeypatch):

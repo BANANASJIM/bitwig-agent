@@ -189,7 +189,7 @@ class RemoteGetArgs(StatusArgs):
     )
 
 
-DEVICE_REF_EXAMPLE = {
+DEVICE_REF_EXAMPLE: dict[str, Any] = {
     "kind": "device",
     "track": {"kind": "track", "id": TRACK, "name": "Lead"},
     "index": 0,

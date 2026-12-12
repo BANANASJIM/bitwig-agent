@@ -48,6 +48,7 @@ def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer
         "dialog.answer",
         "grid.probe",
         "jobs.get",
+        "presets.audition",
         "project.analyze",
         "project.analyzeTree",
         "project.read",
