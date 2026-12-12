@@ -14,6 +14,7 @@ from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.presets_audition import execute, plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol.presets import SCAN_MARGIN_DB, SCAN_SILENCE_DB
 
 PHRASE = [{"beat": 0, "pitch": 60, "velocity": 100, "duration": 3}]
 SWEEP = {"low": 36, "high": 47}
@@ -640,3 +641,35 @@ def test_the_render_wall_time_of_a_resumed_run_counts_the_following_of_the_job(t
     host.running = 0
     result = resume(tmp_path, host, handle["runId"])
     assert result["cost"]["renderWallSeconds"] == pytest.approx(before + 7, abs=0.2)
+
+
+def scanned(tmp_path, preset):
+    (row,) = run(tmp_path, host_for(tmp_path, [preset]), [preset], scan=LONG)["items"]
+    return row
+
+
+def test_a_quiet_tone_over_a_digitally_silent_pre_roll_sounds(tmp_path):
+    row = scanned(tmp_path, Preset("Quiet", db=-58.0))
+    assert row["soundingKeys"] == KEYS
+    assert row["noiseFloorDb"] == SCAN_SILENCE_DB
+
+
+def test_true_digital_silence_does_not_sound(tmp_path):
+    row = scanned(tmp_path, Preset("Mute", sounds=frozenset()))
+    assert row["soundingKeys"] == []
+    assert set(row["keyLevelsDb"].values()) == {None}
+
+
+def test_a_noisy_pre_roll_still_sets_the_floor_plus_the_margin(tmp_path):
+    row = scanned(tmp_path, Preset("Noisy", db=-20.0, noise_db=-40.0, sounds=frozenset({62})))
+    assert row["noiseFloorDb"] == pytest.approx(-40.0, abs=1.0)
+    assert row["soundingKeys"] == [62]
+    assert row["keyLevelsDb"]["62"] > row["noiseFloorDb"] + SCAN_MARGIN_DB
+    assert row["keyLevelsDb"]["61"] < row["noiseFloorDb"] + SCAN_MARGIN_DB
+
+
+def test_key_levels_list_every_scanned_key_with_its_window_level(tmp_path):
+    levels = scanned(tmp_path, Preset("Tone", db=-20.0, sounds=frozenset({61, 62})))["keyLevelsDb"]
+    assert list(levels) == [str(k) for k in KEYS]
+    assert all(levels[str(k)] == pytest.approx(-26.0, abs=1.0) for k in (61, 62))
+    assert all(levels[str(k)] is None for k in (60, 63, 64, 65))
