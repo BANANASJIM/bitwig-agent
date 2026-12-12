@@ -680,6 +680,8 @@ public final class HostBridgeTest {
                 !tracks.getAsJsonObject("window").get("complete").getAsBoolean(),
                 "a track count beyond the window cannot be declared complete");
         JsonObject mixed = tracks.getAsJsonArray("tracks").get(0).getAsJsonObject();
+        assertEquals(
+                mixed.getAsJsonObject("ref").get("name"), mixed.get("name"), "the row names the track like its ref");
         assertEquals("-12 dB", mixed.getAsJsonObject("volume").get("display").getAsString(), "volume column");
         assertEquals(.5, mixed.getAsJsonObject("pan").get("value").getAsDouble(), "pan column");
         assertFalse(mixed.get("mute").getAsBoolean()
