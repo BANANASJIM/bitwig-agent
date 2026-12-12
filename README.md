@@ -10,9 +10,9 @@
 
 Your agent plans; bitwig-agent gives it structured control of the running DAW and reports what actually happened.
 
-[![A full Bitwig production workflow driven by an agent through bitwig-agent](https://img.youtube.com/vi/gNSSVgI3Syc/maxresdefault.jpg)](https://youtu.be/gNSSVgI3Syc)
+[![Demo: an agent rebuilds the instrumental of DEMON'S SHOT in Bitwig through bitwig-agent](https://img.youtube.com/vi/gNSSVgI3Syc/maxresdefault.jpg)](https://youtu.be/gNSSVgI3Syc)
 
-*A full Bitwig production workflow driven by an agent through bitwig-agent.*
+*Demo: the instrumental of DEMON'S SHOT by Aiobahn +81 feat. DEMONDICE, rebuilt in Bitwig from start to finish by an agent through bitwig-agent.*
 
 [Quickstart](#quickstart) · [What it can do](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Documentation](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
 
