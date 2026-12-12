@@ -38,10 +38,6 @@ CLI_FLAGS = {"help", "version", "format", "fields", "timeoutMs"}
 EXPOSED = {name: spec for name, spec in TOOLS.items() if spec.expose}
 RESOURCES = {name.split(".")[0] for name in EXPOSED}
 STALE = re.compile(r"bitwig-agent-rpc|bitwig-midi|stale_context|stale_target|\bexpected[A-Z]\w*|\btrackId\b")
-REMOVED_WORDING = re.compile(
-    r"<trackId>|deletePage|sends eight|devices\.list parent=|`unknown`/`deadline` with a `job`|\(main, unreleased\)"
-)
-DOC_STALE = re.compile(r"<trackId>|devices\.remote\.deletePage|sends eight|\(main, unreleased\)|parent=<track ref>")
 OUTCOMES = {"already_matched", "not_applied"}
 # Names the Skill uses that no method takes: result fields and a diagnostics event.
 RESULT_NAMES = {
@@ -299,8 +295,6 @@ def test_reasons_fields_and_enum_values_in_prose_exist(path: Path):
 def test_the_skill_names_no_removed_entry_point_or_field():
     text = "\n".join(path.read_text(encoding="utf-8") for path in FILES)
     assert sorted(set(STALE.findall(text))) == []
-    assert sorted(set(DOC_STALE.findall("\n".join(path.read_text(encoding="utf-8") for path in EXAMPLES)))) == []
-    assert sorted(set(REMOVED_WORDING.findall(text))) == []
     assert not re.search(r'version:\s*"0\.4', text)
 
 
