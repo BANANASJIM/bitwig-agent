@@ -2,6 +2,16 @@
 
 Private features (Grid, modulators, routing and sidechains, layer chains, native note writes and the other version-gated methods) are maintained and natively tested on Linux only. Windows and macOS support, and each new Bitwig release, depend on a name table made from that platform's and version's `bitwig.jar`. Contributions are welcome: you need your own licensed Bitwig installation and a checkout of this repository, and you never share Bitwig's files. Open a [name table issue](https://github.com/BANANASJIM/bitwig-agent/issues/new?template=name-table.yml) first so the work is not done twice.
 
+## Current coverage
+
+| Bitwig | Linux | Windows | macOS |
+|---|---|---|---|
+| 6.1.4 (best-effort) | public + private | public; private welcome | public; private welcome |
+| 6.1.7 (maintained) | public + private | public; private welcome | public; private welcome |
+| 6.1.10 (maintained) | public + private | public; private welcome | public; private welcome |
+
+"Public" is the Controller API, which works everywhere; "private" is the version-gated native features.
+
 ## Start with your coding agent
 
 If you work with a coding agent, paste this prompt into it from the repository root. It is self-contained; it tells the agent what to read, what to run and where to stop.
