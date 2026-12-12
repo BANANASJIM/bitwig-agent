@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from audio_support import RATE, tone
-from fakes import project_read, track_ref
+from fakes import ARRANGER_FRAME, ProjectReads, RunningRender, project_read, track_ref
 
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
@@ -25,14 +25,7 @@ from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
 
-
-@pytest.fixture(autouse=True)
-def in_process_pool(monkeypatch):
-    async def completed(fn, tasks):
-        for key, args in tasks.items():
-            yield key, fn(*args)
-
-    monkeypatch.setattr(execute.pool, "completed", completed)
+pytestmark = pytest.mark.usefixtures("in_process_pool")
 
 
 def uuid(n):
@@ -57,15 +50,11 @@ def clip(track, start, length=8):
 
 ARRANGER = {
     "clips": [clip(KICK, 0), clip(HAT, 0), clip(BASS, 0), clip(IDLE, 64, 4), clip(MUTED, 0)],
-    "markers": [],
-    "markersComplete": True,
-    "tempo": 120,
-    "timeSignature": "4/4",
-    "window": {"complete": True},
+    **ARRANGER_FRAME,
 }
 
 
-class TreeHost:
+class TreeHost(ProjectReads, RunningRender):
     """tracks.list, arranger.list, notes, devices and routing of a small grouped project, and export.audio."""
 
     def __init__(self, folder: Path, answer=None):
@@ -76,9 +65,6 @@ class TreeHost:
         self.exports: list[dict] = []
         self.waits: dict[str, int] = {}
         self.hat_noise: dict[int, float] = {}  # export number -> noise of the Hat in it (default 0.003)
-        self.running = 0
-        self.follows = False
-        self.finished: dict = {}
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append(method)
@@ -86,9 +72,6 @@ class TreeHost:
         if method == "project.read":
             return await project_read(self.read, params)
         return await self.read(method, params)
-
-    async def read(self, method, params):
-        return getattr(self, method.replace(".", "_"))(params)
 
     def status(self, params):
         return {"projectName": "Tree Test"}
@@ -114,12 +97,6 @@ class TreeHost:
         pitch = {KICK["id"]: 36, HAT["id"]: 42, BASS["id"]: 36}.get(params["target"]["track"]["id"], 60)
         return {"notes": [{"beat": 0, "pitch": pitch, "velocity": 90, "duration": 1}], "complete": True}
 
-    def project_key_get(self, params):
-        return {"root": {"label": "F"}, "scale": {"label": "Major"}, "scaleName": None}
-
-    def automation_points_get(self, params):
-        return {"points": [], "truncated": False}
-
     def devices_list(self, params):
         return {"devices": []}
 
@@ -132,30 +109,14 @@ class TreeHost:
         self.exports.append(params)
         seconds = (params["end"] - params["start"]) * 0.5
         count = len(self.exports)
-        files = []
-        for i, source in enumerate(params["sources"]):
+        signals = []
+        for source in params["sources"]:
             key = "master" if source == "master" else source["id"]
             signal = tone(seconds, self.levels[key])
             if key == HAT["id"]:  # a random element: every render differs
                 signal = signal + np.random.default_rng(count).normal(0, self.hat_noise.get(count, 0.003), signal.shape)
-            path = Path(params["directory"]) / f"{params['baseName']}-{i + 1:02d}.flac"
-            sf.write(path, np.stack([signal, signal], axis=1), RATE, subtype="PCM_24")
-            files.append({"source": source, "file": str(path)})
-        result = {"outcome": "applied", "files": files}
-        if not self.follows:
-            return result
-        self.finished = result
-        return self.handle()
-
-    def handle(self):
-        job = {"id": "render:1", "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
-        return {"job": job, "next": "Follow it with jobs.get render:1; never resend it."}
-
-    def jobs_get(self, params):
-        if self.running > 0:
-            self.running -= 1
-            return self.handle()
-        return {**self.finished, "job": {"id": params["id"], "method": "export.audio", "state": "completed"}}
+            signals.append(signal)
+        return self.rendered(params, signals)
 
 
 def reference_file(folder: Path) -> str:

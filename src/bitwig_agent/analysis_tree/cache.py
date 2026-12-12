@@ -12,7 +12,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
@@ -23,9 +23,12 @@ SCHEMA = 2  # the layout of what is stored
 METRICS = "metrics"
 
 
-def root(override: str | None = None) -> Path:
+ANALYZE_TREE = "analyze-tree"
+
+
+def root(override: str | None = None, name: str = ANALYZE_TREE) -> Path:
     base = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
-    return Path(override) if override else base / "bitwig-agent" / "analyze-tree"
+    return Path(override) if override else base / "bitwig-agent" / name
 
 
 def project_dir(parent: Path, project: str) -> Path:
@@ -76,12 +79,17 @@ def load_metric(project: Path, key: str) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """The file at path, never seen half written."""
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as partial:
+        partial.write(text)
+    Path(partial.name).replace(path)
+
+
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
     folder = project / METRICS
     folder.mkdir(exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=folder, suffix=".tmp", delete=False) as partial:
-        partial.write(json.dumps(results))
-    Path(partial.name).replace(folder / f"{key}.json")
+    write_atomic(folder / f"{key}.json", json.dumps(results))
 
 
 def find_run(parent: Path, run_id: str) -> Path | None:
@@ -93,9 +101,16 @@ def size(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
 
-def prune(project: Path, keep: Path, cap: int = CAP_BYTES) -> list[str]:
-    """Remove the oldest run folders (never keep) until the project folder fits the cap; their names."""
-    runs = sorted(p for p in project.iterdir() if p.is_dir() and p.name != METRICS and p != keep)
+def prune(
+    project: Path, keep: Path, cap: int = CAP_BYTES, unfinished: Callable[[Path], bool] | None = None
+) -> list[str]:
+    """Remove the oldest run folders (never keep, never one `unfinished` names) until the project folder fits the cap;
+    their names."""
+    runs = sorted(
+        p
+        for p in project.iterdir()
+        if p.is_dir() and p.name != METRICS and p != keep and not (unfinished and unfinished(p))
+    )
     removed = []
     while runs and size(project) > cap:
         oldest = runs.pop(0)

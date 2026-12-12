@@ -1,13 +1,25 @@
 from __future__ import annotations
 
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
-from bitwig_agent.protocol.annotations import ADD
-from bitwig_agent.protocol.base import NOT_RECORDING, Nonempty, StatusArgs, ToolSpec, omitted, validate_local_path
-from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE
-from bitwig_agent.protocol.limits import PRESET_PAGE
+from bitwig_agent.protocol.analysis import PAGING_FIELDS, RUN_ID
+from bitwig_agent.protocol.annotations import ADD, STEER
+from bitwig_agent.protocol.base import (
+    NOT_RECORDING,
+    Nonempty,
+    StatusArgs,
+    StrictModel,
+    ToolSpec,
+    long_timeout,
+    omitted,
+    validate_local_path,
+)
+from bitwig_agent.protocol.clips import ClipNote
+from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE, Insert
+from bitwig_agent.protocol.limits import PRESET_PAGE, RENDER_TIMEOUT_MS, TRACK_WINDOW
+from bitwig_agent.protocol.positions import TrackPosition
 from bitwig_agent.protocol.refs import DeviceRef
 
 
@@ -65,6 +77,108 @@ class PresetSaveArgs(StatusArgs):
         return self
 
 
+SCAN_LOW, SCAN_HIGH, SCAN_STEP = 0, 127, 1
+SCAN_DURATION, SCAN_GAP, SCAN_VELOCITY = 0.5, 0.5, 100
+AUDITION_PAGE = 25
+AUDITION_PAGING_FIELDS = PAGING_FIELDS - {"nodeLimit", "nodeOffset", "cacheDir"} | {"directory"}
+Key = Annotated[int, Field(ge=0, le=127)]
+
+
+class AuditionItem(StrictModel):
+    model_config = ConfigDict(extra="allow")
+    insert: Insert = Field(description="The insert object of a presets.search or devices.catalog row, unchanged.")
+
+
+class AuditionScan(StrictModel):
+    low: Key = omitted(description=f"Lowest key scanned (default {SCAN_LOW}).")
+    high: Key = omitted(description=f"Highest key scanned (default {SCAN_HIGH}).")
+    step: Annotated[int, Field(ge=1, le=127)] = omitted(description=f"Keys between scanned keys (default {SCAN_STEP}).")
+    duration: Annotated[float, Field(gt=0, le=64)] = omitted(
+        description=f"Beats each scanned note is held (default {SCAN_DURATION})."
+    )
+    gap: Annotated[float, Field(ge=0, le=64)] = omitted(
+        description=f"Beats of silence after each scanned note (default {SCAN_GAP}); a long attack or release needs more."
+    )
+    velocity: Annotated[int, Field(ge=1, le=127)] = omitted(
+        description=f"Velocity of every scanned note (default {SCAN_VELOCITY})."
+    )
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Self:
+        if (self.low if self.low is not None else SCAN_LOW) > (self.high if self.high is not None else SCAN_HIGH):
+            raise ValueError("scan low must not be above high")
+        return self
+
+
+class PresetAuditionArgs(StrictModel):
+    timeoutMs: int = long_timeout(RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS)
+    items: Annotated[list[AuditionItem], Field(min_length=1, max_length=TRACK_WINDOW)] = omitted(
+        description="Rows of presets.search or devices.catalog, unchanged (only insert is required; the row is echoed back in requested). Each gets its own temporary instrument track; an audio-effect or note-effect device is refused."
+    )
+    phrase: Annotated[list[ClipNote], Field(min_length=1)] = omitted(
+        description="Notes (as clips.insert takes them, beats from the phrase start) played on every track after the pre-roll; loudness is measured over them."
+    )
+    scan: AuditionScan | Literal[False] = omitted(
+        description="Key sweep that finds which keys sound, one note per key after the phrase; a Drum Machine scans its own pads instead. false: no sweep. Default: every key 0..127."
+    )
+    preRollBeats: Annotated[float, Field(ge=0, le=256)] = omitted(
+        description="Silent beats before the first note (default one bar)."
+    )
+    tailBeats: Annotated[float, Field(ge=0, le=256)] = omitted(
+        description="Beats rendered after the last note (default one bar); tailCut tells when a release was still sounding at the end."
+    )
+    keep: bool = omitted(description="Keep the temporary tracks (default false: delete them after the render).")
+    position: TrackPosition = omitted(description='Where the tracks go: "end" (default), "start" or an anchor.')
+    match: bool = omitted(
+        description="Write an equal-loudness copy of every sounding stem, lowered to the quietest one (default true)."
+    )
+    directory: Nonempty = omitted(
+        description="Absolute folder for runs (default $XDG_CACHE_HOME/bitwig-agent/audition)."
+    )
+    limit: Annotated[int, Field(ge=1, le=PRESET_PAGE)] = omitted(
+        description=f"Rows returned (default {AUDITION_PAGE})."
+    )
+    offset: Annotated[int, Field(ge=0, le=100000)] = omitted(description="Rows to skip (default 0).")
+    run: Annotated[str, Field(pattern=RUN_ID)] = omitted(
+        description="A runId from an earlier call: follow its render if it is still running, finish the cleanup and the measurements, or page a finished run, without inserting or rendering again."
+    )
+
+    @model_validator(mode="after")
+    def validate_audition(self) -> Self:
+        if self.run is not None:
+            if extra := self.model_fields_set - AUDITION_PAGING_FIELDS:
+                raise ValueError(f"run continues a stored run; {sorted(extra)} start a new audition")
+            return self
+        if self.items is None:
+            raise ValueError("items is required unless run is given")
+        if self.phrase is None and self.scan is False:
+            raise ValueError("give a phrase or leave the scan on: there would be nothing to play")
+        if self.directory is not None:
+            validate_local_path(self.directory)
+        return self
+
+
+PRESETS_AUDITION_DESCRIPTION = (
+    "Audition instrument presets in one call (client-side; needs the optional audio extra and the transport stopped): "
+    "puts each items row on its own temporary instrument track at the end of the OPEN project, plays the same phrase "
+    "and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit), deletes exactly "
+    "the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase, which keys sound "
+    "(hits; a Drum Machine is scanned on its own pads), attack and whether the tail was cut. Each row of items in the "
+    "result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the "
+    "file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, "
+    "loudness, soundingKeys, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
+    "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A row "
+    "whose device is not an instrument ends not_applied (not_instrument) and is not rendered. Nothing is scored or "
+    "ranked: listen and choose. original {viewHashBefore, viewHashAfter, equal, trackIdsEqual} compares song.view's "
+    "hash and the track ids before and after (the method writes only the refs it inserted and never saves; the project "
+    "is marked modified and Undo keeps the steps). cleanup {deleted, unknown, leftovers}: a delete that ended unknown "
+    "is never retried. Files and manifest.json live in the run folder. A render that outlives timeoutMs returns "
+    "{job, runId, next} (a running job, exit code 4): call presets.audition run=<runId> to follow it, finish the "
+    "cleanup and measure; a run interrupted before the render only cleans its tracks (reason interrupted) and "
+    "never re-inserts or renders again. --format=jsonl|csv|tsv [--fields=...] prints one row per item."
+)
+
+
 PRESETS_SEARCH_DESCRIPTION = "Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words); encrypted package presets carry metadataReadable false, and deviceName then matches their folder names and category their folder and package names. Query words found in the name or folders rank above words found only in other fields, and an exact name match ranks first."
 
 
@@ -79,6 +193,23 @@ SPECS: dict[str, ToolSpec] = {
         examples=({"query": "warm pad", "deviceName": "Polymer", "limit": 10},),
         host=False,
         records="presets",
+    ),
+    "presets.audition": ToolSpec(
+        PresetAuditionArgs,
+        PRESETS_AUDITION_DESCRIPTION,
+        False,
+        examples=(
+            {"items": [{"name": "Warm Pad", "insert": {"kind": "file", "path": "/presets/Warm Pad.bwpreset"}}]},
+            {
+                "items": [{"insert": {"kind": "file", "path": "/presets/Bass.bwpreset"}}],
+                "phrase": [{"beat": 0, "pitch": 48, "velocity": 100, "duration": 2}],
+                "scan": {"low": 36, "high": 72, "step": 2},
+            },
+            {"run": "20261211T120000000000Z-0123abcd"},
+        ),
+        host=False,
+        annotations=STEER,
+        records="items",
     ),
     "presets.save": ToolSpec(
         PresetSaveArgs,

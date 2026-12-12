@@ -127,22 +127,32 @@ class Job:
     timeout_ms: int
 
 
+def export_params(sources: Sequence[Any], folder: Path, start: float, end: float, tap: str) -> dict[str, Any]:
+    """The one export.audio request of a run: FLAC 24-bit stems of the sources over the span, in this order."""
+    return {
+        "sources": list(sources),
+        "directory": str(folder),
+        "baseName": "stem",
+        "start": start,
+        "end": end,
+        "fileType": FILE_TYPE,
+        "bitDepth": BIT_DEPTH,
+        "tap": tap,
+    }
+
+
+def files_by_source(done: dict[str, Any]) -> dict[str, Path]:
+    """The file of each source an export.audio result reports: master, or the id of the track."""
+    return {("master" if isinstance(f["source"], str) else f["source"]["id"]): Path(f["file"]) for f in done["files"]}
+
+
 async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
     """One export.audio job of every node's source; the file of each node id, read back by the export."""
     folder.mkdir()
-    params = {
-        "sources": [n.source for n in job.nodes],
-        "directory": str(folder),
-        "baseName": "stem",
-        "start": job.span[0],
-        "end": job.span[1],
-        "fileType": FILE_TYPE,
-        "bitDepth": BIT_DEPTH,
-        "tap": job.tap,
-    }
+    params = export_params([n.source for n in job.nodes], folder, job.span[0], job.span[1], job.tap)
     done = pipewire.require_success("export.audio", await host.call("export.audio", params, job.timeout_ms))
-    by_source = {("master" if isinstance(f["source"], str) else f["source"]["id"]): f["file"] for f in done["files"]}
-    return {n.id: Path(by_source["master" if n.ref is None else n.ref["id"]]) for n in job.nodes}
+    by_source = files_by_source(done)
+    return {n.id: by_source["master" if n.ref is None else n.ref["id"]] for n in job.nodes}
 
 
 REPEATS = 2  # calibrate: renders after the first, so three renders and three A/A pairs

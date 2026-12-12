@@ -54,6 +54,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Compare an intent document with the project | `song.diff` | diffing reads by hand |
 | Objective metrics of the notes and clips (density, key, melody) | `project.analyze` | none |
 | Render and measure the whole mix, groups and tracks, with ranked findings | `project.analyzeTree` | one `export.audio` plus `audio.analyze` per stem |
+| Listen to several instrument presets from `presets.search` on the same phrase and a key sweep, with files, loudness and sounding keys per preset | `presets.audition` | `tracks.insert`, `devices.insert`, `export.audio` and `audio.analyze` per preset by hand |
 | Measure one existing render or capture | `audio.analyze` | none |
 | Compare a render with reference ranges or a previous render | `audio.compare` (references from `audio.exportReference`) | comparing `audio.analyze` numbers by hand |
 | Files of chosen tracks over a range, offline, project unchanged | `export.audio` | `audio.capture` |
