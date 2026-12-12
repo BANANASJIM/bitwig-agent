@@ -34,7 +34,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Where am I (selection, scenes, transport) | `bitwig-agent context get` | none |
 | What is in the whole project | `bitwig-agent project read`, or `bitwig-agent song view` for a bar-anchored map | [Which tool when](#which-tool-when) |
 | Did the result match the plan or a reference | `bitwig-agent song diff`, `bitwig-agent project analyzeTree`, `bitwig-agent audio compare` | [Which tool when](#which-tool-when) |
-| New instrument or sound (preset first if one fits, else a Poly Grid) | `bitwig-agent presets search --help` | [midi-and-clips](references/midi-and-clips.md), [grid-and-recipes](references/grid-and-recipes.md), [sound-design](references/sound-design.md) |
+| New instrument or sound (preset first if one fits, else a Poly Grid) | `bitwig-agent presets search --help`, then `bitwig-agent presets audition --help` | [midi-and-clips](references/midi-and-clips.md), [grid-and-recipes](references/grid-and-recipes.md), [sound-design](references/sound-design.md) |
 | New clip with notes, clip variants | `bitwig-agent clips insert --help` | [midi-and-clips](references/midi-and-clips.md) |
 | Add a device or plug-in | `bitwig-agent devices catalog --help`, then `bitwig-agent devices insert --help` | [sound-design](references/sound-design.md) |
 | Edit notes of an existing clip | `bitwig-agent notes set --help` | [midi-and-clips](references/midi-and-clips.md) |
@@ -49,12 +49,12 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Need | Use | Not |
 | --- | --- | --- |
 | Selection, scenes, transport safety | `context.get` (or `status`) | `tracks.list` plus `transport.get` calls |
-| Every track, clip, note, lane in one job (`include` adds mixer, devices, automation) | `project.read` | per-track `tracks.get`, `notes.get`, `devices.list` loops |
+| Every track, clip, note, lane in one job (`include` adds mixer, devices, every device's parameters, automation) | `project.read` | per-track `tracks.get`, `notes.get`, `devices.list` and per-device `parameters.list` loops |
 | Bar-anchored song map: sections, layers, chords, onsets per bar | `song.view` (`format=intent` emits an intent document) | reading notes to reconstruct the arrangement |
 | Compare an intent document with the project | `song.diff` | diffing reads by hand |
 | Objective metrics of the notes and clips (density, key, melody) | `project.analyze` | none |
-| Render and measure the whole mix, groups and tracks, with ranked findings | `project.analyzeTree` | one `export.audio` plus `audio.analyze` per stem |
-| Listen to several instrument presets from `presets.search` on the same phrase and a key sweep, with files, loudness and sounding keys per preset | `presets.audition` | `tracks.insert`, `devices.insert`, `export.audio` and `audio.analyze` per preset by hand |
+| Render and measure the whole mix, groups and tracks, with ranked findings; one row per node with its values (`format=tsv`); a later run against an earlier one (`since`) | `project.analyzeTree` | one `export.audio` plus `audio.analyze` per stem, or diffing two runs' nodes by hand |
+| Hear several presets from `presets.search`, or your own tuned tracks, on the same phrase (notes or a note clip of the song) and a key sweep, with a file, loudness and sounding keys per item, optionally blind | `presets.audition` | `tracks.insert`, `devices.insert`, `export.audio`, `audio.analyze` and `tracks.delete` per candidate by hand |
 | Measure one existing render or capture | `audio.analyze` | none |
 | Compare a render with reference ranges or a previous render | `audio.compare` (references from `audio.exportReference`) | comparing `audio.analyze` numbers by hand |
 | Files of chosen tracks over a range, offline, project unchanged | `export.audio` | `audio.capture` |
