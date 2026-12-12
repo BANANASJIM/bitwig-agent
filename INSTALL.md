@@ -14,7 +14,7 @@ bitwig-agent-install
 bitwig-agent-install --mcp-config
 ```
 
-`audio analyze` (and the level report of `audio capture` / `grid probe`) needs the optional `audio` extra, numpy + scipy + soundfile: `pipx install 'bitwig-agent[audio]'` (or `pipx inject bitwig-agent numpy scipy soundfile` for an existing installation). Without it those tools answer `unsupported_platform` naming the install command; everything else works.
+`audio analyze` (and the level report of `audio capture` / `grid probe`) needs the optional `audio` extra, numpy + scipy + soundfile: `pipx install 'bitwig-agent[audio]'` (or `pipx inject bitwig-agent numpy scipy soundfile` for an existing installation). Without it those tools answer `unsupported_platform` naming the install command; everything else works. The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21: `pipx install 'bitwig-agent[analysis]'`. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both combine as `'bitwig-agent[audio,analysis]'`.
 
 The first installer command changes your user extension directory; run it only when you intend to install/replace that extension. The second only prints MCP configuration. Neither starts Bitwig or enables the controller.
 
