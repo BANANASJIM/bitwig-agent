@@ -78,7 +78,7 @@ LAUNCHER_RETURN_DESCRIPTION = (
     "back playbackState arranger (not stopped, no launcher clip playing or queued); complete=false (launcher clips "
     "beyond the observed scene or track window) gives at most sent. Not observed: unknown (not_observed); never retry. "
     "complete=false also when a launcher clip could play in a scene outside the observed scene window. The result is "
-    "as launcher.stop, plus complete for a single track."
+    "as launcher.stop; complete is reported for a single track too, and here it also needs every scene observed."
 )
 
 

@@ -1041,7 +1041,7 @@ CLIPS_GET_DESCRIPTION = (
     "nextAction fields, in the shape clips.set writes. Source-bound native model access; no cursor selection. "
     "launchQuantization, launchMode and useLoopStartAsQuantizationReference are not read back here (they need the clip selected): "
     "the per-field outcomes of clips.set are their evidence. Launcher timing (playStart, playStop, loop start) and "
-    "loopEnabled are read-only: only the loop length is written (clips.set). Arranger clips are read with "
+    "loopEnabled are read-only; clips.set writes the loop length, and playback stop then follows it (loop start plus length). Arranger clips are read with "
     "arranger.list. Requires the inspected Bitwig 6.1.4 JAR. Readback is not playback or persistence proof."
 )
 NOTE_RULES = (
@@ -1059,7 +1059,7 @@ NOTE_PATHS = (
     "With the native note binding (a host status lists in supportedBitwig) the write is one Undo step (undo=one_step) and is read back "
     "natively without selecting anything (exact=true, verification=native_readback). Without it the public API "
     'writes note by note: onsets and range bounds on the 1/128-beat grid, a range inside the loop (not "all"), '
-    "one onset per cell, one Undo step each (undo=per_note; more when operators are set), a write whose "
+    "one onset per cell, one Undo step each (undo=per_note; per_step when a written note carries operators; none when no note is written), a write whose "
     "read the deadline cannot cover (about 0.25 s per beat) is unknown/deadline with nothing written (raise "
     "timeoutMs, up to 60000), the clip "
     "selected and read back through its note grid (exact=false, verification=api_readback). "
@@ -1072,10 +1072,10 @@ CLIPS_INSERT_DESCRIPTION = (
     + NOTE_RULES
     + "Launcher: the note result is noteWrite, in notes.set's shape. "
     + NOTE_PATHS
-    + "Returns the new clip's ref. A launcher create is applied only when the requested name, loop length and playback "
+    + "Returns the new clip's ref. A launcher create without the native binding reports undo=per_step (create, length, name, stop, then one step per note). A launcher create is applied only when the requested name, loop length and playback "
     "stop (set to loop.length) read back; it configures no Next Action. Without the native binding a create that is "
-    "not observed writes no notes (noteWrite not_attempted) and one not read back is unknown (noteWrite "
-    "not_read_back). An arranger create needs a stopped transport and a settled project and is one Undo step with "
+    "not observed, or does not read back as asked, writes no notes (noteWrite not_attempted); with it, one not "
+    "observed or not read back reports noteWrite not_read_back. An arranger create needs a stopped transport and a settled project and is one Undo step with "
     "its notes, read back natively (one new clip at the start, length and name; every note with its operators and "
     "expressions); an unknown one refuses further arranger writes until you inspect arranger.list and ack. An "
     "unobserved create is outcome unknown (reason not_observed): inspect, then ack the hold; never retry."
@@ -1143,7 +1143,7 @@ CLIPS_SET_DESCRIPTION = (
     "the launch and groove fields, the per-field outcomes are the evidence. Release actions and the ALT launch settings are "
     "not available. nextActionLoopCount counts loop passes while linked to the loop; Next Action times are beats. "
     "Only fields that differ from the readback are written (else already_matched); a launch field is applied only "
-    "when its value callback fired and read back, else unknown (not_observed/readback_mismatch). A field the clip "
+    "when its new value was reported and read back, else unknown (not_observed/readback_mismatch). A field the clip "
     "kind does not take is invalid_params/unsupported_scope. Arranger clip: name, length (the start stays; overlap is refused), "
     "muted (the whole clip is silent while true, notes untouched; one native Undo step, read back from the clip), "
     "and loop {start, length}, loopEnabled (arranger.list reads them), shuffle and accent (read back from the cursor clip) "
@@ -1153,8 +1153,7 @@ CLIPS_SET_DESCRIPTION = (
     + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Result: outcome (the worst of the fields), fields {requested, observed?, outcome, reason?} per field, options "
     "(when launch fields ran) and the clip's new ref; an arranger clip is located on its lane by start and name "
-    "(no clip starting there: stale/target_not_found; another name: target_changed with current), and renaming an "
-    "alias renames the shared content. Never retry unknown."
+    "(no clip starting there: stale/target_not_found; another name: target_changed with current). Never retry unknown."
 )
 AUTOMATION_FOLLOW = "A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. "
 CLIPS_DELETE_DESCRIPTION = (
@@ -1323,8 +1322,8 @@ CLIPS_TRANSFORM_DESCRIPTION = (
     + " Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it "
     "writes in order and stops at the first entry that is not applied, already_matched or sent (later entries "
     "not_applied, not_reached); a batch whose deadline passes between entries returns the entries done so far and "
-    "the rest not_reached. Result {outcome, entries:[...]}, one entry per target with op, ref and, for Bitwig "
-    "commands, actions (the action ids invoked). An unobserved verified op is unknown and holds the slot; never retry."
+    "the rest not_reached. Result {outcome, entries:[...]}, one entry per target; an entry that ran carries op, ref and, for Bitwig "
+    "commands, actions (the action ids invoked); an entry not reached holds only outcome not_applied and reason not_reached. An unobserved verified op is unknown and holds the slot; never retry."
 )
 CLIPS_DUPLICATE_DESCRIPTION = (
     "Duplicate one launcher clip in place with Bitwig's Duplicate (alias:true: Duplicate as Alias); Bitwig puts the "
@@ -1353,8 +1352,9 @@ CLIPS_SLICE_DESCRIPTION = (
     "detected tempo, divisions its Divisions mode (1..64 equal slices); no maxSlices. With it comes the note clip, one "
     "note per slice on its key at the slice's start, at velocity 127, without Bitwig's bounce; device is the Sampler's ref, slicing "
     "its slicing settings (as devices.sampler.get reads them) and slices its slice count, read back with the note "
-    "clip's notes; applied only when the slicing reads back as asked and the note clip holds that many notes, else "
-    "unknown/readback_mismatch with the slot held (inspect devices.sampler.get and notes.get). It makes two Undo steps: the track with its sliced Sampler, then the note clip, planned once the "
+    "clip's notes; applied only when the note clip holds that many notes and, if slicing settings were asked for, they read back as asked (default slicing "
+    "is not read back and the result has no slicing), else unknown/readback_mismatch with the slot (launcher) or arranger writes (arranger) held "
+    "(inspect devices.sampler.get and notes.get). It makes two Undo steps: the track with its sliced Sampler, then the note clip, planned once the "
     "slice count stands still (Bitwig analyses a fresh file for a few seconds); slices that do not settle by the "
     "deadline leave the track without a note clip, unknown/not_observed. Slices on keys above 127 (from the 93rd) "
     "get no note; slices counts the notes. Change the slicing later with "
@@ -1396,7 +1396,7 @@ CLIPS_FADES_SET_DESCRIPTION = (
     f"does ({FADE_GUIDE}), without a selection or focus: length in beats (0: no fade), shape (slope or sCurve) and "
     "level (the linear gain at the fade's midpoint; the Inspector shows it in dB). Omitted fields are kept. Fade in "
     "plus fade out may not exceed the clip's length, kept fades included (Bitwig would shorten them): out_of_bounds, "
-    "nothing sent. An imported clip starts with no fade, sCurve and level 1; lengths are compared on Bitwig's "
+    "nothing sent. Level defaults to 1; lengths are compared on Bitwig's "
     "1/1048576-beat grid. One "
     "Undo step; verified by native readback of both fades, fades:{before, after}, and clipLength; fades already as "
     "requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. "
@@ -1408,7 +1408,7 @@ CLIPS_CONSOLIDATE_DESCRIPTION = (
     "'merges all selected clips (on a track by track basis) into single, contiguous clips'; Ctrl+J), without a "
     "selection or focus: the new clip spans the first target's start to the last target's end and holds their notes "
     "or audio as they play; gaps stay silent, and any other clip inside that span is consolidated into it too "
-    "(listed in replaced). The new clip has no name. One Undo step. Verified by reading the lane back: exactly one new clip over that span and "
+    "(listed in replaced). One Undo step. Verified by reading the lane back: exactly one new clip over that span and "
     "every target gone; clip (and ref) is the new clip {ref, start, length}, replaced the clips it took the place of. Bitwig "
     "selects the new clip; the user's arranger clip selection and the play position are put back afterwards "
     "(selectionSideEffect, positionSideEffect). Note and audio clips. Like Bitwig's own Consolidate (User Guide, "

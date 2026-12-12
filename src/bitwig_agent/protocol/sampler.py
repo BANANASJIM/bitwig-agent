@@ -162,17 +162,17 @@ SAMPLER_REF = {**DEVICE_REF_EXAMPLE, "name": "Sampler"}
 EXPECT = {"starts": [0.0, 0.5, 1.0]}
 
 SAMPLER_GET_DESCRIPTION = "Read what a Sampler plays, natively and without selecting anything (Bitwig 6.1.4/6.1.7/6.1.10). kind is sliced, multisample, sample or empty. sliced: slicing {mode (divisions, beats, onsets, pitch or manual), divisions, beat (the Beats length: 1/1 .. 1/32T), onsetSensitivity, pitchSensitivity, start, end (the sliced range of the sample)}, rootKey, keyTracking, sliceTrigger (key_chromatic, key_white, key_black, select or velocity: what picks the slice) and slices [{index, start, end, manual}], all times in seconds from the start of the sample; manual is a slice made or moved by hand. multisample: zones [{index, lowKey, highKey, lowVelocity, highVelocity, sample}]. sample: sample. A sample is {name, rootKey, keyTracking, start, end} (the played region, seconds). keyTracking is Bitwig's Keytrack toggle: true, the key and a note's transpose expression pitch the sample from its root key; false, every note plays it at its own pitch. A slice picked by key always plays at its own pitch. A device that is not a Sampler is invalid_target. Pass the slices' starts as expect to the slice edits."
-SLICE_EDIT = "Bitwig's own slice operation, in any slicing mode, one Undo step; the slicing mode does not change. expect.starts must equal the slices' starts as devices.sampler.get returns them (else error stale/target_changed with observed.starts, nothing written). Verified by the slices read back natively (native_readback); the result has ref and slices. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. index must name one of the slices; per-slice settings cannot be written."
+SLICE_EDIT = "Bitwig's own slice operation, in any slicing mode, one Undo step; the slicing mode does not change. expect.starts must equal the slices' starts as devices.sampler.get returns them (else error stale/target_changed with observed.starts, nothing written). Verified by the slices read back natively (native_readback); the result has ref and slices. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. Per-slice settings cannot be written."
 SLICES_INSERT_DESCRIPTION = (
     "Insert a manual slice into a sliced Sampler at start (seconds). Bitwig starts the new slice 0.00005 s before start; the slice before it now ends there. It must start inside the slicing range where no slice starts (else invalid_params); a slice that already starts at start is already_matched. "
     + SLICE_EDIT
 )
 SLICES_MOVE_DESCRIPTION = (
-    "Move the start of slice index of a sliced Sampler to start (seconds), past its neighbours too: the slice becomes manual, the slice before it now ends there, and the slices are renumbered in start order. Inside the slicing range where no other slice starts (else invalid_params); a slice already there is already_matched. "
+    "Move the start of slice index of a sliced Sampler to start (seconds), past its neighbours too: the slice becomes manual, the slice before it now ends there, and the slices are renumbered in start order. Inside the slicing range where no other slice starts (else invalid_params); a slice already there is already_matched. index must name one of the slices. "
     + SLICE_EDIT
 )
 SLICES_DELETE_DESCRIPTION = (
-    "Delete slice index of a sliced Sampler, manual or computed: the slice before it now ends where it ended. "
+    "Delete slice index of a sliced Sampler, manual or computed: the slice before it now ends where it ended. index must name one of the slices. "
     + SLICE_EDIT
 )
 
