@@ -29,7 +29,7 @@ ARRANGER_LIST_DESCRIPTION = (
     "(barSource says which: timeSignatureLane, currentTimeSignature, or currentTimeSignatureLaneUnread when the lane "
     "could not be read; a change off a bar line counts the bar before it fractionally); "
     "bar, tempo and timeSignature are null until observed. "
-    "Automation clips and take/comp lanes are not listed. Native read (inspected Bitwig 6.1.4 JAR); no selection, no stopped transport needed. "
+    "Automation clips and take/comp lanes are not listed. Native read, which needs a supported native binding (see status); no selection, no stopped transport needed. "
     "format=timeline returns a read-only tracks x bars text view with a clip legend in beats; it is never input."
 )
 

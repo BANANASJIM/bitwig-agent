@@ -1042,7 +1042,7 @@ CLIPS_GET_DESCRIPTION = (
     "launchQuantization, launchMode and useLoopStartAsQuantizationReference are not read back here (they need the clip selected): "
     "the per-field outcomes of clips.set are their evidence. Launcher timing (playStart, playStop, loop start) and "
     "loopEnabled are read-only; clips.set writes the loop length, and playback stop then follows it (loop start plus length). Arranger clips are read with "
-    "arranger.list. Requires the inspected Bitwig 6.1.4 JAR. Readback is not playback or persistence proof."
+    "arranger.list. Requires a supported native binding (see status). Readback is not playback or persistence proof."
 )
 NOTE_RULES = (
     "A note is {beat, pitch, velocity 1..127, duration, channel (omitted = 0)}, the record notes.get reads, plus "
