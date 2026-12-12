@@ -4,6 +4,8 @@ Java takes `user.home` from passwd, not $HOME, so the isolated directories are b
 paths instead of changing HOME. Audio guard: hiding audio-host-api-plugins leaves Bitwig only JACK
 (served by pipewire-jack), and PIPEWIRE_PROPS makes pipewire-jack drop every connect request Bitwig
 makes (self/other connect modes) and keeps the session manager from linking it (node.autoconnect).
+node.force-quantum fixes the buffer size of the graph Bitwig runs in, so a desktop stream that asks for another latency
+cannot change it under Bitwig's audio thread, which dies on any buffer size change.
 """
 
 import os
@@ -26,7 +28,11 @@ SESSION_ENV = (
 )
 VULKAN_ICD_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
-PIPEWIRE_PROPS = "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false }"
+QUANTUM = 1024
+PIPEWIRE_PROPS = (
+    "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false "
+    f"node.force-quantum={QUANTUM} }}"
+)
 USER_DIRS = ("Projects", "Library")  # Bitwig's projects folder and user library inside ~/Bitwig Studio
 CONFIG = ".BitwigStudio"
 ISO_CONFIG = "BitwigStudio"

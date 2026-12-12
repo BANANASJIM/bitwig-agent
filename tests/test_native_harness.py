@@ -259,7 +259,8 @@ def test_environment_selects_the_test_display_port_and_jack_guard():
         "LC_TIME": "C",
         "DISPLAY": ":1",
         "PATH": "/usr/local/bin:/usr/bin:/bin",
-        "PIPEWIRE_PROPS": "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false }",
+        "PIPEWIRE_PROPS": "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false "
+        "node.force-quantum=1024 }",
         "BITWIG_AGENT_PORT": "61174",
     }
 

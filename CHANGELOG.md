@@ -101,6 +101,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- The native harness host no longer dies at startup while a desktop stream plays: its JACK client forces the graph quantum to 1024 (`node.force-quantum` in `PIPEWIRE_PROPS`), so a desktop stream asking for another latency cannot change Bitwig's buffer size ("Audio thread died: Buffer size changed").
 - `tracks.list` rows carry the track's `name` at the top level, as the method's description says, so `--fields=name,volume.display` (and a `name` column in any row output) works; it was only inside `ref`.
 - The native gate picks the `host.json` entry by the loaded jar's SHA-256 instead of the reported Bitwig version, and the Grid insertion adapter is named by that entry.
 - `project.analyzeTree` with `since`: `summary.compared` counted only nodes judged against a range, so a run compared node by node with an earlier run and no ranges reported 0. It now counts every node compared with a range or the earlier run (`summary.fields` stays the range verdicts; the since verdicts are in `compare.summary`).
