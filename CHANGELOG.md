@@ -80,6 +80,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- `pixi run check` runs only the layers the changed paths need; `pixi run check --all` runs everything.
+- CI selects jobs by the changed paths (`scripts/changes.py`, also used by `check`): a docs-only pull request runs lint and the doc tests only, and `main` runs everything.
 - `presets.audition`: a write Bitwig refuses (`not_applied`) ends only its row and the others go on; only a write whose outcome was not observed (`unknown`) stops the run. The default tail is 32 beats (was one bar), cut per stem to its release.
 - PROTOCOL.md's per-method reference is generated from the method table by `pixi run capabilities` (one entry per exposed method: description, fields with type, default and limits, examples, records), and a test fails when it is stale. The hand-written parameter tables are gone, their semantics moved into the method descriptions that MCP and `--help` show; the 11 `expose: false` `grid.*` methods are no longer documented as callable, and the Grid chapter is reduced to the concepts behind `grid.apply` and `grid.export`.
 - `project.analyzeTree` nodes now carry their measured `values` (`{mode.field: number}`) in the paged result and in `run=` paging, so one call compares tracks and groups without `audio.analyze` per stem; the description says to compare two runs with `since=` (and `calibrate`) and when `audio.compare` fits.
