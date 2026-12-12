@@ -524,9 +524,18 @@ def test_a_blind_result_names_nothing_however_the_run_ended(tmp_path, clock):
     host.export_answer = {"outcome": "unknown", "reason": "not_observed", "message": "Nothing seen for Audition 1."}
     assert_blind(play(mixed), host)
     host.export_answer = None
-    host.unknown_delete = {"Lead 2", "Audition 1"}
-    assert_blind(play(mixed), host)
+    host.unknown_delete = {"Lead 2", "Audition 1", "Audition 5"}
+    unknown = assert_blind(play(mixed), host)["cleanup"]["unknown"]
+    assert len(unknown) == 3
+    assert [e["item"] for e in unknown] == sorted(e["item"] for e in unknown)
     host.unknown_delete = set()
+    host.refused_delete = {"Lead 2"}
+    host.not_applied_delete = {"Audition 1"}
+    refused = assert_blind(play(mixed), host)
+
+    assert refused["outcome"] == "unknown"
+    assert refused["next"].startswith("Inspect with tracks.list; still to look for: items ")
+    host.refused_delete = host.not_applied_delete = set()
     assert_blind(play(mixed, keep=True), host)
     host.unknown_duplicate = True
     assert_blind(play(mixed), host)

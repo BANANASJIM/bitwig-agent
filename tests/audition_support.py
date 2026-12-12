@@ -85,6 +85,8 @@ class AuditionHost(ProjectReads, RunningRender):
         self.calls: list[tuple[str, dict]] = []
         self.exports: list[dict] = []
         self.unknown_delete: set[str] = set()
+        self.refused_delete: set[str] = set()
+        self.not_applied_delete: set[str] = set()
         self.unknown_insert: str | None = None
         self.renamed_on_load: set[str] = set()
         self.playing = False
@@ -339,6 +341,10 @@ class AuditionHost(ProjectReads, RunningRender):
             raise bridge_error("target_changed", "The track's name no longer matches.")
         if ref["name"] in self.unknown_delete:
             return unknown_result("not_observed", "The track was not observed leaving.")
+        if ref["name"] in self.refused_delete:
+            raise bridge_error("unsafe_state", f"{ref['name']} is in use.")
+        if ref["name"] in self.not_applied_delete:
+            return {"outcome": "not_applied", "reason": "unsafe_state", "message": f"{ref['name']} is in use."}
         self.tracks = [r for r in self.tracks if r["id"] != ref["id"]]
         return {"outcome": "applied", "verification": "native_readback"}
 

@@ -374,9 +374,17 @@ async def build_item(host: Host, manifest: Manifest, index: int, setup: Setup) -
 
 def cleanup_state(manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
     state: dict[str, list[dict[str, Any]]] = manifest.data.setdefault(
-        "cleanup", {"deleted": [], "unknown": [], "leftovers": []}
+        "cleanup", {"deleted": [], "unknown": [], "refused": [], "leftovers": []}
     )
+    state.setdefault("refused", [])
     return state
+
+
+def unresolved(manifest: Manifest) -> list[dict[str, Any]]:
+    """The cleanup entries whose track may still be in the project: a delete that ended unknown, one that was refused
+    and a write whose track was never seen."""
+    state = cleanup_state(manifest)
+    return [*state["unknown"], *state["refused"], *state["leftovers"]]
 
 
 def settle_pending(manifest: Manifest) -> bool:
@@ -402,12 +410,10 @@ def settle_pending(manifest: Manifest) -> bool:
 
 
 async def delete_tracks(host: Host, manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
-    """Delete, one call each, the tracks this run inserted or copied. An unknown delete is never retried; a refused one
-    stays."""
+    """Delete, one call each, the tracks this run inserted or copied. An unknown or a refused delete is never retried;
+    the track stays and the call's outcome says so."""
     state = cleanup_state(manifest)
-    settled = {r["id"] for r in state["deleted"]} | {
-        e["track"]["id"] for e in (*state["unknown"], *state["leftovers"]) if "track" in e
-    }
+    settled = {r["id"] for r in state["deleted"]} | {e["track"]["id"] for e in unresolved(manifest) if "track" in e}
     for row in reversed(manifest.rows):
         track = row.get("track")
         if track is None or track["id"] in settled:
@@ -421,6 +427,10 @@ async def delete_tracks(host: Host, manifest: Manifest) -> dict[str, list[dict[s
         else:
             if result.get("outcome") in SUCCEEDED:
                 state["deleted"].append(track)
+            elif result.get("outcome") == Outcome.NOT_APPLIED:
+                state["refused"].append(
+                    {"track": track, "reason": reason_of(result), "message": message_of(result), "next": "tracks.list"}
+                )
             else:
                 state["unknown"].append({"track": track, "next": "tracks.list"})
         manifest.data.pop("deleting")
