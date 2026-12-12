@@ -235,6 +235,10 @@ public final class ParameterModuleTest {
         assertEquals(.5, gain.getAsJsonObject("value").get("value").getAsDouble());
         assertFalse(gain.getAsJsonObject("value").has("display"));
         assertNull(f.eqParameters.observed, "display observation is released after the list");
+        assertEquals("not_reported", result.get("displayUnavailable").getAsString());
+        List<String> silent = new java.util.ArrayList<>();
+        for (JsonElement id : result.getAsJsonArray("displayUnavailableRows")) silent.add(id.getAsString());
+        assertEquals(List.of("gain", "freq", "mode"), silent);
     }
 
     @Test
@@ -256,6 +260,35 @@ public final class ParameterModuleTest {
                         .getAsJsonObject("value")
                         .get("display")
                         .getAsString());
+    }
+
+    @Test
+    void aListingWaitsForAnotherRequestReadingTheSameDevicesDisplaysInsteadOfReturningNone() {
+        Fixture f = new Fixture();
+        HostOperation first = f.start("parameters.list", list(eq));
+        HostOperation second = f.start("parameters.list", list(eq));
+        f.finish(first);
+        f.finish(second);
+        JsonObject listed = second.result.join();
+        assertFalse(listed.has("displayUnavailable"));
+        JsonObject freq = listed.getAsJsonArray("parameters").get(1).getAsJsonObject();
+        assertEquals("112 Hz", freq.getAsJsonObject("value").get("display").getAsString());
+        assertFalse(listed.has("displayUnavailableRows"));
+    }
+
+    @Test
+    void aListingThatCannotGetTheDisplayClaimInTimeSaysSoOnTheResult() {
+        Fixture f = new Fixture();
+        f.eqParameters.delayMs = 250;
+        HostOperation first = f.start("parameters.list", list(eq));
+        HostOperation second = f.host.submit(f.parameters, "parameters.list", list(eq), f.host.tasks.after(160));
+        f.finish(first);
+        f.finish(second);
+        JsonObject listed = second.result.join();
+        assertEquals("claimed", listed.get("displayUnavailable").getAsString());
+        for (JsonElement row : listed.getAsJsonArray("parameters"))
+            assertFalse(row.getAsJsonObject().getAsJsonObject("value").has("display"));
+        assertFalse(first.result.join().has("displayUnavailable"));
     }
 
     @Test

@@ -96,7 +96,11 @@ public final class ProjectReadModuleTest {
                             ? answer
                             : method.equals("tracks.list")
                                     ? tracks()
-                                    : method.equals("arranger.list") ? arranger() : new JsonObject());
+                                    : method.equals("arranger.list")
+                                            ? arranger()
+                                            : method.equals("devices.list")
+                                                    ? json("{\"devices\":[]}")
+                                                    : new JsonObject());
         });
         return future;
     }
@@ -333,5 +337,209 @@ public final class ProjectReadModuleTest {
                         .getAsJsonObject("error")
                         .get("reason")
                         .getAsString());
+    }
+
+    private static JsonObject device(String id, String track) {
+        JsonObject ref = json("{\"kind\":\"device\",\"id\":\"" + id + "\"}");
+        ref.add("track", ref(track));
+        return ref;
+    }
+
+    private static JsonObject parameters(JsonObject device, String... ids) {
+        JsonArray rows = new JsonArray();
+        for (String id : ids) {
+            JsonObject row = json("{\"name\":\"" + id + "\",\"value\":{\"value\":0.5}}");
+            JsonObject parameter = json("{\"kind\":\"parameter\",\"id\":\"" + id + "\"}");
+            parameter.add("owner", device);
+            row.add("ref", parameter);
+            rows.add(row);
+        }
+        JsonObject out = new JsonObject();
+        out.add("target", device);
+        out.add("parameters", rows);
+        return out;
+    }
+
+    private void devicesOf(String track, JsonObject... devices) {
+        JsonArray listed = new JsonArray();
+        for (JsonObject d : devices) {
+            JsonObject item = new JsonObject();
+            item.add("ref", d);
+            listed.add(item);
+        }
+        JsonObject out = new JsonObject();
+        out.add("devices", listed);
+        answers.put("devices.list " + track, out);
+    }
+
+    private JsonObject entryOf(JsonObject out, String key) {
+        for (JsonElement e : out.getAsJsonArray("reads")) {
+            JsonObject entry = e.getAsJsonObject();
+            String target =
+                    entry.has("target") && entry.getAsJsonObject("target").has("id")
+                            ? " " + entry.getAsJsonObject("target").get("id").getAsString()
+                            : "";
+            if ((entry.get("method").getAsString() + target).equals(key)) return entry;
+        }
+        throw new AssertionError(key);
+    }
+
+    @Test
+    void parametersReadsEveryDevicesParametersWithoutModulatorsOrSidechains() {
+        world(row("lead", false), row("bus", false));
+        JsonObject eq = device("eq", "lead"), comp = device("comp", "bus");
+        devicesOf("lead", eq);
+        devicesOf("bus", comp);
+        answers.put("parameters.list eq", parameters(eq, "gain", "freq"));
+        answers.put("parameters.list comp", parameters(comp, "ratio"));
+        JsonObject out = run("{\"include\":[\"parameters\"]}");
+        assertEquals(
+                List.of(
+                        "tracks.list",
+                        "arranger.list",
+                        "automation.points.get tempo",
+                        "automation.points.get timeSignature",
+                        "devices.list lead",
+                        "devices.list bus",
+                        "parameters.list eq",
+                        "parameters.list comp"),
+                methods(out));
+        assertEquals(
+                parameters(eq, "gain", "freq"),
+                entryOf(out, "parameters.list eq").getAsJsonObject("result"),
+                "the rows are the call's own");
+    }
+
+    @Test
+    void parametersAndDevicesTogetherReadModulatorsAndSidechainsToo() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        JsonObject out = run("{\"include\":[\"devices\",\"parameters\"]}");
+        assertEquals(1, java.util.Collections.frequency(methods(out), "devices.list lead"));
+        assertTrue(methods(out)
+                .containsAll(List.of("modulators.list eq", "devices.sidechain.get eq", "parameters.list eq")));
+    }
+
+    @Test
+    void anUnreadableDevicesParametersAreAnErrorEntry() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        answers.put("parameters.list eq", json("{\"error\":true}"));
+        JsonObject entry = entryOf(run("{\"include\":[\"parameters\"]}"), "parameters.list eq");
+        assertFalse(entry.has("result"));
+        assertEquals(
+                "native_unavailable",
+                entry.getAsJsonObject("error").get("reason").getAsString());
+    }
+
+    @Test
+    void parametersOfAPagePastTheBudgetAreAnErrorEntryNamingTheDirectRead() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        JsonObject big = parameters(eq, "gain");
+        big.addProperty("text", "x".repeat(ProjectReadModule.BUDGET));
+        answers.put("parameters.list eq", big);
+        JsonObject entry = entryOf(run("{\"include\":[\"parameters\"]}"), "parameters.list eq");
+        assertEquals(
+                "limit_reached", entry.getAsJsonObject("error").get("reason").getAsString());
+        assertTrue(entry.getAsJsonObject("error").get("next").getAsString().contains("parameters.list"));
+    }
+
+    @Test
+    void parametersPageWithTheTracksAndNameTheNextOffset() {
+        world(row("a", false), row("b", false), row("c", false));
+        JsonObject da = device("da", "a"), db = device("db", "b"), dc = device("dc", "c");
+        devicesOf("a", da);
+        devicesOf("b", db);
+        devicesOf("c", dc);
+        JsonObject first = run("{\"limit\":2,\"include\":[\"parameters\"]}");
+        assertTrue(methods(first).contains("parameters.list da"));
+        assertTrue(methods(first).contains("parameters.list db"));
+        assertFalse(methods(first).contains("parameters.list dc"));
+        assertEquals(json("{\"shown\":2,\"total\":3,\"nextOffset\":2}"), first.getAsJsonObject("truncated"));
+        JsonObject last = run("{\"limit\":2,\"offset\":2,\"include\":[\"parameters\"]}");
+        assertTrue(methods(last).contains("parameters.list dc"));
+        assertFalse(last.has("truncated"));
+    }
+
+    @Test
+    void automatedMarksTheParametersAnArrangerLaneNamesAndLeavesUnreadLanesUnknown() {
+        world(row("lead", false), row("bus", false));
+        JsonObject eq = device("eq", "lead"), comp = device("comp", "bus");
+        devicesOf("lead", eq);
+        devicesOf("bus", comp);
+        answers.put("parameters.list eq", parameters(eq, "gain", "freq"));
+        answers.put("parameters.list comp", parameters(comp, "ratio"));
+        JsonObject lane = new JsonObject();
+        lane.add(
+                "target",
+                parameters(eq, "gain")
+                        .getAsJsonArray("parameters")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("ref"));
+        JsonArray lanes = new JsonArray();
+        lanes.add(lane);
+        JsonObject listed = new JsonObject();
+        listed.add("lanes", lanes);
+        answers.put("automation.lanes.list lead", listed);
+        answers.put("automation.lanes.list bus", json("{\"error\":true}"));
+        JsonObject out = run("{\"include\":[\"parameters\",\"automation\"]}");
+        JsonArray eqRows =
+                entryOf(out, "parameters.list eq").getAsJsonObject("result").getAsJsonArray("parameters");
+        assertTrue(eqRows.get(0).getAsJsonObject().get("automated").getAsBoolean());
+        assertFalse(eqRows.get(1).getAsJsonObject().get("automated").getAsBoolean());
+        JsonObject compRow = entryOf(out, "parameters.list comp")
+                .getAsJsonObject("result")
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertFalse(compRow.has("automated"), "its track's lanes were not read");
+    }
+
+    @Test
+    void automatedIsNotAddedWithoutAutomation() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        answers.put("parameters.list eq", parameters(eq, "gain"));
+        JsonObject out = run("{\"include\":[\"parameters\"]}");
+        assertFalse(entryOf(out, "parameters.list eq")
+                .getAsJsonObject("result")
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject()
+                .has("automated"));
+    }
+
+    @Test
+    void anUnmappedLaneLeavesParametersThatMatchNoLaneUnknownButKeepsTheTrueOnes() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        answers.put("parameters.list eq", parameters(eq, "gain", "freq"));
+        JsonObject mapped = new JsonObject();
+        mapped.add(
+                "target",
+                parameters(eq, "gain")
+                        .getAsJsonArray("parameters")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("ref"));
+        JsonObject unmapped = json("{\"target\":null,\"reason\":\"unmapped\"}");
+        JsonArray lanes = new JsonArray();
+        lanes.add(mapped);
+        lanes.add(unmapped);
+        JsonObject listed = new JsonObject();
+        listed.add("lanes", lanes);
+        answers.put("automation.lanes.list lead", listed);
+        JsonArray rows = entryOf(run("{\"include\":[\"parameters\",\"automation\"]}"), "parameters.list eq")
+                .getAsJsonObject("result")
+                .getAsJsonArray("parameters");
+        assertTrue(rows.get(0).getAsJsonObject().get("automated").getAsBoolean());
+        assertFalse(rows.get(1).getAsJsonObject().has("automated"), "a lane the read cannot map may be its own");
     }
 }
