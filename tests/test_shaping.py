@@ -207,8 +207,16 @@ def test_a_key_with_dots_resolves_by_the_longest_key_first_and_falls_back():
 
 def test_the_analysis_tree_offers_rows_of_its_nodes_and_reads_nothing_of_the_project():
     assert views.records("project.analyzeTree") == "tree.nodes"
-    assert views.read_only("project.analyzeTree")
+    assert not views.read_only("project.analyzeTree")
     assert views.formats("project.analyzeTree") == ("json", "jsonl", "csv", "tsv")
     assert "Rows: --format=jsonl|csv|tsv [--fields=a,b.c] prints the tree.nodes records" in cli.method_help(
         "project.analyzeTree"
     )
+
+
+def test_a_declared_records_path_resolves_on_the_results_this_suite_has():
+    samples = {"tracks.list": TRACKS, "project.analyzeTree": TREE, "notes.get": NOTES, "arranger.list": SONG}
+    for name, result in samples.items():
+        records = views.records(name)
+        assert records, name
+        assert rows.records_at(result, records), f"{name} declares {records}, which its result lacks"

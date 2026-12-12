@@ -4,7 +4,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
-from bitwig_agent.protocol.annotations import READ
+from bitwig_agent.protocol.annotations import STEER
 from bitwig_agent.protocol.audio import Range, json_path
 from bitwig_agent.protocol.base import (
     Nonempty,
@@ -227,14 +227,14 @@ SPECS: dict[str, ToolSpec] = {
     "project.analyzeTree": ToolSpec(
         ProjectAnalyzeTreeArgs,
         PROJECT_ANALYZE_TREE_DESCRIPTION,
-        True,
+        False,
         examples=(
             {},
             {"reference": "/tmp/ref.json", "modes": ["loudness", "spectrum", "dynamics"], "calibrate": True},
             {"start": 32, "end": 64, "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}},
         ),
         host=False,
-        annotations=READ,
+        annotations=STEER,
         records="tree.nodes",
     ),
 }
