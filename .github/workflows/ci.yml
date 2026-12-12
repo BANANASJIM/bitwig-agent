@@ -14,7 +14,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs: ${{ steps.classify.outputs.docs }}
+      python: ${{ steps.classify.outputs.python }}
+      java: ${{ steps.classify.outputs.java }}
+      package: ${{ steps.classify.outputs.package }}
+      check: ${{ steps.classify.outputs.check }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            python3 scripts/changes.py --github-output "$GITHUB_OUTPUT"
+          else
+            python3 scripts/changes.py --all --github-output "$GITHUB_OUTPUT"
+          fi
+
   python:
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.python == 'true') }}
+    needs: changes
     name: Python ${{ matrix.python }} / MCP ${{ matrix.mcp }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -37,6 +64,8 @@ jobs:
         run: pixi run --environment ${{ matrix.environment }} test
 
   lint:
+    needs: changes
+    if: ${{ !cancelled() }}
     name: Lint
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -54,8 +83,13 @@ jobs:
           key: lint-deps-${{ hashFiles('extension/deps.toml') }}
       - name: Run static gates
         run: pixi run lint
+      - name: Run the doc checks that need no code layer
+        if: needs.changes.outputs.docs == 'true'
+        run: pixi run python scripts/check.py --layer docs
 
   java:
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.java == 'true') }}
+    needs: changes
     name: Java tests and fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -85,6 +119,8 @@ jobs:
         run: pixi run coverage --compare-branch "origin/$BASE_REF"
 
   check:
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
+    needs: changes
     name: Check / ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -107,9 +143,11 @@ jobs:
           path: build/deps
           key: check-deps-${{ matrix.os }}-${{ hashFiles('extension/deps.toml') }}
       - name: Run lint, offline tests, Java tests and fixture
-        run: pixi run check
+        run: pixi run check --all
 
   package:
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.package == 'true') }}
+    needs: changes
     name: Package / Python ${{ matrix.python }} / MCP ${{ matrix.mcp }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
