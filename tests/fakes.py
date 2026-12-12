@@ -969,6 +969,7 @@ class RunningRender:
     """What a host that renders in a job answers: the result itself, or while `follows` a running handle that
     jobs.get returns for `running` more calls and then ends as the original result."""
 
+    JOB = "render:a1b2c3:1"
     follows = False
     running = 0
     finished: dict[str, Any]
@@ -992,10 +993,12 @@ class RunningRender:
         return self.followed({"outcome": "applied", "files": files})
 
     def handle(self):
-        job = {"id": "render:1", "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
-        return {"job": job, "next": "Follow it with jobs.get render:1; never resend it."}
+        job = {"id": self.JOB, "method": "export.audio", "state": "running", "progress": {"phase": "rendering"}}
+        return {"job": job, "next": f"Follow it with jobs.get {self.JOB}; never resend it."}
 
     def jobs_get(self, params):
+        if params["id"] != self.JOB:
+            raise bridge_error("target_not_found", f"No current job has id {params['id']}.")
         if self.running > 0:
             self.running -= 1
             return self.handle()

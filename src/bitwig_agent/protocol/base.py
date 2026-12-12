@@ -105,6 +105,8 @@ _REASONS_BY_CODE: dict[ErrorCode, tuple[str, ...]] = {
         "invalid_file",
         "no_notes",
         "unverifiable_clip",
+        "not_instrument",
+        "nothing_to_render",
     ),
     ErrorCode.STALE: ("target_not_found", "target_changed", "unknown_hold"),
     ErrorCode.CONFLICT: (
@@ -114,6 +116,8 @@ _REASONS_BY_CODE: dict[ErrorCode, tuple[str, ...]] = {
         "readback_mismatch",
         "side_effect",
         "not_reached",
+        "not_rendered",
+        "interrupted",
     ),
     ErrorCode.PENDING: ("busy", "unresolved"),
     ErrorCode.UNSAFE_STATE: (

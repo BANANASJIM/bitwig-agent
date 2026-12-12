@@ -66,7 +66,7 @@ def _failure(exc: BridgeError | HostChanged) -> dict[str, Any]:
     return unknown_result(exc.error["reason"], exc.error["message"])
 
 
-async def require_ready(bridge: Any, timeout_ms: int) -> None:
+async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -> None:
     """Fail fast when status observes a render running or the audio engine inactive: a capture would be corrupted or
     only record silence."""
     status = await bridge.call("status", {}, min(timeout_ms, 5000))
@@ -74,8 +74,8 @@ async def require_ready(bridge: Any, timeout_ms: int) -> None:
     if rendering is not None:
         raise bridge_error(
             "busy",
-            f"{rendering['description']} No capture was started.",
-            "Follow the job with jobs.get, then capture again.",
+            f"{rendering['description']} No {action} was started.",
+            f"Follow the job with jobs.get, then {action} again.",
         )
     if status.get("engineActive") is False:
         raise bridge_error(

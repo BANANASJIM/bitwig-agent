@@ -179,6 +179,10 @@ def with_inspect(specs: dict[str, ToolSpec], table: dict[str, str]) -> dict[str,
     return out
 
 
+ROW_WRITERS = frozenset({"presets.audition"})
+"""Writes that still list records: each row is one of the call's own temporary tracks, added and deleted inside the call."""
+
+
 def changes_content(name: str, spec: ToolSpec) -> bool:
     """Whether a call can change the project's content (a read that only selects, like notes.get, does not)."""
     hints = resolve(name, spec.annotations)
@@ -192,7 +196,11 @@ def _collect() -> dict[str, ToolSpec]:
         if duplicated:
             raise ValueError(f"Tools declared twice: {sorted(duplicated)}")
         specs.update(domain.SPECS)
-    writes = [name for name, spec in specs.items() if (spec.records or spec.views) and changes_content(name, spec)]
+    writes = [
+        name
+        for name, spec in specs.items()
+        if (spec.records or spec.views) and changes_content(name, spec) and name not in ROW_WRITERS
+    ]
     if writes:
         raise ValueError(f"Only reads declare a record list or a text view: {writes}")
     check_capabilities(specs, CAPABILITIES, PARTIAL)

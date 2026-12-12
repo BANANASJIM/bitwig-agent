@@ -101,16 +101,10 @@ def size(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
 
-def prune(
-    project: Path, keep: Path, cap: int = CAP_BYTES, unfinished: Callable[[Path], bool] | None = None
-) -> list[str]:
-    """Remove the oldest run folders (never keep, never one `unfinished` names) until the project folder fits the cap;
-    their names."""
-    runs = sorted(
-        p
-        for p in project.iterdir()
-        if p.is_dir() and p.name != METRICS and p != keep and not (unfinished and unfinished(p))
-    )
+def prune(project: Path, keep: Path, finished: Callable[[Path], bool], cap: int = CAP_BYTES) -> list[str]:
+    """Remove the oldest run folders `finished` recognises as this tool's own completed runs (never keep, never any
+    other folder) until the project folder fits the cap; their names."""
+    runs = sorted(p for p in project.iterdir() if p.is_dir() and p.name != METRICS and p != keep and finished(p))
     removed = []
     while runs and size(project) > cap:
         oldest = runs.pop(0)

@@ -12,7 +12,6 @@ from bitwig_agent.presets_audition import plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol.base import SUCCEEDED
 
-READY = "ready"
 NOT_INSTRUMENT = "not_instrument"
 CONFIRMED, MISMATCH, UNKNOWN = "confirmed", "mismatch", "unknown"
 
@@ -25,8 +24,21 @@ class Unfinished(Exception):
         super().__init__(result.get("message", "write did not finish"))
 
 
-async def write(host: Host, method: str, params: dict[str, Any]) -> dict[str, Any]:
-    result: dict[str, Any] = await host.call(method, params, host.remaining_ms())
+async def write(
+    host: Host, manifest: Manifest, row: dict[str, Any], method: str, params: dict[str, Any]
+) -> dict[str, Any]:
+    """One host write of an item, recorded as pending before it is dispatched and cleared once the host answered:
+    a pending step in a stored run is a write whose outcome was never seen."""
+    row["pending"] = method
+    manifest.save()
+    try:
+        result: dict[str, Any] = await host.call(method, params, host.remaining_ms())
+    except BridgeError:
+        row.pop("pending")
+        manifest.save()
+        raise
+    row.pop("pending")
+    manifest.save()
     if result.get("outcome") not in SUCCEEDED:
         raise Unfinished(result)
     return result
@@ -57,6 +69,8 @@ async def build_item(host: Host, manifest: Manifest, index: int, line: plan.Time
         track = (
             await write(
                 host,
+                manifest,
+                row,
                 "tracks.insert",
                 {"type": "instrument", "name": f"{plan.TRACK_NAME} {index + 1}", "position": position},
             )
@@ -64,7 +78,8 @@ async def build_item(host: Host, manifest: Manifest, index: int, line: plan.Time
         row["track"] = track
         manifest.save()
         step = "devices.insert"
-        inserted = (await write(host, "devices.insert", {"to": track, "insert": row["requested"]["insert"]}))["ref"]
+        params = {"to": track, "insert": row["requested"]["insert"]}
+        inserted = (await write(host, manifest, row, "devices.insert", params))["ref"]
         step = "devices.list"
         listed = await host.call("devices.list", {"target": track, "presetNames": True}, host.remaining_ms())
         device = next((d for d in listed["devices"] if d["ref"].get("index") == inserted.get("index")), None)
@@ -86,17 +101,9 @@ async def build_item(host: Host, manifest: Manifest, index: int, line: plan.Time
         item = plan.item_plan(line, pads)
         row["plan"] = dataclasses.asdict(item)
         step = "clips.insert"
-        await write(
-            host,
-            "clips.insert",
-            {
-                "to": {"track": track, "start": 0},
-                "name": plan.CLIP_NAME,
-                "length": item.clip_length,
-                "notes": item.notes,
-            },
-        )
-        row["outcome"] = READY
+        await write(host, manifest, row, "clips.insert", plan.clip_request(track, item))
+        row.update(ready=True)
+        row.pop("reason")
     except BridgeError as exc:
         row.update(not_applied(exc.error["reason"], exc.error["message"], step=step))
     manifest.save()
@@ -109,6 +116,28 @@ def cleanup_state(manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
     return state
 
 
+def settle_pending(manifest: Manifest) -> bool:
+    """A stored run's writes whose outcome was never seen (the client died between dispatch and answer): each is
+    unknown, listed as a leftover to inspect, and never done again. True when there was one."""
+    state = cleanup_state(manifest)
+    found = False
+    for row in manifest.rows:
+        if "pending" in row:
+            found = True
+            state["leftovers"].append(
+                {"item": row["index"], "step": row.pop("pending"), "reason": "not_observed", "next": "tracks.list"}
+            )
+            row.update(
+                outcome="unknown", reason="not_observed", message="The write was dispatched; its result was never seen."
+            )
+            row.pop("ready", None)
+    for track in manifest.data.pop("deleting", []):
+        found = True
+        state["unknown"].append({"track": track, "next": "tracks.list"})
+    manifest.save()
+    return found
+
+
 async def delete_tracks(host: Host, manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
     """Delete, one call each, the tracks this run inserted. An unknown delete is never retried; a refused one stays."""
     state = cleanup_state(manifest)
@@ -119,6 +148,8 @@ async def delete_tracks(host: Host, manifest: Manifest) -> dict[str, list[dict[s
         track = row.get("track")
         if track is None or track["id"] in settled:
             continue
+        manifest.data["deleting"] = [track]
+        manifest.save()
         try:
             result = await host.call("tracks.delete", {"target": track}, host.remaining_ms())
         except BridgeError as exc:
@@ -128,5 +159,6 @@ async def delete_tracks(host: Host, manifest: Manifest) -> dict[str, list[dict[s
                 state["deleted"].append(track)
             else:
                 state["unknown"].append({"track": track, "next": "tracks.list"})
+        manifest.data.pop("deleting")
         manifest.save()
     return state

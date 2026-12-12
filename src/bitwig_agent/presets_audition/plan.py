@@ -83,17 +83,28 @@ def timeline(args: dict[str, Any], bar: float) -> Timeline:
 
 @dataclass(frozen=True)
 class ItemPlan:
-    """One track's notes, the hits the sweep expects and the spans (beats) measured: loudness, sweep and tail."""
+    """One track's notes, each sweep note's window and the spans (beats) measured: noise floor, loudness, sweep, tail."""
 
     notes: list[dict[str, Any]]
-    hits: list[dict[str, Any]]
+    windows: list[dict[str, Any]]
+    floor: tuple[float, float] | None
     source: str | None
     scan_velocity: int | None
     scan_duration: float | None
-    loudness: tuple[float, float]
+    phrase: tuple[float, float] | None
     scan_span: tuple[float, float] | None
     end: float
     clip_length: float
+
+
+def clip_request(track: dict[str, Any], item: ItemPlan) -> dict[str, Any]:
+    """The clips.insert arguments that put an item's notes on its track."""
+    return {
+        "to": {"track": track, "start": 0},
+        "name": CLIP_NAME,
+        "length": item.clip_length,
+        "notes": item.notes,
+    }
 
 
 def item_plan(line: Timeline, pads: list[int]) -> ItemPlan:
@@ -117,14 +128,17 @@ def item_plan(line: Timeline, pads: list[int]) -> ItemPlan:
     end = scan_end if scan_end is not None else line.phrase_end
     has_phrase = bool(line.phrase_notes)
     scan_span = (line.phrase_end, scan_end) if scan_end is not None else None
-    loudness = (line.pre_roll, line.phrase_end) if has_phrase else scan_span or (line.pre_roll, line.phrase_end)
+    phrase = (line.pre_roll, line.phrase_end) if has_phrase else None
     return ItemPlan(
         notes=[*line.phrase_notes, *scan_notes],
-        hits=[{"beat": n["beat"], "key": n["pitch"], "velocity": n["velocity"]} for n in scan_notes],
+        windows=[{"key": n["pitch"], "start": n["beat"], "end": n["beat"] + scan.stride} for n in scan_notes]
+        if scan
+        else [],
+        floor=(0.0, line.pre_roll) if line.pre_roll > 0 else None,
         source=(PADS if pads else RANGE) if scan_notes else None,
         scan_velocity=scan.velocity if scan and scan_notes else None,
         scan_duration=scan.duration if scan and scan_notes else None,
-        loudness=loudness,
+        phrase=phrase,
         scan_span=scan_span,
         end=end,
         clip_length=max(math.ceil(end / line.bar) * line.bar, line.bar),

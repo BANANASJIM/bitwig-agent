@@ -19,7 +19,7 @@ import contextlib
 import json
 import shutil
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,7 +33,7 @@ from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import jobs
-from bitwig_agent.errors import HostChanged, bridge_error, unknown_result
+from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
@@ -46,6 +46,17 @@ BIT_DEPTH = 24
 TREE = "tree.json"
 RESULT = "result.json"
 HEAVY = ("metrics", "thresholds")  # per-node data of tree.json that the paged rows leave out
+
+
+def finished_run(run: Path) -> bool:
+    """A run folder of this analysis that completed: its result.json is the last file it writes."""
+    return (run / RESULT).is_file()
+
+
+def prune_default(args: dict[str, Any], project: Path, keep: Path) -> None:
+    """Trim the default cache; a folder the caller named is never pruned."""
+    if "cacheDir" not in args:
+        cache.prune(project, keep, finished_run)
 
 
 class Host:
@@ -77,6 +88,19 @@ class Host:
             "reused, only measurements of files with identical content come from the cache (cost.cacheHits).",
         )
 
+    def dispatched(self, handle: dict[str, Any]) -> None:
+        """Called with the render's first answer, before it is followed."""
+
+    def lost(self, handle: dict[str, Any], exc: BridgeError) -> dict[str, Any]:
+        """The result of a render whose job could not be followed after it was dispatched: it may still be running."""
+        refusal = exc.error
+        job = handle.get("job", {}).get("id", "the render")
+        return unknown_result(
+            refusal["reason"],
+            f"Following {job} ended {refusal['reason']} after the render was dispatched: {refusal['message']}",
+            "Inspect status and the render's files; never resend the render.",
+        )
+
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         timeout_ms = TOOLS[method].bound(timeout_ms)
         if method != "export.audio":
@@ -86,7 +110,11 @@ class Host:
         began = time.monotonic()
         try:
             first = await self.client.call(method, params, min(timeout_ms, self.remaining_ms()))
-            done = await jobs.follow(self.client, first, self.remaining_ms())
+            self.dispatched(first)
+            try:
+                done = await jobs.follow(self.client, first, self.remaining_ms())
+            except BridgeError as exc:
+                raise HostChanged(self.lost(first, exc)) from exc
             if jobs.is_running(done):
                 raise HostChanged(self.unfinished(done))
             return done
@@ -172,32 +200,45 @@ async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[
     return files, [await render(host, job, repeat_folder(run, i)) for i in range(1, REPEATS + 1)] if calibrate else []
 
 
-def analyze_modes(path: str, modes: list[str], measuring: dict[str, Any]) -> dict[str, Any]:
-    """The audio.analyze envelope of each mode, as a pool worker measures one file."""
+def analyze_modes(path: str, modes: list[str], requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """The audio.analyze envelope of each request with its own arguments, as a pool worker measures one file; a request
+    is named by its mode, or by `mode:label` where one mode is asked twice."""
     return {
-        mode: pipewire.analyze_sync(audio_compare.analyze_params({**measuring, "path": path, "mode": mode}))
+        mode: pipewire.analyze_sync(
+            audio_compare.analyze_params({**requests[mode], "path": path, "mode": mode.partition(":")[0]})
+        )
         for mode in modes
     }
+
+
+async def measure_stems(
+    stems: Mapping[str, tuple[Path, Mapping[str, Mapping[str, Any]]]], project: Path
+) -> tuple[dict[str, dict[str, Any]], int]:
+    """The envelopes of each file with the arguments of each of its modes, from the metric cache or a pool worker, and
+    how many came from the cache."""
+    out: dict[str, dict[str, Any]] = {}
+    keys, tasks = {}, {}
+    for node_id, (path, requests) in stems.items():
+        modes = list(requests)
+        key = cache.metric_key(cache.sha256(path), modes, requests)
+        found = cache.load_metric(project, key)
+        if found is not None:
+            out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
+        else:
+            keys[node_id], tasks[node_id] = key, (str(path), modes, requests)
+    async with contextlib.aclosing(pool.completed(analyze_modes, tasks)) as finished:
+        async for node_id, found in finished:
+            cache.store_metric(project, keys[node_id], found)
+            out[node_id] = found
+    return {node_id: out[node_id] for node_id in stems}, len(stems) - len(tasks)
 
 
 async def measure(
     files: dict[str, Path], modes: list[str], measuring: dict[str, Any], project: Path
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """The envelopes of each file, from the metric cache or a pool worker, and how many came from the cache."""
-    out: dict[str, dict[str, Any]] = {}
-    keys, tasks = {}, {}
-    for node_id, path in files.items():
-        key = cache.metric_key(cache.sha256(path), modes, measuring)
-        found = cache.load_metric(project, key)
-        if found is not None:
-            out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
-        else:
-            keys[node_id], tasks[node_id] = key, (str(path), modes, measuring)
-    async with contextlib.aclosing(pool.completed(analyze_modes, tasks)) as finished:
-        async for node_id, found in finished:
-            cache.store_metric(project, keys[node_id], found)
-            out[node_id] = found
-    return {node_id: out[node_id] for node_id in files}, len(files) - len(tasks)
+    """The envelopes of each file measured the same way in every mode."""
+    requests = dict.fromkeys(modes, measuring)
+    return await measure_stems({node_id: (path, requests) for node_id, path in files.items()}, project)
 
 
 def calibration(
@@ -505,5 +546,5 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
         ),
         encoding="utf-8",
     )
-    cache.prune(project, run)
+    prune_default(args, project, run)
     return present(run, args, stored=False)

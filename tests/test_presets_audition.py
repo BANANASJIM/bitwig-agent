@@ -1,17 +1,16 @@
 """presets.audition over a fake host that renders synthetic tones for the notes each track was given."""
 
 import asyncio
-import json
 from pathlib import Path
 
 import pytest
 import soundfile as sf
-from audition_support import EXISTING, AuditionHost, Preset, file_insert
+from audition_support import EXISTING, AuditionHost, Killed, Preset, file_insert
 
 from bitwig_agent.analysis_tree import cache
 from bitwig_agent.core import jobs
 from bitwig_agent.core.composed import HANDLERS
-from bitwig_agent.errors import BridgeError
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.presets_audition import execute, plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol import TOOLS, validate_call
@@ -38,24 +37,35 @@ def host_for(tmp_path, presets):
     return AuditionHost(tmp_path, presets)
 
 
+def clean(result):
+    """Every row ends in one of the three outcomes, an applied one with its verification, and no internal state leaks."""
+    for row in result.get("items", ()):
+        assert row["outcome"] in ("applied", "not_applied", "unknown"), row
+        assert not {"pending", "ready"} & row.keys()
+        assert ("verification" in row) == (row["outcome"] == "applied")
+        if row["outcome"] != "applied":
+            assert "reason" in row
+    return result
+
+
 def run(tmp_path, host, items, timeout=5000, **args):
     params, _ = validate_call(
         "presets.audition",
         {"items": rows(items), "directory": str(tmp_path / "cache"), "phrase": PHRASE, "scan": SWEEP, **args},
     )
-    return asyncio.run(HANDLERS["presets.audition"](host, params, timeout))
+    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
 
 
 def resume(tmp_path, host, run_id, timeout=5000, **args):
     params, _ = validate_call("presets.audition", {"run": run_id, "directory": str(tmp_path / "cache"), **args})
-    return asyncio.run(HANDLERS["presets.audition"](host, params, timeout))
+    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
 
 
 def test_five_presets_one_job_each_file_belongs_to_its_track_and_the_original_is_untouched(tmp_path):
     presets = [POLYMER_A, POLYMER_B, RHODES, DRUMS, PAD]
     host = host_for(tmp_path, presets)
     result = run(tmp_path, host, presets)
-    assert result["outcome"] == "applied"
+    assert (result["outcome"], result["verification"]) == ("applied", "file_readback")
     (export,) = host.exports
     assert [s["name"] for s in export["sources"]] == [f"Audition {i}" for i in range(1, 6)]
     items = {r["requested"]["name"]: r for r in result["items"]}
@@ -90,7 +100,7 @@ def test_a_drum_machine_is_swept_on_its_pads_and_a_silent_phrase_does_not_make_i
     assert (drums["scanSource"], synth["scanSource"]) == ("pads", "range")
     assert drums["soundingKeys"] == [36, 37, 38, 39]
     assert drums["range"] == {"low": 36, "high": 39}
-    assert drums["loudness"]["integratedLufs"] is None
+    assert drums["loudnessSource"] == "scan"
     assert drums["silent"] is False
     assert synth["soundingKeys"] == list(range(36, 48))
     assert (synth["scanVelocity"], synth["scanDuration"]) == (100, 0.5)
@@ -142,6 +152,8 @@ def test_a_device_that_is_not_an_instrument_ends_not_applied_is_not_rendered_and
     host = host_for(tmp_path, [EFFECT, POLYMER_A])
     result = run(tmp_path, host, [EFFECT, POLYMER_A])
     effect, synth = result["items"]
+    assert (result["outcome"], result["reason"]) == ("not_applied", "not_instrument")
+    assert result["message"] == "1 of 2 items ended not_applied; see items."
     assert (effect["outcome"], effect["reason"]) == ("not_applied", "not_instrument")
     assert "file" not in effect
     assert synth["outcome"] == "applied"
@@ -212,7 +224,9 @@ def test_an_insert_that_ends_unknown_stops_the_writes_and_the_render_and_keeps_t
     assert "tracks.delete" not in host.methods()
     assert [r["outcome"] for r in result["items"]] == ["not_applied", "unknown", "not_applied"]
     assert [r["reason"] for r in result["items"]] == ["not_rendered", "not_observed", "not_reached"]
-    assert result["cleanup"]["leftovers"] == [{"item": 1, "reason": "insert_unknown"}]
+    assert result["cleanup"]["leftovers"] == [
+        {"item": 1, "step": "tracks.insert", "reason": "not_observed", "next": "tracks.list"}
+    ]
     assert [t["name"] for t in result["tracks"]] == ["Audition 1"]
 
 
@@ -281,10 +295,10 @@ def test_a_render_over_the_budget_returns_the_running_job_and_run_follows_it_wit
     host.follows, host.running = True, 10**9
     handle = run(tmp_path, host, presets)
     assert handle["job"]["state"] == "running"
-    assert handle["next"] == f"presets.audition run={handle['runId']}"
+    assert handle["next"] == f"presets.audition run={handle['runId']} directory={tmp_path / 'cache'}"
     assert len(host.tracks) == 4
     manifest = Manifest.load(Path(handle["folder"]))
-    assert (manifest.data["stage"], manifest.data["job"]["id"]) == ("exporting", "render:1")
+    assert (manifest.data["stage"], manifest.data["job"]["id"]) == ("exporting", host.JOB)
     assert resume(tmp_path, host, handle["runId"])["job"]["state"] == "running"
     host.running = 1
     result = resume(tmp_path, host, handle["runId"])
@@ -314,41 +328,120 @@ def test_a_followed_render_that_ends_without_files_deletes_the_tracks(tmp_path, 
     assert host.tracks == EXISTING
 
 
-def test_a_run_killed_before_its_render_only_deletes_its_tracks(tmp_path):
+def killed(tmp_path, host, items=(POLYMER_A,), **args):
+    with pytest.raises(Killed):
+        run(tmp_path, host, list(items), **args)
+    (folder,) = (tmp_path / "cache").glob("*/*")
+    return folder.name
+
+
+def test_a_run_killed_between_steps_deletes_only_its_tracks_and_never_writes_again(tmp_path):
     host = host_for(tmp_path, [POLYMER_A])
-    run_id = interrupted(tmp_path, host, "writing")
+    host.kill_before = ("devices.list", 1)
+    run_id = killed(tmp_path, host)
+    assert Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}"))).data["stage"] == "writing"
+    host.kill_before = None
     result = resume(tmp_path, host, run_id)
     assert (result["outcome"], result["reason"]) == ("not_applied", "interrupted")
     assert host.tracks == EXISTING
-    assert host.methods().count("export.audio") == 1
+    assert host.methods().count("tracks.insert") == 1
+    assert "export.audio" not in host.methods()
     assert resume(tmp_path, host, run_id)["reason"] == "interrupted"
+
+
+@pytest.mark.parametrize("step", ["tracks.insert", "devices.insert", "clips.insert"])
+def test_a_write_whose_answer_was_never_seen_is_unknown_listed_and_not_done_again(tmp_path, step):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.kill_after = (step, 1)
+    run_id = killed(tmp_path, host)
+    manifest = Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}")))
+    assert manifest.rows[0]["pending"] == step
+    host.kill_after = None
+    before = list(host.methods())
+    result = resume(tmp_path, host, run_id)
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert result["cleanup"]["leftovers"] == [
+        {"item": 0, "step": step, "reason": "not_observed", "next": "tracks.list"}
+    ]
+    assert "tracks.list" in result["next"]
+    assert host.methods() == before
+    assert result["items"][0]["outcome"] == "unknown"
+
+
+def test_a_delete_whose_answer_was_never_seen_is_unknown_and_the_others_are_still_deleted(tmp_path):
+    presets = [POLYMER_A, POLYMER_B]
+    host = host_for(tmp_path, presets)
+    host.kill_after = ("tracks.delete", 1)
+    run_id = killed(tmp_path, host, presets)
+    assert Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}"))).data["deleting"][0]["name"] == "Audition 2"
+    host.kill_after = None
+    result = resume(tmp_path, host, run_id)
+    assert [e["track"]["name"] for e in result["cleanup"]["unknown"]] == ["Audition 2"]
+    assert [t["name"] for t in result["cleanup"]["deleted"]] == ["Audition 1"]
+    assert host.methods().count("tracks.delete") == 2
+    assert host.methods().count("export.audio") == 1
+    assert result["outcome"] == "applied"
 
 
 def test_a_run_killed_as_the_render_was_dispatched_is_unknown_and_touches_nothing(tmp_path):
     host = host_for(tmp_path, [POLYMER_A])
-    run_id = interrupted(tmp_path, host, "dispatching")
+    host.kill_before = ("export.audio", 1)
+    run_id = killed(tmp_path, host)
+    host.kill_before = None
     calls = len(host.calls)
     result = resume(tmp_path, host, run_id)
     assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
     assert len(host.calls) == calls
+    assert result["items"][0]["outcome"] == "unknown"
+    assert len(host.tracks) == 3
 
 
-def interrupted(tmp_path, host, stage):
-    run_id = run(tmp_path, host, [POLYMER_A], keep=True)["runId"]
-    manifest = Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}")))
-    manifest.data.update(stage=stage, keep=False)
-    manifest.data.pop("result")
-    manifest.save()
-    return run_id
-
-
-def test_a_rendered_run_whose_cleanup_was_cut_short_finishes_from_its_manifest(tmp_path):
+def test_a_run_killed_while_following_its_render_resumes_from_the_job_in_its_manifest(tmp_path, clock):
     host = host_for(tmp_path, [POLYMER_A])
-    run_id = interrupted(tmp_path, host, "rendered")
+    host.follows = True
+    host.kill_before = ("jobs.get", 1)
+    run_id = killed(tmp_path, host)
+    manifest = Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}")))
+    assert (manifest.data["stage"], manifest.data["job"]["id"]) == ("exporting", host.JOB)
+    host.kill_before = None
     result = resume(tmp_path, host, run_id)
     assert result["outcome"] == "applied"
-    assert host.tracks == EXISTING
     assert host.methods().count("export.audio") == 1
+    assert host.tracks == EXISTING
+
+
+def test_a_run_killed_after_its_render_finishes_from_its_manifest(tmp_path):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.kill_before = ("tracks.delete", 1)
+    run_id = killed(tmp_path, host)
+    manifest = Manifest.load(next((tmp_path / "cache").glob(f"*/{run_id}")))
+    assert manifest.data["stage"] == "rendered"
+    host.kill_before = None
+    result = resume(tmp_path, host, run_id)
+    assert [e["track"]["name"] for e in result["cleanup"]["unknown"]] == ["Audition 1"]
+    assert result["outcome"] == "applied"
+    assert host.methods().count("export.audio") == 1
+    assert host.methods().count("tracks.delete") == 1
+
+
+def test_a_followed_job_that_cannot_be_read_is_unknown_and_deletes_nothing(tmp_path, clock, monkeypatch):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.follows = True
+
+    def lost(params):
+        raise bridge_error("transport", "The bridge dropped.")
+
+    monkeypatch.setattr(host, "jobs_get", lost)
+    result = run(tmp_path, host, [POLYMER_A])
+    assert (result["outcome"], result["reason"]) == ("unknown", "transport")
+    assert "never resend" in result["next"]
+    assert f"run={result['runId']}" in result["next"]
+    assert "tracks.delete" not in host.methods()
+    assert len(host.tracks) == 3
+    monkeypatch.undo()
+    host.running = 0
+    assert resume(tmp_path, host, result["runId"])["outcome"] == "applied"
+    assert host.tracks == EXISTING
 
 
 def test_run_with_an_unknown_id_is_refused(tmp_path):
@@ -357,18 +450,64 @@ def test_run_with_an_unknown_id_is_refused(tmp_path):
     assert refused.value.error["reason"] == "invalid_params"
 
 
-def test_the_run_folder_holds_the_manifest_and_a_new_run_never_prunes_an_unfinished_one(tmp_path, clock):
+def test_prune_removes_only_finished_runs_of_this_tool(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    finished, open_run, bare, unreadable = (project / n for n in ("a", "b", "c", "d"))
+    for folder, text in ((finished, '{"stage": "done"}'), (open_run, '{"stage": "exporting"}'), (unreadable, "{")):
+        folder.mkdir()
+        (folder / "manifest.json").write_text(text, encoding="utf-8")
+    bare.mkdir()
+    (bare / "mine.bin").write_bytes(b"x")
+    keep = project / "e"
+    keep.mkdir()
+    assert cache.prune(project, keep, execute.finished, cap=0) == ["a"]
+    assert all(p.exists() for p in (open_run, bare, unreadable, keep))
+
+
+def test_a_run_in_a_folder_the_caller_named_is_never_pruned_and_a_default_one_keeps_foreign_folders(tmp_path):
     host = host_for(tmp_path, [POLYMER_A])
-    host.follows, host.running = True, 10**9
-    stuck = run(tmp_path, host, [POLYMER_A])
-    host.follows = False
+    first = run(tmp_path, host, [POLYMER_A])
+    foreign = Path(first["folder"]).parent / "mine"
+    foreign.mkdir()
     host.tracks = list(EXISTING)
-    done = run(tmp_path, host, [POLYMER_A])
-    assert json.loads((Path(done["folder"]) / "manifest.json").read_text(encoding="utf-8"))["stage"] == "done"
-    project = Path(done["folder"]).parent
-    assert cache.prune(project, Path(done["folder"]), cap=0, unfinished=execute.unfinished) == []
-    assert Path(stuck["folder"]).exists()
-    assert cache.prune(project, Path(done["folder"]), cap=0) == [Path(stuck["folder"]).name]
+    run(tmp_path, host, [POLYMER_A])
+    assert foreign.exists()
+    assert Path(first["folder"]).exists()
+
+
+def test_a_render_still_running_blocks_the_audition_before_any_write(tmp_path):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.holds = [{"id": "render.job", "description": "A export.audio is still rendering natively."}]
+    with pytest.raises(BridgeError) as refused:
+        run(tmp_path, host, [POLYMER_A])
+    assert refused.value.error["reason"] == "busy"
+    assert "No audition was started" in refused.value.error["message"]
+    assert "tracks.insert" not in host.methods()
+
+
+def test_a_phrase_clips_insert_would_refuse_is_refused_before_any_write(tmp_path):
+    host = host_for(tmp_path, [POLYMER_A])
+    phrase = [
+        {"beat": 0, "pitch": 60, "velocity": 90, "duration": 2},
+        {"beat": 1, "pitch": 60, "velocity": 90, "duration": 2},
+    ]
+    with pytest.raises(BridgeError) as refused:
+        run(tmp_path, host, [POLYMER_A], phrase=phrase)
+    assert refused.value.error["reason"] == "invalid_params"
+    assert "tracks.insert" not in host.methods()
+
+
+def test_a_stem_whose_phrase_is_silent_but_whose_sweep_sounds_is_measured_and_matched_by_the_sweep(tmp_path):
+    presets = [DRUMS, POLYMER_A]
+    host = host_for(tmp_path, presets)
+    drums, synth = run(tmp_path, host, presets)["items"]
+    assert (drums["loudnessSource"], synth["loudnessSource"]) == ("scan", "phrase")
+    assert drums["silent"] is False
+    assert drums["loudness"]["integratedLufs"] is not None
+    assert "matchedFile" in drums
+    assert min(drums["gainDb"], synth["gainDb"]) <= 0
+    assert max(drums["gainDb"], synth["gainDb"]) == 0
 
 
 def test_a_sweep_over_a_drum_machine_without_pads_falls_back_to_the_key_range(tmp_path):
@@ -404,7 +543,7 @@ def test_the_timeline_puts_the_phrase_after_the_pre_roll_and_the_sweep_after_the
     item = plan.item_plan(line, [])
     assert [(n["beat"], n["pitch"]) for n in item.notes] == [(4.0, 60), (12.0, 60), (13.0, 61), (14.0, 62)]
     assert (item.scan_span, item.end, item.clip_length) == ((12.0, 15.0), 15.0, 16.0)
-    assert item.loudness == (4.0, 12.0)
+    assert item.phrase == (4.0, 12.0)
     assert plan.resolve_scan(False) is None
 
 
@@ -444,3 +583,60 @@ def test_a_stem_the_export_does_not_report_ends_not_rendered_and_the_others_are_
     assert (first["outcome"], first["reason"]) == ("not_applied", "not_rendered")
     assert second["outcome"] == "applied"
     assert host.tracks == EXISTING
+
+
+KEYS = list(range(60, 66))
+LONG = {"low": 60, "high": 65, "duration": 4, "gap": 4}
+
+
+def test_a_slow_attack_pad_sounds_on_every_key_and_reports_its_attack(tmp_path):
+    slow = Preset("Glam Pad", db=-20.0, attack=1.5)
+    (row,) = run(tmp_path, host_for(tmp_path, [slow]), [slow], scan=LONG)["items"]
+    assert row["soundingKeys"] == KEYS
+    assert 900 <= row["attackMs"] <= 1500
+
+
+def test_a_long_retriggered_sound_sounds_on_every_key_and_the_result_does_not_vary(tmp_path):
+    kick = Preset("Long Kick", db=-10.0, release=6.0)
+    first, second = (
+        run(tmp_path, host_for(tmp_path, [kick]), [kick], scan={"low": 36, "high": 47})["items"][0] for _ in range(2)
+    )
+    assert first["soundingKeys"] == list(range(36, 48))
+    assert {k: first[k] for k in ("soundingKeys", "attackMs", "range")} == {
+        k: second[k] for k in ("soundingKeys", "attackMs", "range")
+    }
+
+
+def test_a_sound_that_is_only_a_short_click_still_sounds_and_attacks_at_once(tmp_path):
+    click = Preset("Click", db=-6.0, click=True)
+    (row,) = run(tmp_path, host_for(tmp_path, [click]), [click], scan=LONG)["items"]
+    assert row["soundingKeys"] == KEYS
+    assert row["attackMs"] <= 10
+
+
+def test_a_key_sounds_only_when_it_rises_the_margin_above_the_pre_roll_noise(tmp_path):
+    noisy = Preset("Noisy", db=-20.0, noise_db=-40.0, sounds=frozenset({62}))
+    (row,) = run(tmp_path, host_for(tmp_path, [noisy]), [noisy], scan=LONG)["items"]
+    assert row["soundingKeys"] == [62]
+    assert row["noiseFloorDb"] == pytest.approx(-40.0, abs=1.0)
+    assert row["silent"] is False
+
+
+def test_a_row_says_why_it_was_measured_the_way_it_was(tmp_path):
+    presets = [DRUMS, LIAR]
+    drums, liar = run(tmp_path, host_for(tmp_path, presets), presets)["items"]
+    assert any("loudness is measured over the sweep" in w for w in drums["warnings"])
+    assert any("not the requested file" in w for w in liar["warnings"])
+    assert "warnings" not in run(tmp_path, host_for(tmp_path, [POLYMER_A]), [POLYMER_A])["items"][0]
+
+
+def test_the_render_wall_time_of_a_resumed_run_counts_the_following_of_the_job(tmp_path, clock, monkeypatch):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.follows, host.running = True, 10**9
+    handle = run(tmp_path, host, [POLYMER_A])
+    before = Manifest.load(Path(handle["folder"])).data["cost"]["renderWallSeconds"]
+    ticks = iter(range(1000, 2000, 7))
+    monkeypatch.setattr(execute, "time", type("Ticking", (), {"monotonic": staticmethod(lambda: next(ticks))}))
+    host.running = 0
+    result = resume(tmp_path, host, handle["runId"])
+    assert result["cost"]["renderWallSeconds"] == pytest.approx(before + 7, abs=0.2)

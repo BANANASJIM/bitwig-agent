@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import importlib
 from collections.abc import Sequence
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
+from bitwig_agent.audio import pipewire
+
 SUFFIX = "-matched"
+
+
+def gain_module() -> ModuleType:
+    pipewire.load_analysis()
+    return importlib.import_module("bitwig_agent.audio.gain")
 
 
 def target_lufs(rows: Sequence[dict[str, Any]]) -> float | None:
@@ -19,14 +28,6 @@ def _measured(row: dict[str, Any]) -> bool:
     return not row["silent"] and row["loudness"]["integratedLufs"] is not None
 
 
-def attenuate(source: Path, gain_db: float, target: Path) -> None:
-    import numpy as np  # noqa: PLC0415 - the optional audio extra
-    import soundfile as sf  # noqa: PLC0415 - the optional audio extra
-
-    samples, rate = sf.read(source, always_2d=True, dtype="float64")
-    sf.write(target, samples * np.float64(10 ** (gain_db / 20)), rate, format="FLAC", subtype="PCM_24")
-
-
 def write_copies(rows: Sequence[dict[str, Any]]) -> None:
     """matchedFile and gainDb on each measured row; the copy sits beside the stem."""
     goal = target_lufs(rows)
@@ -36,5 +37,5 @@ def write_copies(rows: Sequence[dict[str, Any]]) -> None:
         gain = round(goal - row["loudness"]["integratedLufs"], 2)
         source = Path(row["file"])
         target = source.with_name(f"{source.stem}{SUFFIX}{source.suffix}")
-        attenuate(source, gain, target)
+        gain_module().attenuate(source, gain, target)
         row.update(matchedFile=str(target), gainDb=gain)

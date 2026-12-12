@@ -45,9 +45,10 @@ class Manifest:
         cache.write_atomic(self.path, json.dumps(self.data))
 
 
-def unfinished(run: Path) -> bool:
-    """Whether a run folder holds a run that is not done: its manifest is the only record of what it inserted."""
+def finished(run: Path) -> bool:
+    """Whether a run folder is a completed run of this tool: its manifest says done. Anything else, a manifest that is
+    missing or unreadable included, is not."""
     try:
-        return bool(json.loads((run / MANIFEST).read_text(encoding="utf-8"))["stage"] != DONE)
+        return bool(json.loads((run / MANIFEST).read_text(encoding="utf-8"))["stage"] == DONE)
     except (OSError, ValueError, KeyError):
         return False

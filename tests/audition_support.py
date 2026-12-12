@@ -18,6 +18,10 @@ SECONDS_PER_BEAT = 0.5
 EXISTING = [track_ref(f"00000000-0000-4000-8000-{i:012d}", name) for i, name in ((1, "Lead"), (2, "Bass"))]
 
 
+class Killed(BaseException):
+    """The client process dying: nothing after the call it interrupts runs."""
+
+
 @dataclass
 class Preset:
     stem: str
@@ -28,6 +32,10 @@ class Preset:
     pads: tuple[int, ...] = ()
     drone: bool = False
     shows_as: str | None = None
+    attack: float = 0.0
+    release: float = 0.0
+    click: bool = False
+    noise_db: float | None = None
 
 
 def preset_path(stem):
@@ -53,18 +61,27 @@ class AuditionHost(ProjectReads, RunningRender):
         self.playing = False
         self.export_answer: dict | None = None
         self.next_id = 100
+        self.holds: list[dict] = []
+        self.counts: dict[str, int] = {}
+        self.kill_before: tuple[str, int] | None = None
+        self.kill_after: tuple[str, int] | None = None
 
     def methods(self):
         return [m for m, _ in self.calls]
 
     async def call(self, method, params, timeout_ms=5000):
         self.calls.append((method, params))
-        if method == "project.read":
-            return await project_read(self.read, params)
-        return await self.read(method, params)
+        self.counts[method] = self.counts.get(method, 0) + 1
+        here = (method, self.counts[method])
+        if self.kill_before == here:
+            raise Killed
+        result = await project_read(self.read, params) if method == "project.read" else await self.read(method, params)
+        if self.kill_after == here:
+            raise Killed
+        return result
 
     def status(self, params):
-        return {"projectName": "Audition Test"}
+        return {"projectName": "Audition Test", "holds": self.holds, "engineActive": True}
 
     def transport_get(self, params):
         return {"playing": self.playing, "projectName": "Audition Test"}
@@ -121,14 +138,22 @@ class AuditionHost(ProjectReads, RunningRender):
         _, preset = self.devices[track_id]
         out = np.zeros(int(seconds * RATE))
         amplitude = 10 ** (preset.db / 20)
-        notes = self.notes.get(track_id, [])
-        for note in notes:
+        for note in self.notes.get(track_id, []):
             if preset.sounds is not None and note["pitch"] not in preset.sounds:
                 continue
             begin = int(note["beat"] * SECONDS_PER_BEAT * RATE)
-            end = len(out) if preset.drone else min(len(out), begin + int(note["duration"] * SECONDS_PER_BEAT * RATE))
-            t = np.arange(end - begin) / RATE
-            out[begin:end] += amplitude * np.sin(2 * math.pi * 440.0 * t)
+            t = np.arange(len(out) - begin) / RATE
+            held = note["duration"] * SECONDS_PER_BEAT
+            envelope = np.ones_like(t) if not preset.attack else np.minimum(1.0, t / preset.attack)
+            if preset.click:
+                envelope = (t < 0.005).astype(float)
+            elif not preset.drone:
+                envelope = envelope * np.where(
+                    t < held, 1.0, np.exp(-(t - held) / preset.release) if preset.release else 0.0
+                )
+            out[begin:] += amplitude * envelope * np.sin(2 * math.pi * 440.0 * t)
+        if preset.noise_db is not None:
+            out += 10 ** (preset.noise_db / 20) * np.random.default_rng(1).standard_normal(len(out))
         return out
 
     def export_audio(self, params):

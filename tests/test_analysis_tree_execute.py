@@ -231,7 +231,7 @@ def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_
     result = stopped.value.result
     assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
     assert "job" not in result
-    assert "jobs.get render:1" in result["next"]
+    assert f"jobs.get {host.JOB}" in result["next"]
     assert "not reused" in result["next"]
     assert now[0] == 5.0
     assert host.calls.count("export.audio") == 1
@@ -251,17 +251,19 @@ def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
     assert "jobs.get" not in host.calls
 
 
-def test_a_followed_render_that_ends_in_an_error_stops_the_run_with_that_error(tmp_path, monkeypatch):
+def test_a_followed_render_whose_job_cannot_be_read_ends_unknown_not_as_an_error(tmp_path, monkeypatch):
     host = TreeHost(tmp_path)
     host.follows = True
 
     def gone(self, params):
-        raise bridge_error("target_not_found", "No current job has id render:1.")
+        raise bridge_error("target_not_found", f"No current job has id {self.JOB}.")
 
     monkeypatch.setattr(TreeHost, "jobs_get", gone)
-    with pytest.raises(BridgeError) as stopped:
+    with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.error["reason"] == "target_not_found"
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "target_not_found")
+    assert "never resend" in result["next"]
 
 
 def test_a_followed_render_that_ends_unknown_is_never_retried(tmp_path, monkeypatch):
@@ -270,7 +272,7 @@ def test_a_followed_render_that_ends_unknown_is_never_retried(tmp_path, monkeypa
     unknown = {"outcome": "unknown", "reason": "readback_mismatch", "message": "m", "next": "Inspect the files."}
 
     def ended(self, params):
-        return {**unknown, "job": {"id": "render:1", "method": "export.audio", "state": "completed"}}
+        return {**unknown, "job": {"id": self.JOB, "method": "export.audio", "state": "completed"}}
 
     monkeypatch.setattr(TreeHost, "jobs_get", ended)
     with pytest.raises(HostChanged) as stopped:
@@ -564,14 +566,14 @@ def test_a_render_that_ends_unknown_is_an_unknown_result_and_is_never_retried(tm
     answer = {
         "outcome": "unknown",
         "reason": "deadline",
-        "job": "render:1",
+        "job": TreeHost.JOB,
         "message": "still running",
-        "next": "Follow job render:1 with jobs.get.",
+        "next": f"Follow job {TreeHost.JOB} with jobs.get.",
     }
     host = TreeHost(tmp_path, answer)
     with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
-    assert stopped.value.result["job"] == "render:1"
+    assert stopped.value.result["job"] == TreeHost.JOB
     assert stopped.value.result["outcome"] == "unknown"
     assert host.calls.count("export.audio") == 1
 
@@ -732,6 +734,10 @@ def test_cache_runs_metrics_and_the_cap(tmp_path, monkeypatch):
     project.mkdir()
     old, _ = cache.new_run(project, "abcdef123456")
     (project / old / "x.bin").write_bytes(b"x" * 100)
+    (project / old / execute.RESULT).write_text("{}", encoding="utf-8")
+    foreign = project / "not-a-run"
+    foreign.mkdir()
+    (foreign / "mine.bin").write_bytes(b"z" * 500)
     newer = project / "z-newer"
     newer.mkdir()
     (newer / "y.bin").write_bytes(b"y" * 100)
@@ -740,9 +746,10 @@ def test_cache_runs_metrics_and_the_cap(tmp_path, monkeypatch):
     assert cache.load_metric(project, key) is None
     cache.store_metric(project, key, measured)
     assert cache.load_metric(project, key) == measured
-    assert cache.prune(project, newer, cap=10**9) == []
-    assert cache.prune(project, newer, cap=150) == [old]
+    assert cache.prune(project, newer, execute.finished_run, cap=10**9) == []
+    assert cache.prune(project, newer, execute.finished_run, cap=150) == [old]
     assert not (project / old).exists()
+    assert (foreign / "mine.bin").exists()
     assert newer.exists()
     assert (project / cache.METRICS).exists()
 

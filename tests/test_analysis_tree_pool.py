@@ -31,7 +31,9 @@ def test_the_pool_measures_what_one_file_after_another_does_and_caches_it(tmp_pa
     files = stems(tmp_path)
     project = tmp_path / "project"
     project.mkdir()
-    serial = {node: execute.analyze_modes(str(path), MODES, MEASURING) for node, path in files.items()}
+    serial = {
+        node: execute.analyze_modes(str(path), MODES, dict.fromkeys(MODES, MEASURING)) for node, path in files.items()
+    }
     pooled, hits = asyncio.run(execute.measure(files, MODES, MEASURING, project))
     assert (list(pooled), hits) == (list(files), 0)
     assert pooled == serial

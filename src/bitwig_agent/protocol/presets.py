@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Self
 from pydantic import ConfigDict, Field, model_validator
 
 from bitwig_agent.protocol.analysis import PAGING_FIELDS, RUN_ID
-from bitwig_agent.protocol.annotations import ADD, STEER
+from bitwig_agent.protocol.annotations import ADD
 from bitwig_agent.protocol.base import (
     NOT_RECORDING,
     Nonempty,
@@ -79,6 +79,9 @@ class PresetSaveArgs(StatusArgs):
 
 SCAN_LOW, SCAN_HIGH, SCAN_STEP = 0, 127, 1
 SCAN_DURATION, SCAN_GAP, SCAN_VELOCITY = 0.5, 0.5, 100
+SCAN_MARGIN_DB = 6.0
+ATTACK_WITHIN_DB = 3.0
+ATTACK_WINDOW_SECONDS = 0.01
 AUDITION_PAGE = 25
 AUDITION_PAGING_FIELDS = PAGING_FIELDS - {"nodeLimit", "nodeOffset", "cacheDir"} | {"directory"}
 Key = Annotated[int, Field(ge=0, le=127)]
@@ -162,8 +165,14 @@ PRESETS_AUDITION_DESCRIPTION = (
     "Audition instrument presets in one call (client-side; needs the optional audio extra and the transport stopped): "
     "puts each items row on its own temporary instrument track at the end of the OPEN project, plays the same phrase "
     "and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit), deletes exactly "
-    "the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase, which keys sound "
-    "(hits; a Drum Machine is scanned on its own pads), attack and whether the tail was cut. Each row of items in the "
+    "the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase (over the sweep when the phrase is silent, loudnessSource says which, with a warning), which keys sound "
+    "(a key sounds when the level of its note window, the note plus its release up to the next note, rises "
+    + str(SCAN_MARGIN_DB)
+    + " dB above the pre-roll's noise floor; a Drum Machine is scanned on its own pads), attack (time to within "
+    + str(ATTACK_WITHIN_DB)
+    + " dB of the window's loudest "
+    + str(int(ATTACK_WINDOW_SECONDS * 1000))
+    + " ms) and whether the tail was cut. Each row of items in the "
     "result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the "
     "file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, "
     "loudness, soundingKeys, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
@@ -208,7 +217,7 @@ SPECS: dict[str, ToolSpec] = {
             {"run": "20261211T120000000000Z-0123abcd"},
         ),
         host=False,
-        annotations=STEER,
+        annotations=ADD,
         records="items",
     ),
     "presets.save": ToolSpec(
