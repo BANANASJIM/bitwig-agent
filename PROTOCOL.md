@@ -393,7 +393,7 @@ Every method an agent can call, from the method table in `src/bitwig_agent/proto
 - **transport**: [`transport.get`](#transportget), [`transport.set`](#transportset)
 - **chains**: [`chains.list`](#chainslist), [`chains.set`](#chainsset), [`chains.insert`](#chainsinsert)
 - **parameters**: [`parameters.list`](#parameterslist), [`parameters.set`](#parametersset)
-- **presets**: [`presets.search`](#presetssearch), [`presets.save`](#presetssave)
+- **presets**: [`presets.search`](#presetssearch), [`presets.audition`](#presetsaudition), [`presets.save`](#presetssave)
 - **grid**: [`grid.describe`](#griddescribe), [`grid.apply`](#gridapply), [`grid.probe`](#gridprobe), [`grid.export`](#gridexport), [`grid.render`](#gridrender)
 - **modulators**: [`modulators.list`](#modulatorslist), [`modulators.describe`](#modulatorsdescribe), [`modulators.get`](#modulatorsget), [`modulators.insert`](#modulatorsinsert), [`modulators.delete`](#modulatorsdelete), [`modulators.steps.set`](#modulatorsstepsset), [`modulators.map`](#modulatorsmap), [`modulators.unmap`](#modulatorsunmap)
 - **launcher**: [`launcher.list`](#launcherlist), [`launcher.stop`](#launcherstop), [`launcher.returnToArrangement`](#launcherreturntoarrangement)
@@ -1551,6 +1551,40 @@ Search the user's preset library and installed packages offline by file name and
 
 ```json
 {"query": "warm pad", "deviceName": "Polymer", "limit": 10}
+```
+
+### `presets.audition`
+
+*writes · client-side, may call the host · rows under `items`*
+
+Audition instrument presets in one call (client-side; needs the optional audio extra and the transport stopped): puts each items row on its own temporary instrument track at the end of the OPEN project, plays the same phrase and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit), deletes exactly the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase (over the sweep when the phrase is silent, loudnessSource says which, with a warning), which keys sound (a key sounds when the level of its note window, the note plus its release up to the next note, rises 6.0 dB above the pre-roll's noise floor; a Drum Machine is scanned on its own pads), attack (time to within 3.0 dB of the window's loudest 10 ms) and whether the tail was cut. Each row of items in the result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, loudness, soundingKeys, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A row whose device is not an instrument ends not_applied (not_instrument) and is not rendered. Nothing is scored or ranked: listen and choose. original {viewHashBefore, viewHashAfter, equal, trackIdsEqual} compares song.view's hash and the track ids before and after (the method writes only the refs it inserted and never saves; the project is marked modified and Undo keeps the steps). cleanup {deleted, unknown, leftovers}: a delete that ended unknown is never retried. Files and manifest.json live in the run folder. A render that outlives timeoutMs returns {job, runId, next} (a running job, exit code 4): call presets.audition run=<runId> to follow it, finish the cleanup and measure; a run interrupted before the render only cleans its tracks (reason interrupted) and never re-inserts or renders again. --format=jsonl|csv|tsv [--fields=...] prints one row per item.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `items` | [AuditionItem](#auditionitem)[] |  |  | items ≥ 1, items ≤ 1024 | Rows of presets.search or devices.catalog, unchanged (only insert is required; the row is echoed back in requested). Each gets its own temporary instrument track; an audio-effect or note-effect device is refused. |
+| `phrase` | [ClipNote](#clipnote)[] |  |  | items ≥ 1 | Notes (as clips.insert takes them, beats from the phrase start) played on every track after the pre-roll; loudness is measured over them. |
+| `scan` | [AuditionScan](#auditionscan) \| boolean |  |  | boolean: = false | Key sweep that finds which keys sound, one note per key after the phrase; a Drum Machine scans its own pads instead. false: no sweep. Default: every key 0..127. |
+| `preRollBeats` | number |  |  | ≥ 0, ≤ 256 | Silent beats before the first note (default one bar). |
+| `tailBeats` | number |  |  | ≥ 0, ≤ 256 | Beats rendered after the last note (default one bar); tailCut tells when a release was still sounding at the end. |
+| `keep` | boolean |  |  |  | Keep the temporary tracks (default false: delete them after the render). |
+| `position` | start\|end \| [BeforeTrack](#beforetrack) \| [AfterTrack](#aftertrack) |  |  |  | Where the tracks go: "end" (default), "start" or an anchor. |
+| `match` | boolean |  |  |  | Write an equal-loudness copy of every sounding stem, lowered to the quietest one (default true). |
+| `directory` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute folder for runs (default $XDG_CACHE_HOME/bitwig-agent/audition). |
+| `limit` | integer |  |  | ≥ 1, ≤ 1000 | Rows returned (default 25). |
+| `offset` | integer |  |  | ≥ 0, ≤ 100000 | Rows to skip (default 0). |
+| `run` | string |  |  | pattern `^\d{8}T\d{12}Z-[0-9a-f]{8}$` | A runId from an earlier call: follow its render if it is still running, finish the cleanup and the measurements, or page a finished run, without inserting or rendering again. |
+| `timeoutMs` | integer |  | `600000` | ≥ 100, ≤ 600000 |  |
+
+```json
+{"items": [{"name": "Warm Pad", "insert": {"kind": "file", "path": "/presets/Warm Pad.bwpreset"}}]}
+```
+
+```json
+{"items": [{"insert": {"kind": "file", "path": "/presets/Bass.bwpreset"}}], "phrase": [{"beat": 0, "pitch": 48, "velocity": 100, "duration": 2}], "scan": {"low": 36, "high": 72, "step": 2}}
+```
+
+```json
+{"run": "20261211T120000000000Z-0123abcd"}
 ```
 
 ### `presets.save`
@@ -3343,6 +3377,23 @@ Run several writes in order as one call: calls=[{method, params}]. Every call is
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
 | `range` | [TimeRange](#timerange) | yes |  |  |  |
+
+#### `AuditionItem`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `insert` | [Insert](#insert) | yes |  |  | The insert object of a presets.search or devices.catalog row, unchanged. |
+
+#### `AuditionScan`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `low` | integer |  |  | ≥ 0, ≤ 127 | Lowest key scanned (default 0). |
+| `high` | integer |  |  | ≥ 0, ≤ 127 | Highest key scanned (default 127). |
+| `step` | integer |  |  | ≥ 1, ≤ 127 | Keys between scanned keys (default 1). |
+| `duration` | number |  |  | > 0, ≤ 64 | Beats each scanned note is held (default 0.5). |
+| `gap` | number |  |  | ≥ 0, ≤ 64 | Beats of silence after each scanned note (default 0.5); a long attack or release needs more. |
+| `velocity` | integer |  |  | ≥ 1, ≤ 127 | Velocity of every scanned note (default 100). |
 
 #### `AutomationClipPlace`
 
