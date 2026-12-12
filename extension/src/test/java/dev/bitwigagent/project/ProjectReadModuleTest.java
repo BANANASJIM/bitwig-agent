@@ -514,4 +514,32 @@ public final class ProjectReadModuleTest {
                 .getAsJsonObject()
                 .has("automated"));
     }
+
+    @Test
+    void anUnmappedLaneLeavesParametersThatMatchNoLaneUnknownButKeepsTheTrueOnes() {
+        world(row("lead", false));
+        JsonObject eq = device("eq", "lead");
+        devicesOf("lead", eq);
+        answers.put("parameters.list eq", parameters(eq, "gain", "freq"));
+        JsonObject mapped = new JsonObject();
+        mapped.add(
+                "target",
+                parameters(eq, "gain")
+                        .getAsJsonArray("parameters")
+                        .get(0)
+                        .getAsJsonObject()
+                        .get("ref"));
+        JsonObject unmapped = json("{\"target\":null,\"reason\":\"unmapped\"}");
+        JsonArray lanes = new JsonArray();
+        lanes.add(mapped);
+        lanes.add(unmapped);
+        JsonObject listed = new JsonObject();
+        listed.add("lanes", lanes);
+        answers.put("automation.lanes.list lead", listed);
+        JsonArray rows = entryOf(run("{\"include\":[\"parameters\",\"automation\"]}"), "parameters.list eq")
+                .getAsJsonObject("result")
+                .getAsJsonArray("parameters");
+        assertTrue(rows.get(0).getAsJsonObject().get("automated").getAsBoolean());
+        assertFalse(rows.get(1).getAsJsonObject().has("automated"), "a lane the read cannot map may be its own");
+    }
 }

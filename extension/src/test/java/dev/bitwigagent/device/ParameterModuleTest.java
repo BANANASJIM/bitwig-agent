@@ -235,6 +235,10 @@ public final class ParameterModuleTest {
         assertEquals(.5, gain.getAsJsonObject("value").get("value").getAsDouble());
         assertFalse(gain.getAsJsonObject("value").has("display"));
         assertNull(f.eqParameters.observed, "display observation is released after the list");
+        assertEquals("not_reported", result.get("displayUnavailable").getAsString());
+        List<String> silent = new java.util.ArrayList<>();
+        for (JsonElement id : result.getAsJsonArray("displayUnavailableRows")) silent.add(id.getAsString());
+        assertEquals(List.of("gain", "freq", "mode"), silent);
     }
 
     @Test
@@ -269,6 +273,7 @@ public final class ParameterModuleTest {
         assertFalse(listed.has("displayUnavailable"));
         JsonObject freq = listed.getAsJsonArray("parameters").get(1).getAsJsonObject();
         assertEquals("112 Hz", freq.getAsJsonObject("value").get("display").getAsString());
+        assertFalse(listed.has("displayUnavailableRows"));
     }
 
     @Test

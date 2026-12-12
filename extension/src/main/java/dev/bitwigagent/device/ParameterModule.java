@@ -239,12 +239,14 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     private JsonObject listing(DeviceSources.Source device, ParameterSource source, long mark) {
         JsonObject deviceRef = device.ref();
         JsonArray rows = new JsonArray();
+        JsonArray silent = new JsonArray();
         for (String id : source.parameterIds) {
             ParameterState parameter = source.parameter(id);
             JsonObject item = new JsonObject();
             item.add("ref", Refs.parameter(deviceRef, id, parameter.name.isEmpty() ? null : parameter.name));
             item.addProperty("name", parameter.name);
             boolean shown = mark >= 0 && parameter.displaySequence > mark;
+            if (mark >= 0 && !shown) silent.add(id);
             item.add("value", unit(parameter.value, shown ? parameter.display : null));
             rows.add(item);
         }
@@ -252,6 +254,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         result.add("target", deviceRef);
         result.add("parameters", rows);
         result.addProperty("scope", "host_exposed_direct_parameters");
+        if (silent.size() > 0) {
+            result.addProperty("displayUnavailable", "not_reported");
+            result.add("displayUnavailableRows", silent);
+        }
         return result;
     }
 

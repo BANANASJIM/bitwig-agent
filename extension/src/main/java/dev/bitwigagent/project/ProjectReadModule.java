@@ -205,32 +205,36 @@ public final class ProjectReadModule implements HostModule {
             return include.contains("devices") || include.contains("parameters");
         }
 
-        /** Marks each parameters.list row with whether its track's lane list names it; a track whose lanes are unread leaves the rows unmarked. */
+        /** Marks each parameters.list row with whether its track's lane list names it; true needs a mapped lane, false needs every lane of the track mapped, otherwise the row is unmarked. */
         private void markAutomated() {
             if (!include.contains("automation")) return;
             Map<String, Set<String>> lanes = new HashMap<>();
+            Set<String> unmapped = new HashSet<>();
             for (JsonElement e : entries) {
                 JsonObject entry = e.getAsJsonObject();
                 if (!entry.get("method").getAsString().equals("automation.lanes.list") || !entry.has("result"))
                     continue;
                 Set<String> keys = new HashSet<>();
+                String lanesTrack = entry.getAsJsonObject("target").get("id").getAsString();
                 for (JsonElement lane : entry.getAsJsonObject("result").getAsJsonArray("lanes")) {
                     JsonElement target = lane.getAsJsonObject().get("target");
                     if (target != null && target.isJsonObject()) keys.add(parameterKey(target.getAsJsonObject()));
+                    else unmapped.add(lanesTrack);
                 }
-                lanes.put(entry.getAsJsonObject("target").get("id").getAsString(), keys);
+                lanes.put(lanesTrack, keys);
             }
             for (JsonElement e : entries) {
                 JsonObject entry = e.getAsJsonObject();
                 if (!entry.get("method").getAsString().equals("parameters.list") || !entry.has("result")) continue;
                 JsonObject device = entry.getAsJsonObject("target");
                 if (!device.has("track")) continue;
-                Set<String> keys =
-                        lanes.get(device.getAsJsonObject("track").get("id").getAsString());
+                String track = device.getAsJsonObject("track").get("id").getAsString();
+                Set<String> keys = lanes.get(track);
                 if (keys == null) continue;
                 for (JsonElement row : entry.getAsJsonObject("result").getAsJsonArray("parameters")) {
                     JsonObject parameter = row.getAsJsonObject();
-                    parameter.addProperty("automated", keys.contains(parameterKey(parameter.getAsJsonObject("ref"))));
+                    boolean named = keys.contains(parameterKey(parameter.getAsJsonObject("ref")));
+                    if (named || !unmapped.contains(track)) parameter.addProperty("automated", named);
                 }
             }
         }

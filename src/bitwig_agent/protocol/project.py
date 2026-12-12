@@ -34,7 +34,7 @@ class ProjectReadArgs(StrictModel):
     include: list[Literal["mixer", "devices", "parameters", "automation"]] = Field(
         default_factory=list,
         description="Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, "
-        "modulators.list, devices.sidechain.get), parameters (devices.list and parameters.list of every device, so one page holds every device's parameters; with automation each row also carries automated, true when its track's lane list names the parameter, false when it does not, absent when that track's lanes could not be read), automation (automation.lanes.list, automation.points.get).",
+        "modulators.list, devices.sidechain.get), parameters (devices.list and parameters.list of every device, so one page holds every device's parameters; with automation each row also carries automated, true when its track's lane list names the parameter, false when its track's lanes are all mapped and none names it, absent when that is not known: the track's lanes could not be read, or one of them has no target the read can map), automation (automation.lanes.list, automation.points.get).",
     )
     includeMuted: bool = omitted(description="Also read the notes of muted tracks (they are left out by default).")
     offset: int = Field(default=0, ge=0, le=TRACK_WINDOW - 1, description="First track row of this page.")

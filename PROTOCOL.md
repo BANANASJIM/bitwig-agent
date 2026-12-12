@@ -448,7 +448,7 @@ The reads a project acquisition makes, in one host job: tracks.list, arranger.li
 
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
-| `include` | mixer\|devices\|parameters\|automation[] |  |  |  | Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, modulators.list, devices.sidechain.get), parameters (devices.list and parameters.list of every device, so one page holds every device's parameters; with automation each row also carries automated, true when its track's lane list names the parameter, false when it does not, absent when that track's lanes could not be read), automation (automation.lanes.list, automation.points.get). |
+| `include` | mixer\|devices\|parameters\|automation[] |  |  |  | Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, modulators.list, devices.sidechain.get), parameters (devices.list and parameters.list of every device, so one page holds every device's parameters; with automation each row also carries automated, true when its track's lane list names the parameter, false when its track's lanes are all mapped and none names it, absent when that is not known: the track's lanes could not be read, or one of them has no target the read can map), automation (automation.lanes.list, automation.points.get). |
 | `includeMuted` | boolean |  |  |  | Also read the notes of muted tracks (they are left out by default). |
 | `offset` | integer |  | `0` | ≥ 0, ≤ 1023 | First track row of this page. |
 | `limit` | integer |  | `50` | ≥ 1, ≤ 1024 | Track rows one page covers (the paging unit). |
