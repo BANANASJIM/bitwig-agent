@@ -45,7 +45,9 @@ public final class TrackListModule implements HostModule {
         TrackTree tree = TrackTree.capture(window);
         for (TrackTree.Node node : tree.nodes) {
             JsonObject item = new JsonObject();
-            item.add("ref", trackRefs.ref(node.slot));
+            JsonObject ref = trackRefs.ref(node.slot);
+            item.add("ref", ref);
+            item.add("name", ref.get("name"));
             item.addProperty("index", node.position);
             tree.describe(item, node, trackRefs::ref);
             mix.columns(node.slot, item);
