@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from bitwig_agent.audio import pipewire
-from bitwig_agent.protocol.presets import ATTACK_WINDOW_SECONDS, ATTACK_WITHIN_DB, SCAN_MARGIN_DB
+from bitwig_agent.protocol.presets import ATTACK_WINDOW_SECONDS, ATTACK_WITHIN_DB, SCAN_MARGIN_DB, SCAN_SILENCE_DB
 
 PHRASE, SCAN = "phrase", "scan"
 LOUDNESS, SCAN_LOUDNESS, NOTES, FLOOR, TAIL = "loudness", "loudness:scan", "level:notes", "level:floor", "level"
@@ -64,13 +64,17 @@ def attack_ms(windows: list[dict[str, Any]]) -> float:
 
 def sounding(found: Mapping[str, Any]) -> dict[str, Any]:
     """Which sweep notes sound: a key sounds when its window's level is SCAN_MARGIN_DB above the noise floor, the level
-    of the pre-roll or the analysis' own silence, whichever is louder."""
-    quiet = pipewire.load_analysis().QUIET_RMS
-    floor = max(found[FLOOR]["rms"] if FLOOR in found else 0.0, quiet)
-    threshold = db(floor) + SCAN_MARGIN_DB
+    of the pre-roll or SCAN_SILENCE_DB, whichever is louder."""
+    measured = found[FLOOR]["rmsDb"] if FLOOR in found else None
+    floor_db = SCAN_SILENCE_DB if measured is None else max(measured, SCAN_SILENCE_DB)
+    threshold = floor_db + SCAN_MARGIN_DB
     rows = {int(s["name"].removeprefix("key")): s for s in found[NOTES]["sections"]}
     keys = sorted(k for k, s in rows.items() if s["rmsDb"] is not None and s["rmsDb"] >= threshold)
-    out: dict[str, Any] = {"soundingKeys": keys, "noiseFloorDb": round(db(floor), 2)}
+    out: dict[str, Any] = {
+        "soundingKeys": keys,
+        "noiseFloorDb": round(floor_db, 2),
+        "keyLevelsDb": {str(k): None if s["rmsDb"] is None else round(s["rmsDb"], 1) for k, s in sorted(rows.items())},
+    }
     if keys:
         out["range"] = {"low": keys[0], "high": keys[-1]}
         out["attackMs"] = statistics.median(attack_ms(rows[k]["windows"]) for k in keys)

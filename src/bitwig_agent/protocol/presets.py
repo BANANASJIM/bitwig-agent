@@ -80,6 +80,7 @@ class PresetSaveArgs(StatusArgs):
 SCAN_LOW, SCAN_HIGH, SCAN_STEP = 0, 127, 1
 SCAN_DURATION, SCAN_GAP, SCAN_VELOCITY = 0.5, 0.5, 100
 SCAN_MARGIN_DB = 6.0
+SCAN_SILENCE_DB = -90.0
 ATTACK_WITHIN_DB = 3.0
 ATTACK_WINDOW_SECONDS = 0.01
 AUDITION_PAGE = 25
@@ -168,14 +169,16 @@ PRESETS_AUDITION_DESCRIPTION = (
     "the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase (over the sweep when the phrase is silent, loudnessSource says which, with a warning), which keys sound "
     "(a key sounds when the level of its note window, the note plus its release up to the next note, rises "
     + str(SCAN_MARGIN_DB)
-    + " dB above the pre-roll's noise floor; a Drum Machine is scanned on its own pads), attack (time to within "
+    + " dB above the noise floor, the pre-roll's level but never below "
+    + str(int(SCAN_SILENCE_DB))
+    + " dBFS, so a digitally silent pre-roll does not hide a quiet note; keyLevelsDb gives every scanned key's window level in dB, null when silent; a Drum Machine is scanned on its own pads), attack (time to within "
     + str(ATTACK_WITHIN_DB)
     + " dB of the window's loudest "
     + str(int(ATTACK_WINDOW_SECONDS * 1000))
-    + " ms) and whether the tail was cut. Each row of items in the "
+    + " ms; bounded by the scan note's duration, so a swell longer than scan.duration reads short) and whether the tail was cut. Each row of items in the "
     "result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the "
     "file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, "
-    "loudness, soundingKeys, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
+    "loudness, soundingKeys, keyLevelsDb, noiseFloorDb, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
     "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A row "
     "whose device is not an instrument ends not_applied (not_instrument) and is not rendered. Nothing is scored or "
     "ranked: listen and choose. original {viewHashBefore, viewHashAfter, equal, trackIdsEqual} compares song.view's "

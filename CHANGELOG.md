@@ -103,6 +103,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `presets.audition` no longer reports quiet keys as silent when the pre-roll is digitally silent: the noise floor is the pre-roll's level but never below -90 dBFS (it was clamped to -60 dBFS, so keys under -54 dB were cut off). Each row carries `keyLevelsDb`, the level of every scanned key's window in dB (null when silent), and the method description says `attackMs` is bounded by `scan.duration`.
 - The native harness host no longer dies at startup while a desktop stream plays: its JACK client forces the graph quantum to 1024 (`node.force-quantum` in `PIPEWIRE_PROPS`), so a desktop stream asking for another latency cannot change Bitwig's buffer size ("Audio thread died: Buffer size changed").
 - `tracks.list` rows carry the track's `name` at the top level, as the method's description says, so `--fields=name,volume.display` (and a `name` column in any row output) works; it was only inside `ref`.
 - PROTOCOL.md no longer states that `clips.consolidate` takes 2-16 targets (it takes 2-1024), that `grid.*` batches are capped at 16, 32 or 64 entries, or that a call that outlives its timeout is `unknown` with a job (a long job returns a running handle).
