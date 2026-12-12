@@ -13,21 +13,52 @@ from bitwig_agent.core.serialize import dumps
 TSV_ESCAPES = (("\\", "\\\\"), ("\t", "\\t"), ("\n", "\\n"), ("\r", "\\r"))
 
 
-def records_of(result: Any, key: str) -> list[dict[str, Any]]:
-    """The declared array of objects of a result."""
-    value = result.get(key) if isinstance(result, dict) else None
-    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ValueError(f"The result has no array of objects named {key}")
-    return value
+def resolve(value: Any, path: str) -> list[str] | None:
+    """The keys a dotted path names in a nested object, or None. A key may itself contain dots: at each level the
+    longest dotted prefix that is a key wins, and a shorter one is tried only when the longer leads nowhere."""
+    if not path:
+        return []
+    if not isinstance(value, dict):
+        return None
+    parts = path.split(".")
+    for size in range(len(parts), 0, -1):
+        key = ".".join(parts[:size])
+        if key in value and (rest := resolve(value[key], ".".join(parts[size:]))) is not None:
+            return [key, *rest]
+    return None
 
 
 def lookup(record: dict[str, Any], path: str) -> tuple[bool, Any]:
+    keys = resolve(record, path)
+    if keys is None:
+        return False, None
     value: Any = record
-    for part in path.split("."):
-        if not isinstance(value, dict) or part not in value:
-            return False, None
-        value = value[part]
+    for key in keys:
+        value = value[key]
     return True, value
+
+
+def records_at(result: Any, path: str) -> list[dict[str, Any]] | None:
+    """The array of objects a (dotted) path names in a result, or None when it names anything else."""
+    found, value = lookup(result, path) if isinstance(result, dict) else (False, None)
+    if found and isinstance(value, list) and all(isinstance(item, dict) for item in value):
+        return value
+    return None
+
+
+def records_of(result: Any, key: str) -> list[dict[str, Any]]:
+    """The declared array of objects of a result."""
+    records = records_at(result, key)
+    if records is None:
+        raise ValueError(f"The result has no array of objects named {key}")
+    return records
+
+
+def replace_at(result: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
+    """A copy of result with the value at path replaced; the path must resolve."""
+    key, *rest = resolve(result, path) or [path]
+    inner = replace_at(result[key], ".".join(rest), value) if rest else value
+    return {**result, key: inner}
 
 
 def project(records: list[dict[str, Any]], fields: Sequence[str]) -> tuple[list[dict[str, Any]], list[str]]:

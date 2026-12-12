@@ -60,7 +60,7 @@ def read_only(name: str) -> bool:
 
 
 def records(name: str) -> str | None:
-    """The top-level array of objects a read returns, when it has one: the key row output prints."""
+    """The (dotted) path of the array of objects a read returns, when it has one: what row output prints."""
     return TOOLS[name].records
 
 

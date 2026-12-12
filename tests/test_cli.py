@@ -783,10 +783,9 @@ async def test_the_declared_key_picks_the_records_among_several_arrays(host, mon
     assert (out.code, out.stdout) == (0, "")
 
 
-async def test_a_declared_key_missing_from_the_result_is_a_usage_error(host, monkeypatch):
+async def test_a_declared_key_missing_from_the_result_prints_the_result_as_it_is(host, monkeypatch):
     out = await stdout_of(["tracks", "list", "--format=jsonl"], host, monkeypatch, {"other": []})
-    assert out.code == 2
-    assert "no array of objects named tracks" in json.loads(out.stderr)["message"]
+    assert (out.code, json.loads(out.stdout)) == (0, {"other": []})
 
 
 async def test_a_field_no_record_has_is_an_empty_column_and_one_warning(host, monkeypatch):

@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from mcp.types import CallToolRequestParams, CallToolResult, TextContent
 
-from bitwig_agent.core import notes_grid, shaping, views
+from bitwig_agent.core import notes_grid, rows, shaping, views
 from bitwig_agent.core.shaping import Shape
 from bitwig_agent.frontends import cli
 from bitwig_agent.frontends.mcp import call_tool, list_tools
@@ -122,7 +122,7 @@ async def test_mcp_refuses_a_bad_shape_before_the_call_and_a_result_without_reco
     assert "format" in unshaped.structured_content["message"]
     host.reply = lambda request: {"id": request["id"], "result": {"other": []}}
     broken = await call_tool(NO_CONTEXT, CallToolRequestParams(name="tracks.list", arguments={"format": "jsonl"}))
-    assert "no array of objects named tracks" in broken.structured_content["message"]
+    assert (broken.is_error, broken.structured_content) == (False, {"other": []})
 
 
 async def test_mcp_lists_format_on_shapeable_tools_only():
@@ -145,3 +145,70 @@ async def test_cli_prints_the_views_and_names_them_in_help(host, monkeypatch):
     assert timeline.stdout.splitlines()[3] == "鼓   AA"
     assert "View: --format=grid prints a read-only" in (await cli.execute(["notes", "get", "--help"])).stdout
     assert "--format=timeline" in (await cli.execute(["--help"])).stdout
+
+
+TREE: dict[str, Any] = {
+    "outcome": "applied",
+    "findings": [{"id": "f"}],
+    "truncated": {"shown": 1, "total": 3},
+    "tree": {
+        "total": 2,
+        "nodes": [
+            {"label": "Kick", "role": {"role": "drums"}, "values": {"loudness.integratedLufs": -20.5}},
+            {"label": "Bass", "role": {"role": "bass"}, "values": {"loudness.integratedLufs": -18.0}},
+        ],
+        "truncated": {"shown": 2, "total": 5, "nextOffset": 2},
+    },
+}
+TREE_FIELDS = ("label", "role.role", "values.loudness.integratedLufs")
+
+
+def test_a_nested_record_path_prints_rows_and_flags_the_cut_beside_it():
+    shaped = shaping.apply("project.analyzeTree", TREE, Shape("tsv", TREE_FIELDS))
+    assert shaped.text == ("label\trole.role\tvalues.loudness.integratedLufs\nKick\tdrums\t-20.5\nBass\tbass\t-18.0\n")
+    assert [w["warning"] for w in shaped.warnings] == ["partial"]
+    whole = {**TREE, "tree": {k: v for k, v in TREE["tree"].items() if k != "truncated"}}
+    assert shaping.apply("project.analyzeTree", whole, Shape("jsonl", ("label",))).warnings == ()
+
+
+def test_json_with_fields_rewrites_the_nested_list_in_place():
+    shaped = shaping.apply("project.analyzeTree", TREE, Shape(fields=("label",)))
+    assert shaped.result["tree"]["nodes"] == [{"label": "Kick"}, {"label": "Bass"}]
+    assert shaped.result["tree"]["total"] == 2
+    assert shaped.result["findings"] == TREE["findings"]
+    assert TREE["tree"]["nodes"][0]["role"], "the input is not changed"
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"outcome": "unknown", "reason": "not_observed"},
+        {"job": {"id": "j", "state": "running"}},
+        {"tree": {"nodes": "gone"}},
+    ],
+)
+def test_a_result_without_the_record_list_is_returned_as_it_is(result):
+    assert shaping.apply("project.analyzeTree", result, Shape("tsv", ("label",))) == shaping.Shaped(result)
+
+
+def test_a_key_with_dots_resolves_by_the_longest_key_first_and_falls_back():
+    record = {
+        "values": {"loudness.integratedLufs": 1, "loudness": {"integratedLufs": 2}},
+        "a.b": {"c": 3},
+        "a": {"b": {"c": 4}},
+    }
+    assert rows.lookup(record, "values.loudness.integratedLufs") == (True, 1)
+    assert rows.lookup(record, "a.b.c") == (True, 3)
+    assert rows.lookup({"a": {"b.c": 5}}, "a.b.c") == (True, 5)
+    assert rows.lookup({"a.b": {"x": 1}, "a": {"b": {"c": 4}}}, "a.b.c") == (True, 4)
+    assert rows.lookup(record, "values.loudness.missing") == (False, None)
+    assert rows.lookup(record, "values.loudness.integratedLufs.deeper") == (False, None)
+
+
+def test_the_analysis_tree_offers_rows_of_its_nodes_and_reads_nothing_of_the_project():
+    assert views.records("project.analyzeTree") == "tree.nodes"
+    assert views.read_only("project.analyzeTree")
+    assert views.formats("project.analyzeTree") == ("json", "jsonl", "csv", "tsv")
+    assert "Rows: --format=jsonl|csv|tsv [--fields=a,b.c] prints the tree.nodes records" in cli.method_help(
+        "project.analyzeTree"
+    )
