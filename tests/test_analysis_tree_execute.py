@@ -18,8 +18,9 @@ from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
 from bitwig_agent.analysis_tree.reference import Reference, Source, Stat
 from bitwig_agent.analysis_tree.taxonomy import Classified, categories
-from bitwig_agent.core.invoke import Result, invoke
+from bitwig_agent.core.invoke import Result, Running, invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
+from bitwig_agent.frontends.cli import exit_code
 from bitwig_agent.project_analysis.model import Note, Song, Track, TrackChain
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
@@ -216,7 +217,7 @@ def test_a_render_that_outlives_its_wait_is_followed_with_jobs_get_until_it_ends
     assert result["summary"]["nodes"] == 5
 
 
-def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_unknown(tmp_path, monkeypatch):
+def spent_clock(monkeypatch):
     now = [0.0]
 
     async def sleep(seconds):
@@ -224,20 +225,192 @@ def test_a_render_still_running_when_the_whole_budget_is_spent_ends_the_call_as_
 
     monkeypatch.setattr(execute.jobs, "sleep", sleep)
     monkeypatch.setattr(execute.jobs, "clock", lambda: now[0])
+    return now
+
+
+def running(tmp_path, monkeypatch, **args):
+    """A call whose render is still running when its budget is spent: the host and the running handle."""
+    now = spent_clock(monkeypatch)
     host = TreeHost(tmp_path)
     host.follows, host.running = True, 10**9
     with pytest.raises(HostChanged) as stopped:
-        run(tmp_path, host)
-    result = stopped.value.result
-    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
-    assert "job" not in result
-    assert f"jobs.get {host.JOB}" in result["next"]
-    assert "not reused" in result["next"]
+        run(tmp_path, host, **args)
     assert now[0] == 5.0
+    return host, stopped.value.result
+
+
+def ended(tmp_path, monkeypatch, **args):
+    """The same, once Bitwig has finished the render."""
+    host, handle = running(tmp_path, monkeypatch, **args)
+    host.running = 0
+    return host, handle
+
+
+def stays_pending(tmp_path, handle):
+    (folder,) = (tmp_path / "cache").glob(f"*/{handle['runId']}")
+    assert (folder / "pending.json").is_file()
+    assert not (folder / execute.RESULT).exists()
+
+
+def follow(tmp_path, host, run_id, **args):
+    params, _ = validate_call("project.analyzeTree", {"run": run_id, "cacheDir": str(tmp_path / "cache"), **args})
+    return asyncio.run(execute.analyze_tree(host, params, 5000))
+
+
+def test_a_render_still_running_when_the_whole_budget_is_spent_is_a_running_handle_with_its_run(tmp_path, monkeypatch):
+    host, handle = running(tmp_path, monkeypatch)
+    assert "outcome" not in handle
+    assert handle["job"]["id"] == host.JOB
+    assert handle["job"]["state"] == "running"
+    assert handle["next"] == f"project.analyzeTree run={handle['runId']} cacheDir={tmp_path / 'cache'}"
+    assert host.calls.count("export.audio") == 1
+    stays_pending(tmp_path, handle)
+    envelope = asyncio.run(invoke("project.analyzeTree", {"cacheDir": str(tmp_path / "cache"), "end": 8}, host))
+    assert isinstance(envelope, Running)
+    assert exit_code(envelope) == 4
+
+
+def test_run_follows_the_stored_render_and_measures_it_without_rendering_again(tmp_path, monkeypatch):
+    host, handle = running(tmp_path, monkeypatch)
+    host.running = 1
+    result = follow(tmp_path, host, handle["runId"])
+    assert result["runId"] == handle["runId"]
+    assert result["outcome"] == "applied"
+    assert result["summary"]["nodes"] == 5
+    assert host.calls.count("export.audio") == 1
+    assert result["cost"]["jobs"] == 1
+    (folder,) = (tmp_path / "cache").glob(f"*/{handle['runId']}")
+    assert not (folder / "pending.json").exists()
+    stored = follow(tmp_path, TreeHost(tmp_path), handle["runId"], limit=1)
+    assert stored["stored"] is True
+    assert len(stored["findings"]) <= 1
+
+
+def test_run_pages_the_result_it_measures_with_the_paging_it_is_given(tmp_path, monkeypatch):
+    host, handle = ended(tmp_path, monkeypatch, reference=reference_file(tmp_path))
+    result = follow(tmp_path, host, handle["runId"], nodeLimit=2)
+    assert len(result["tree"]["nodes"]) == 2
+    assert result["tree"]["total"] == 5
+    assert "stored" not in result
+
+
+def test_run_on_a_render_that_still_runs_returns_the_same_handle_and_never_renders_again(tmp_path, monkeypatch):
+    host, handle = running(tmp_path, monkeypatch)
+    with pytest.raises(HostChanged) as stopped:
+        follow(tmp_path, host, handle["runId"])
+    second = stopped.value.result
+    assert (second["runId"], second["job"]["id"]) == (handle["runId"], handle["job"]["id"])
+    assert second["next"] == handle["next"]
     assert host.calls.count("export.audio") == 1
 
 
-def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
+def test_run_after_the_project_changed_refuses_and_measures_nothing(tmp_path, monkeypatch):
+    host, handle = ended(tmp_path, monkeypatch)
+    monkeypatch.setattr(TreeHost, "arranger_list", lambda self, params: {**ARRANGER, "tempo": 90})
+    with pytest.raises(BridgeError) as refused:
+        follow(tmp_path, host, handle["runId"])
+    assert refused.value.error["reason"] == "target_changed"
+    assert host.calls.count("export.audio") == 1
+    stays_pending(tmp_path, handle)
+
+
+def test_a_calibrate_run_is_followed_through_its_remaining_renders(tmp_path, monkeypatch):
+    host, handle = ended(tmp_path, monkeypatch, calibrate=True)
+    held = json.loads(next((tmp_path / "cache").glob(f"*/{handle['runId']}/pending.json")).read_text(encoding="utf-8"))
+    assert held["phase"] == "warmup"
+    result = follow(tmp_path, host, handle["runId"])
+    assert result["outcome"] == "applied"
+    assert host.calls.count("export.audio") == 4
+    assert result["cost"]["jobs"] == 4
+    assert set(result["noise"]) == {n["id"] for n in result["tree"]["nodes"]}
+
+
+def test_a_render_dispatched_without_its_job_seen_is_unknown_on_resume_and_never_sent_again(tmp_path):
+    answer = {"outcome": "unknown", "reason": "deadline", "message": "still running"}
+    host = TreeHost(tmp_path, answer)
+    with pytest.raises(HostChanged):
+        run(tmp_path, host)
+    (folder,) = (tmp_path / "cache").glob("*/*Z-*")
+    assert json.loads((folder / "pending.json").read_text(encoding="utf-8"))["job"] is None
+    with pytest.raises(HostChanged) as stopped:
+        follow(tmp_path, host, folder.name)
+    result = stopped.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "never resend" in result["next"]
+    assert host.calls.count("export.audio") == 1
+
+
+def test_a_refused_render_is_not_taken_for_one_dispatched_and_a_resume_can_send_it(tmp_path):
+    answer = {"outcome": "not_applied", "reason": "busy", "message": "A render runs."}
+    host = TreeHost(tmp_path, answer)
+    with pytest.raises(HostChanged):
+        run(tmp_path, host)
+    (folder,) = (tmp_path / "cache").glob("*/*Z-*")
+    held = json.loads((folder / "pending.json").read_text(encoding="utf-8"))
+    assert (held["phase"], held["job"]) == (None, None)
+
+
+def test_a_second_resume_of_the_same_run_is_busy_and_sends_nothing(tmp_path, monkeypatch):
+    host, handle = ended(tmp_path, monkeypatch)
+    (folder,) = (tmp_path / "cache").glob(f"*/{handle['runId']}")
+    with cache.exclusive(folder, "again"), pytest.raises(BridgeError) as busy:
+        follow(tmp_path, host, handle["runId"])
+    assert busy.value.error["reason"] == "busy"
+    assert "run=" in busy.value.error["next"]
+    assert host.calls.count("export.audio") == 1
+    assert follow(tmp_path, host, handle["runId"])["outcome"] == "applied"
+
+
+def test_a_resume_in_the_middle_of_a_calibrate_run_continues_from_that_render_without_sending_it_again(
+    tmp_path, monkeypatch
+):
+    now = spent_clock(monkeypatch)
+    host = TreeHost(tmp_path)
+    host.follows = True
+    sent = host.export_audio
+
+    def slow_after_the_first(params):
+        answer = sent(params)
+        host.running = 10**9 if len(host.exports) == 2 else 0
+        return answer
+
+    monkeypatch.setattr(host, "export_audio", slow_after_the_first)
+    with pytest.raises(HostChanged) as stopped:
+        run(tmp_path, host, calibrate=True)
+    handle = stopped.value.result
+    assert now[0] == 5.0
+    held = json.loads(next((tmp_path / "cache").glob(f"*/{handle['runId']}/pending.json")).read_text(encoding="utf-8"))
+    assert (held["phase"], sorted(held["files"])) == ("render", ["warmup"])
+    assert held["cost"]["renders"] == 2
+    host.running = 0
+    result = follow(tmp_path, host, handle["runId"])
+    assert host.calls.count("export.audio") == 4
+    assert result["cost"]["jobs"] == 4
+
+
+def test_a_crash_after_the_result_is_written_keeps_the_calibration_files_and_the_result_stands(tmp_path, monkeypatch):
+    def crash(self):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(execute.Pending, "close", crash)
+    with pytest.raises(RuntimeError, match="killed"):
+        run(tmp_path, TreeHost(tmp_path), calibrate=True)
+    (folder,) = (tmp_path / "cache").glob("*/*Z-*")
+    assert (folder / execute.RESULT).is_file()
+    assert (folder / "repeat1").is_dir()
+    assert follow(tmp_path, TreeHost(tmp_path), folder.name)["stored"] is True
+
+
+def test_run_with_no_result_and_no_render_to_follow_is_refused(tmp_path):
+    host = TreeHost(tmp_path)
+    bare = tmp_path / "cache" / "Tree_Test" / "20261212T000000000000Z-0123abcd"
+    bare.mkdir(parents=True)
+    with pytest.raises(BridgeError, match="no result"):
+        follow(tmp_path, host, bare.name)
+    assert host.calls == []
+
+
+def test_an_acknowledged_render_is_a_running_handle_and_is_not_followed(tmp_path, monkeypatch):
     host = TreeHost(tmp_path)
     host.follows, host.running = True, 10**9
     handle = host.handle()
@@ -246,7 +419,9 @@ def test_an_acknowledged_render_is_not_followed(tmp_path, monkeypatch):
     with pytest.raises(HostChanged) as stopped:
         run(tmp_path, host)
     result = stopped.value.result
-    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "outcome" not in result
+    assert result["job"]["state"] == "running"
+    assert result["next"].startswith("project.analyzeTree run=")
     assert "acknowledged" in result["message"]
     assert "jobs.get" not in host.calls
 

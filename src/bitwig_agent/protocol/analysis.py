@@ -130,7 +130,7 @@ class ProjectAnalyzeTreeArgs(StrictModel):
         description="Absolute folder for renders and measurements (default $XDG_CACHE_HOME/bitwig-agent/analyze-tree)."
     )
     run: Annotated[str, Field(pattern=RUN_ID)] = omitted(
-        description="A runId from an earlier call: return its stored findings and tree nodes at limit/offset and nodeLimit/nodeOffset, without reading Bitwig or rendering again (only those, cacheDir and timeoutMs may accompany it)."
+        description="A runId from an earlier call: return its stored findings and tree nodes at limit/offset and nodeLimit/nodeOffset, without rendering again (a finished run is not read from Bitwig; one whose render was running is followed, and a second call on it meanwhile is busy; only those, cacheDir and timeoutMs may accompany it)."
     )
 
     @field_validator("reference")
@@ -178,11 +178,15 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "noise per node. timeoutMs (default and ceiling "
     + str(RENDER_TIMEOUT_MS)
     + ") is the wall budget of the whole call, renders included: a render that outlives its wait is followed with "
-    "jobs.get inside that budget. A render still running when the budget is spent, or acknowledged, ends the call as "
-    "outcome unknown, reason not_observed, nothing measured and no run stored; its next names the job to follow and "
-    "says to call again (a new run renders again; only measurements of files with identical content come from the "
-    "cache). A render that ends unknown is an unknown result: follow its job with jobs.get; it is never "
-    "retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
+    "jobs.get inside that budget. A render still running when the budget is spent, or acknowledged, ends the call as a "
+    "running handle {job, runId, next} (no outcome, CLI exit code 4), nothing measured yet; the run is kept in its "
+    "folder and its next is project.analyzeTree run=<runId> [cacheDir=...], which follows that job (never rendering "
+    "it again), measures its stems and returns the result, or the handle again while the job still runs; the "
+    "project must be unchanged since the render was dispatched (else target_changed, nothing measured). With calibrate "
+    "each of its renders is followed the same way and run= goes on with the ones left. A render that ends unknown is an "
+    "unknown result: follow its job with jobs.get; it is never retried, and run= on a render dispatched without its job "
+    "seen is unknown too. "
+    "Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the "
     "fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise "
     "(calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past "
     "their noise, ranked by how many times over it; limit/offset; truncated)}; call calibrate on the first run (or on both) "
@@ -194,7 +198,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "Render: master first, then every playing group and track in track order, FLAC 24-bit over start..end+tailBeats (defaults: the song's start and end, one bar), tap pre_fader|post_fader; muted tracks and tracks playing nothing in the span are listed under skipped; tracks limits the track stems (the mix and groups always render); only start..end is measured; an unknown export result is returned whole with its job and never retried. "
     "Measure: each file through audio.analyze (modes, default loudness and spectrum; project tempo, offsetBeats = start); a node whose level the reference lacks is measured only. "
     "Result: outcome applied with verification file_readback; fingerprint is the SHA-256 of the project reads and settings; summary {nodes, compared, fields {in, low, high, unknown} (range verdicts only), skipped}; tree.json node: id (mix, group:<name>, track:<name>; a repeated name gets #2), kind, label, refs, parent, children, role {role, confidence, source, group}, category, level, file, findings, metrics, values. "
-    "run=<runId> returns the stored findings (result.json in its folder holds the full ranking) and nodes with stored:true without reading Bitwig, rendering or re-ranking, so pages never overlap; any other argument except limit/offset/nodeLimit/nodeOffset/cacheDir/timeoutMs is refused, a pruned run is invalid_params, and truncated.nextOffset is the offset to pass. "
+    "run=<runId> returns the stored findings (result.json in its folder holds the full ranking) and nodes with stored:true without reading Bitwig, rendering or re-ranking, so pages never overlap (a run whose render was still running is followed instead, as above); any other argument except limit/offset/nodeLimit/nodeOffset/cacheDir/timeoutMs is refused, a pruned run is invalid_params, and truncated.nextOffset is the offset to pass. "
     "calibrate: four jobs instead of one (a warm-up render, then the stems three times: A1, A2, A3); each node's noise {exact, nullDb, residualDb} is its worst pair (exact: all three identical; about +3 dB: uncorrelated); each measured field gets a threshold max(2 * max|Ai - Aj|, resolution) over the pairs, kept in tree.json; a change just past it is weaker evidence than one many times over (overNoise); a calibrate run may need the whole timeoutMs budget, and an MCP client's own request timeout may be shorter. "
     "since: start, end, tailBeats, modes and tap default to that run's (another value is invalid_params); targets are checked against the inherited modes; nodes are matched by track identity (the stored track id), never by display id, and unmatched ones are listed in onlyBefore/onlyAfter; the earlier side is not rendered again (its stored envelopes are the baseline), so a comparison costs one job (four with calibrate); verdicts per field are unchanged, within_noise, unknown_noise, then closed, improved, worsened or moved; the noise is this call's calibrate, else the earlier run's, else none; changes[{id, node, field, units, before, after, change, noise, overNoise, noiseExact, verdict}] rank a zero-noise change first when the node's renders were identical, each matched node's tree row gets compare {quiet, changed}, and findings outside their range carry delta; viewHash equal means the default-level song.view (no exact notes, no mix details) is unchanged; a move can then still come from edited notes, mix settings, device parameters, sound content or noise."
     "audio.compare fits files outside a run, or reference ranges, when there is no earlier run to compare with."

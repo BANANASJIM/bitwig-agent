@@ -178,6 +178,47 @@ def test_a_delete_that_ends_unknown_is_reported_never_retried_and_the_others_are
     assert host.methods().count("tracks.delete") == 3
     assert result["original"]["trackIdsEqual"] is False
     assert result["original"]["equal"] is False
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "verification" not in result
+    assert "Audition 2" in result["next"]
+    assert result["next"].startswith("Inspect with tracks.list")
+    assert {r["outcome"] for r in result["items"]} == {"applied"}
+
+
+def test_a_delete_the_host_refuses_before_dispatch_is_a_leftover_and_the_call_is_unknown(tmp_path):
+    presets = [POLYMER_A, POLYMER_B]
+    host = host_for(tmp_path, presets)
+    host.refused_delete = {"Audition 1"}
+    result = run(tmp_path, host, presets)
+    (left,) = result["cleanup"]["leftovers"]
+    assert (left["track"]["name"], left["reason"]) == ("Audition 1", "unsafe_state")
+    assert result["cleanup"]["refused"] == result["cleanup"]["unknown"] == []
+    assert (result["outcome"], result["reason"]) == ("unknown", "unsafe_state")
+    assert "Audition 1" in result["next"]
+    assert host.methods().count("tracks.delete") == 2
+
+
+def test_a_delete_that_came_back_not_applied_is_filed_as_refused_and_the_call_is_unknown(tmp_path):
+    presets = [POLYMER_A, POLYMER_B]
+    host = host_for(tmp_path, presets)
+    host.not_applied_delete = {"Audition 1"}
+    result = run(tmp_path, host, presets)
+    assert result["cleanup"]["unknown"] == result["cleanup"]["leftovers"] == []
+    (refused,) = result["cleanup"]["refused"]
+    assert (refused["track"]["name"], refused["reason"], refused["next"]) == (
+        "Audition 1",
+        "unsafe_state",
+        "tracks.list",
+    )
+    assert [t["name"] for t in result["cleanup"]["deleted"]] == ["Audition 2"]
+    assert (result["outcome"], result["reason"]) == ("unknown", "unsafe_state")
+    assert "Audition 1" in result["next"]
+    assert "Audition 2" not in result["next"]
+    assert host.methods().count("tracks.delete") == 2
+    assert result["original"]["trackIdsEqual"] is False
+    again = resume(tmp_path, host, result["runId"])
+    assert again["outcome"] == "unknown"
+    assert host.methods().count("tracks.delete") == 2
 
 
 def test_a_track_renamed_by_the_preset_load_is_left_and_reported_not_deleted(tmp_path):
@@ -187,6 +228,7 @@ def test_a_track_renamed_by_the_preset_load_is_left_and_reported_not_deleted(tmp
     result = run(tmp_path, host, presets)
     assert [e["track"]["name"] for e in result["cleanup"]["leftovers"]] == ["Audition 2"]
     assert result["cleanup"]["leftovers"][0]["reason"] == "target_changed"
+    assert (result["outcome"], result["reason"]) == ("unknown", "target_changed")
     assert [t["name"] for t in result["cleanup"]["deleted"]] == ["Audition 1"]
 
 
@@ -337,7 +379,7 @@ def test_a_delete_whose_answer_was_never_seen_is_unknown_and_the_others_are_stil
     assert [t["name"] for t in result["cleanup"]["deleted"]] == ["Audition 1"]
     assert host.methods().count("tracks.delete") == 2
     assert host.methods().count("export.audio") == 1
-    assert result["outcome"] == "applied"
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
 
 
 def test_a_run_killed_as_the_render_was_dispatched_is_unknown_and_touches_nothing(tmp_path):
@@ -376,7 +418,7 @@ def test_a_run_killed_after_its_render_finishes_from_its_manifest(tmp_path):
     host.kill_before = None
     result = resume(tmp_path, host, run_id)
     assert [e["track"]["name"] for e in result["cleanup"]["unknown"]] == ["Audition 1"]
-    assert result["outcome"] == "applied"
+    assert result["outcome"] == "unknown"
     assert host.methods().count("export.audio") == 1
     assert host.methods().count("tracks.delete") == 1
 
@@ -629,3 +671,16 @@ def test_key_levels_list_every_scanned_key_with_its_window_level(tmp_path):
     assert list(levels) == [str(k) for k in KEYS]
     assert all(levels[str(k)] == pytest.approx(-26.0, abs=1.0) for k in (61, 62))
     assert all(levels[str(k)] is None for k in (60, 63, 64, 65))
+
+
+def test_a_second_resume_of_the_same_run_is_busy_and_deletes_nothing(tmp_path):
+    host = host_for(tmp_path, [POLYMER_A])
+    host.kill_before = ("tracks.delete", 1)
+    run_id = killed(tmp_path, host, [POLYMER_A])
+    host.kill_before = None
+    folder = next((tmp_path / "cache").glob(f"*/{run_id}"))
+    calls = len(host.calls)
+    with cache.exclusive(folder, "later"), pytest.raises(BridgeError) as busy:
+        resume(tmp_path, host, run_id)
+    assert busy.value.error["reason"] == "busy"
+    assert len(host.calls) == calls

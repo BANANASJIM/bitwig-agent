@@ -1,8 +1,11 @@
 """Response shaping, the same for every front end: `format` and `fields` (CLI --format/--fields, MCP arguments).
 
-json (the default) is the result object; jsonl|csv|tsv print a read's declared record list; a named text view
-(notes.get grid, arranger.list timeline) is a read-only rendering of the same result. A result that carries an
-outcome (a failure after a read selected something) is never reshaped.
+json (the default) is the result object; jsonl|csv|tsv print the record list a method declares (tracks.list `tracks`,
+project.analyzeTree `tree.nodes`, presets.audition `items`), the records only: the exit code and isError still follow
+the result's outcome, and its other keys are in the JSON form. `fields` keeps the named record fields, in JSON too. A
+named text view (notes.get grid, arranger.list timeline) is a read-only rendering of the same result. A result without
+its record list (a running handle, an error entry) is returned as JSON unchanged, and so is a text view of a result
+that carries an outcome (a failure after a read selected something).
 """
 
 from __future__ import annotations
@@ -45,7 +48,9 @@ def check(name: str, shape: Shape) -> None:
     allowed = views.formats(name)
     if allowed == (JSON,):
         why = "returns an outcome" if not views.read_only(name) else "has no record list"
-        raise ValueError(f"{name} {why} and always returns JSON; format and fields apply to record-list reads")
+        raise ValueError(
+            f"{name} {why} and always returns JSON; format and fields apply to methods that declare a record list"
+        )
     if shape.format not in allowed:
         raise ValueError(f"format for {name} must be one of {', '.join(allowed)}, got {shape.format!r}")
     if shape.fields and shape.format in views.text_views_of(name):

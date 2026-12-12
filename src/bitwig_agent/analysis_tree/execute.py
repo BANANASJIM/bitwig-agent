@@ -11,6 +11,11 @@ noise threshold, max(2 max|Ai - Aj|, resolution). With `since` the run compares 
 by field, against that run's thresholds (or its own when it calibrates). Nothing is rendered twice for the earlier
 side, but nothing of an earlier render is reused for this one: the fingerprint cannot see device parameters, so a
 stem's render cannot be proved unchanged. Files and `tree.json` live in the run folder (`cache`).
+
+A render still running when the call's budget is spent is a running handle `{job, runId, next}`, not a result: the run
+folder keeps `pending.json` (`pending`: the arguments, the phase and job being waited on, the files of the renders
+done), and `run=` follows that job (`Host.resumed`), goes on with the renders left and measures. The same project is
+required (the fingerprint must match); a render dispatched without its job seen is never sent again.
 """
 
 from __future__ import annotations
@@ -26,8 +31,9 @@ from typing import Any
 
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
-from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, plan, pool
+from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, pending, plan, pool
 from bitwig_agent.analysis_tree import reference as refs
+from bitwig_agent.analysis_tree.pending import Pending
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
@@ -37,6 +43,7 @@ from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol.base import Outcome
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 from bitwig_agent.song import view as song_view
 
@@ -62,7 +69,12 @@ def prune_default(args: dict[str, Any], project: Path, keep: Path) -> None:
 class Host:
     """The bridge client, counting what the run reads and renders. The request's timeoutMs is the wall budget of the
     whole call: each call waits as long as what is left allows, up to that method's own ceiling, and a render still
-    running when it is spent (or acknowledged) ends the call as unknown."""
+    running when it is spent (or acknowledged) ends the call as a running handle, which `run=` follows."""
+
+    command = ""
+    directory_key = "cacheDir"
+    run_id = ""
+    directory: str | None = None
 
     def __init__(self, client: Any, timeout_ms: int) -> None:
         self.client = client
@@ -75,18 +87,23 @@ class Host:
     def remaining_ms(self) -> int:
         return max(MIN_TIMEOUT_MS, int((self.until - jobs.clock()) * 1000))
 
+    def follow_with(self) -> str:
+        return f"{self.command} run={self.run_id}" + (
+            f" {self.directory_key}={self.directory}" if self.directory else ""
+        )
+
     def unfinished(self, handle: dict[str, Any]) -> dict[str, Any]:
+        """A render still running when the budget is spent: its handle with the run to follow it by."""
         job = handle["job"]["id"]
         why = (
             "was acknowledged" if handle["job"].get("acknowledged") else f"is still running after {self.timeout_ms} ms"
         )
-        return unknown_result(
-            "not_observed",
-            f"The render of the tree ({job}) {why}, so nothing was measured and no run was stored.",
-            f"Follow the render with jobs.get {job}; once it has ended, call project.analyzeTree again with the same "
-            "arguments (timeoutMs is the whole call). A new run renders again: the files this render writes are not "
-            "reused, only measurements of files with identical content come from the cache (cost.cacheHits).",
-        )
+        return {
+            **handle,
+            "runId": self.run_id,
+            "message": f"The render ({job}) {why}; nothing was measured.",
+            "next": self.follow_with(),
+        }
 
     def dispatched(self, handle: dict[str, Any]) -> None:
         """Called with the render's first answer, before it is followed."""
@@ -95,11 +112,30 @@ class Host:
         """The result of a render whose job could not be followed after it was dispatched: it may still be running."""
         refusal = exc.error
         job = handle.get("job", {}).get("id", "the render")
-        return unknown_result(
+        result = unknown_result(
             refusal["reason"],
             f"Following {job} ended {refusal['reason']} after the render was dispatched: {refusal['message']}",
             "Inspect status and the render's files; never resend the render.",
         )
+        return {**result, "runId": self.run_id, "next": f"{result['next']} Then {self.follow_with()}."}
+
+    async def settle(self, first: dict[str, Any]) -> dict[str, Any]:
+        """A render's first answer followed to its end within what is left of the budget."""
+        try:
+            done = await jobs.follow(self.client, first, self.remaining_ms())
+        except BridgeError as exc:
+            raise HostChanged(self.lost(first, exc)) from exc
+        if jobs.is_running(done):
+            raise HostChanged(self.unfinished(done))
+        return done
+
+    async def resumed(self, job_id: str) -> dict[str, Any]:
+        """The render of a stored run, found by its job and followed; it is never sent again."""
+        began = time.monotonic()
+        try:
+            return await self.settle({"job": {"id": job_id, "state": "running"}})
+        finally:
+            self.render_seconds += time.monotonic() - began
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> Any:
         timeout_ms = TOOLS[method].bound(timeout_ms)
@@ -111,15 +147,21 @@ class Host:
         try:
             first = await self.client.call(method, params, min(timeout_ms, self.remaining_ms()))
             self.dispatched(first)
-            try:
-                done = await jobs.follow(self.client, first, self.remaining_ms())
-            except BridgeError as exc:
-                raise HostChanged(self.lost(first, exc)) from exc
-            if jobs.is_running(done):
-                raise HostChanged(self.unfinished(done))
-            return done
+            return await self.settle(first)
         finally:
             self.render_seconds += time.monotonic() - began
+
+
+class TreeHost(Host):
+    """The host of a tree run: the job of a render still running is written to pending.json the moment the export
+    answers, before it is followed."""
+
+    command = "project.analyzeTree"
+    state: Pending | None = None
+
+    def dispatched(self, handle: dict[str, Any]) -> None:
+        if self.state is not None and jobs.is_running(handle):
+            self.state.running(handle["job"])
 
 
 def tempo_args(song: Song) -> dict[str, Any]:
@@ -174,30 +216,59 @@ def files_by_source(done: dict[str, Any]) -> dict[str, Path]:
     return {("master" if isinstance(f["source"], str) else f["source"]["id"]): Path(f["file"]) for f in done["files"]}
 
 
-async def render(host: Host, job: Job, folder: Path) -> dict[str, Path]:
-    """One export.audio job of every node's source; the file of each node id, read back by the export."""
-    folder.mkdir()
-    params = export_params([n.source for n in job.nodes], folder, job.span[0], job.span[1], job.tap)
-    done = pipewire.require_success("export.audio", await host.call("export.audio", params, job.timeout_ms))
+def stems_of(done: dict[str, Any], job: Job) -> dict[str, str]:
+    """The file of each node id of an export.audio result, read back by the export."""
     by_source = files_by_source(done)
-    return {n.id: by_source["master" if n.ref is None else n.ref["id"]] for n in job.nodes}
+    return {n.id: str(by_source["master" if n.ref is None else n.ref["id"]]) for n in job.nodes}
 
 
-REPEATS = 2  # calibrate: renders after the first, so three renders and three A/A pairs
+async def render(host: Host, job: Job, folder: Path, phase: str, held: Pending) -> dict[str, str]:
+    """One export.audio job of every node's source, the file of each node id. A phase a stored run began is followed
+    by its job and never sent again; one begun without its job seen is unknown."""
+    if held.data["phase"] == phase:
+        if held.data["job"] is None:
+            raise HostChanged(
+                unknown_result(
+                    "not_observed",
+                    f"The {phase} render was dispatched and its job was never seen; Bitwig may be rendering it.",
+                    "Inspect status and the render's files; never resend the render.",
+                    runId=held.run_id,
+                )
+            )
+        done = await host.resumed(held.data["job"]["id"])
+    else:
+        folder.mkdir(exist_ok=True)
+        held.begin(phase)
+        params = export_params([n.source for n in job.nodes], folder, job.span[0], job.span[1], job.tap)
+        try:
+            done = await host.call("export.audio", params, job.timeout_ms)
+        except BridgeError:
+            held.abort()
+            raise
+        if done.get("outcome") == Outcome.NOT_APPLIED:
+            held.abort()
+    files = stems_of(pipewire.require_success("export.audio", done), job)
+    held.finish(phase, files)
+    return files
 
 
-def repeat_folder(run: Path, i: int) -> Path:
-    return run / f"repeat{i}"
-
-
-async def render_all(host: Host, job: Job, run: Path, calibrate: bool) -> tuple[dict[str, Path], list[dict[str, Path]]]:
+async def render_all(
+    host: Host, job: Job, run: Path, held: Pending, calibrate: bool
+) -> tuple[dict[str, Path], list[dict[str, Path]]]:
     """The stems and, with calibrate, two repeat renders of them: a warm-up render first (discarded), then the stems
-    three times. The repeats' folders (repeat1, repeat2) are the caller's to remove once they are measured."""
-    if calibrate:
-        await render(host, job, run / "warmup")
-        shutil.rmtree(run / "warmup")  # the first render after project.open is its own regime
-    files = await render(host, job, run / "render")
-    return files, [await render(host, job, repeat_folder(run, i)) for i in range(1, REPEATS + 1)] if calibrate else []
+    three times. The repeats' folders (repeat1, repeat2) are the caller's to remove once they are measured. A phase the
+    stored run already finished is not rendered again."""
+    try:
+        for phase in pending.phases(calibrate):
+            if phase not in held.files:
+                await render(host, job, run / phase, phase, held)
+            if phase == pending.WARMUP:
+                shutil.rmtree(run / phase, ignore_errors=True)
+            held.carry(host.renders, host.render_seconds)
+    finally:
+        held.carry(host.renders, host.render_seconds)
+    paths = {phase: {k: Path(v) for k, v in files.items()} for phase, files in held.files.items()}
+    return paths[pending.STEMS], [paths[pending.repeat(i)] for i in range(1, pending.REPEATS + 1)] if calibrate else []
 
 
 def analyze_modes(path: str, modes: list[str], requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
@@ -426,23 +497,44 @@ def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
     }
 
 
-def stored_run(args: dict[str, Any]) -> dict[str, Any]:
-    """The paged result of an earlier run: nothing is read from Bitwig or rendered again."""
+def find(args: dict[str, Any]) -> Path:
     found = cache.find_run(cache.root(args.get("cacheDir")), args["run"])
     if found is None:
         raise bridge_error("invalid_params", f"No stored run {args['run']}; its folder was pruned or cacheDir differs.")
-    return present(found, args, stored=True)
+    return found
+
+
+async def open_run(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    """The paged result of an earlier run: nothing is read from Bitwig or rendered again. A run that never finished its
+    renders is followed instead: its job is read, and what is left of the run is done without sending a render again."""
+    found = find(args)
+    if (found / RESULT).is_file():
+        return present(found, args, stored=True)
+    with cache.exclusive(found, f"project.analyzeTree run={args['run']}"):
+        if (found / RESULT).is_file():
+            return present(found, args, stored=True)
+        held = Pending.load(found)
+        if held is None:
+            raise bridge_error("invalid_params", f"Run {args['run']} has no result and no render to follow.")
+        pipewire.load_analysis()
+        paging_args = {k: v for k, v in args.items() if k != "run"}
+        return await analyze(client, {**held.data["args"], **paging_args}, timeout_ms, held)
 
 
 async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     if "run" in args:
-        return stored_run(args)
+        return await open_run(client, args, timeout_ms)
+    pipewire.load_analysis()
+    return await analyze(client, args, timeout_ms, None)
+
+
+async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pending | None) -> dict[str, Any]:
     started = time.monotonic()
-    pipewire.load_analysis()  # the audio extra, before anything is rendered
+    asked = args
     earlier = load_since(args) if "since" in args else None
     if earlier is not None:
         args = inherit(args, earlier)
-    host = Host(client, timeout_ms)
+    host = TreeHost(client, timeout_ms)
     modes = args.get("modes", DEFAULT_MODES)
     reference = load_reference(args)
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))
@@ -453,15 +545,63 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     planned = plan.plan(song, roles, categories, (start, end), only)
 
     measuring = {**tempo_args(song), "offsetBeats": start, "endBeat": end}
-    name = (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
+    name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
     view_hash = (await song_view.handle(host, {}, timeout_ms))["source"]["viewHash"]
-    project = cache.project_dir(cache.root(args.get("cacheDir")), name)
-    project.mkdir(parents=True, exist_ok=True)
     fingerprint = cache.fingerprint(song, start, end, tail, args.get("tap"), modes, measuring)
-    run_id, run = cache.new_run(project, fingerprint)
+    if held is None:
+        project = cache.project_dir(cache.root(args.get("cacheDir")), name or "project")
+        project.mkdir(parents=True, exist_ok=True)
+        run_id, run = cache.new_run(project, fingerprint)
+        held = Pending.create(run, run_id, asked, fingerprint)
+    else:
+        project, run, run_id = held.run.parent, held.run, held.run_id
+        if held.data["fingerprint"] != fingerprint:
+            raise bridge_error(
+                "target_changed",
+                f"The project changed after the render of run {run_id} was dispatched, so its stems no longer match the "
+                "tree read now; nothing was measured.",
+                "Call project.analyzeTree again; a new run renders again.",
+            )
+        host.renders, host.render_seconds = held.data["cost"]["renders"], held.data["cost"]["seconds"]
+    host.run_id, host.directory, host.state = run_id, args.get("cacheDir"), held
     job = Job(planned.nodes, (start, end + tail), args.get("tap", "post_fader"), timeout_ms)
-    files, again = await render_all(host, job, run, bool(args.get("calibrate")))
+    files, again = await render_all(host, job, run, held, bool(args.get("calibrate")))
+    seen = Seen(args, earlier, reference, song, planned, measuring, view_hash, fingerprint, (start, end, tail), held)
+    return await report(host, seen, job, (files, again), started)
 
+
+@dataclass(frozen=True)
+class Seen:
+    """What a run read of the project before its renders: its arguments, the earlier run it compares with, the song, the
+    plan and the settings every stem is measured with."""
+
+    args: dict[str, Any]
+    earlier: dict[str, Any] | None
+    reference: Reference | None
+    song: Song
+    planned: plan.Plan
+    measuring: dict[str, Any]
+    view_hash: str
+    fingerprint: str
+    span: tuple[float, float, float]
+    held: Pending
+
+
+async def report(
+    host: Host,
+    seen: Seen,
+    job: Job,
+    renders: tuple[dict[str, Path], list[dict[str, Path]]],
+    started: float,
+) -> dict[str, Any]:
+    """After the renders: measure the stems, compare, write tree.json and result.json and return the first page."""
+    args, earlier, reference, song, planned = seen.args, seen.earlier, seen.reference, seen.song, seen.planned
+    measuring, view_hash, fingerprint = seen.measuring, seen.view_hash, seen.fingerprint
+    held = seen.held
+    run, run_id, project = held.run, held.run_id, held.run.parent
+    files, again = renders
+    modes = args.get("modes", DEFAULT_MODES)
+    start, end, tail = seen.span
     envelopes, hits = await measure(files, modes, measuring, project)
     measured = {k: compare.measurements(v) for k, v in envelopes.items()}
     noise: dict[str, dict[str, Any]] = {}
@@ -473,8 +613,6 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
             hits += more
             repeated.append({k: compare.measurements(v) for k, v in repeats.items()})
         noise, thresholds = calibration(files, again, measured, repeated)
-        for i in range(1, len(again) + 1):
-            shutil.rmtree(repeat_folder(run, i))
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds)
     sinces, exact = since_runs(earlier, stems, planned.nodes, measured)
@@ -484,8 +622,9 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     changes = findings.rank_changes([row for rows in moved.values() for row in rows])
     rows = tree_rows(planned.nodes, stems, done, moved)
     span = {"start": start, "end": end, "tailBeats": tail}
-    tap = args.get("tap", "post_fader")
-    (run / TREE).write_text(
+    tap = job.tap
+    cache.write_atomic(
+        run / TREE,
         json.dumps(
             {
                 "runId": run_id,
@@ -499,11 +638,11 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 "nodes": rows,
             }
         ),
-        encoding="utf-8",
     )
     assert song.tempo is not None  # tempo_args refused a project without one
     seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
-    (run / RESULT).write_text(
+    cache.write_atomic(
+        run / RESULT,
         json.dumps(
             {
                 "outcome": "applied",
@@ -544,7 +683,9 @@ async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> di
                 ),
             }
         ),
-        encoding="utf-8",
     )
+    held.close()
+    for i in range(1, len(again) + 1):
+        shutil.rmtree(run / pending.repeat(i), ignore_errors=True)
     prune_default(args, project, run)
     return present(run, args, stored=False)

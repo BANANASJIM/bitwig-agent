@@ -51,6 +51,7 @@ KEPT = (
     "stored",
     "job",
 )
+LEFT = "Inspect with tracks.list; still to look for: "
 IDENTIFYING = ("requested", "track", "source", "device", "presetName", "identity", "automation")
 
 
@@ -116,7 +117,7 @@ def entries(found: list[dict[str, Any]], manifest: Manifest) -> list[dict[str, A
     for entry in found:
         row = by_track[entry["track"]["id"]] if "track" in entry else by_index[entry["item"]]
         out.append({"item": row["label"], **{k: v for k, v in entry.items() if k in ("reason", "next")}})
-    return out
+    return sorted(out, key=lambda e: e["item"])
 
 
 def conceal(result: dict[str, Any], manifest: Manifest) -> dict[str, Any]:
@@ -127,7 +128,8 @@ def conceal(result: dict[str, Any], manifest: Manifest) -> dict[str, Any]:
         out["message"] = f"The run ended {out['outcome']}; the manifest has the text."
     if following := result.get("next"):
         follow = f"presets.audition run={manifest.data['runId']}"
-        out["next"] = following if following.startswith(follow) else f"{follow} reveal=true names the items."
+        named = following.startswith((follow, LEFT))
+        out["next"] = following if named else f"{follow} reveal=true names the items."
     if "warnings" in result:
         out["warnings"] = [hide(w, manifest) for w in result["warnings"]]
     if "cleanup" in result:
@@ -135,6 +137,7 @@ def conceal(result: dict[str, Any], manifest: Manifest) -> dict[str, Any]:
         out["cleanup"] = {
             "deleted": len(cleanup["deleted"]),
             "unknown": entries(cleanup["unknown"], manifest),
+            "refused": entries(cleanup.get("refused", []), manifest),
             "leftovers": entries(cleanup["leftovers"], manifest),
         }
     for key in ("kept", "tracks"):

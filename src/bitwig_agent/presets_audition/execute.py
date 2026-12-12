@@ -38,12 +38,9 @@ class AuditionHost(Host):
     """The bridge client of one call. A render still running at the end of the budget is a running handle, not
     unknown; its job is written to the manifest the moment the export answers, before it is followed."""
 
-    run_id = ""
-    directory: str | None = None
+    command = "presets.audition"
+    directory_key = "directory"
     manifest: Manifest | None = None
-
-    def follow_with(self) -> str:
-        return f"presets.audition run={self.run_id}" + (f" directory={self.directory}" if self.directory else "")
 
     def dispatched(self, handle: dict[str, Any]) -> None:
         if self.manifest is not None and jobs.is_running(handle):
@@ -53,15 +50,9 @@ class AuditionHost(Host):
     def unfinished(self, handle: dict[str, Any]) -> dict[str, Any]:
         job = handle["job"]["id"]
         return {
-            **handle,
-            "runId": self.run_id,
+            **super().unfinished(handle),
             "message": f"The render ({job}) is still running; the tracks stay until it has ended.",
-            "next": self.follow_with(),
         }
-
-    def lost(self, handle: dict[str, Any], exc: BridgeError) -> dict[str, Any]:
-        result = super().lost(handle, exc)
-        return {**result, "runId": self.run_id, "next": f"{result['next']} Then {self.follow_with()}."}
 
 
 async def baseline(host: Host, timeout_ms: int) -> tuple[Any, dict[str, Any]]:
@@ -154,18 +145,56 @@ def settle_ready(manifest: Manifest, ended: dict[str, Any]) -> None:
         row.update(ended)
 
 
-def verdict(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """The outcome of the call: the worst of its rows' outcomes, with the verification of an applied one and the reason
-    of the first row of a worse one."""
+def tracks_left(manifest: Manifest, left: list[dict[str, Any]]) -> str:
+    """The tracks of the unresolved cleanup entries, as a reader may be told of them: by name and id, in a blind run by
+    item."""
+    by_track = {r["track"]["id"]: r["index"] for r in manifest.rows if "track" in r}
+    items = sorted({by_track[e["track"]["id"]] if "track" in e else e["item"] for e in left})
+    if manifest.data["blind"]:
+        return "items " + ", ".join(sorted(f"{manifest.rows[i]['label']:02d}" for i in items))
+    tracks = (manifest.rows[i].get("track") for i in items)
+    return ", ".join(
+        f"{t['name']} ({t['id']})" if t else f"the track of item {i + 1} (never seen)"
+        for i, t in zip(items, tracks, strict=True)
+    )
+
+
+def settled(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
+    """A result raised to unknown when the cleanup left a temporary track in the project or cannot say it did not: the
+    project is not as the call promised. `next` says where the tracks are; nothing is deleted again."""
+    left = steps.unresolved(manifest)
+    if not left:
+        return result
+    where = f"{blind.LEFT}{tracks_left(manifest, left)}. Nothing is deleted again."
+    if result.get("outcome") == Outcome.UNKNOWN:
+        return {**result, "next": result.get("next", where)}
+    reasons = [e.get("reason", "not_observed") for e in left]
+    own = f"{len(left)} temporary track{'s' if len(left) != 1 else ''} may still be in the project; see cleanup."
+    return {
+        **{k: v for k, v in result.items() if k not in ("verification", "message")},
+        "outcome": Outcome.UNKNOWN.value,
+        "reason": "not_observed" if "not_observed" in reasons else reasons[0],
+        "message": f"{result['message']} {own}" if "message" in result else own,
+        "next": where,
+    }
+
+
+def verdict(manifest: Manifest) -> dict[str, Any]:
+    """The outcome of the call: the worst of its rows' outcomes and of its cleanup, with the verification of an applied
+    one and the reason of the first row of a worse one."""
+    rows = manifest.rows
     worst = max((r["outcome"] for r in rows), key=lambda o: SEVERITY.index(Outcome(o)))
     if worst == Outcome.APPLIED:
-        return {"outcome": worst, "verification": Verification.FILE_READBACK.value}
+        return settled(manifest, {"outcome": worst, "verification": Verification.FILE_READBACK.value})
     first = next(r for r in rows if r["outcome"] == worst)
-    return {
-        "outcome": worst,
-        "reason": first.get("reason", "not_observed"),
-        "message": f"{sum(r['outcome'] == worst for r in rows)} of {len(rows)} items ended {worst}; see items.",
-    }
+    return settled(
+        manifest,
+        {
+            "outcome": worst,
+            "reason": first.get("reason", "not_observed"),
+            "message": f"{sum(r['outcome'] == worst for r in rows)} of {len(rows)} items ended {worst}; see items.",
+        },
+    )
 
 
 async def measured(manifest: Manifest, files: dict[str, str]) -> None:
@@ -215,7 +244,7 @@ async def finish(host: Host, manifest: Manifest, started: float) -> None:
     data["cost"] = accumulated(data.get("cost"), host, started)
     data["stage"] = DONE
     data["result"] = {
-        **verdict(manifest.rows),
+        **verdict(manifest),
         "runId": data["runId"],
         "folder": str(manifest.folder),
         "manifest": str(manifest.path),
@@ -242,7 +271,7 @@ def accumulated(before: dict[str, Any] | None, host: Host, started: float) -> di
 def conclude(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
     """The run ends without a render's stems: the host's own answer and what the run holds are its stored result."""
     manifest.data["result"] = {
-        **result,
+        **settled(manifest, result),
         "runId": manifest.data["runId"],
         "folder": str(manifest.folder),
         "manifest": str(manifest.path),
@@ -423,12 +452,17 @@ def abandoned(manifest: Manifest) -> dict[str, Any]:
 
 
 async def resume(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    started = time.monotonic()
     found = cache.find_run(cache.root(args.get("directory"), AUDITION), args["run"])
     if found is None:
         raise bridge_error(
             "invalid_params", f"No stored run {args['run']}; its folder was pruned or directory differs."
         )
+    with cache.exclusive(found, f"presets.audition run={args['run']}"):
+        return await resume_locked(client, args, timeout_ms, found)
+
+
+async def resume_locked(client: Any, args: dict[str, Any], timeout_ms: int, found: Path) -> dict[str, Any]:
+    started = time.monotonic()
     manifest = Manifest.load(found)
     if args.get("reveal") and not manifest.data["blind"]:
         raise bridge_error("invalid_params", "reveal applies to a blind audition; this run was not blind.")

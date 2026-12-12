@@ -5,6 +5,7 @@ removing the oldest runs."""
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -12,15 +13,23 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from bitwig_agent.errors import bridge_error
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
+
 CAP_BYTES = 4 << 30
 SCHEMA = 2  # the layout of what is stored
 METRICS = "metrics"
+LOCK = ".lock"
 
 
 ANALYZE_TREE = "analyze-tree"
@@ -84,6 +93,21 @@ def write_atomic(path: Path, text: str) -> None:
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as partial:
         partial.write(text)
     Path(partial.name).replace(path)
+
+
+@contextlib.contextmanager
+def exclusive(folder: Path, follow: str) -> Iterator[None]:
+    """The run folder held by this call alone: a second resume of the same run is refused as busy, so one stored write
+    or render is never sent twice."""
+    with open(folder / LOCK, "a", encoding="utf-8") as stream:
+        if fcntl is not None:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise bridge_error(
+                    "busy", "Another call is following this run; it was not touched.", f"Wait for it, then {follow}."
+                ) from None
+        yield
 
 
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
