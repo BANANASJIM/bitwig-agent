@@ -102,7 +102,7 @@ def test_an_unknown_step_stops_the_run_and_points_at_its_read():
         in (result["next"])
     )
     assert result["next"].endswith(
-        "Not done: params.Resonance; finish with parameters.set on the new object (refs from parameters.list)."
+        "Not done: params.Resonance; finish with parameters.set on the new object (refs: parameters[].ref, or from parameters.list)."
     )
 
 
@@ -410,3 +410,106 @@ def test_an_insert_without_params_or_of_a_plug_in_asks_for_no_names():
     host = ConfiguredHost()
     call_composed(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER})
     assert [method for method, _ in host.calls] == ["devices.insert"]
+
+
+REVERB_TIME: dict[str, Any] = {
+    "outcome": "not_applied",
+    "reason": "readback_mismatch",
+    "fields": {
+        "value": {
+            "requested": {"display": "274 ms"},
+            "observed": {"value": 0.41, "display": "316 ms"},
+            "outcome": "not_applied",
+            "reason": "readback_mismatch",
+        }
+    },
+    "displayWrite": {
+        "failure": "display_not_reachable",
+        "originalNormalized": 0.5,
+        "observedDisplay": "316 ms",
+        "restored": True,
+    },
+}
+
+
+def test_a_restored_display_write_after_the_insert_reports_the_device_and_each_parameter():
+    host = ConfiguredHost(**{"parameters.set": [APPLIED_NATIVE, REVERB_TIME]})
+    args = {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.3, "Resonance": {"display": "274 ms"}}}
+    result = call_composed(host, "devices.insert", args)
+    assert result["outcome"] == "not_applied"
+    assert result["reason"] == "readback_mismatch"
+    assert result["created"] is True
+    assert result["ref"] == NEW_DEVICE
+    assert result["parameters"] == [
+        {
+            "name": "Cutoff",
+            "outcome": "applied",
+            "requested": 0.3,
+            "ref": DEVICE_ROWS[0]["ref"],
+            "verification": "native_readback",
+            "final": 0.3,
+        },
+        {
+            "name": "Resonance",
+            "outcome": "not_applied",
+            "requested": {"display": "274 ms"},
+            "ref": DEVICE_ROWS[1]["ref"],
+            "reason": "readback_mismatch",
+            "observed": {"value": 0.41, "display": "316 ms"},
+            "restored": True,
+            "final": {"value": 0.5},
+        },
+    ]
+    assert "do not repeat devices.insert" in result["next"]
+    assert "Put back to their value before the write (a new object's own default): params.Resonance." in result["next"]
+    assert "parameters[].ref" not in result["next"].split("Not done")[0]
+
+
+def test_an_applied_insert_with_every_parameter_applied_is_created_with_final_values():
+    result = call_composed(
+        ConfiguredHost(), "devices.insert", {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.3}}
+    )
+    assert result["created"] is True
+    assert leaf_rule_holds(result)
+    assert [(p["name"], p["outcome"], p["final"]) for p in result["parameters"]] == [("Cutoff", "applied", 0.3)]
+
+
+def test_a_refused_parameter_has_no_final_value_and_an_unreached_one_says_so():
+    host = ConfiguredHost(**{"parameters.set": [bridge_error("unsupported_unit", "No.")]})
+    result = call_composed(
+        host, "devices.insert", {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.2, "Resonance": 1}}
+    )
+    assert [(p["name"], p["outcome"], p["reason"], "final" in p) for p in result["parameters"]] == [
+        ("Cutoff", "not_applied", "unsupported_unit", False),
+        ("Resonance", "not_applied", "not_reached", False),
+    ]
+
+
+def test_a_missing_name_after_the_insert_is_created_and_lists_the_parameter_as_not_applied():
+    result = call_composed(
+        ConfiguredHost(), "devices.insert", {"to": TRACK_REF, "insert": FILTER, "params": {"Cutof": 0.2}}
+    )
+    assert result["created"] is True
+    assert [(p["name"], p["outcome"], p["reason"]) for p in result["parameters"]] == [
+        ("Cutof", "not_applied", "unknown_name")
+    ]
+
+
+def test_an_insert_that_was_not_applied_is_not_created_and_has_no_parameters():
+    host = ConfiguredHost(**{"devices.insert": {"outcome": "not_applied", "reason": "native_unavailable"}})
+    result = call_composed(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.2}})
+    assert result["outcome"] == "not_applied"
+    assert "created" not in result
+    assert [p["outcome"] for p in result["parameters"]] == ["not_applied"]
+    assert "ref" not in result
+
+
+def test_an_unrestored_failed_display_write_stays_unknown_and_says_it_was_not_put_back():
+    attempt = {**REVERB_TIME, "outcome": "unknown", "displayWrite": {**REVERB_TIME["displayWrite"], "restored": False}}
+    host = ConfiguredHost(**{"parameters.set": [attempt]})
+    result = call_composed(host, "devices.insert", {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.2}})
+    assert result["outcome"] == "unknown"
+    assert result["created"] is True
+    (parameter,) = result["parameters"]
+    assert parameter["restored"] is False
+    assert "final" not in parameter
