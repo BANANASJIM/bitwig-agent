@@ -50,18 +50,6 @@ class Client:
         return answer
 
 
-@pytest.fixture
-def clock(monkeypatch):
-    now = [0.0]
-
-    async def sleep(seconds):
-        now[0] += seconds
-
-    monkeypatch.setattr(jobs, "clock", lambda: now[0])
-    monkeypatch.setattr(jobs, "sleep", sleep)
-    return now
-
-
 def test_only_a_job_in_state_running_is_a_handle():
     assert jobs.is_running(handle())
     assert not jobs.is_running(ended())

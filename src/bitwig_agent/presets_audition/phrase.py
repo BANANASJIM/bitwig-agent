@@ -17,14 +17,15 @@ async def read_clip(host: Host, clip: dict[str, Any]) -> tuple[list[dict[str, An
     loop = got.get("loop") or {}
     start, length = float(loop.get("start") or 0), float(loop.get("length") or 0)
     notes = [
-        {**n, "beat": n["beat"] - start} for n in got["notes"] if not length or start <= n["beat"] < start + length
+        {**n, "beat": n["beat"] - start, "duration": min(n["duration"], start + length - n["beat"])} if length else n
+        for n in got["notes"]
+        if not length or start <= n["beat"] < start + length
     ]
     if not notes:
         raise bridge_error("no_notes", "The phrase clip has no notes inside its loop.")
     warnings = []
-    if got.get("exact") is False:
-        unread = ", ".join(got.get("unreadFields") or ()) or "expressions"
-        warnings.append(f"The clip was read on the public note grid: {unread} were not read.")
+    if unread := got.get("unreadFields") or (["expressions"] if got.get("exact") is False else []):
+        warnings.append(f"The clip's {', '.join(unread)} were not read: the phrase plays without them.")
     if got.get("complete") is False:
         warnings.append("The clip has more notes than one read returns: the phrase is cut.")
     if rolled := sorted({k for n in notes for k in ROLLED if n.get(k) is not None}):

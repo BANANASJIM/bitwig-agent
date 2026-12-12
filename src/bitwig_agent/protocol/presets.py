@@ -94,6 +94,12 @@ class AuditionItem(StrictModel):
     model_config = ConfigDict(extra="allow")
     insert: Insert = Field(description="The insert object of a presets.search or devices.catalog row, unchanged.")
 
+    @model_validator(mode="after")
+    def validate_kind(self) -> Self:
+        if self.model_extra and "track" in self.model_extra:
+            raise ValueError("an item is a preset row (insert) or a track, not both")
+        return self
+
 
 class AuditionTrackItem(StrictModel):
     track: TrackRef = Field(
@@ -184,7 +190,7 @@ class PresetAuditionArgs(StrictModel):
 
 PRESETS_AUDITION_DESCRIPTION = (
     "Audition instrument presets and your own tracks in one call (client-side; needs the optional audio extra and the transport stopped): "
-    "puts each preset row of items on its own temporary instrument track at the end of the OPEN project, and each {track: ref} item on a copy of that track (tracks.duplicate right after the original: its devices and modulation are kept, its arranger clips are deleted, its arranger automation lanes are cleared unless automation=keep, so it plays at the original's current static values; the original is never written, a group, effect or audio-only track is refused), plays the same phrase "
+    "puts each preset row of items on its own temporary instrument track at the end of the OPEN project, and each {track: ref} item on a copy of that track (tracks.duplicate right after the original: its devices and modulation are kept, its arranger clips are deleted, its arranger automation lanes are cleared unless automation=keep, so it plays at the original's current static values; the original is never written; a group, effect, hybrid or audio track, a track without an instrument, one whose launcher clips play or are queued and one with an active or unobserved send are refused before anything is written), plays the same phrase "
     "(notes, or a note clip whose notes, expressions and operators are read with notes.get; an operator that rolls per play, such as chance, is re-rolled per track and warned) and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit) with a tail of up to tailBeats (default "
     + f"{TAIL_CEILING_BEATS:g}"
     + " beats), deletes exactly "
@@ -201,7 +207,7 @@ PRESETS_AUDITION_DESCRIPTION = (
     "result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the "
     "file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, "
     "loudness, soundingKeys, keyLevelsDb, noiseFloorDb, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
-    "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A track row has the same shape with requested.track and no identity; its stem is the copy's own output with its test notes, played at the original's current static values (automation lanes cleared, row automation says which could not be) through its whole device chain, without master or group bus processing. A track with an active send is refused (not_applied, sends_not_supported, nothing written) because the audio its returns add is not auditioned yet. The row warns about automation lanes that could not be cleared, input or sidechain taken from another track (which plays in the render), a muted or soloed track and note effects before the instrument. A row "
+    "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A track row has the same shape with requested.track and no identity; its stem is the copy's own output with its test notes, played at the original's current static values (automation lanes cleared, row automation says which could not be) through its whole device chain, without master or group bus processing. A track with an active send (or sends that could not be fully observed) is refused (not_applied, sends_not_supported, nothing written) because the audio its returns add is not auditioned yet. A lane that still holds automation clips after the clips are deleted refuses the row (unsupported_scope; automation=keep plays them). Export warnings (a launcher clip overriding the arranger) come through in warnings. The row warns about automation lanes that could not be cleared, input or sidechain taken from another track (which plays in the render), a muted or soloed track and note effects before the instrument. A row "
     "whose device is not an instrument ends not_applied (not_instrument) and is not rendered; a write Bitwig refuses ends only its row, one whose outcome was not observed stops the run. Nothing is scored or "
     "ranked: listen and choose. original {viewHashBefore, viewHashAfter, equal, trackIdsEqual} compares song.view's "
     "hash and the track ids before and after (the method writes only the refs it inserted and never saves; the project "

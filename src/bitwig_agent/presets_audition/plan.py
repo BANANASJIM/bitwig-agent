@@ -70,10 +70,10 @@ class Timeline:
 
 
 def timeline(args: dict[str, Any], bar: float, phrase_beats: float = 0.0) -> Timeline:
-    """phrase_beats: the loop length of a phrase that is a clip; a phrase of notes ends with its last note."""
+    """phrase_beats: the exact loop length of a phrase that is a clip; a phrase of notes is padded to whole bars."""
     pre_roll = float(args.get("preRollBeats", bar))
     phrase = args.get("phrase", [])
-    length = math.ceil(max([phrase_beats, *(n["beat"] + n["duration"] for n in phrase)]) / bar) * bar
+    length = phrase_beats or math.ceil(max((n["beat"] + n["duration"] for n in phrase), default=0) / bar) * bar
     return Timeline(
         bar=bar,
         pre_roll=pre_roll,

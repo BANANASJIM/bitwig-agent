@@ -18,7 +18,6 @@ from audition_support import (
 )
 
 from bitwig_agent.analysis_tree import cache
-from bitwig_agent.core import jobs
 from bitwig_agent.core.composed import HANDLERS
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.presets_audition import execute, plan
@@ -252,18 +251,6 @@ def test_a_refusal_of_one_insert_ends_that_row_and_the_others_go_on(tmp_path, mo
     assert (first["outcome"], first["reason"], first["step"]) == ("not_applied", "invalid_file", "devices.insert")
     assert second["outcome"] == "applied"
     assert host.tracks == EXISTING
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    now = [0.0]
-
-    async def sleep(seconds):
-        now[0] += seconds
-
-    monkeypatch.setattr(jobs, "sleep", sleep)
-    monkeypatch.setattr(jobs, "clock", lambda: now[0])
-    return now
 
 
 def test_a_render_over_the_budget_returns_the_running_job_and_run_follows_it_without_a_second_render(tmp_path, clock):

@@ -9,7 +9,7 @@ import pytest
 import soundfile as sf
 from audition_support import PHRASE, AuditionHost, Original, Preset
 
-from bitwig_agent.presets_audition import plan, steps
+from bitwig_agent.presets_audition import measure, plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.presets import TAIL_CEILING_BEATS
@@ -22,9 +22,19 @@ LEAD = Original(
     "Lead",
     Preset("Lead Sound", db=-16.0),
     clips=3,
-    lanes=({"name": "Cutoff", "count": 4, "clips": 1}, {"name": "Level", "count": 1}),
+    lanes=({"name": "Cutoff", "count": 4, "attached": 2}, {"name": "Level", "count": 1}),
 )
 WRITES = {"clips.delete", "clips.insert", "automation.points.set", "tracks.delete"}
+
+
+def named_tracks(value):
+    """Every track id a request names."""
+    if isinstance(value, dict):
+        own = {value["id"]} if value.get("kind") == "track" else set()
+        return own.union(*(named_tracks(v) for v in value.values()))
+    if isinstance(value, list):
+        return set().union(*(named_tracks(v) for v in value))
+    return set()
 
 
 def audition(tmp_path, originals=(LEAD,), presets=(POLYMER_A,), **args):
@@ -59,11 +69,11 @@ def test_no_write_names_the_original_and_every_clip_of_the_copy_is_deleted(tmp_p
     copy = track["track"]["id"]
     for method, params in host.calls:
         if method in WRITES:
-            assert steps.track_ids(params) <= {copy}, method
+            assert named_tracks(params) <= {copy}, method
     assert [c["track"]["id"] for c in host.deleted_clips] == [copy] * 3
     assert host.copies[copy]["clips"] == []
     assert ("arranger.list", {"target": track["track"]}) in host.calls
-    assert not any(m.startswith("launcher.") for m in host.methods())
+    assert [p["target"]["id"] for m, p in host.calls if m.startswith("launcher.")] == [lead["id"]]
     assert host.notes[copy][-1]["pitch"] == 47
 
 
@@ -119,18 +129,14 @@ def test_a_track_with_an_active_send_is_refused_before_anything_is_written(tmp_p
     assert host.tracks == before
 
 
-def test_sends_that_tracks_list_did_not_observe_are_read_with_tracks_get(tmp_path):
-    reverb = {"name": "Reverb", "display": "-6.0 dB", "enabled": True}
-    host, (lead,), _, play = audition(tmp_path, originals=(Original("Sends", Preset("S"), sends=(reverb,)),))
-    listed = host.tracks_list
-
-    def unobserved(params):
-        return {**listed(params), "tracks": [{**t, "sends": None} for t in listed(params)["tracks"]]}
-
-    host.tracks_list = unobserved
-    row = play([{"track": lead}])["items"][0]
-    assert row["reason"] == "sends_not_supported"
-    assert "tracks.get" in host.methods()
+def test_a_track_whose_sends_were_not_fully_observed_is_refused_not_assumed_to_have_none(tmp_path):
+    unseen = Original("Unseen", Preset("Unseen Sound"), sends_observed=False)
+    host, (ref,), before, play = audition(tmp_path, originals=(unseen,))
+    row = play([{"track": ref}])["items"][0]
+    assert (row["outcome"], row["reason"]) == ("not_applied", "sends_not_supported")
+    assert "not fully observed" in row["message"]
+    assert "tracks.duplicate" not in host.methods()
+    assert host.tracks == before
 
 
 @pytest.mark.parametrize(
@@ -139,6 +145,7 @@ def test_sends_that_tracks_list_did_not_observe_are_read_with_tracks_get(tmp_pat
         Original("Bus", Preset("B"), type="Group", is_group=True),
         Original("Loop", Preset("L"), type="Audio"),
         Original("Verb", Preset("V"), type="Effect"),
+        Original("Mixed", Preset("M"), type="Hybrid"),
     ],
 )
 def test_a_track_that_cannot_play_notes_is_refused_without_a_copy(tmp_path, original):
@@ -374,3 +381,216 @@ def test_an_item_can_start_its_clip_later_so_a_segment_of_its_own_stays_possible
     assert later.phrase == (base.phrase[0] + 100.0, base.phrase[1] + 100.0)
     assert later.end == base.end + 100.0
     assert later.windows[0]["start"] == base.windows[0]["start"] + 100.0
+
+
+def test_a_track_without_an_instrument_or_with_a_queued_launcher_clip_is_refused_before_any_write(tmp_path):
+    bare = Original("Bare", Preset("Bare Sound"), no_instrument=True)
+    waiting = Original("Waiting", Preset("Waiting Sound"), queued=True)
+    host, (empty, queued), before, play = audition(tmp_path, originals=(bare, waiting))
+    first, second = play([{"track": empty}, {"track": queued}, POLYMER_A])["items"][:2]
+    assert (first["reason"], second["reason"]) == ("not_instrument", "unsafe_state")
+    assert "launcher.returnToArrangement" in second["message"]
+    assert "tracks.duplicate" not in host.methods()
+    assert host.tracks == before
+
+
+def test_a_lane_that_still_holds_an_automation_clip_refuses_the_row_and_writes_no_lane(tmp_path):
+    held = Original("Held", Preset("Held Sound"), lanes=({"name": "Cutoff", "count": 4, "clips": 1},))
+    host, (ref,), before, play = audition(tmp_path, originals=(held,))
+    row = play([{"track": ref}])["items"][0]
+    assert (row["outcome"], row["reason"], row["step"]) == ("not_applied", "unsupported_scope", "automation.points.set")
+    assert "Cutoff" in row["message"]
+    assert "automation.points.set" not in host.methods()
+    assert host.tracks == before
+
+
+def test_an_automation_write_Bitwig_refuses_ends_its_row_and_one_it_did_not_observe_stops_the_run(tmp_path):
+    host, (lead,), before, play = audition(tmp_path)
+    host.refuse_automation = True
+    refused, served = play([{"track": lead}, POLYMER_A])["items"]
+    assert (refused["reason"], refused["step"]) == ("overlap", "automation.points.set")
+    assert served["outcome"] == "applied"
+    assert host.tracks == before
+    host.refuse_automation = False
+    host.automation_points_set = lambda params: {"outcome": "unknown", "reason": "not_observed"}
+    result = play([{"track": lead}, POLYMER_A])
+    assert result["outcome"] == "unknown"
+    assert [r["outcome"] for r in result["items"]] == ["unknown", "not_applied"]
+    assert "message" in result["items"][0]
+    assert host.exports == [host.exports[0]]
+    assert len(host.tracks) == len(before) + 1
+
+
+def test_an_unknown_without_a_message_still_ends_every_path_with_text(tmp_path):
+    host, _, _, play = audition(tmp_path)
+    host.unknown_insert_device = {"Warm A"}
+    result = play([POLYMER_A])
+    assert result["outcome"] == "unknown"
+    assert result["items"][0]["message"]
+
+
+def test_the_manifest_never_holds_a_new_track_without_its_ref_or_a_pending_write(tmp_path, monkeypatch):
+    host, (lead,), before, play = audition(tmp_path)
+    ids = {t["id"] for t in before}
+    seen = []
+    save = Manifest.save
+
+    def checked(self):
+        made = {t["id"] for t in host.tracks} - ids
+        recorded = {r["track"]["id"] for r in self.rows if "track" in r}
+        seen.append((made <= recorded) or any("pending" in r for r in self.rows))
+        save(self)
+
+    monkeypatch.setattr(Manifest, "save", checked)
+    play([POLYMER_A, {"track": lead}])
+    assert seen
+    assert all(seen)
+
+
+def test_a_run_killed_after_the_copy_is_saved_deletes_it_when_resumed(tmp_path):
+    host, (lead,), before, _ = audition(tmp_path, presets=())
+    host.kill_before = ("arranger.list", 1)
+    run_id = fake.killed(tmp_path, host, [{"track": lead}])
+    (folder,) = (tmp_path / "cache").glob("*/*")
+    (row,) = Manifest.load(folder).rows
+    assert "pending" not in row
+    assert row["track"]["name"] == "Lead 2"
+    host.kill_before = None
+    assert fake.resume(tmp_path, host, run_id)["reason"] == "interrupted"
+    assert host.tracks == before
+
+
+def test_export_warnings_come_through_and_a_blind_run_shows_them_by_item_tag(tmp_path):
+    host, (lead,), _, play = audition(tmp_path)
+    host.export_warnings = ["{track} is playing a launcher clip, which overrides the arranger."]
+    plain = play([{"track": lead}])
+    assert "is playing a launcher clip" in plain["warnings"][0]
+    assert plain["items"][0]["track"]["id"] in plain["warnings"][0]
+    host2, (lead2,), _, play2 = audition(tmp_path / "b")
+    host2.export_warnings = ["{track} is playing a launcher clip, which overrides the arranger."]
+    blind = play2([{"track": lead2}], blind=True)
+    assert blind["warnings"] == ["item 01 is playing a launcher clip, which overrides the arranger."]
+
+
+def test_an_item_has_insert_or_track_never_both_or_neither():
+    ref = {"kind": "track", "id": "00000000-0000-4000-8000-000000000001", "name": "Lead"}
+    for item in ({"insert": fake.file_insert("x"), "track": ref}, {"name": "nothing"}, {}):
+        with pytest.raises(ValueError, match=r"insert|track"):
+            validate_call("presets.audition", {"items": [item]})
+
+
+SECRETS = ("Warm", "Lead", "Audition ", "Sends", "Reverb", "Bus", "/presets/", "requested", "presetName")
+
+
+def assert_blind(result, host):
+    """No name, preset, track or ref of the run in a blind result, however it ended."""
+    shown = json.dumps(result)
+    ids = set().union(*(named_tracks(params) for _, params in host.calls))
+    for word in (*SECRETS, *ids):
+        assert word not in shown, word
+    return result
+
+
+def stage(tmp_path, **more):
+    sending = Original(
+        "Sends", Preset("Sends Sound"), sends=({"name": "Reverb", "display": "-6.0 dB", "enabled": True},)
+    )
+    group = Original("Bus", Preset("Bus Sound"), type="Group", is_group=True)
+    host, (lead, sends, bus), _, play = audition(
+        tmp_path, originals=(LEAD, sending, group), presets=(POLYMER_A, POLYMER_B)
+    )
+    return host, (lead, sends, bus), lambda items, **extra: play(items, blind=True, **{**more, **extra})
+
+
+def test_a_blind_result_names_nothing_however_the_run_ended(tmp_path, clock):
+    host, (lead, sends, bus), play = stage(tmp_path)
+    mixed = [POLYMER_A, {"track": lead}, {"track": sends}, {"track": bus}, POLYMER_B]
+    assert_blind(play(mixed), host)
+    host.export_answer = {"outcome": "not_applied", "reason": "busy", "message": "A render runs for Lead 2 and Warm A."}
+    assert_blind(play(mixed), host)
+    host.export_answer = {"outcome": "unknown", "reason": "not_observed", "message": "Nothing seen for Audition 1."}
+    assert_blind(play(mixed), host)
+    host.export_answer = None
+    host.unknown_delete = {"Lead 2", "Audition 1"}
+    assert_blind(play(mixed), host)
+    host.unknown_delete = set()
+    assert_blind(play(mixed, keep=True), host)
+    host.unknown_duplicate = True
+    assert_blind(play(mixed), host)
+    host.unknown_duplicate = False
+    host.follows, host.running = True, 10**9
+    handle = assert_blind(play([POLYMER_A, {"track": lead}]), host)
+    assert handle["job"]["state"] == "running"
+    assert_blind(fake.resume(tmp_path, host, handle["runId"]), host)
+    host.running = 1
+    assert_blind(fake.resume(tmp_path, host, handle["runId"]), host)
+    assert_blind(fake.resume(tmp_path, host, handle["runId"], limit=1), host)
+
+
+def test_a_blind_run_killed_while_a_write_was_pending_is_concealed_when_resumed(tmp_path):
+    host, (lead, _, _), _ = stage(tmp_path)
+    host.kill_after = ("tracks.duplicate", 1)
+    run_id = fake.killed(tmp_path, host, [{"track": lead}], blind=True)
+    host.kill_after = None
+    result = assert_blind(fake.resume(tmp_path, host, run_id), host)
+    assert result["cleanup"]["leftovers"] == [{"item": 1, "reason": "not_observed", "next": "tracks.list"}]
+
+
+def test_a_clip_phrase_is_cut_at_the_loop_end_and_keeps_the_exact_loop_length(tmp_path):
+    notes = [
+        {"beat": 0, "pitch": 60, "velocity": 90, "duration": 1},
+        {"beat": 5, "pitch": 62, "velocity": 90, "duration": 4},
+    ]
+    host, ref, play = phrase_clip(tmp_path, notes, loop={"start": 0, "length": 6})
+    track = play([POLYMER_A], phrase=ref)["items"][0]["track"]["id"]
+    played = host.notes[track]
+    assert played[1]["duration"] == 1
+    assert played[2]["beat"] == 4.0 + 6.0
+
+
+def test_unread_fields_of_an_exact_read_are_named_in_the_warning(tmp_path):
+    notes = [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]
+    _, ref, play = phrase_clip(tmp_path, notes, unreadFields=["timbre", "pressure"])
+    (warning,) = play([POLYMER_A], phrase=ref)["warnings"]
+    assert "timbre, pressure" in warning
+
+
+def test_a_release_only_one_channel_rings_in_is_still_found(tmp_path):
+    host = fake.host_for(tmp_path, [LONG])
+    rendered = host.rendered
+
+    def anti_phase(params, signals):
+        done = rendered(params, signals)
+        for entry in done["files"]:
+            data, rate = sf.read(entry["file"], always_2d=True)
+            data[int(host.last_note_end * rate) :, 1] *= -1
+            sf.write(entry["file"], data, rate, subtype="PCM_24")
+        return done
+
+    host.rendered = anti_phase
+    export = host.export_audio
+
+    def noting(params):
+        notes = host.notes[params["sources"][0]["id"]]
+        host.last_note_end = (notes[-1]["beat"] + 1) * 0.5
+        return export(params)
+
+    host.export_audio = noting
+    row = fake.run(tmp_path, host, [LONG])["items"][0]
+    assert 4 < row["releaseSeconds"] < 14
+    assert row["tailCut"] is False
+
+
+def test_a_ringing_partial_last_window_ends_the_stem_at_the_file_end_and_is_a_cut_tail():
+    def channel(levels):
+        return {
+            "windowSeconds": 0.1,
+            "endSeconds": 1.35,
+            "windows": [{"t": round(1.0 + i * 0.1, 3), "rmsDb": level} for i, level in enumerate(levels)],
+        }
+
+    found = {
+        measure.TAIL_LEFT: channel([-30.0, -60.0, None, -95.0]),
+        measure.TAIL_RIGHT: channel([-90.0, -40.0, -50.0, -20.0]),
+    }
+    assert measure.release(found) == {"releaseSeconds": 0.35, "fileSeconds": 1.35, "tailCut": True}

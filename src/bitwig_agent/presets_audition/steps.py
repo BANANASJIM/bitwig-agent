@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from pathlib import PurePath
 from typing import Any
 
@@ -10,12 +11,13 @@ from bitwig_agent.analysis_tree.execute import Host
 from bitwig_agent.errors import BridgeError, not_applied
 from bitwig_agent.presets_audition import plan
 from bitwig_agent.presets_audition.manifest import Manifest
+from bitwig_agent.project_analysis.metrics.mixer import silent
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome
 
 NOT_INSTRUMENT = "not_instrument"
 SENDS_NOT_SUPPORTED = "sends_not_supported"
 CONFIRMED, MISMATCH, UNKNOWN = "confirmed", "mismatch", "unknown"
-PLAYABLE = ("instrument", "hybrid")
+PLAYABLE = ("instrument",)
 OTHER_TRACK = ("pre_fader", "post_fader", "track_notes")
 STATIC, KEEP = "static", "keep"
 
@@ -58,6 +60,15 @@ def track_ids(value: Any) -> set[str]:
     return set()
 
 
+def reason_of(result: dict[str, Any]) -> str:
+    return str(result.get("reason") or "not_observed")
+
+
+def message_of(result: dict[str, Any]) -> str:
+    """What the host said about a result, which it may leave out: its message, else its detail."""
+    return str(result.get("message") or result.get("detail") or "The host gave no message.")
+
+
 async def read(host: Host, method: str, params: dict[str, Any]) -> dict[str, Any]:
     try:
         result: dict[str, Any] = await host.call(method, params, host.remaining_ms())
@@ -66,12 +77,18 @@ async def read(host: Host, method: str, params: dict[str, Any]) -> dict[str, Any
     return result
 
 
-async def write(
-    host: Host, manifest: Manifest, row: dict[str, Any], method: str, params: dict[str, Any]
+async def write(  # noqa: PLR0913, PLR0917 - the host, the run, the row, the call and what an answer records are one write
+    host: Host,
+    manifest: Manifest,
+    row: dict[str, Any],
+    method: str,
+    params: dict[str, Any],
+    record: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """One host write of an item, recorded as pending before it is dispatched and cleared once the host answered:
-    a pending step in a stored run is a write whose outcome was never seen. A track item's writes may name its copy
-    only, never the track it was copied from."""
+    a pending step in a stored run is a write whose outcome was never seen. What an applied answer gives (the ref of
+    a new track) is recorded by `record` in the same save that clears pending, so a stored run holds either the
+    pending step or the ref. A track item's writes may name its copy only, never the track it was copied from."""
     if "source" in row and (foreign := track_ids(params) - {row["track"]["id"].lower()}):
         raise Rejected(method, "side_effect", f"The write names track {sorted(foreign)}, not this item's copy.")
     row["pending"] = method
@@ -82,11 +99,13 @@ async def write(
         row.pop("pending")
         manifest.save()
         raise Rejected(method, exc.error["reason"], exc.error["message"]) from exc
+    outcome = result.get("outcome")
+    if record is not None and outcome in SUCCEEDED:
+        record(result)
     row.pop("pending")
     manifest.save()
-    outcome = result.get("outcome")
     if outcome == Outcome.NOT_APPLIED:
-        raise Rejected(method, result["reason"], result["message"])
+        raise Rejected(method, reason_of(result), message_of(result))
     if outcome not in SUCCEEDED:
         raise Unfinished(method, result)
     return result
@@ -112,19 +131,10 @@ def shown(device: dict[str, Any] | None) -> dict[str, Any] | None:
     return None if device is None else {"ref": device["ref"], "name": device["name"], "type": device["type"]}
 
 
-async def open_preset(host: Host, manifest: Manifest, row: dict[str, Any], setup: Setup) -> dict[str, Any] | None:
-    """A temporary track holding the preset; its instrument, or None when the device is not one."""
-    track = (
-        await write(
-            host,
-            manifest,
-            row,
-            "tracks.insert",
-            {"type": "instrument", "name": f"{plan.TRACK_NAME} {row['index'] + 1}", "position": setup.position},
-        )
-    )["ref"]
-    row["track"] = track
-    manifest.save()
+async def open_preset(host: Host, manifest: Manifest, row: dict[str, Any], setup: Setup) -> dict[str, Any]:
+    """A temporary track holding the preset; its instrument."""
+    inserting = {"type": "instrument", "name": f"{plan.TRACK_NAME} {row['index'] + 1}", "position": setup.position}
+    track = (await write(host, manifest, row, "tracks.insert", inserting, lambda r: row.update(track=r["ref"])))["ref"]
     params = {"to": track, "insert": row["requested"]["insert"]}
     inserted = (await write(host, manifest, row, "devices.insert", params))["ref"]
     listed = await read(host, "devices.list", {"target": track, "presetNames": True})
@@ -142,20 +152,28 @@ async def open_preset(host: Host, manifest: Manifest, row: dict[str, Any], setup
 
 
 def active_sends(sends: list[dict[str, Any]]) -> list[str]:
-    """The sends that feed an effect track: enabled and not at minus infinity."""
+    """The sends of a tracks.get read that feed an effect track: enabled, and not at minus infinity."""
     return [
-        f"{s['name']} ({s['display']})" for s in sends if s.get("enabled") and "-inf" not in str(s["display"]).lower()
+        f"{(s.get('effectTrack') or {}).get('name') or 'an effect track'} ({s['value']['display']})"
+        for s in sends
+        if s.get("enabled") and not silent(s["value"].get("display"))
     ]
 
 
-async def refuse_sends(host: Host, source: dict[str, Any], info: dict[str, Any]) -> None:
-    """A copy keeps its sends, and their return audio is not in a stem of the copy: such a track is not auditioned."""
-    sends = info.get("sends")
-    if sends is None:
-        sends = (await read(host, "tracks.get", {"target": source})).get("sends") or []
-    if active := active_sends(sends):
+async def refuse_sends(host: Host, source: dict[str, Any]) -> None:
+    """A copy keeps its sends, and the audio they return is not in a stem of the copy: such a track is not auditioned.
+    So is one whose sends were not fully observed."""
+    got = await read(host, "tracks.get", {"target": source})
+    if not got.get("sendObservationsComplete"):
         raise Rejected(
-            "tracks.duplicate",
+            "tracks.get",
+            SENDS_NOT_SUPPORTED,
+            "The sends of the track were not fully observed, so it cannot be told whether it feeds an effect track; "
+            "nothing was written.",
+        )
+    if active := active_sends(got["sends"]):
+        raise Rejected(
+            "tracks.get",
             SENDS_NOT_SUPPORTED,
             f"The track sends to effect tracks ({', '.join(active)}); the audio they return is not auditioned yet, "
             "so nothing was written.",
@@ -208,28 +226,40 @@ def automation_left(lanes: list[dict[str, Any]]) -> list[str]:
 
 async def clear_automation(host: Host, manifest: Manifest, row: dict[str, Any], copy: dict[str, Any]) -> list[str]:
     """Every lane of the copy that holds more than its base point emptied, so the copy plays at the values it has; the
-    lanes that still move afterwards, by name."""
+    lanes that cannot be addressed, by name. A lane that still holds an automation clip refuses the whole row before
+    any lane is written: Bitwig plays the clip instead of the lane and refuses a write that reaches behind it."""
     lanes = (await read(host, "automation.lanes.list", {"target": copy}))["lanes"]
     moving = [lane for lane in lanes if lane.get("target") is not None and automation_left([lane])]
+    if held := [lane.get("name") or "an unnamed lane" for lane in moving if lane["automationClips"]]:
+        raise Rejected(
+            "automation.points.set",
+            "unsupported_scope",
+            f"The copy's lanes {', '.join(held)} hold automation clips that stay when its clips are deleted; they "
+            "cannot be cleared here (automation: keep plays them).",
+        )
     for lane in moving:
-        try:
-            await write(
-                host,
-                manifest,
-                row,
-                "automation.points.set",
-                {"target": lane["target"], "range": "all", "points": []},
-            )
-        except Rejected:
-            continue
-    if not moving:
-        return automation_left(lanes)
-    return automation_left((await read(host, "automation.lanes.list", {"target": copy}))["lanes"])
+        await write(
+            host, manifest, row, "automation.points.set", {"target": lane["target"], "range": "all", "points": []}
+        )
+    return [lane.get("name") or "an unnamed lane" for lane in lanes if lane.get("target") is None]
 
 
-async def open_track(host: Host, manifest: Manifest, row: dict[str, Any], setup: Setup) -> dict[str, Any] | None:
-    """The copy of a track, stripped to its sound source: its clips deleted and its automation cleared. Its first
-    instrument, or None when it has none."""
+async def launcher_busy(host: Host, source: dict[str, Any]) -> bool:
+    """Whether a launcher clip of the track plays or is queued: it would override the arranger the render follows."""
+    offset = 0
+    while True:
+        listed = await read(host, "launcher.list", {"target": source, "sceneOffset": offset})
+        if any(s.get("playing") or s.get("queued") for s in listed["slots"]):
+            return True
+        following = (listed.get("next") or {}).get("sceneOffset")
+        if listed.get("complete") is not False or following is None:
+            return False
+        offset = following
+
+
+async def open_track(host: Host, manifest: Manifest, row: dict[str, Any], setup: Setup) -> dict[str, Any]:
+    """The copy of a track, stripped to its sound source: its clips deleted and its automation cleared. Everything that
+    can refuse the track is read before the copy is made. Its first instrument."""
     source = row["requested"]["track"]
     info = setup.tracks.get(source["id"].lower())
     if info is None:
@@ -238,17 +268,27 @@ async def open_track(host: Host, manifest: Manifest, row: dict[str, Any], setup:
         raise Rejected(
             "tracks.duplicate",
             NOT_INSTRUMENT,
-            "Only an instrument or hybrid track can play the test notes; nothing was written.",
+            "Only an instrument track can take the test notes (clips.insert); nothing was written.",
         )
-    await refuse_sends(host, source, info)
-    copy = (await write(host, manifest, row, "tracks.duplicate", {"target": source}))["ref"]
-    row["track"], row["source"] = copy, source
-    manifest.save()
+    await refuse_sends(host, source)
+    if not any(d["type"] == plan.INSTRUMENT for d in (await read(host, "devices.list", {"target": source}))["devices"]):
+        raise Rejected(
+            "devices.list", NOT_INSTRUMENT, "The track has no instrument to play the notes; nothing was written."
+        )
+    if await launcher_busy(host, source):
+        raise Rejected(
+            "launcher.list",
+            "unsafe_state",
+            "A launcher clip of the track plays or is queued and overrides the arranger the render follows; "
+            "launcher.returnToArrangement first. Nothing was written.",
+        )
+    copied = {"target": source}
+    await write(host, manifest, row, "tracks.duplicate", copied, lambda r: row.update(track=r["ref"], source=source))
+    copy = row["track"]
     listed = (await read(host, "devices.list", {"target": copy, "presetNames": True}))["devices"]
-    instrument: dict[str, Any] | None = next((d for d in listed if d["type"] == plan.INSTRUMENT), None)
+    instrument: dict[str, Any] = next(d for d in listed if d["type"] == plan.INSTRUMENT)
     row["device"] = shown(instrument)
-    if instrument is not None:
-        row["presetName"] = instrument.get("presetName")
+    row["presetName"] = instrument.get("presetName")
     notes = state_notes(info, setup)
     if effects := [d["name"] for d in listed if d["type"] == plan.NOTE_EFFECT]:
         notes.append(f"Note effects before the instrument ({', '.join(effects)}) change what the sweep plays.")
@@ -270,7 +310,7 @@ async def build_item(host: Host, manifest: Manifest, index: int, setup: Setup) -
     row = manifest.rows[index]
     try:
         device = await (open_track if "track" in row["requested"] else open_preset)(host, manifest, row, setup)
-        pads = await pads_of(host, device) if device is not None and device["name"] == plan.DRUM_MACHINE else []
+        pads = await pads_of(host, device) if device["name"] == plan.DRUM_MACHINE else []
         item = plan.item_plan(setup.line, pads)
         row["plan"] = dataclasses.asdict(item)
         await write(host, manifest, row, "clips.insert", plan.clip_request(row["track"], item))

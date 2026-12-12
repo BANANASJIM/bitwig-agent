@@ -45,6 +45,9 @@ class Original:
     input_kind: str = "all_ins"
     sidechain: str | None = None
     refuses_duplicate: bool = False
+    queued: bool = False
+    no_instrument: bool = False
+    sends_observed: bool = True
 
 
 @dataclass
@@ -97,6 +100,9 @@ class AuditionHost(ProjectReads, RunningRender):
         self.cleared_lanes: list[dict] = []
         self.clip_notes: dict[str, dict] = {}
         self.refused_inserts: set[str] = set()
+        self.unknown_insert_device: set[str] = set()
+        self.export_warnings: list[str] = []
+        self.refuse_automation = False
 
     def add_original(self, original: Original):
         self.next_id += 1
@@ -141,7 +147,6 @@ class AuditionHost(ProjectReads, RunningRender):
             "isGroup": original.is_group,
             "mute": original.mute,
             "solo": original.solo,
-            "sends": list(original.sends),
         }
 
     def tracks_duplicate(self, params):
@@ -150,7 +155,13 @@ class AuditionHost(ProjectReads, RunningRender):
         if original.refuses_duplicate:
             return {"outcome": "not_applied", "reason": "unsupported_scope", "message": "Cannot duplicate this track."}
         if self.unknown_duplicate:
-            return unknown_result("not_observed", "No track was observed.")
+            return {
+                "outcome": "unknown",
+                "reason": "not_observed",
+                "detail": "unique_copy_not_observed",
+                "requested": params,
+                "next": "Inspect tracks.list, then ack tracks.duplicate; never retry before that.",
+            }
         self.next_id += 1
         ref = track_ref(f"00000000-0000-4000-8000-{self.next_id:012d}", f"{source['name']} 2")
         at = next(i for i, r in enumerate(self.tracks) if r["id"] == source["id"])
@@ -168,7 +179,29 @@ class AuditionHost(ProjectReads, RunningRender):
         return {"outcome": "applied", "verification": "native_readback", "ref": ref, "source": source}
 
     def tracks_get(self, params):
-        return {"ref": params["target"], "sends": list(self.originals[params["target"]["id"]].sends)}
+        original = self.originals[params["target"]["id"]]
+        sends = [
+            {
+                "ref": {"kind": "send", "track": params["target"], "index": i, "name": send["name"]},
+                "value": {"value": 0.0 if send["display"].startswith("-Inf") else 0.5, "display": send["display"]},
+                "enabled": send["enabled"],
+                "preFader": False,
+                "mode": {"value": "post", "options": ["pre", "post"]},
+                "effectTrack": {"kind": "track", "id": f"00000000-0000-4000-8000-{900 + i:012d}", "name": send["name"]},
+            }
+            for i, send in enumerate(original.sends)
+        ]
+        return {
+            "ref": params["target"],
+            "sends": sends,
+            "sendObservationsComplete": original.sends_observed,
+            "observationsComplete": original.sends_observed,
+        }
+
+    def launcher_list(self, params):
+        original = self.originals[params["target"]["id"]]
+        slot = {"hasContent": original.queued, "playing": False, "queued": original.queued}
+        return {"slots": [slot], "complete": True}
 
     def arranger_list(self, params):
         target = params.get("target")
@@ -182,6 +215,8 @@ class AuditionHost(ProjectReads, RunningRender):
         copy = self.copies.get(ref["track"]["id"])
         if copy is not None:
             copy["clips"] = [c for c in copy["clips"] if c["start"] != ref["start"]]
+            for lane in copy["lanes"]:
+                lane["attached"] = max(0, lane.get("attached", 0) - 1)
         return {"outcome": "applied", "verification": "native_readback"}
 
     def automation_lanes_list(self, params):
@@ -194,7 +229,7 @@ class AuditionHost(ProjectReads, RunningRender):
                     else {"kind": "parameter", "owner": params["target"], "id": lane["name"]},
                     "name": lane["name"],
                     "count": lane["count"],
-                    "automationClips": lane.get("clips", 0),
+                    "automationClips": lane.get("clips", 0) + lane.get("attached", 0),
                 }
                 for lane in copy["lanes"]
             ]
@@ -202,10 +237,15 @@ class AuditionHost(ProjectReads, RunningRender):
 
     def automation_points_set(self, params):
         owner = params["target"]["owner"]
+        lane = next(x for x in self.copies[owner["id"]]["lanes"] if x["name"] == params["target"]["id"])
+        if self.refuse_automation or lane.get("clips", 0) + lane.get("attached", 0):
+            return {
+                "outcome": "not_applied",
+                "reason": "overlap",
+                "message": "This write reaches behind an automation clip, where Bitwig plays the clip instead.",
+            }
         self.cleared_lanes.append(params["target"])
-        for lane in self.copies[owner["id"]]["lanes"]:
-            if lane["name"] == params["target"]["id"]:
-                lane["count"], lane["clips"] = 1, 0
+        lane["count"] = 1
         return {"outcome": "applied", "verification": "native_readback"}
 
     def tracks_routing_get(self, params):
@@ -230,6 +270,8 @@ class AuditionHost(ProjectReads, RunningRender):
 
     def devices_insert(self, params):
         preset = self.presets[params["insert"]["path"]]
+        if preset.stem in self.unknown_insert_device:
+            return {"outcome": "unknown", "reason": "not_observed", "beforeCount": 0, "afterCount": 0, "inserted": None}
         if preset.stem in self.refused_inserts:
             return {"outcome": "not_applied", "reason": "invalid_file", "message": "Bitwig cannot load this file."}
         track = params["to"]
@@ -243,6 +285,8 @@ class AuditionHost(ProjectReads, RunningRender):
         copy = self.copies.get(params["target"]["id"])
         if copy is not None:
             return self.copied_devices(params, copy)
+        if params["target"]["id"] in self.originals:
+            return self.copied_devices(params, {"original": self.originals[params["target"]["id"]]})
         device, preset = self.devices[params["target"]["id"]]
         row = {"ref": device, "name": preset.device, "type": preset.kind}
         return {
@@ -261,15 +305,16 @@ class AuditionHost(ProjectReads, RunningRender):
                     "type": "note-effect",
                 }
             )
-        device, preset = self.devices[track["id"]]
-        rows.append(
-            {
-                "ref": {**device, "index": len(rows)},
-                "name": preset.device,
-                "type": preset.kind,
-                "presetName": preset.shows_as or preset.stem,
-            }
-        )
+        preset = original.preset
+        if not original.no_instrument:
+            rows.append(
+                {
+                    "ref": {"kind": "device", "track": track, "index": len(rows), "name": preset.device},
+                    "name": preset.device,
+                    "type": preset.kind,
+                    "presetName": preset.shows_as or preset.stem,
+                }
+            )
         return {"devices": rows}
 
     def chains_list(self, params):
@@ -319,7 +364,10 @@ class AuditionHost(ProjectReads, RunningRender):
             return self.export_answer
         self.exports.append(params)
         seconds = (params["end"] - params["start"]) * SECONDS_PER_BEAT
-        return self.rendered(params, [self.stem(source["id"], seconds) for source in params["sources"]])
+        done = self.rendered(params, [self.stem(source["id"], seconds) for source in params["sources"]])
+        if self.export_warnings and "files" in done:
+            done["warnings"] = [w.format(**{"track": params["sources"][0]["id"]}) for w in self.export_warnings]
+        return done
 
 
 def rows(items):

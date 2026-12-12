@@ -163,7 +163,7 @@ def verdict(rows: list[dict[str, Any]]) -> dict[str, Any]:
     first = next(r for r in rows if r["outcome"] == worst)
     return {
         "outcome": worst,
-        "reason": first["reason"],
+        "reason": first.get("reason", "not_observed"),
         "message": f"{sum(r['outcome'] == worst for r in rows)} of {len(rows)} items ended {worst}; see items.",
     }
 
@@ -179,7 +179,7 @@ async def measured(manifest: Manifest, files: dict[str, str]) -> None:
             continue
         key = str(row["index"])
         rendered[key] = Path(files[row["track"]["id"]])
-        stems[key] = (rendered[key], measure.requests(row["plan"], manifest.data["tempo"], manifest.data["fileEnd"]))
+        stems[key] = (rendered[key], measure.requests(row["plan"], manifest.data["tempo"], manifest.data["tailBeats"]))
     found, _ = await measure_stems(stems, manifest.folder.parent)
     by_index = {str(r["index"]): r for r in manifest.rows}
     done = []
@@ -256,7 +256,7 @@ def conclude(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
 def unrendered(result: dict[str, Any]) -> dict[str, Any]:
     """How a set-up row ends when its render did not: unknown with the render's own reason, else not rendered."""
     if result.get("outcome") == Outcome.UNKNOWN:
-        return {"outcome": result["outcome"], "reason": result["reason"], "message": result["message"]}
+        return {"outcome": result["outcome"], "reason": steps.reason_of(result), "message": steps.message_of(result)}
     return not_applied("not_rendered", "The render did not produce this stem.", step="export.audio")
 
 
@@ -272,7 +272,8 @@ async def failed_render(host: Host, manifest: Manifest, result: dict[str, Any], 
 
 def listing(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
     """A result of a run that stays open: where it is stored, without ending it."""
-    return {**result, "runId": manifest.data["runId"], "folder": str(manifest.folder), "manifest": str(manifest.path)}
+    body = {**result, "runId": manifest.data["runId"], "folder": str(manifest.folder), "manifest": str(manifest.path)}
+    return blind.conceal(body, manifest) if manifest.data["blind"] else body
 
 
 async def render_and_finish(
@@ -304,6 +305,7 @@ async def after_render(
     manifest.data["files"] = {
         r["track"]["id"]: str(by_source[r["track"]["id"]]) for r in ready(manifest) if r["track"]["id"] in by_source
     }
+    manifest.data["warnings"] = [*manifest.data["warnings"], *done.get("warnings", ())]
     manifest.stage(RENDERED)
     await finish(host, manifest, started)
     if manifest.data["directory"] is None:
@@ -372,8 +374,7 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         except steps.Unfinished as unfinished_write:
             stop = unfinished_write.result
             row = manifest.rows[i]
-            row.update(outcome=Outcome.UNKNOWN.value, **{k: v for k, v in stop.items() if k in ("reason", "message")})
-            row.setdefault("reason", "not_observed")
+            row.update(outcome=Outcome.UNKNOWN.value, reason=steps.reason_of(stop), message=steps.message_of(stop))
             if "track" not in row:
                 steps.cleanup_state(manifest)["leftovers"].append(
                     {"item": i, "step": unfinished_write.method, "reason": "not_observed", "next": "tracks.list"}
@@ -408,7 +409,8 @@ async def follow_render(host: Host, manifest: Manifest, args: dict[str, Any], st
     if jobs.is_running(result):
         manifest.data["cost"] = accumulated(manifest.data.get("cost"), host, started)
         manifest.save()
-        return {**host.unfinished(result), "folder": str(manifest.folder)}
+        running = {**host.unfinished(result), "folder": str(manifest.folder)}
+        return blind.conceal(running, manifest) if manifest.data["blind"] else running
     if result.get("outcome") not in SUCCEEDED:
         return await failed_render(host, manifest, result, started)
     return await after_render(host, manifest, result, args, started)

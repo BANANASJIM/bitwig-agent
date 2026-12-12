@@ -17,15 +17,17 @@ from bitwig_agent.protocol.presets import (
 )
 
 PHRASE, SCAN = "phrase", "scan"
-LOUDNESS, SCAN_LOUDNESS, NOTES, FLOOR, TAIL = "loudness", "loudness:scan", "level:notes", "level:floor", "level"
+LOUDNESS, SCAN_LOUDNESS, NOTES, FLOOR = "loudness", "loudness:scan", "level:notes", "level:floor"
+TAIL_LEFT, TAIL_RIGHT = "level:tail-left", "level:tail-right"
 
 
 def span(tempo: Mapping[str, Any], start: float, end: float) -> dict[str, Any]:
     return {**tempo, "startBeat": start, "endBeat": end}
 
 
-def requests(plan: Mapping[str, Any], tempo: Mapping[str, Any], file_end: float) -> dict[str, dict[str, Any]]:
-    """The audio.analyze arguments of each measurement of one stem, spans in beats of the render."""
+def requests(plan: Mapping[str, Any], tempo: Mapping[str, Any], tail_beats: float) -> dict[str, dict[str, Any]]:
+    """The audio.analyze arguments of each measurement of one stem, spans in beats of the render; the tail is searched
+    from the stem's own end for tail_beats, on each channel."""
     out: dict[str, dict[str, Any]] = {}
     if plan["phrase"]:
         out[LOUDNESS] = span(tempo, *plan["phrase"])
@@ -40,8 +42,9 @@ def requests(plan: Mapping[str, Any], tempo: Mapping[str, Any], file_end: float)
         }
     if plan["floor"]:
         out[FLOOR] = span(tempo, *plan["floor"])
-    if file_end > plan["end"]:
-        out[TAIL] = {**span(tempo, plan["end"], file_end), "windowSeconds": TAIL_WINDOW_SECONDS}
+    if tail_beats > 0:
+        tail = {**span(tempo, plan["end"], plan["end"] + tail_beats), "windowSeconds": TAIL_WINDOW_SECONDS}
+        out[TAIL_LEFT], out[TAIL_RIGHT] = {**tail, "channel": "left"}, {**tail, "channel": "right"}
     return out
 
 
@@ -74,17 +77,22 @@ def noise_floor_db(found: Mapping[str, Any]) -> float:
 
 
 def release(found: Mapping[str, Any]) -> dict[str, Any]:
-    """Where the sound after the last note falls to the noise floor plus SCAN_MARGIN_DB: the seconds it rings after the
-    tail began, the length of the file that keeps it, and whether it still rang at the end of the render."""
-    tail = found[TAIL]
-    windows = tail["windows"]
+    """Where the sound after the stem's last note falls to the noise floor plus SCAN_MARGIN_DB on its louder channel:
+    the seconds it rings after the tail began, the length of the file that keeps it, and whether it still rang in the
+    last window of the tail."""
+    left, right = found[TAIL_LEFT], found[TAIL_RIGHT]
     limit = noise_floor_db(found) + SCAN_MARGIN_DB
-    ringing = [w for w in windows if w["rmsDb"] is not None and w["rmsDb"] >= limit]
-    ends = windows[0]["t"] if not ringing else ringing[-1]["t"] + tail["windowSeconds"]
+    levels = [
+        max((d for d in (a["rmsDb"], b["rmsDb"]) if d is not None), default=-math.inf)
+        for a, b in zip(left["windows"], right["windows"], strict=True)
+    ]
+    ringing = [i for i, level in enumerate(levels) if level >= limit]
+    begin = left["windows"][0]["t"]
+    ends = begin if not ringing else min(left["windows"][ringing[-1]]["t"] + left["windowSeconds"], left["endSeconds"])
     return {
-        "releaseSeconds": round(ends - windows[0]["t"], 2),
+        "releaseSeconds": round(ends - begin, 2),
         "fileSeconds": round(ends, 3),
-        "tailCut": bool(ringing) and ringing[-1] is windows[-1],
+        "tailCut": bool(ringing) and ringing[-1] == len(levels) - 1,
     }
 
 
@@ -122,7 +130,7 @@ def summarize(found: Mapping[str, Any]) -> dict[str, Any]:
         row.update(sounding(found))
         keys = row["soundingKeys"]
     row["silent"] = loud["integratedLufs"] is None and not keys
-    if TAIL in found and found[TAIL]["windows"]:
+    if TAIL_LEFT in found and found[TAIL_LEFT]["windows"]:
         row.update(release(found))
     return row
 
