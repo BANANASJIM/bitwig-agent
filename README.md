@@ -134,7 +134,7 @@ Private features need a name table for each platform's and version's `bitwig.jar
 |---|---|---|---|
 | 6.1.4 (best-effort) | public + private | public; private welcome | public; private welcome |
 | 6.1.7 (maintained) | public + private | public; private welcome | public; private welcome |
-| 6.1.10 (maintained) | public + private (main, unreleased) | public; private welcome | public; private welcome |
+| 6.1.10 (maintained) | public + private | public; private welcome | public; private welcome |
 
 "Public" is the Controller API, which works everywhere; "private" is the version-gated native features. The [name table guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) gives the steps, what to submit and a [prompt for your coding agent](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md#start-with-your-coding-agent). Contributions never include Bitwig's own files.
 

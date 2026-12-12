@@ -7,9 +7,11 @@ import re
 import shlex
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 
+from bitwig_agent.core.invoke import Result, check
 from bitwig_agent.frontends import cli
 from bitwig_agent.protocol.base import REASONS, ErrorCode
 from bitwig_agent.protocol.registry import TOOLS
@@ -17,6 +19,8 @@ from bitwig_agent.protocol.registry import TOOLS
 ROOT = Path(__file__).resolve().parent.parent
 SKILL = ROOT / "skills" / "bitwig-agent"
 FILES = sorted(SKILL.rglob("*.md"))
+DOCS = [ROOT / "USAGE.md", ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
+EXAMPLES = [*FILES, *DOCS]
 LINKED = [*FILES, ROOT / "USAGE.md"]
 COMMAND = re.compile(r"(?<![\w/.-])bitwig-agent(?=\s+\S)")
 CODE = re.compile(r"```[^\n]*\n(.*?)```|`([^`\n]+)`", re.DOTALL)
@@ -27,10 +31,17 @@ SNAKE = re.compile(r"[a-z]+(?:_[a-z]+)+")
 CAMEL = re.compile(r"[a-z]+(?:[A-Z][a-z0-9]*)+")
 LINK = re.compile(r"\]\((?!https?://|mailto:)([^)#\s]*)(?:#([^)\s]+))?\)")
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*$", re.MULTILINE)
+PLACEHOLDER = re.compile(r"[<$]|\.\.\.|\u2026|^@|^-$|^[A-Z]+$|^\[[a-z ]+\]$")
+ANGLE = re.compile(r"<[^<>]*>")
+COMMENT = re.compile(r"\s+#.*")
 CLI_FLAGS = {"help", "version", "format", "fields", "timeoutMs"}
 EXPOSED = {name: spec for name, spec in TOOLS.items() if spec.expose}
 RESOURCES = {name.split(".")[0] for name in EXPOSED}
 STALE = re.compile(r"bitwig-agent-rpc|bitwig-midi|stale_context|stale_target|\bexpected[A-Z]\w*|\btrackId\b")
+REMOVED_WORDING = re.compile(
+    r"<trackId>|deletePage|sends eight|devices\.list parent=|`unknown`/`deadline` with a `job`|\(main, unreleased\)"
+)
+DOC_STALE = re.compile(r"<trackId>|devices\.remote\.deletePage|sends eight|\(main, unreleased\)|parent=<track ref>")
 OUTCOMES = {"already_matched", "not_applied"}
 # Names the Skill uses that no method takes: result fields and a diagnostics event.
 RESULT_NAMES = {
@@ -98,15 +109,19 @@ def commands(text: str) -> list[str]:
             for part in SEPARATORS.split(line):
                 match = COMMAND.search(part)
                 if match:
-                    found.append(part[match.start() :].strip())
+                    found.append(COMMENT.sub("", part[match.start() :]).strip())
     return found
 
 
 def tokens(command: str) -> list[str]:
+    """The words of an example; `[--flag=value]` marks an optional flag, and a line that is a synopsis has none."""
+    command = ANGLE.sub(lambda match: match.group(0).replace(" ", "_"), command)
     try:
-        return shlex.split(command)[1:]
+        words = shlex.split(command)[1:]
     except ValueError:
-        return command.split()[1:]
+        words = command.split()[1:]
+    words = [word[1:-1] if word.startswith("[--") and word.endswith("]") else word for word in words]
+    return [] if words[:1] and words[0].startswith("<") else words
 
 
 def is_resource(path: str) -> bool:
@@ -130,6 +145,61 @@ def run_cli(argv: list[str]) -> str:
     return "" if out.code == 0 else (out.stderr or out.stdout).strip()[:160]
 
 
+def offline_run(strict: bool):
+    """Stands in for the host call: the real argument validation, or nothing when the example is partial."""
+
+    async def run(method: str, arguments: dict[str, Any], progress: cli.Progress):
+        return (check(method, arguments) if strict else None) or Result({})
+
+    return run
+
+
+def offline_respond(method: str, envelope: Any, view: Any, pretty: bool) -> cli.Output:
+    return cli.failure(envelope) if hasattr(envelope, "error") else cli.Output()
+
+
+def is_name_only(words: list[str], index: int) -> bool:
+    """A `--flag` quoted without a value, as prose names it."""
+    follower = words[index + 1 : index + 2]
+    return words[index].startswith("--") and "=" not in words[index] and (not follower or follower[0].startswith("--"))
+
+
+def without_placeholders(words: list[str]) -> tuple[list[str], bool]:
+    """The example's words minus every flag value or operand that is a placeholder, and whether any was dropped."""
+    kept, partial, index = [], False, 0
+    while index < len(words):
+        word = words[index]
+        value = word.partition("=")[2] if word.startswith("--") else word
+        if (
+            word.startswith("--")
+            and "=" not in word
+            and index + 1 < len(words)
+            and PLACEHOLDER.search(words[index + 1])
+        ):
+            partial, index = True, index + 2
+        elif PLACEHOLDER.search(value):
+            partial, index = True, index + 1
+        else:
+            kept.append(word)
+            index += 1
+    return kept, partial
+
+
+def parse_problems(words: list[str], fragment: bool = False) -> list[str]:
+    """Parse the example with the CLI's own flag and value rules and validate it against the method, sending nothing.
+
+    A placeholder (`<ref>`, `$VAR`, `@file`, `...`) is dropped with its flag and the example is then only parsed:
+    its remaining flags and values must parse, but a field it left out is not an error. So is a `fragment`, a method
+    and flags quoted in prose, whose bare `--flag` names are dropped."""
+    argv, dropped = without_placeholders([word for word in words if word != "\\"])
+    partial = dropped or fragment
+    if fragment:
+        argv = [word for index, word in enumerate(argv) if not is_name_only(argv, index)]
+    with mock.patch.object(cli, "run", offline_run(not partial)), mock.patch.object(cli, "respond", offline_respond):
+        out = asyncio.run(cli.execute(argv))
+    return [] if out.code == 0 else [(out.stderr or out.stdout).strip()[:200]]
+
+
 def field_problems(path: str, flags: list[str]) -> list[str]:
     if path not in EXPOSED:
         return [] if "--help" in flags else [f"{path} is a resource: add a verb or --help"]
@@ -141,18 +211,20 @@ def problems(command: str) -> list[str]:
     words = tokens(command)
     flags = [word.partition("=")[0] for word in words if word.startswith("--")]
     leading = [word for word in words if not word.startswith("-") and "<" not in word]
+    if not words or leading[:1] == ["batch"]:
+        return []
     if not leading:
         return [f"unknown option {flag}" for flag in flags if flag not in {"--help", "--version"}]
-    if leading[0] == "batch":
-        return []
     if leading[0] == "help":
         return [error] if (error := run_cli(leading)) else []
     path, count = resolve(leading)
     stray = [word for word in leading[count:] if WORD.fullmatch(word)]
     if not path or stray:
         return [f"{' '.join(leading[: count + 1])}: not a method or resource"]
-    failure = run_cli([*leading[:count], "--help"])
-    return [failure] if failure else field_problems(path, flags)
+    if failure := run_cli([*leading[:count], "--help"]):
+        return [failure]
+    parsed = [] if not flags or "--help" in flags else parse_problems(words)
+    return field_problems(path, flags) or parsed
 
 
 def prose_method_problems(span: str) -> list[str]:
@@ -163,7 +235,9 @@ def prose_method_problems(span: str) -> list[str]:
     path, _ = resolve(words)
     if path not in EXPOSED:
         return [f"`{span}`: not an exposed method"]
-    return field_problems(path, [word.partition("=")[0] for word in words if word.startswith("--")])
+    flags = [word.partition("=")[0] for word in words if word.startswith("--")]
+    parsed = [f"`{span}`: {error}" for error in parse_problems(tokens(f"x {span}"), fragment=True)] if flags else []
+    return field_problems(path, flags) or parsed
 
 
 def single_names(text: str) -> set[str]:
@@ -189,8 +263,8 @@ def link_problems(path: Path) -> list[str]:
     return found
 
 
-@pytest.mark.parametrize("path", FILES, ids=lambda path: str(path.relative_to(SKILL)))
-def test_every_command_in_the_skill_resolves_and_runs_offline(path: Path):
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: str(path.relative_to(ROOT)))
+def test_every_command_example_resolves_parses_and_validates_offline(path: Path):
     failures = [
         f"{command}  ->  {problem}"
         for command in commands(path.read_text(encoding="utf-8"))
@@ -199,13 +273,16 @@ def test_every_command_in_the_skill_resolves_and_runs_offline(path: Path):
     assert not failures, "\n".join(failures)
 
 
-@pytest.mark.parametrize("path", FILES, ids=lambda path: str(path.relative_to(SKILL)))
+@pytest.mark.parametrize("path", EXAMPLES, ids=lambda path: str(path.relative_to(ROOT)))
 def test_methods_named_in_prose_are_exposed(path: Path):
     text = path.read_text(encoding="utf-8")
     dotted = sorted(
         name
         for name in {span.split()[0] for span in code_spans(text) if span.strip()}
-        if DOTTED.fullmatch(name) and name.split(".")[0] in RESOURCES - set(EXPOSED) and name not in EXPOSED
+        if DOTTED.fullmatch(name)
+        and not name.endswith(".py")
+        and name.split(".")[0] in RESOURCES - set(EXPOSED)
+        and name not in EXPOSED
     )
     spaced = [p for span in code_spans(text) if "bitwig-agent" not in span for p in prose_method_problems(span.strip())]
     assert not dotted + spaced, dotted + spaced
@@ -222,6 +299,8 @@ def test_reasons_fields_and_enum_values_in_prose_exist(path: Path):
 def test_the_skill_names_no_removed_entry_point_or_field():
     text = "\n".join(path.read_text(encoding="utf-8") for path in FILES)
     assert sorted(set(STALE.findall(text))) == []
+    assert sorted(set(DOC_STALE.findall("\n".join(path.read_text(encoding="utf-8") for path in EXAMPLES)))) == []
+    assert sorted(set(REMOVED_WORDING.findall(text))) == []
     assert not re.search(r'version:\s*"0\.4', text)
 
 
@@ -257,10 +336,13 @@ def test_the_checker_rejects_what_the_cli_does_not_have():
         "bitwig-agent tracks set --volumeDb=1",
         "bitwig-agent help nothing",
         "bitwig-agent tracks --target=x",
+        "bitwig-agent clips pitch --target=<clip> --semitones -12",
+        "bitwig-agent devices sampler set --target=<device> --keyTracking true",
+        "bitwig-agent tracks set --target=<track> --volume=0.5 --loudness=2",
     ]
     good = [
         "bitwig-agent --help",
-        "bitwig-agent tracks set --target=x --volume=0.5",
+        "bitwig-agent tracks set --target=<track> --volume=0.5",
         "bitwig-agent help values",
         "bitwig-agent help grid.apply",
         "bitwig-agent tracks --help",
@@ -271,6 +353,8 @@ def test_the_checker_rejects_what_the_cli_does_not_have():
     assert not [command for command in good if problems(command)]
     assert prose_method_problems("notes apply")
     assert prose_method_problems("clips copy --from=x --bogus=1")
+    assert prose_method_problems("clips pitch --semitones -12")
+    assert not prose_method_problems("clips pitch --semitones=-12")
     assert not prose_method_problems("clips copy")
     assert not prose_method_problems("tracks sends set")
     assert "no_such_reason" not in KNOWN_SNAKE
