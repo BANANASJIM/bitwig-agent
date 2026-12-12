@@ -45,221 +45,221 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Set tempo, time signature, position, metronome, pre-roll and record buttons | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Set the global groove: shuffle and accent | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#domain-controls), [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Undo and redo | ● 6.1.10 · 6.1.7 | [`actions.invoke`](../PROTOCOL.md#host-actions) |
-| Run any Bitwig command † | ● 6.1.10 | [`actions.list`](../PROTOCOL.md#host-actions), [`actions.invoke`](../PROTOCOL.md#host-actions) |
+| Set tempo, time signature, position, metronome, pre-roll and record buttons | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
+| Set the global groove: shuffle and accent | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
+| Undo and redo | ● 6.1.10 · 6.1.7 | [`actions.invoke`](../PROTOCOL.md#actionsinvoke) |
+| Run any Bitwig command † | ● 6.1.10 | [`actions.list`](../PROTOCOL.md#actionslist), [`actions.invoke`](../PROTOCOL.md#actionsinvoke) |
 
 ## Arrange view and tracks
 
 | Task | Status | How |
 |---|---|---|
-| List tracks and the track tree, read track state | ● 6.1.10 · 6.1.7 | [`tracks.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`tracks.get`](../PROTOCOL.md#domain-controls) |
-| Add an instrument, audio or effect track at a position | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
-| Insert a track into a group | ◑ not yet — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#domain-controls) |
-| Group tracks | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.group`](../PROTOCOL.md#track-tree-and-grouping) |
-| Duplicate a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.duplicate`](../PROTOCOL.md#domain-controls) |
-| Delete a track, including groups | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.delete`](../PROTOCOL.md#domain-controls) |
-| Rename a track | ● 6.1.10 · 6.1.7 | [`tracks.set`](../PROTOCOL.md#domain-controls) |
-| Track mute, solo, arm, volume and pan | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.set`](../PROTOCOL.md#domain-controls) |
-| Route a track's input or output to another track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Make a time selection or clip selection | ◑ not yet — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arranger-clips-version-gated), [`arranger.selection.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Add, rename, delete and list cue markers | ● 6.1.10 · 6.1.7 · 6.1.4 | [`markers.list`](../PROTOCOL.md#domain-controls), [`markers.insert`](../PROTOCOL.md#domain-controls), [`markers.set`](../PROTOCOL.md#domain-controls), [`markers.delete`](../PROTOCOL.md#domain-controls) |
-| Tempo, time signature, key and scale automation lanes | ◔ not yet | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Insert silence, remove or duplicate time across tracks † | ◑ not yet — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
-| Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#convert-and-ungroup-version-gated) |
-| Select a track † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.select`](../PROTOCOL.md#domain-controls) |
-| Read track level meters † | ◔ not yet | [`meters.get`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
+| List tracks and the track tree, read track state | ● 6.1.10 · 6.1.7 | [`tracks.list`](../PROTOCOL.md#trackslist), [`tracks.get`](../PROTOCOL.md#tracksget) |
+| Add an instrument, audio or effect track at a position | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
+| Insert a track into a group | ◑ not yet — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
+| Group tracks | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.group`](../PROTOCOL.md#tracksgroup) |
+| Duplicate a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.duplicate`](../PROTOCOL.md#tracksduplicate) |
+| Delete a track, including groups | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.delete`](../PROTOCOL.md#tracksdelete) |
+| Rename a track | ● 6.1.10 · 6.1.7 | [`tracks.set`](../PROTOCOL.md#tracksset) |
+| Track mute, solo, arm, volume and pan | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.set`](../PROTOCOL.md#tracksset) |
+| Route a track's input or output to another track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.routing.get`](../PROTOCOL.md#tracksroutingget), [`tracks.routing.set`](../PROTOCOL.md#tracksroutingset) |
+| Make a time selection or clip selection | ◑ not yet — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arrangerselectionget), [`arranger.selection.set`](../PROTOCOL.md#arrangerselectionset) |
+| Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
+| Add, rename, delete and list cue markers | ● 6.1.10 · 6.1.7 · 6.1.4 | [`markers.list`](../PROTOCOL.md#markerslist), [`markers.insert`](../PROTOCOL.md#markersinsert), [`markers.set`](../PROTOCOL.md#markersset), [`markers.delete`](../PROTOCOL.md#markersdelete) |
+| Tempo, time signature, key and scale automation lanes | ◔ not yet | [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
+| Insert silence, remove or duplicate time across tracks † | ◑ not yet — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arrangertime) |
+| Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#tracksconvert) |
+| Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#tracksungroup) |
+| Select a track † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.select`](../PROTOCOL.md#tracksselect) |
+| Read track level meters † | ◔ not yet | [`meters.get`](../PROTOCOL.md#metersget) |
 
 ## Browser
 
 | Task | Status | How |
 |---|---|---|
-| Search preset files by name, folder, creator and category | ◑ not yet — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
-| List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#domain-controls) |
-| Insert a device or preset | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Drop a sample on a track to get a Sampler | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. | [`tracks.insert`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Search preset files by name, folder, creator and category | ◑ not yet — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#presetssearch) |
+| Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
+| List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
+| Insert a device or preset | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Drop a sample on a track to get a Sampler | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. | [`tracks.insert`](../PROTOCOL.md#tracksinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
 
 ## Arranger clips
 
 | Task | Status | How |
 |---|---|---|
-| Read the clips on a track's timeline | ◑ 6.1.10 · 6.1.7 — The main clip lane only; automation clips and take or comp lanes are not read. | [`arranger.list`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Create a MIDI clip with notes on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.insert`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Place an audio or MIDI file on the timeline | ● 6.1.10 | [`clips.import`](../PROTOCOL.md#domain-controls) |
-| Move a clip on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.move`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Copy a timeline clip, also to another track | ◑ not yet — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Resize a timeline clip | ◑ not yet — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Delete or rename a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.delete`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Split a timeline clip | ◔ not yet | [`clips.split`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Consolidate timeline clips into one | ◔ not yet | [`clips.consolidate`](../PROTOCOL.md#domain-controls) |
-| Set a timeline clip's loop on/off, start and length | ◔ not yet | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Mute or unmute a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Set a timeline clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Edit the notes of an existing timeline clip | ◑ 6.1.10 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Transpose a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#arranger-clips-version-gated) |
-| Record into the arranger, also a launcher performance | ● 6.1.10 | [`transport.set`](../PROTOCOL.md#domain-controls), [`launcher.stop`](../PROTOCOL.md#domain-controls), [`clips.launch`](../PROTOCOL.md#domain-controls), [`scenes.launch`](../PROTOCOL.md#scenes) |
-| Make alias clips, make a clip unique | ◑ not yet — Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#arranger-clips-version-gated), [`clips.transform`](../PROTOCOL.md#arranger-clips-version-gated) |
+| Read the clips on a track's timeline | ◑ 6.1.10 · 6.1.7 — The main clip lane only; automation clips and take or comp lanes are not read. | [`arranger.list`](../PROTOCOL.md#arrangerlist) |
+| Create a MIDI clip with notes on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.insert`](../PROTOCOL.md#clipsinsert) |
+| Place an audio or MIDI file on the timeline | ● 6.1.10 | [`clips.import`](../PROTOCOL.md#clipsimport) |
+| Move a clip on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.move`](../PROTOCOL.md#clipsmove) |
+| Copy a timeline clip, also to another track | ◑ not yet — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#clipscopy) |
+| Resize a timeline clip | ◑ not yet — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Delete or rename a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset), [`clips.delete`](../PROTOCOL.md#clipsdelete) |
+| Split a timeline clip | ◔ not yet | [`clips.split`](../PROTOCOL.md#clipssplit) |
+| Consolidate timeline clips into one | ◔ not yet | [`clips.consolidate`](../PROTOCOL.md#clipsconsolidate) |
+| Set a timeline clip's loop on/off, start and length | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Mute or unmute a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a timeline clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Edit the notes of an existing timeline clip | ◑ 6.1.10 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notesget), [`notes.set`](../PROTOCOL.md#notesset) |
+| Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
+| Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
+| Transpose a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#clipstranspose) |
+| Record into the arranger, also a launcher performance | ● 6.1.10 | [`transport.set`](../PROTOCOL.md#transportset), [`launcher.stop`](../PROTOCOL.md#launcherstop), [`clips.launch`](../PROTOCOL.md#clipslaunch), [`scenes.launch`](../PROTOCOL.md#sceneslaunch) |
+| Make alias clips, make a clip unique | ◑ not yet — Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#clipscopy), [`clips.transform`](../PROTOCOL.md#clipstransform) |
 
 ## Clip launcher
 
 | Task | Status | How |
 |---|---|---|
-| Read launcher slots and clip properties | ● 6.1.10 · 6.1.7 | [`launcher.list`](../PROTOCOL.md#domain-controls) |
-| Launch a clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.launch`](../PROTOCOL.md#domain-controls) |
-| Launch a scene | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.launch`](../PROTOCOL.md#scenes) |
-| Stop the clips on a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
-| Stop all clips | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#domain-controls) |
-| Switch playback back to the arranger | ● 6.1.10 · 6.1.7 | [`launcher.returnToArrangement`](../PROTOCOL.md#domain-controls) |
-| Add, rename, duplicate and delete scenes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.list`](../PROTOCOL.md#scenes), [`scenes.insert`](../PROTOCOL.md#scenes), [`scenes.set`](../PROTOCOL.md#scenes), [`scenes.duplicate`](../PROTOCOL.md#scenes), [`scenes.delete`](../PROTOCOL.md#scenes) |
-| Set a launcher clip's name and color | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Create an empty clip or import a file into a launcher slot | ● 6.1.10 | [`clips.insert`](../PROTOCOL.md#domain-controls), [`clips.import`](../PROTOCOL.md#domain-controls) |
-| Record into a launcher slot | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.record`](../PROTOCOL.md#domain-controls) |
-| Copy a launcher clip to the arranger | ◔ not yet | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Copy between arranger and launcher both ways, whole scenes too | ◑ not yet — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Double a launcher clip's content † | ◔ not yet | [`clips.transform`](../PROTOCOL.md#domain-controls) |
-| Set a launcher clip's loop timing and Next Action † | ◔ not yet | [`clips.get`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window), [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Set a launcher clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#launcher-clips-timing-next-action-and-the-scene-window) |
-| Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#domain-controls) |
-| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ not yet — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Read launcher slots and clip properties | ● 6.1.10 · 6.1.7 | [`launcher.list`](../PROTOCOL.md#launcherlist) |
+| Launch a clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.launch`](../PROTOCOL.md#clipslaunch) |
+| Launch a scene | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.launch`](../PROTOCOL.md#sceneslaunch) |
+| Stop the clips on a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#launcherstop) |
+| Stop all clips | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#launcherstop) |
+| Switch playback back to the arranger | ● 6.1.10 · 6.1.7 | [`launcher.returnToArrangement`](../PROTOCOL.md#launcherreturntoarrangement) |
+| Add, rename, duplicate and delete scenes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.list`](../PROTOCOL.md#sceneslist), [`scenes.insert`](../PROTOCOL.md#scenesinsert), [`scenes.set`](../PROTOCOL.md#scenesset), [`scenes.duplicate`](../PROTOCOL.md#scenesduplicate), [`scenes.delete`](../PROTOCOL.md#scenesdelete) |
+| Set a launcher clip's name and color | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Create an empty clip or import a file into a launcher slot | ● 6.1.10 | [`clips.insert`](../PROTOCOL.md#clipsinsert), [`clips.import`](../PROTOCOL.md#clipsimport) |
+| Record into a launcher slot | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.record`](../PROTOCOL.md#clipsrecord) |
+| Copy a launcher clip to the arranger | ◔ not yet | [`clips.copy`](../PROTOCOL.md#clipscopy) |
+| Copy between arranger and launcher both ways, whole scenes too | ◑ not yet — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#clipscopy) |
+| Double a launcher clip's content † | ◔ not yet | [`clips.transform`](../PROTOCOL.md#clipstransform) |
+| Set a launcher clip's loop timing and Next Action † | ◔ not yet | [`clips.get`](../PROTOCOL.md#clipsget), [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a launcher clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#clipsduplicate) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ not yet — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.gain`](../PROTOCOL.md#clipsgain) |
 
 ## Mix view
 
 | Task | Status | How |
 |---|---|---|
-| Set send levels and turn sends on or off | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
-| Choose pre-fader, post-fader or auto sends | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#mixer-levels-sends-meters-markers) |
-| Route track inputs and outputs to hardware and host buses | ◑ 6.1.7 only — Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen. | [`tracks.routing.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`tracks.routing.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Mix the layers of a container | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
+| Set send levels and turn sends on or off | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#trackssendsset) |
+| Choose pre-fader, post-fader or auto sends | ◔ not yet | [`tracks.sends.set`](../PROTOCOL.md#trackssendsset) |
+| Route track inputs and outputs to hardware and host buses | ◑ 6.1.7 only — Hardware audio inputs (named input buses) and controller note inputs only; outputs to hardware and host buses cannot be chosen. | [`tracks.routing.get`](../PROTOCOL.md#tracksroutingget), [`tracks.routing.set`](../PROTOCOL.md#tracksroutingset) |
+| Mix the layers of a container | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chainslist), [`chains.set`](../PROTOCOL.md#chainsset) |
 
 ## Devices, containers, modulators and plug-ins
 
 | Task | Status | How |
 |---|---|---|
-| Enable or bypass a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.set`](../PROTOCOL.md#domain-controls) |
-| List a device chain, read device state, select a device | ◑ 6.1.10 — Selecting a device is confirmed only on Linux Bitwig 6.1.4, 6.1.7 and 6.1.10; elsewhere a top-level device is selected without confirmation. | [`devices.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.get`](../PROTOCOL.md#domain-controls), [`devices.select`](../PROTOCOL.md#domain-controls) |
-| Delete a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.delete`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Duplicate or copy a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set device parameters, including mix knobs | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Load a preset onto a new or existing device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`devices.replace`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Save a device as a preset † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`presets.save`](../PROTOCOL.md#domain-controls) |
-| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls) |
-| Use Drum Machine pads mapped to notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Use the effect devices: dynamics, EQ, filters and more | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Insert and edit Grid devices | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search), [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Read Layer and Selector chains | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Insert a device into an existing layer | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Create a layer or chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Switch a Selector's active chain | ● 6.1.10 · 6.1.7 | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Put a device or sample on a drum pad | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chains-and-the-devices-inside-them), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Mute, solo and mix a drum pad's chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.set`](../PROTOCOL.md#chains-and-the-devices-inside-them) |
-| Read a device's modulators | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.describe`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators) |
-| Add and delete modulators, on Grid devices too | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.delete`](../PROTOCOL.md#device-modulators) |
-| Set modulator parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Read and write a Steps modulator's step values † | ● 6.1.10 | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.get`](../PROTOCOL.md#device-modulators), [`modulators.steps.set`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a Grid control or another modulator | ● 6.1.10 · 6.1.7 | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Map a modulator to a device parameter | ◑ 6.1.10 · 6.1.7 — The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. | [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Read and set Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Create a Remote Controls page and assign its controls | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A Grid device inside a chain takes only its own parameters, not its modules' parameters. | [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
-| Add track and project modulators and map them † | ◑ 6.1.10 · 6.1.7 — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#device-modulators), [`modulators.insert`](../PROTOCOL.md#device-modulators), [`modulators.map`](../PROTOCOL.md#device-modulators), [`modulators.unmap`](../PROTOCOL.md#device-modulators) |
-| Track and project Remote Controls pages † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages), [`devices.remote.delete`](../PROTOCOL.md#define-remote-controls-pages) |
-| Choose a device's sidechain source | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.sidechain.get`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated), [`devices.sidechain.set`](../PROTOCOL.md#track-routing-and-device-sidechains-version-gated) |
-| Insert VST2, VST3 and CLAP plug-ins | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. | [`devices.catalog`](../PROTOCOL.md#domain-controls), [`devices.insert`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
-| Read and set plug-in parameters | ◑ 6.1.10 · 6.1.7 — Values from 0 to 1 only (the displayed value cannot be written), and only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere plug-in values are not available. | [`parameters.list`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
-| Configure a sliced Sampler | ◑ 6.1.10 — Parameters, slicing mode, key tracking, root key and slice trigger, and adding, moving and deleting slices by hand; per-slice settings cannot be changed. | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`devices.sampler.get`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.insert`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.move`](../PROTOCOL.md#domain-controls), [`devices.sampler.slices.delete`](../PROTOCOL.md#domain-controls), [`devices.sampler.slicing.set`](../PROTOCOL.md#domain-controls), [`devices.sampler.set`](../PROTOCOL.md#domain-controls) |
-| Load a sample into an existing Sampler † | ● 6.1.10 | [`devices.sampler.load`](../PROTOCOL.md#domain-controls) |
-| Edit a Sampler's multisample zones † | ◑ 6.1.10 — A zone's key and velocity ranges, root key, key tracking and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#domain-controls) |
-| Move a device in its chain † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.move`](../PROTOCOL.md#device-chain-edits-and-preset-search) |
+| Enable or bypass a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.set`](../PROTOCOL.md#devicesset) |
+| List a device chain, read device state, select a device | ◑ 6.1.10 — Selecting a device is confirmed only on Linux Bitwig 6.1.4, 6.1.7 and 6.1.10; elsewhere a top-level device is selected without confirmation. | [`devices.list`](../PROTOCOL.md#deviceslist), [`devices.get`](../PROTOCOL.md#devicesget), [`devices.select`](../PROTOCOL.md#devicesselect) |
+| Delete a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.delete`](../PROTOCOL.md#devicesdelete) |
+| Duplicate or copy a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#devicesduplicate) |
+| Read and set device parameters, including mix knobs | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.list`](../PROTOCOL.md#parameterslist), [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Load a preset onto a new or existing device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`devices.replace`](../PROTOCOL.md#devicesreplace) |
+| Save a device as a preset † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`presets.save`](../PROTOCOL.md#presetssave) |
+| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset), [`devices.sampler.get`](../PROTOCOL.md#devicessamplerget) |
+| Use Drum Machine pads mapped to notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.list`](../PROTOCOL.md#chainslist), [`chains.insert`](../PROTOCOL.md#chainsinsert) |
+| Use the effect devices: dynamics, EQ, filters and more | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Insert and edit Grid devices | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Read Layer and Selector chains | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chainslist) |
+| Insert a device into an existing layer | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Create a layer or chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chainsinsert) |
+| Switch a Selector's active chain | ● 6.1.10 · 6.1.7 | [`chains.set`](../PROTOCOL.md#chainsset) |
+| Put a device or sample on a drum pad | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chainsinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Mute, solo and mix a drum pad's chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.set`](../PROTOCOL.md#chainsset) |
+| Read a device's modulators | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.describe`](../PROTOCOL.md#modulatorsdescribe), [`modulators.get`](../PROTOCOL.md#modulatorsget) |
+| Add and delete modulators, on Grid devices too | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.delete`](../PROTOCOL.md#modulatorsdelete) |
+| Set modulator parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Read and write a Steps modulator's step values † | ● 6.1.10 | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.get`](../PROTOCOL.md#modulatorsget), [`modulators.steps.set`](../PROTOCOL.md#modulatorsstepsset) |
+| Map a modulator to a Grid control or another modulator | ● 6.1.10 · 6.1.7 | [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
+| Map a modulator to a device parameter | ◑ 6.1.10 · 6.1.7 — The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. | [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
+| Read and set Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Create a Remote Controls page and assign its controls | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A Grid device inside a chain takes only its own parameters, not its modules' parameters. | [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine), [`devices.remote.delete`](../PROTOCOL.md#devicesremotedelete) |
+| Add track and project modulators and map them † | ◑ 6.1.10 · 6.1.7 — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
+| Track and project Remote Controls pages † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine), [`devices.remote.delete`](../PROTOCOL.md#devicesremotedelete) |
+| Choose a device's sidechain source | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.sidechain.get`](../PROTOCOL.md#devicessidechainget), [`devices.sidechain.set`](../PROTOCOL.md#devicessidechainset) |
+| Insert VST2, VST3 and CLAP plug-ins | ◑ 6.1.10 · 6.1.7 · 6.1.4 — The plug-in list is what Bitwig found in its last scan; it cannot start a rescan. On Apple Silicon only CLAP plug-ins are listed; macOS and Windows are untested. | [`devices.catalog`](../PROTOCOL.md#devicescatalog), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Read and set plug-in parameters | ◑ 6.1.10 · 6.1.7 — Values from 0 to 1 only (the displayed value cannot be written), and only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere plug-in values are not available. | [`parameters.list`](../PROTOCOL.md#parameterslist), [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Configure a sliced Sampler | ◑ 6.1.10 — Parameters, slicing mode, key tracking, root key and slice trigger, and adding, moving and deleting slices by hand; per-slice settings cannot be changed. | [`parameters.set`](../PROTOCOL.md#parametersset), [`devices.sampler.get`](../PROTOCOL.md#devicessamplerget), [`devices.sampler.slices.insert`](../PROTOCOL.md#devicessamplerslicesinsert), [`devices.sampler.slices.move`](../PROTOCOL.md#devicessamplerslicesmove), [`devices.sampler.slices.delete`](../PROTOCOL.md#devicessamplerslicesdelete), [`devices.sampler.slicing.set`](../PROTOCOL.md#devicessamplerslicingset), [`devices.sampler.set`](../PROTOCOL.md#devicessamplerset) |
+| Load a sample into an existing Sampler † | ● 6.1.10 | [`devices.sampler.load`](../PROTOCOL.md#devicessamplerload) |
+| Edit a Sampler's multisample zones † | ◑ 6.1.10 — A zone's key and velocity ranges, root key, key tracking and sample region; zones cannot be added or removed, and their gain, loop, crossfades, groups and select range are not edited. | [`devices.sampler.zones.set`](../PROTOCOL.md#devicessamplerzonesset) |
+| Move a device in its chain † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.move`](../PROTOCOL.md#devicesmove) |
 
 ## Automation
 
 | Task | Status | How |
 |---|---|---|
-| Read arranger automation | ◔ not yet | [`automation.lanes.list`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Draw and replace arranger automation, linear and hold | ◔ not yet | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Offset or scale an existing automation lane over a beat range † | ● 6.1.10 | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automate any device or Remote Controls parameter | ◑ not yet — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Overdub automation | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#domain-controls) |
-| Create, wrap and flatten automation clips | ◑ not yet — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ not yet — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#domain-controls), [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated) |
-| Automation inside note and audio clips, which moves and copies with the clip | ◑ not yet — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.points.set`](../PROTOCOL.md#arranger-automation-points-version-gated), [`automation.clips.insert`](../PROTOCOL.md#arranger-automation-points-version-gated) |
+| Read arranger automation | ◔ not yet | [`automation.lanes.list`](../PROTOCOL.md#automationlaneslist), [`automation.points.get`](../PROTOCOL.md#automationpointsget) |
+| Draw and replace arranger automation, linear and hold | ◔ not yet | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
+| Offset or scale an existing automation lane over a beat range † | ● 6.1.10 | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
+| Automate any device or Remote Controls parameter | ◑ not yet — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
+| Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
+| Overdub automation | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
+| Create, wrap and flatten automation clips | ◑ not yet — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#automationclipsinsert) |
+| MIDI CC, pitch bend and channel pressure automation lanes † | ◑ not yet — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#tracksget), [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
+| Automation inside note and audio clips, which moves and copies with the clip | ◑ not yet — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset), [`automation.clips.insert`](../PROTOCOL.md#automationclipsinsert) |
 
 ## Audio events
 
 | Task | Status | How |
 |---|---|---|
-| Detect an audio event's tempo, set it as the project tempo | ◑ not yet — Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.stretch`](../PROTOCOL.md#domain-controls) |
-| Slice audio in place | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#domain-controls) |
-| Set fades and fade curves | ◑ not yet — Timeline audio clips: fade-in and fade-out length, curve (linear or S-curve) and level. Launcher audio clips: only auto-fade and reset fades, which cannot be confirmed. Fades on audio events inside a clip and crossfades are not available. | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.fades.set`](../PROTOCOL.md#domain-controls) |
-| Reverse an audio event or change its pitch | ◔ not yet | [`clips.transform`](../PROTOCOL.md#domain-controls), [`clips.pitch`](../PROTOCOL.md#audio-pitch) |
-| Change a timeline audio clip's gain † | ● 6.1.10 | [`clips.gain`](../PROTOCOL.md#domain-controls) |
+| Detect an audio event's tempo, set it as the project tempo | ◑ not yet — Sets an audio clip's tempo to a BPM and the project tempo from a clip's tempo, on launcher and timeline clips; tempo detection only stretches a launcher clip to its detected tempo, which is not reported. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.stretch`](../PROTOCOL.md#clipsstretch) |
+| Slice audio in place | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#clipsslice) |
+| Set fades and fade curves | ◑ not yet — Timeline audio clips: fade-in and fade-out length, curve (linear or S-curve) and level. Launcher audio clips: only auto-fade and reset fades, which cannot be confirmed. Fades on audio events inside a clip and crossfades are not available. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.fades.set`](../PROTOCOL.md#clipsfadesset) |
+| Reverse an audio event or change its pitch | ◔ not yet | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.pitch`](../PROTOCOL.md#clipspitch) |
+| Change a timeline audio clip's gain † | ● 6.1.10 | [`clips.gain`](../PROTOCOL.md#clipsgain) |
 
 ## Notes
 
 | Task | Status | How |
 |---|---|---|
-| Draw notes in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Read a launcher clip's notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Set note velocity in a launcher clip | ● 6.1.10 | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Set note chance in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Edit note expressions in a launcher clip, by MIDI channel too | ◔ not yet | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule), [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Transpose a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#domain-controls) |
-| Quantize a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#domain-controls) |
-| Quantize notes to the key | ◑ not yet — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#domain-controls) |
+| Draw notes in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notesset) |
+| Read a launcher clip's notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notesget) |
+| Set note velocity in a launcher clip | ● 6.1.10 | [`notes.set`](../PROTOCOL.md#notesset) |
+| Set note chance in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notesset) |
+| Edit note expressions in a launcher clip, by MIDI channel too | ◔ not yet | [`notes.get`](../PROTOCOL.md#notesget), [`notes.set`](../PROTOCOL.md#notesset) |
+| Transpose a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#clipstranspose) |
+| Quantize a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
+| Quantize notes to the key | ◑ not yet — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#clipstransform) |
 
 ## Note operators
 
 | Task | Status | How |
 |---|---|---|
-| Set note repeats in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notes-one-record-one-range-rule) |
-| Read note operator values in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notes-one-record-one-range-rule) |
+| Set note repeats in a launcher clip | ◔ not yet | [`notes.set`](../PROTOCOL.md#notesset) |
+| Read note operator values in a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`notes.get`](../PROTOCOL.md#notesget) |
 
 ## Notes and audio
 
 | Task | Status | How |
 |---|---|---|
-| Bounce in place | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Bounce to a new track, keeping the source † | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Slice audio to a Drum Machine | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#domain-controls) |
-| Slice audio to a sliced Sampler | ◑ 6.1.10 · 6.1.7 — Launcher and timeline audio clips with one audio event become a sliced Sampler track with a clip that plays the slices, sliced by transients, beats or equal divisions; clips with several audio events are not taken, and a warped clip's slices play at the sample's own speed (Bitwig's own command bounces the clip first). | [`clips.slice`](../PROTOCOL.md#domain-controls) |
+| Bounce in place | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#tracksbounce) |
+| Bounce to a new track, keeping the source † | ◔ not yet | [`tracks.bounce`](../PROTOCOL.md#tracksbounce) |
+| Slice audio to a Drum Machine | ● 6.1.10 · 6.1.7 | [`clips.slice`](../PROTOCOL.md#clipsslice) |
+| Slice audio to a sliced Sampler | ◑ 6.1.10 · 6.1.7 — Launcher and timeline audio clips with one audio event become a sliced Sampler track with a clip that plays the slices, sliced by transients, beats or equal divisions; clips with several audio events are not taken, and a warped clip's slices play at the sample's own speed (Bitwig's own command bounces the clip first). | [`clips.slice`](../PROTOCOL.md#clipsslice) |
 
 ## Projects and export
 
 | Task | Status | How |
 |---|---|---|
-| Read the project state and whether it has unsaved changes | ● 6.1.10 · 6.1.7 | [`status`](../PROTOCOL.md#core-discovery-and-direct-parameters), [`context.get`](../PROTOCOL.md#domain-controls) |
-| Save the project | ● 6.1.10 | [`project.save`](../PROTOCOL.md#domain-controls) |
-| Save the project as a new file | ● 6.1.10 · 6.1.7 | [`project.saveAs`](../PROTOCOL.md#domain-controls) |
-| Open a saved project | ● 6.1.10 | [`project.open`](../PROTOCOL.md#domain-controls) |
-| Collect and Save: copy the samples a project uses into its folder † | ● 6.1.10 | [`project.save`](../PROTOCOL.md#domain-controls) |
-| Read and set the project key signature | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.key.get`](../PROTOCOL.md#domain-controls), [`project.key.set`](../PROTOCOL.md#domain-controls) |
-| Export audio: formats, sources, range, sample rate, real time | ◑ not yet — No real-time export. | [`export.audio`](../PROTOCOL.md#export-audio-and-tracksbounce-version-gated) |
-| Export the arrangement as a MIDI file † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`export.midi`](../PROTOCOL.md#domain-controls) |
-| Activate the audio engine † | ● 6.1.10 | [`project.activateEngine`](../PROTOCOL.md#domain-controls) |
+| Read the project state and whether it has unsaved changes | ● 6.1.10 · 6.1.7 | [`status`](../PROTOCOL.md#status), [`context.get`](../PROTOCOL.md#contextget) |
+| Save the project | ● 6.1.10 | [`project.save`](../PROTOCOL.md#projectsave) |
+| Save the project as a new file | ● 6.1.10 · 6.1.7 | [`project.saveAs`](../PROTOCOL.md#projectsaveas) |
+| Open a saved project | ● 6.1.10 | [`project.open`](../PROTOCOL.md#projectopen) |
+| Collect and Save: copy the samples a project uses into its folder † | ● 6.1.10 | [`project.save`](../PROTOCOL.md#projectsave) |
+| Read and set the project key signature | ● 6.1.10 · 6.1.7 · 6.1.4 | [`project.key.get`](../PROTOCOL.md#projectkeyget), [`project.key.set`](../PROTOCOL.md#projectkeyset) |
+| Export audio: formats, sources, range, sample rate, real time | ◑ not yet — No real-time export. | [`export.audio`](../PROTOCOL.md#exportaudio) |
+| Export the arrangement as a MIDI file † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`export.midi`](../PROTOCOL.md#exportmidi) |
+| Activate the audio engine † | ● 6.1.10 | [`project.activateEngine`](../PROTOCOL.md#projectactivateengine) |
 
 ## The Grid
 
 | Task | Status | How |
 |---|---|---|
-| Browse and search the module palette | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.describe`](../PROTOCOL.md#griddescribe-module-documentation-client-side) |
-| Add Grid modules | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Delete Grid modules | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Patch Grid cords | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Edit a whole Grid patch in one step | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Read a Grid patch and see its layout as an image | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.export`](../PROTOCOL.md#gridexport-read-a-live-patch-by-names-client-side), [`grid.render`](../PROTOCOL.md#gridrender-layout-image-client-side) |
-| Set module parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Edit step sequences | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Set voicing and voice stacking | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Control voice lifetime | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Use module pre-cords | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Send Grid signals to modulator outputs | ◑ 6.1.10 — The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable. | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side), [`modulators.map`](../PROTOCOL.md#device-modulators) |
-| Map Grid controls to Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#domain-controls), [`devices.remote.define`](../PROTOCOL.md#define-remote-controls-pages) |
-| Replace a Grid module and keep its cords † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file cannot be read back, and applying a patch again keeps an existing module's file unless it is told to replace. | [`grid.apply`](../PROTOCOL.md#gridapply-declarative-patch-client-side) |
-| Set a Grid device's Note Thru and Control Thru † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#core-discovery-and-direct-parameters) |
+| Browse and search the module palette | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.describe`](../PROTOCOL.md#griddescribe) |
+| Add Grid modules | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Delete Grid modules | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Patch Grid cords | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Edit a whole Grid patch in one step | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Read a Grid patch and see its layout as an image | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.export`](../PROTOCOL.md#gridexport), [`grid.render`](../PROTOCOL.md#gridrender) |
+| Set module parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Edit step sequences | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Set voicing and voice stacking | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Control voice lifetime | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Use module pre-cords | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Send Grid signals to modulator outputs | ◑ 6.1.10 — The Modulator Out module can be placed and cabled; its output used as a modulation source elsewhere is not readable. | [`grid.apply`](../PROTOCOL.md#gridapply), [`modulators.map`](../PROTOCOL.md#modulatorsmap) |
+| Map Grid controls to Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine) |
+| Replace a Grid module and keep its cords † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Load a sample into a Grid Sampler or a wavetable into a Grid Wavetable † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Only .multisample/.sfz and .wt files; plain audio files (.wav/.aif/.flac) are not supported. The loaded file cannot be read back, and applying a patch again keeps an existing module's file unless it is told to replace. | [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Set a Grid device's Note Thru and Control Thru † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#parametersset) |

@@ -31,7 +31,7 @@ BATCH_DESCRIPTION = (
     "Then they run in order, continue past applied, already_matched and sent, and stop at the first error or other "
     "outcome. The result has exactly one entry per call, in order: each call's own result, an error as not_applied "
     "with its reason and error, and not_applied/not_reached for every call after the stop. outcome is the worst "
-    "entry; a stop carries reason and next (resend only the calls not done; never an unknown one). Reads, ack and "
+    "entry and verification follows the leaf rule (repeated only when every applied entry names the same one); a stop carries reason and next (resend only the calls not done; never an unknown one); when the stopping entry has its own next (a composed call whose first step already applied), the batch next quotes it instead of telling you to resend. Reads, ack and "
     "batch cannot be batched. Later calls cannot use refs an earlier call returns: send those in a second batch."
 )
 

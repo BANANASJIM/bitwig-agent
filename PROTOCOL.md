@@ -7,17 +7,13 @@ This is the implementation reference, not a tutorial or a host-acceptance report
 - [Results, errors and recovery](#results-errors-and-recovery)
 - [Discovery and direct parameters](#core-discovery-and-direct-parameters)
 - [Chains and the devices inside them](#chains-and-the-devices-inside-them)
-- [Host Actions](#host-actions)
 - [Domain controls](#domain-controls)
 - [Notes: one record, one range rule](#notes-one-record-one-range-rule)
 - [Track tree and grouping](#track-tree-and-grouping)
 - [Arranger clips](#arranger-clips-version-gated)
-- [Arranger automation points](#arranger-automation-points-version-gated)
-- [Track routing and device sidechains](#track-routing-and-device-sidechains-version-gated)
-- [Export audio and tracks.bounce](#export-audio-and-tracksbounce-version-gated)
-- [Device modulators](#device-modulators)
-- [Grid controls](#version-gated-grid-controls)
+- [Grid concepts](#grid-concepts)
 - [Architecture and evidence boundary](#architecture-and-evidence-boundary)
+- [Method reference](#method-reference): every exposed method, generated from the method table
 
 The MCP adapter connects to IPv4 loopback `127.0.0.1:61172` by default. Both the extension host process and client may set `BITWIG_AGENT_PORT` to the same alternate port; the extension reads it during initialization, validates ASCII decimal `1..65535`, and still binds only `127.0.0.1`. One UTF-8 JSON request and one JSON response per TCP connection, each terminated by newline. This is internal transport, not an extra agent orchestration protocol. No automatic retries. Requests and responses share one 16 MiB cap (so whatever `notes.get` returns, `notes.set` can send back); a response over the cap is, for a write, an unknown result with reason `transport` (a read gets the error).
 
@@ -29,7 +25,7 @@ Request:
 {"id":"client-generated-unique-id","protocol":"0.5","method":"status","params":{},"timeoutMs":5000}
 ```
 
-`id` is a nonempty string (maximum 128 characters), `method` a known method, `params` an object, `timeoutMs` an integer from 100 through 10000 (through 60000 for `grid.modules.insert/move/delete/rename`, `grid.connections.set`, `grid.parameters.set` and `ack`, whose per-entry verification reads the whole graph, and for `project.saveAs` and `clips.import`, which wait for a native job or for Bitwig to read a file; the steps a composed `clips.import` runs keep their own ceilings; through 600000 for the renders `export.audio` and `tracks.bounce`, since a full song renders offline in about a minute and a real-time pass takes its own length). Missing timeout defaults to 5000 (180000 for `export.audio` and `tracks.bounce`: MCP hides `timeoutMs`, so the default must cover a full song). A call that outlives its timeout is `unknown` with a job: follow it with `jobs.get`. Reject invalid input before scheduling work. The host adapter checks the monotonic deadline immediately before each mutation, including deferred callbacks. A dispatched host action cannot necessarily be cancelled.
+`id` is a nonempty string (maximum 128 characters), `method` a known method, `params` an object, `timeoutMs` an integer within the method's own range: every entry of the [method reference](#method-reference) lists the default and ceiling of its `timeoutMs`. A long job (`export.audio`, `tracks.bounce`, `project.saveAs`, `project.save {collect}`) that outlives its timeout returns a running handle to follow with `jobs.get` (see Long jobs); any other write that outlives it is `unknown` / `deadline`. Reject invalid input before scheduling work. The host adapter checks the monotonic deadline immediately before each mutation, including deferred callbacks. A dispatched host action cannot necessarily be cancelled.
 
 Response:
 
@@ -103,8 +99,6 @@ The closed reason list, each reason with its code, is `REASONS` in [`src/bitwig_
 
 **Batches.** Everything is validated first. Entries then run in order, continue past `sent`, and stop at the first entry whose outcome is neither `applied`, `already_matched` nor `sent`; every later entry is `{outcome:"not_applied", reason:"not_reached"}`. An entry the deadline margin cut off is `not_applied` / `deadline`, the rest `not_reached`. An entry that is a running job handle (see Long jobs) also stops the batch: the batch result is that handle, `{job, next, entries}` with no top-level `outcome`, and the later entries are `not_reached`.
 
-**`batch`.** `batch {calls:[{method, params?}]}` (1–1024 calls) runs several writes under that rule as one call; the client composes it (the extension never receives it), and the CLI's `bitwig-agent batch` (JSON Lines) and the MCP `batch` tool are the same method. Every call is validated first, as if it were made alone; a read, `ack` and `batch` itself are refused (a read has no outcome to continue or stop on and later calls cannot use what it returns; `ack` releases a hold only after you inspected what it covers). One refused call refuses the batch with nothing run: an `invalid_params` error whose `entries` has one row per call, in order, each the call's own error or `{outcome:"not_applied", reason:"not_reached"}`. Otherwise the calls run in order through the same path as single calls, and the result is `{outcome, verification?, reason?, next?, entries}` with exactly one entry per call, in order: the call's own result; a call that errs is `{outcome:"not_applied", reason, message, error}` (nothing changed) and stops the batch like any outcome outside `applied`, `already_matched`, `sent`; every later call is `not_reached`. `outcome` is the worst entry and `verification` follows the leaf rule (repeated only when every applied entry names the same one). A stop carries the stopping entry's `reason` and a `next`: the calls before it are done, an `unknown` call is inspected and never resent, and only the remaining calls are sent again. If the stopping entry has its own `next` (a composed call such as `devices.insert {params}` whose insert already applied says not to repeat it), the batch `next` quotes it instead of telling you to resend that call. A call cannot use a ref an earlier call in the same batch returns: send those in a second batch. Over MCP, as for every tool, a call's `params` may not carry `timeoutMs` (`invalid_params`, nothing runs); a CLI line keeps its own `timeoutMs`.
-
 **Insert and configure.** `devices.insert {params}` and `modulators.insert {params, map}` create an object and configure it in one call; the client runs them as the standalone calls (the insert, then `parameters.set` per `params` entry, then `modulators.map` per `map` entry; the extension never receives `params` or `map`). `params` is keyed by parameter name or by the `id` of the parameter's ref (`ATTACK` as well as `Attack`), the only place a name addresses a target: the object has no refs before the call. Keys resolve against the new object's rows (`parameters.list` on the new device; the `modulator` row the insert returned), exactly and among parameters that have a ref; a key that several rows answer to (by name or id) is `ambiguous_name`. Without `params`/`map` the result is the plain insert result. With them the result is `{outcome, verification?, ref, reason?, next?, entries}`: one entry per step (`step` is `insert`, `params.<name>` or `map[<i>]`, plus that call's own result), under the batch rule. A key that is missing (`unknown_name`, with the closest names as `candidates`) or shared (`ambiguous_name`, `candidates` are the matching refs) refuses its step and nothing after the insert is written; a step whose call errs is `not_applied` with the error's reason (and `error`). Once the insert applied, the top level keeps the new object's `ref` whatever the later steps did, and a non-success carries `next` naming the steps not done and the calls (`parameters.set`, `modulators.map`) that finish them on that ref: never repeat the insert, which would create a second object. An `unknown` step may have happened: `next` says to inspect it with its read and never names it among the calls that finish the job. Nothing is rolled back. An insert that is not `applied` runs nothing else (later steps `not_reached`) and keeps its own `next`; an insert error is the call's error. Values of `devices.insert` `params` are checked (normalized 0..1 or `{display}`) and `map` targets must be on the device `to`, both before anything is sent. Each step is its own Undo step, but configure steps that arrive together may merge into one (observed on 6.1.7: a device with several `params` undoes in two steps, all parameters then the insert; a modulator with two `params` and one `map` in three, the mapping, the parameters, then the insert). The first Undo reverts the last configure step, never the insert.
 
 **Holds.** An unknown write may leave a hold that refuses further writes in its domain with `{code:"pending", reason:"unresolved", next:"Inspect X, then ack <id>."}`. `status` lists every hold as `holds:[{id, ackable, description}]`. After inspecting with a read method, `ack {id}` releases it (`{outcome:"applied", id, released}`); it records that you looked and undoes or repeats nothing. An unknown id is `stale` / `unknown_hold`. A hold with `ackable:false` is in flight (a pending request) and is released by its owner: `ack` refuses it as `busy`. A long job's hold becomes ackable once its request has returned: `ack` then gives up on the job, so the domain admits writes again while the native work may still finish (`jobs.get` keeps reporting it, with `acknowledged:true`). Holds live in the extension's memory; reloading the extension clears them without settling the pending native work.
@@ -119,27 +113,7 @@ The closed reason list, each reason with its code, is `REASONS` in [`src/bitwig_
 
 Parameter objects accept exactly the listed keys; extra keys and explicit nulls are rejected. Unless a narrower bound is documented, strings must be nonempty and at most4096 UTF-16 code units. `trackId` is a UUID reported by the current track bank, not a name. Root `deviceIndex` is an integer0–15; general paging is not implemented. The separate one-layer API below does not reinterpret flat device indices. MCP/CLI `timeoutMs` is removed from method params and sent in the transport envelope.
 
-| Method | Exact params |
-|---|---|
-| `status` | `{}` or `{"detail":"full"}` |
-| `tracks.list` | `{}`; rows `{ref, index, type, isGroup, groupExpanded, parent, depth, parentResolved, volume:{value,display}, pan:{value,display}, mute, solo, arm, sends:[{name,display,enabled}]}` plus `tree:{complete,…}` and `window`; `ref` is the track ref every track-addressed method takes, `parent` the group's track ref or null; mix values are null while unobserved (`tracks.get` has their refs and completeness) |
-| `devices.list` | `{"target": track ref or chain ref, "presetNames"?: true}`; `presetNames` adds each row's `presetName` (the preset the device was loaded from, `null` when none), read natively (version-gated): one read per device in one document-thread pass, which the root rows then wait for; without the native binding the call is `native_unavailable` |
-| `parameters.list` | `{"target": device ref}` |
-| `parameters.set` | `{"target": parameter ref, "value": 0.5, "expect": {"value": 0.4}?}`; `value` is the bare value a read returned, `{"display":"800 Hz"}` (also `"-4.00"`, `"2 oct"`) or, for a modulator control, `{"label":"Bipolar"}` |
-
-`status` returns `hostVersion`, `apiVersion`, `projectName`, `engineActive`, `playing`, `projectModified` (observed `Project.isModified()`: true unsaved, false saved, null unobserved), the two window capacities, and `instance:{pid,parentPid,display,waylandDisplay}` (which Bitwig process answered: its pid, its parent pid (the launcher that forked it) and `DISPLAY`/`WAYLAND_DISPLAY`, null when unset; `context.get` carries it too), `holds:[{id,ackable,description}]` (see [Results, errors and recovery](#results-errors-and-recovery)), and `parameterBindingDiagnostics`. Diagnostics report the current bank target, match/established state, source-local ID callback counters, cache generation and observed-proxy identity scope; when unbound, only established/identity scope are present. They are not a complete callback event trace. `status` also returns `extension:{version,build}`: package version and git short SHA (`-dirty` if uncommitted changes) embedded by `scripts/build.py`, or `"unknown"`. The Python client adds `extensionMismatch:{extensionVersion,clientVersion,warning}` to a `status` result when the versions differ; the call still succeeds. It also adds `supportedBitwig`, the Bitwig versions this package supports, read from `shared/host.json`, and `bitwigSupport:{version,tier,note,next?}`, the support tier (`maintained`, `best-effort`, `untested` or `none`) of the `host.json` entry whose jar SHA-256 the gate matched. A host whose gate is open also reports `nativeVersion` and `nativeJarSha256` in `status`. Status is a snapshot, not a project identity or host-test certificate. `detail:"full"` adds the implemented surface and each domain's binding and coverage section: `methods`, `domains` (methods by domain), `windows`, `units`, `parameterIdentityScope`, `writeSemantics`, `projectSaveAs:{method,available,reason?,binding,verification}` (the separate `project.saveAs` binding) and `render:{methods,available,reason?,binding,verification}` (the `export.audio`/`bounce.inPlace` bindings; both bind on first query and never dispatch). It replaces the removed `capabilities` method; the Grid and modulator sections follow with their slices.
-
-`status` and `context.get` also carry `projectReady` (true/false/null) with `projectReadyReason` and `projectChangedMsAgo`. The public API has no project-loaded event, so this is a heuristic: null = project name not yet observed; false = a project-name change (extension start, project switch/recovery, Save As) within the last 3 s (`project_changed_settling`) or the track bank is unsized (`track_bank_unobserved`); true = `settled`. While false, `tracks.insert`, `devices.insert`, `devices.delete`, `devices.move`, `devices.layers.insert`, `tracks.group`, `clips.insert/import/copy/move` (and `clips.set`/`clips.delete` on arranger clips), `scenes.insert` and the Grid write methods (`project.saveAs` and `project.activateEngine` are never gated) (`grid.modules.*`, `grid.connections.set`, `grid.parameters.set`, `grid.voicing.set`, which `grid.apply` uses) fail `not_ready`; null does not block. `context.get` also reports `engineActive`. With `engineActive:false`, `clips.launch` fails `engine_inactive` (an error: nothing dispatched) and `transport.set` `playing:true` succeeds with a `warnings` entry; the client-side `audio.capture` and `grid.probe` check `status` first and fail `engine_inactive` before touching anything. Fix: `project.activateEngine`.
-
 **Modal dialogs.** `status` also carries `dialogOpen` (true/false/null): true while Bitwig shows a modal dialog (the dialog that holds the main window's keyboard focus, read natively; verified on 6.1.4 and 6.1.7), then `dialog: {title, message, buttons}` (`message` null for a dialog without one; `buttons` among `yes`, `no`, `ok`, `cancel`) and `projectReady:false` with `projectReadyReason:"modal_dialog"`; null when the host cannot tell (no native binding), which refuses nothing. While a dialog is open, every method gated by `projectReady` above is refused `dialog_open` (an error, nothing sent): the message names the dialog and its buttons, `next` the `dialog.answer` call. A write whose result is `unknown` carries `dialog` when one is open at that moment (for example a save that a dialog blocks), so the cause is in the result; the hold and the never-retry rule are unchanged. `dialog.answer {button, expect?:{title}}` presses one of the dialog's buttons through Bitwig's own dialog actions (`Dialog: Yes`, `Dialog: No`, `Dialog: OK`, `Cancel Dialog`); `expect.title` refuses another dialog (`target_changed` with `observed`), a button the dialog does not show is `invalid_params`, no dialog is `target_not_found`. It is `applied` (`native_readback`) once that dialog is observed closed, with `answered` (the dialog) and `dialog` (one that opened next, if any); not observed closed by the deadline is `unknown`/`not_observed` with the `dialog` hold, released by `ack` after you inspect `status`. What a button does is the dialog's: ask the user unless the answer is part of their request.
-
-`tracks.list` returns `tracks:[{ref,index,type,parent,depth,…}]`, `scope:"flat_track_bank"`, and `window:{offset,capacity,total,complete}`. A track outside the current window is rejected rather than silently selecting another target. The mix columns come from the same public observers as `tracks.get`, so a mix table is `tracks list --format=tsv --fields=name,type,volume.display,pan.display,mute,solo`.
-
-`devices.list` returns `parent`, `devices:[{ref,name,type}]`, `scope` (`top_level` for a track, `chain` for a chain) and the same window metadata. A track window has capacity 16; a chain lists all its devices (up to 256 rows). The device `ref` is what every device method takes back (refs come from reads and go back unchanged).
-
-`parameters.list` takes a device ref (a root device or a device inside a chain) and returns `parent`, `parameters:[{ref,name,value:{value,display?}}]` and `scope:"host_exposed_direct_parameters"`. An option parameter's row also has `options`, its labels in the host's order (the texts `parameters.set {display}` takes), read natively from the parameter's value range for a root device and a device inside a chain alike; a continuous parameter has none, and where the host has no native access (a root built-in device is then listed through the API) the result carries `optionsNote` instead. `value.value` is normalized 0..1 or null when unobserved; `value.display` is the host's own display text, present only when the host reported it while the list was built: the extension observes the display text of the listed ids through one `DirectParameterValueDisplayObserver` per device and stops observing when the request ends. No list is needed before a write: a parameter ref is located by its id in the observed id set, and its owning device is compared by position and name.
-
-`parameters.set` takes `target` (a parameter ref owned by a device, a Remote Controls page or a modulator), `value` and an optional `expect`. A device's direct parameter and a Remote Control take a normalized number in [0,1] (the host call uses resolution 16384, rounding to its 16383 intervals) or, for a device's direct parameter, `{display}`. On a host with a name table (Linux Bitwig 6.1.4, 6.1.7 and 6.1.10) every device parameter (a root device's, a plug-in's, one of a device inside a chain) is written and read back natively in one document-thread pass (`verification:"native_readback"`), and the result's `fields.value.observed` is `{value, display}`: the value the parameter holds after the write and the text it shows for it. On any other host a root built-in device's parameter, a public Controller API feature, is written through the device proxy instead (`verification:"api_readback"`: `applied` when a later value callback from the same proxy matches), its `display` is the text the API reports for the value once it is observed, and a `{display}` write runs the same solver on the proxy's value and display callbacks (a stepped parameter's step is then not followed, so its display write may end `not_applied` with `probe_not_observed`); a plug-in's or a chain device's parameter needs the name table there (`native_unavailable`). A built-in device's display text is read natively in the same pass. A plug-in's native display text follows the write only later, and Bitwig's API pushes no new text for a native write while the parameter is observed (observed on 6.1.10: it kept `0.00 dB` after a write a fresh listing showed as `-24.03 dB`) and never reports the plug-in's new value (observed on 6.1.4 and 6.1.7, the value the API shows stays at the old number while the native value follows the write at once); so a plug-in's `display` is the text the API reports when the parameter is observed afresh after the write (counted once two reports in a row show the same new text), bounded to about 300 ms, and absent when the API reported none; when the text did not change within that wait, `observed.displayStale:true` says it may still be the text before the write. In a display solve such a probe narrows the search but is never taken as the match. For the same reason `parameters.list` reads a root plug-in's values natively (its display texts still come from the API). An on/off device parameter (as the host's native parameter model says, `parameter.booleanController`) also takes `true`/`false`, written as 1/0 and read back; any other parameter refuses a boolean (`invalid_params`), and without native access it is `native_unavailable` (write 0 or 1).
 
 `{display:"800 Hz"}` is solved by bisection against the display text the parameter shows, every probe a native write and read-back: the text must be a number followed by the unit the parameter shows (`Hz` and `kHz`, `s` and `ms`, `dB`, `%`, `oct`, ...; the unit must equal the one the parameter displays now), a plain number where the parameter shows one (Polymer's Pitch shows `0.00` semitones, so `"-4.00"` is a target and `"-4 st"` is not), or a ratio `a:b`, read as larger over smaller, so Bitwig's `1:8.00` and `8:1` both mean 8 and `4:1` equals `1:4`. A stepped parameter (an enum whose steps are numbered, such as Arpeggiator's Octave Range `1 oct`..`4 oct`) snaps each probe to its nearest step (observed on 6.1.4: 0.25 read back as 0.333), and the solve narrows on the step the host holds, so `{display:"2 oct"}` lands on that step. A plug-in's display is solved on its native value against the text the API reports when observed afresh after each probe. The call needs a stopped transport (`unsafe_state` otherwise). An option parameter of a built-in device written natively (EQ+ band Type, a filter mode) takes the label it shows instead: `{display:"Low-cut 4ᴾ"}` is the option the host lists with that label, else the one option it matches ignoring case, spacing and Unicode compatibility forms (NFKC, so `"low-cut 4P"` matches); it is written once and read back like a bare value, nothing probed, also while playing, and text no option matches is `unsupported_unit` listing the options. Other text ("Random" on a parameter without options), another unit, or a display write to a Remote Control is `invalid_params` with reason `unsupported_unit`, before anything is written, and the message carries the parameter's current value and display where observed; a display the parameter cannot show to that precision is `not_applied` with `displayWrite.failure:"display_not_reachable"` and the original value put back. `expect {value}` compares the current value first: another value is `stale` with reason `target_changed` and `observed:{value}`. The result is `{outcome, ref, fields:{value:{requested,observed?,outcome,reason?}}}` plus `displayWrite` for a display write (`probes`, `observedDisplay`, `normalized`: the value held, `restored`). A bare value written to a stepped built-in parameter that is not one of its steps reads back as the step and is `unknown` with `readback_mismatch` (its `observed` shows the step); write its display instead. A stepped plug-in parameter (an enum or mode switch) keeps the in-between normalized value written, and the plug-in shows the step it maps that value to (observed on 6.1.4 and 6.1.7 with LSP Compressor's Sidechain mode and Compression mode and Surge XT's Scene Mode: 0.3 read back as 0.3, while the display stayed or moved to the plug-in's step).
 
@@ -153,129 +127,13 @@ Argument names are strict: there are no aliases. An unknown field gets a hint (c
 
 A chain ref names one chain of a layer device (Instrument Layer, FX Layer, the Selectors, a Drum Machine pad that has a chain) by its layer UUID, so it survives reordering of the layers. The UUID names the host's chain object, not what is in it: loading another preset onto the layer device keeps the existing chains and their UUIDs, so a ref read before the load still resolves to the new content (a device ref inside it is still compared by index and name); the chain `name` is compared only when the chain itself is the target. A device inside a chain is addressed by `{kind:"device", chain, index, name}`; its `chain` may itself belong to a device inside a chain.
 
-| Method | Exact params |
-|---|---|
-| `chains.list` | `{"target": device ref}` |
-| `chains.set` | `{"target": chain ref, "volume"?: 0..1 or {"display"}, "pan"?: 0..1 or {"display"}, "mute"?: bool, "solo"?: bool, "active"?: true, "expect"?: {volume, pan, mute, solo, active}}`, at least one field |
-| `chains.insert` | `{"to": device ref, "pad"?: 0..127, "insert"?: {kind, id\|path}}`; `pad` is required for a Drum Machine and refused elsewhere; `insert` (client-composed) fills the new chain with `devices.insert` |
-| `devices.list` | `{"target": chain ref}` lists the devices of a chain |
-| `parameters.list`, `parameters.set`, `devices.get`, `devices.set`, `devices.select`, `devices.insert`, `devices.delete`, `devices.move` | a device ref inside a chain works like a root device ref |
-
-`chains.list` returns `parent`, `scope:"one_chain_hop"`, a `window`, and `chains:[{ref,name,channelIndex,pad?,readiness,deviceCount,window,volume,pan,mute,solo,active?}]`, every chain of the device (up to 256). `pad` is present only on a Drum Machine's chains: the MIDI pitch of the pad that holds the chain (36 is C1), found natively by the Drum Machine's pad of each pitch (`device.drumChains.padByKey`, `device.padSlot.chain`), the lookup `chains.insert` uses. `volume` and `pan` are `{value, display}` (normalized 0..1, pan 0.5 is centre; `null` when the chain has no mixer); `active` is present only on a Selector's chains and is true on the one the Selector plays. The strips use bindings added after the first 6.1.4 and 6.1.7 name tables: a host without them still lists chains, without the strip fields and with `stripsUnavailable` saying why. Chains and the devices in them are not observed through proxies: each request walks the native document (version-gated per `host.json`; `host_mismatch` or `native_unavailable` otherwise) from its verified root device, finds the chain by its UUID and the device by its index, and compares the ref's fields there, so a device stays addressable after inserts, deletes and moves around it and no window limits a chain. A device without layers, chains or drum pads (including the single-chain Chain container), FX slots are `unsupported_scope`, and a pad without a chain is not listed (an empty pad chain made by `chains.insert` is, with `deviceCount` 0). A chain ref is session-scoped: it follows its layer's UUID, and Bitwig assigns new layer UUIDs after a restart, so a chain ref from another session is `stale` with reason `target_not_found` (`next: chains.list`); re-read rather than keep chain refs across sessions.
-
-`chains.set` writes a chain's mixer strip and a Selector's choice, mirroring `tracks.set`: only the given fields, `expect` compares bare current values first (`target_changed` with the differing values, nothing written), and the result has `ref`, the worst field `outcome`, and `fields:{name:{requested, observed?, outcome, reason?, verification?}}`. Every field is read, compared, written and read back in one native document-thread pass (`native_readback`); a field already at its value is `already_matched` and not written; a field that reads back differently is `unknown` with `readback_mismatch` (never retried). A chain without a mixer, or `active` on a chain whose device is not a Selector, is `unsupported_scope`; a parameter Bitwig will not let be written now is `invalid_target`; both before anything is written, including the first `{display}` probe. `solo` changes this chain only (other chains keep their solo state, unlike the exclusive-solo preference); a solo write that changes another chain's solo reads back as `unknown` `readback_mismatch`. `active: true` sets the Selector's active-chain index to this chain's position. `volume`/`pan` `{display}` (`"-6 dB"`, `"-25 %"`) needs a stopped transport and is found first by bisection on the host's own display text, each probe a native write (several fader moves, which Bitwig 6.1.7 records as one Undo step), reported in `displayWrite`; an unreachable display puts the fields solved before it back and reports `not_applied` (`unknown` when the restore is not confirmed). The calls are those Bitwig's own controller proxies make on the same objects (`AbstractChannelProxy`, `SoloProxy`, `ChainSelectorProxy`). Undo (native, Bitwig 6.1.7): volume, pan and mute written together are one step, a `{display}` volume with all its probes is one step, `active` is one step; solo is not an Undo step at all, as in Bitwig's own layer S button, so reverse it with `solo: false`, never with Undo (an Undo would revert an earlier edit instead).
-
-`chains.insert` adds one empty chain with Bitwig's own operation, each its own Undo step: "Add Nested Device Chain" appends a chain (named by Bitwig, e.g. "Layer 3") to an Instrument or FX Layer or an Instrument or FX Selector; "Create empty chain" gives the Drum Machine pad with MIDI pitch `pad` (36 is C1) a chain, and a pad that already has one is `already_matched` with that chain's ref. Any other device is `unsupported_scope`. It is verified by the device's chain objects before and after (exactly one new chain, the others unchanged and in order): `applied` with `ref` (the new chain ref, ready for `devices.insert {to: ref}` and `chains.set`), `parent`, `pad` (Drum Machine), `beforeCount`, `afterCount` and `native_readback`; otherwise `unknown` with `not_observed` (no change in time) or `readback_mismatch` (the chains changed another way) and `ref: null`: read `chains.list` before another edit. Native on Bitwig 6.1.7: Instrument and FX Layer, both Selectors (whose active chain stays put) and a Drum Machine pad each took one Undo step; an `already_matched` pad took none.
-
 `chains.insert {insert}` is composed by the client like `devices.insert {params}`: the `chains.insert` the host knows (entry `chain`), then `devices.insert {to: the new chain ref, insert}` (entry `fill`), so a drum pad gets its sample in one call: `{to: Drum Machine, pad: 38, insert: {kind: file, path: "/samples/Snare.wav"}}`. That is two Undo steps; the outcome is the worse entry, the top-level `ref` is the chain's (once filled, as read with the device, since Bitwig renames the chain after the file; the `chain` entry's `ref` is replaced by it), the device is in the `fill` entry. A pad that already had a chain (`already_matched`) is not filled (the `fill` entry is `not_applied`/`target_exists`): add to it with `devices.insert {to: ref}`. A fill that does not apply leaves the chain in place, and `next` says to finish with `devices.insert` on that ref, never to repeat `chains.insert`; an `unknown` fill says to inspect with `devices.list` first, since a resend could add a second Sampler. An audio file inserted into a Drum Machine pad chain becomes a Sampler, as on a track (verified natively on 6.1.7).
 
 Inside a chain, `parameters.list` reads every direct parameter with its host display text in one pass; `parameters.set` writes and reads the value back in the same pass (one Undo step per write), as for a root device. `devices.set` toggles the device's On/Off parameter; `devices.select` changes the track's device selection and reads it back. Remote Controls, modulators, Grid and sidechains of a device inside a chain are `unsupported_scope`.
 
 Chain and parameter observations do not establish native write isolation, DSP, whole-hierarchy coverage or general persistence. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
 
-
-## Host Actions
-
-`actions.list` accepts optional `query` (case-insensitive substring of id or name), `category` (exact category id or name, case-insensitive) `limit` (1..1000, default 100) and `offset` (matches to skip, default 0) and returns `{scope:"host_action_catalog",offset,total,complete,nextOffset?,actions:[{actionId,name,category:{id,name}|null}]}` (`total` counts all matches, `complete` is true only when one page from offset 0 held them all, `nextOffset` is present while more matches follow and is the next page's `offset`) from `Application.getActions()` and the Action metadata. These are the host's current IDs and localized names, not guessed command names. Catalog membership does not establish enablement or completion in the current UI context.
-
-`actions.invoke` accepts `{"actionId":"..."}` plus optional `discardUnsavedChanges` (bool) (the same nonempty, maximum 4096-character string rule) and resolves it using `Application.getAction(id)`. An absent ID is rejected with `unknown_name`. The lookup and invocation run on the host thread; the deadline is checked again immediately before invocation. `Quit` closes every open project tab while only the current tab's saved state is observable, so it is refused with `unsaved_changes` unless `discardUnsavedChanges:true` (user consent only). `Close` is refused unless the current tab is observed saved or consent is given. `New`/`Open` open another tab (observed on 6.1.4) and are not guarded; there is no other policy. A returned call reports only `{outcome:"sent",actionId}`. Actions may depend on selection/focus, open dialogs or change a project. A dispatched save/export Action is not proof of a written file. Observe the resulting state explicitly; no retries, polling, selection routing or GUI fallback are added. MCP exposes `timeoutMs` separately, as for the existing methods.
-
 ## Domain controls
-
-`G` below means `target`, a device ref from `devices.list` (`{kind:"device", track:{kind:"track", id, name}, index, name}`), the Grid methods' only device address. These abbreviations describe the contract only: requests use full field names. Required keys are listed first; “optional” keys are omitted unless requested, never filled with implicit mutation defaults. Schemas and runnable examples are available through `bitwig-agent help METHOD`.
-
-| Method | Parameters / operation |
-|---|---|
-| `ack` | `{id}`, `timeoutMs` up to 60000; releases one unresolved hold after you inspected the state it covers; ids come from the refusal's `next` and `status.holds`. Result `{outcome:"applied",id,released}`; it records that you looked and undoes or repeats nothing. Unknown id: `unknown_hold`; an in-flight hold (`ackable:false`): `busy`; a long job whose request returned: given up (see Holds). A Grid topology hold (`grid:<trackId>/<device>`) re-reads the device graph first (see [shared topology lifecycle admission](#shared-topology-lifecycle-admission)). See [Results, errors and recovery](#results-errors-and-recovery) |
-| `jobs.get` | `{id, timeoutMs}` (default 180000, up to 600000); read-only. Waits for a long `export.audio`, `tracks.bounce` or `project.saveAs` job named by a running handle's `job.id`: still running at the end of the wait, the handle again; ended, the original call's own result with `job:{id,method,state,acknowledged?}` attached, re-verified now (render: `files`/`tracks`). Only the current job of its kind is known (else `target_not_found`). See Long jobs |
-| `project.activateEngine` | `{}`; dispatches the native `Activate Engine For Project` action once (never retried) when `hasActiveEngine` is false. `already_matched` if already active (nothing dispatched), `applied` if observed true within the deadline, else `unknown`/`not_observed`; all carry `engineActive` |
-| `project.save` | `{}` (`timeoutMs` defaults to 30000, up to 60000); dispatches the native `Save` action once when `Project.isModified()` is observed true or not yet observed (null): `applied` if observed false afterwards; otherwise `unknown`/`not_observed` within the deadline, never re-invoked (an untitled project opens a Save As dialog needing GUI/user completion). All carry `projectModified`. With `projectModified` already false the own file is written anyway, without collecting: Bitwig does not mark some edits modified, a track's arm among them, and its Save still writes them (native run 6.1.10: an arm change was in the file only after a Save). That save goes through the Save Project pipeline as `{collect}` below, with both flags false: `applied` with the callback and `fileWritten`, no `collect` or `copied`; deadline, job and `jobs.get` as for collect. It stays `already_matched` with nothing written for an untitled project (no file), and also with a `warnings` entry saying unmarked changes may be unsaved where the pipeline is unavailable on the host or cannot save the file in place (an `auto-backups` copy, a file outside a project folder). A modal dialog that is already open, such as Bitwig's "Recover Projects" after a crash, keeps the save from completing; the extension cannot observe the dialog, so the result stays `unknown`. Close the dialog in Bitwig, then save again. The same applies to `project.saveAs`. `{collect:{external?, packaged?}}` (at least one true) is Collect and Save (version/hash gated): Bitwig's Save Project pipeline (`project.saveAs`'s call) with the open project's own file and the dialog's two collect flags, without a dialog and without changing a setting. `external` copies samples outside any project folder or installed package, `packaged` samples from installed packages; Bitwig copies them into the project folder's `samples/` (a name taken gets a number) and its Collect and Save points the project at the copies (not read back: `verificationScope` is `native_callback_file_and_model_flags_not_reopen`); the original files are not touched. Copies are full duplicates, and `packaged` can pull whole sound libraries into the folder (gigabytes): ask the user before collecting, `packaged` especially. Refused before dispatch with `invalid_target`: an untitled project and one opened from anywhere under its `auto-backups` (also `versions/`) (the Collect and Save dialog would open its Save dialog for those; `next` is `project.saveAs`), and a file outside a project folder (the save job would move it into a new folder). `applied` `{file,projectFolder,fileWritten,projectName,projectModified:false,collect,copied,…}` with Bitwig's completion callback, the file rewritten and `projectModified` false; `copied` lists the files new in the project folder since dispatch (relative, `auto-backups` left out); anything else written there during the save is included. It is present only once the save completed without failure (not on a deadline or while running) and is null when the folder cannot be listed at that moment. Deadline, `jobs.get` (job `saveAs:<session>:<n>`, `method:"project.save"`), `busy`, holds and failures as for `project.saveAs`; never re-invoked. Verified natively on 6.1.7 and 6.1.4: copies byte-identical, originals unchanged, preferences unchanged, the saved file names the `samples/` copies |
-| `project.saveAs` | `{path, overwrite?, allowAnyPath?}`, `timeoutMs` default 30000, up to 60000. Saves the current (possibly untitled) project through Bitwig's own Save Project pipeline (6.1.4, version/hash gated, the call the Save dialog makes with its chosen file) without a dialog; the open project then lives at `path` and is named after the file. `path` is the final absolute `.bwproject` file: `<dir>/<Name>/<Name>.bwproject` for a new project folder (Bitwig creates `<Name>/` with its `.bitwig-project` marker; dispatched as `<dir>/<Name>.bwproject`; Bitwig names a new project's folder after the project, so a plain folder of another name cannot hold it, and the refusal names the path that works), or any file in an existing directory inside a project folder. Refused before dispatch: outside Bitwig's configured projects folder (`path_not_allowed`, unless `allowAnyPath`), an existing file (`target_exists`, unless `overwrite`; Bitwig then moves the old file into the project's `auto-backups`), an existing non-empty folder without the marker (`target_exists`), other layouts (`invalid_target`), `auto-backups` paths or the name `template` (`invalid_params`), a save already running (`busy`). Like the dialog default, files in the old or another project folder (e.g. an untitled project's recordings) are copied into the new folder; other external samples stay referenced. `applied` `{file,projectFolder,createdProjectFolder,overwrote,fileWritten,fileBytes,expectedProjectName,projectName,projectModified:false,nativeCompletion:"completed",nativeVersion,nativeJarSha256,verificationScope}` only with Bitwig's completion callback, the file nonempty and new or changed, `projectModified` false and `projectName` equal to the file name. Not complete within the wait: a running handle `{job:{id:"saveAs:<session>:<n>",method,state:"running",progress}, next}`; follow it with `jobs.get`. After dispatch: `host_refused` is an error (Bitwig declined, e.g. recording, already saving, licence; nothing written), a failed write is an unknown result with reason `job_failed` (Bitwig restores the previous file but the open project may already carry the new name/path). Until the callback arrives `project.save`/`project.saveAs` return `busy` and `status.holds` lists the job; once the request has returned, `ack` on it gives the save up (for example when a modal dialog blocks Bitwig's callback). A native call that throws after dispatch ends the job as unknown / `job_failed`. Never re-invoked |
-| `project.open` | `{path}` (an existing absolute `.bwproject` file), `timeoutMs` default 30000, up to 60000; `requires` `stopped`. Opens the project through Bitwig's own open of a document by path (`app.openProject` with the application as the project's delegate and the flag `SELECT`, as Bitwig's own integration tests open a project; version/hash gated, bound on first use): Bitwig opens it in a new project tab and selects it, and the controller follows the selected project. The project open before stays open in its tab with its unsaved edits (native run 6.1.10: a tempo change and `projectModified` were still there after switching back). A file already open in another tab selects that tab. The selected project's own file is `already_matched`, nothing sent. Refused before dispatch: a path that is not an existing file (`invalid_target`), not a `.bwproject` (`invalid_params`). `applied` `{file, expectedProjectName, projectName, selectedFile, nativeVersion, nativeJarSha256}` (`native_readback`) only with Bitwig's completion callback, the controller's `projectName` equal to the file name and the selected project's file (`selectedFile`) equal to `path`; a project of the same name still selected (another folder) is `unknown` / `readback_mismatch`. `host_refused` is an error (Bitwig declined, e.g. while quitting); a failure the callback reports is `unknown` / `job_failed`; no callback or no matching name by the deadline is `unknown` / `not_observed` (a dialog, for missing files or a newer version, may be waiting). Never re-invoked. A newly opened project's audio engine is inactive (native run 6.1.10: the engine stays with the project that had it): check `status.engineActive` and use `project.activateEngine` |
-| `export.midi` | `{path}`; version/hash gated. Writes the notes of the Arranger timeline to a new standard MIDI file without the Export MIDI dialog ([exporting MIDI](https://www.bitwig.com/userguide/latest/exporting_midi/)): `app.exportMidi(window, File, Runnable)` (6.1.7 `gEH.beI`, 6.1.4 `TL.cfM`) is the call the dialog's `fileDialogClosed` makes with the chosen file, so no setting changes. Bitwig's job reads the arranger into a `Sequence` (960 ticks per beat) on the document thread, writes it with `MidiSystem.write(sequence, 1, file)` and runs the callback on the document thread; a direct static fill plus our own write gave the same bytes (6.1.7 probe P-D). The file: type 1, one MIDI track per track with content (arranger clips, launcher clips or automation), named after it, notes from arranger clips only, the project tempo and time signature in the first track. `path` is an absolute `.mid`/`.midi` file. Refused on the document thread right before the call: an existing path (`target_exists`), a missing or read-only folder (`invalid_target`). Bitwig's writer overwrites, so a file created at the path in the milliseconds between that check and its write is replaced; nothing guards that window. `applied` `{file, bytes, midiType, ticksPerBeat, tempo, notes, tracks:[{name, notes}], verification:"file_readback", nativeVersion, nativeJarSha256}` when the callback came and the file parses as MIDI (the JDK parser); an arranger without notes still writes a file with a `warnings` entry. Callback without a file: an unknown result, reason `job_failed` (Bitwig shows its own modal error dialog, observed with a missing folder; `next`: ask the user to press OK, then inspect the folder). No callback within the wait, or a file that does not parse: an unknown result; inspect the file, never retry |
-| `context.get` | `{}`; read-only orientation, never selects or moves the cursor: `projectName`, `projectModified` (observed `Project.isModified()`, null if unobserved), `playing`, `tempo`, the two recording/automation flags, `sceneCount`, `tracks:[{ref,index,name,type,selected,launcherSlots}]` (`launcherSlots`: occupied `{ref,playing}` of scenes 0–15 only, `ref` a clip ref, null if unobserved), `launcherSlotsComplete` (false when the project has more than 16 scenes: read them with `launcher.list`), `selectedTrack` (a track ref or null) and `cursorClip` (a clip ref for the clip selected in the launcher/editor, in any scene; null when none, unobserved, or outside the track window). `context.get` enters scene window 0 itself (alone when there are more than 16 scenes), waiting for an operation that holds another window; it is `pending`/`busy` only when the deadline passes first, and a cursor clip it cannot reach before then reads null. Unobserved values are null, never guessed. The agent's own `clips.insert` calls (and `notes.*` without the native note binding) move the cursor |
-| `project.read` | `include` (any of `mixer`, `devices`, `automation`), `includeMuted`, `offset` (first track row, default 0), `limit` (track rows per page, 1-1024, default 50); read-only, up to 60 s (the acquisition behind `project.analyze`, `song.view` and `project.analyzeTree` calls it). One request runs the reads of a project acquisition on child operations: `tracks.list`, `arranger.list`, `notes.get` of every arranger instrument clip of the page's tracks (muted ones only with `includeMuted`) in one native job, `devices.list` of each page track that has notes, and `automation.points.get` of the transport `tempo` and `timeSignature` lanes (first page); with `mixer` `tracks.get`; with `devices` `devices.list`, `tracks.routing.get` and per device `modulators.list` and `devices.sidechain.get`; with `automation` `automation.lanes.list` and `automation.points.get` of each lane that has a `target`. Reads of one native domain (arranger, routing, automation) run one after another, the others side by side. Result `reads: [{method, target?, result \| error}]` in the order they were issued: `result` is exactly what that method returns for `target`, `error` the error it answers (`{code, reason, message, next?}`), a read not started before the deadline an error with reason `deadline`; nothing unreadable is omitted or empty. A failing `tracks.list` or `arranger.list` ends the job with that entry. `truncated {shown, total, nextOffset}` is present when more track rows follow (the same call with `offset: nextOffset`); `tracks.list` and `arranger.list` repeat on every page |
-| `project.key.get` | `{}`; read-only, version/hash gated (`native_unavailable` otherwise). The project Key Signature from the native model: `root` and `scale` as `{value,label,options:[{value,label}]}` with Bitwig's own option lists, `scaleName` (Bitwig's name of the current scale), `verification:"native_readback"`, `nativeVersion`, `nativeJarSha256`. See [Project Key Signature](#project-key-signature-version-gated) |
-| `project.key.set` | At least one of `root`, `scale`: an option label of `project.key.get` (case-insensitive) or its integer value. Changed fields in one native transaction (one Undo step), read back natively; per-field `fields` outcome. See [Project Key Signature](#project-key-signature-version-gated) |
-| `transport.get` | `{}`; observed `projectName`, transport and recording/automation flags, plus `metronomeVolume:{value,display}` (`value` normalized 0..1), `punchInEnabled`, `punchOutEnabled` and `preRoll`, `defaultLaunchQuantization`, `recordQuantizationGrid` as `{value,options}` (the host's own option ids), and the recording fields `arrangerRecordEnabled` (Global Record), `arrangerOverdubEnabled`, `clipLauncherOverdubEnabled`, `arrangerAutomationWriteEnabled`, `clipLauncherAutomationWriteEnabled` (deprecated in API 25) and `automationWriteMode:{value,options}` (latch, touch, write), `armedTracks` (read only: the armed tracks of the track window as track refs, which Global Record records into; `tracks.set arm=false` disarms one), and the project's global groove (the Play menu's Groove, public `Groove`) as `groove:{enabled, shuffleAmount, shuffleRate, accentAmount, accentRate, accentPhase}`: `enabled` a boolean, the others `{value,display}` (`value` normalized 0..1); a newer field the host has not reported reads null. Observed on 6.1.10: a new project reads Groove off, Shuffle 50 % at 1/16, Accent 100 % at 1/4, phase 0 %; `shuffleRate` 0 is 1/8 and 1 is 1/16, `accentRate` 0 is 1/4, 0.5 is 1/8 and 1 is 1/16, and `accentPhase` 0..1 shows −50 %..+50 %. A Groove parameter still at 0 gets no value callback from the host, only its display one, so its value is read from the host when its display is first reported |
-| `transport.set` | At least one optional `playing`, `tempo`, `timeSignature` (`"7/8"`), `position`, `metronome`, `loopEnabled`, `loop` (`{start?, length?}` in beats; send only the field that changes), `metronomeVolume` (the value `transport.get` returned, 0–1; `{display}` is refused as `unsupported_unit` until the host's metronome display is measured), `punchInEnabled`, `punchOutEnabled`, `preRoll`, `defaultLaunchQuantization`, `recordQuantizationGrid` (the last three: the bare option value from `transport.get`), and the recording fields with the names `transport.get` reports: `arrangerRecordEnabled` (Global Record), `arrangerOverdubEnabled`, `clipLauncherOverdubEnabled`, `arrangerAutomationWriteEnabled`, `automationWriteMode` (an option of `transport.get` `automationWriteMode`). Each is read back (`api_readback`). `clipLauncherAutomationWriteEnabled` is read only: it has no effect in Bitwig 6 (one automation write button), so `transport.set` does not take it (`invalid_params`); use `arrangerAutomationWriteEnabled`. Recording state Bitwig switches along with a requested field (Global Record also turns `arrangerAutomationWriteEnabled` on and off) is reported in `observedSideEffects` `{field: {before, after}}`. A call that leaves the transport playing with Global Record on lists the armed tracks of the track window in `armedTracks` (track refs) with a warning: each records what it plays and an empty note clip wherever it plays nothing, also during a launcher performance (native run 6.1.10); nothing is disarmed. `groove` (at least one of `enabled`, `shuffleAmount`, `shuffleRate`, `accentAmount`, `accentRate`, `accentPhase`; the normalized values `transport.get` reports) is written and read back per field like the rest, its fields reported under `fields.groove`; the rates take only the host's steps (`shuffleRate` 0 or 1, `accentRate` 0, 0.5 or 1, measured on 6.1.10, where a value between steps is snapped by Bitwig), anything else is `invalid_params` before anything is written |
-| `tracks.get` | `target` (track ref); `ref`, `name`, `volume` and `pan` as `{value (0..1), display, ref (a parameter ref)}`, `mute`, `solo`, `arm`, `selected`, `color`, `activated`, `monitorMode`/`crossFadeMode` as `{value, options}` (these four never clear `observationsComplete`), `index`, `type` and the send rows `{ref (send ref), value:{value,display}, enabled, preFader, effectTrack}`. An unobserved field is null and clears `sendObservationsComplete`/`observationsComplete`; observed on 6.1.4, the first read of a freshly created track can show a send with `value:null` beside `display:"-Inf dB"` until the next read |
-| `tracks.set` | `target` (track ref), at least one optional `name`, `volume`, `pan` (each the bare 0–1 value a read returned, or `{display}`; pan 0.5 is centre and 0 hard left), `mute`, `solo`, `arm` (Bitwig will not arm an audio or instrument track whose input is none, observed natively on 6.1.4 and 6.1.7, and hybrid tracks take the same check without a native run yet: `arm:true` is then refused `no_input` before anything is written, and `not_ready` while the input is not yet observed; choose an input with `tracks.routing.set` first), `color` (`#RRGGBB`; the readback may differ by one 8-bit step per channel because the host stores floats, which still matches, and the observed hex is returned), `activated`, `monitorMode`, `crossFadeMode` (the last two: one of `tracks.get` `options`), optional `expect` (bare current values keyed like the write); result `{outcome, ref, fields, displayWrite?}`; see [Mixer levels, sends, meters, markers](#mixer-levels-sends-meters-markers) |
-| `tracks.sends.set` | `target` (send ref from `tracks.get`), at least one of `value` (0–1 or `{display}`), `enabled` and `mode` (pre/post-fader tap, one of the send row's `mode.options`), optional `expect:{value?, enabled?, mode?}`; result `{outcome, ref, fields, autoEnabled, displayWrite?}` |
-| `meters.get` | `targets` (1–1024 unique track refs), `windowMs` (50–59700; `timeoutMs` up to 60000); read-only VU peak/RMS over the window, one row per track with its `ref` |
-| `markers.list` | `{}`; cue markers sorted by beat, each row `{ref,name,beat}` |
-| `markers.insert` | `beat` (≥ 0), optional `name`; the result carries the new marker's `ref` |
-| `markers.set` | `target` (a marker ref from `markers.list`), `name`; the result carries the marker's new `ref` |
-| `markers.delete` | `target` (a marker ref from `markers.list`) |
-| `tracks.select` | `target` (track ref); selects the track in the editor (API `selectInEditor`); where the host has a name table the project's native track selection is read back: `applied` with `native_readback` once it holds only that track, `already_matched` with nothing dispatched when it already does, else `unknown`/`not_observed`; without one the result is `sent`, not read back; result `{outcome, verification?, ref}` |
-| `tracks.insert` | `type` (`audio`, `instrument`, `effect`) and `name`, or `file` alone (an absolute normalized path of an audio file); optional `position` (`"start"`, `"end"` (default), `{before: trackRef}` or `{after: trackRef}`; the anchor is a top-level track of the same list, main tracks for audio, instrument and file, effect tracks for effect; an anchor of the wrong list is `kind_mismatch`. An anchor inside a group inserts an audio, instrument or file track into that group, beside the anchor: a file through the anchor's `before`/`afterTrackInsertionPoint`, an audio or instrument track by `Application.navigateIntoTrackGroup` into each group down to the anchor's group, `createAudioTrack`/`createInstrumentTrack(index)` (`index` counting that group's tracks) and `navigateToParentTrackGroup()` once per level entered (the arranger's starting level cannot be read and is taken to be the root: a user who started inside a group ends at the root); an effect track in a group is `unsupported_scope`. The track is attributed by its parent and its place among that parent's tracks, and `insertion` adds `parentScope:"inside_group"` and `parent`); result `{outcome, ref (the new track), fields, insertion}` (`fields` only for a named insert) |
-| `tracks.group` | `targets` (1–1024 distinct track refs sharing one parent), optional `name`; version-gated native grouping, one Undo step even when named (see [Track tree and grouping](#track-tree-and-grouping)); result `{outcome, ref (the group), fields?, group}` |
-| `tracks.delete` | `target` (track ref; its name must still match); deletes one audio/instrument/hybrid/effect track, or a group track with every track inside it (`Track.deleteObject`; master is refused; `tracks.bounce` can turn an instrument track Hybrid); a group needs `tree.complete` and must be expanded, with every group inside it (a collapsed group's tracks are not in the bank: `not_ready` with the fix to expand it), and its result adds `deletedChildren` (the refs of the tracks that went with it); only while the whole project fits the track bank window (offset 0, at most the window size including group children and effect tracks), else `not_ready`; needs stopped transport with recording/automation write off; verified by exactly those UUIDs gone from the bank and the count down by their number, read from the bank's ids and count alone (the tracks below shift up a slot and Bitwig renames auto-named ones, "Inst 5" to "Inst 4", so neither names nor the per-slot type and index, which a slot reports again only after a later flush, are compared), else `unknown`/`not_observed` (never retry); see the user guide, Intro to Tracks, "Edit Functions and Moving Tracks". Observed on 6.1.4: one native Undo after `tracks.delete` restores the track with the same UUID, so an agent stepping through Undo also undoes deletes |
-| `tracks.duplicate` | `target` (track ref; name must match); `Channel.duplicate()` copies one audio/instrument/hybrid/effect track (groups and master are `unsupported_scope`); needs recording/automation write off, a complete window with room for the copy and `tree.complete`; verified by exactly one new UUID of the same type directly after the source, with the same parent and the same root device count, seen on two polls; result `{outcome, ref (the copy), source, deviceCount}`; an unattributed copy is `unknown` and holds `tracks.insert`/`tracks.group`/`tracks.duplicate` until `ack` |
-| `tracks.convert` | `target` (track ref), `to` (`hybrid`, `audio`, `instrument`); Bitwig's Convert to … Track on an audio/instrument/hybrid track; version-gated native command, one Undo step, the user's track selection put back (see [Convert and ungroup](#convert-and-ungroup-version-gated)); result `{outcome, ref, type:{before, after}, selectionRestored, native}`; a track already of that type is `already_matched` |
-| `tracks.ungroup` | `target` (a group track ref); Bitwig's Ungroup: the children move up into the group's parent in its place and the group track is removed; version-gated, one Undo step, selection put back (see [Convert and ungroup](#convert-and-ungroup-version-gated)); result `{outcome, ungrouped, children, parent, selectionRestored, native}` |
-| `devices.get` | `target` (device ref); observed device state: ref, name, type, enabled |
-| `devices.set` | `target`, `enabled`; device name is read-only in the public API |
-| `devices.select` | `target` (a root device or a device inside a chain). Where the host has a name table, selects it natively on its track's device selection, as the API's `selectInEditor` does, and reads that selection back: `applied` with `native_readback` once it holds the device, `already_matched` with nothing dispatched when it already does, else `unknown`/`not_observed`. Without one, a root device is selected through the API's `selectInEditor`: `sent`, not read back (a device inside a chain needs the name table); result `{outcome, verification?, ref}` |
-| `devices.insert` | `to` (the track or chain ref to insert into), optional `position` (`"end"` default, `"start"`, `{before: deviceRef}` or `{after: deviceRef}` of a device in `to`; an index is `invalid_params` with "position is start\|end\|{before: deviceRef}\|{after: deviceRef}; indexes are not accepted"), `insert:{kind, id\|path}`, the `insert` object of a `presets.search` or `devices.catalog` row passed unchanged: `id` for `bitwig`/`vst2`/`vst3`/`clap`, or an absolute normalized local `path` for `file` (a `.bwdevice`, a `.bwpreset`, or an audio file, which Bitwig loads into a new Sampler as when a sample is dropped on the chain). With `params`, a name that a measured factory `.bwdevice` (see `devices.catalog {parameters}`) does not have is refused before anything is inserted: `invalid_params`/`unknown_name` with the names it has; for any other device the names are resolved after the insert, and a name that no parameter answers to leaves the device inserted with its `ref` and a `next` (the top-level `outcome` is then the worst entry, `not_applied`). Bitwig may rename an empty or auto-named track or chain after the file (or the device), in the same Undo step |
-| `devices.delete` | `target`; deletes that one device (`Device.deleteObject`); needs no recording/automation write |
-| `devices.move` | `target`, `position` (required; same forms as `devices.insert`), optional `to` (the device's own track or chain ref); moves the device within its own chain (`InsertionPoint.moveDevices`); another `to` is `unsupported_scope` |
-| `devices.duplicate` | `target` (a device ref, a root device or a device inside a chain), optional `to` (track or chain ref) and `position` (as `devices.insert`); copies the device right after itself, or to `position` of `to` (default its end). A root device onto a track's chain uses the public insertion point (`InsertionPoint.copyDevices(device)`) and is verified like `devices.insert` (`api_readback`), the new slot showing the source's name and type; a copy into a chain, or of a device inside one, is the same model operation natively (a devices payload inserted with the copy modifier, as `copyDevices` does), from any root device to any chain, verified by the destination chain's device objects (`native_readback`). A device inside a chain onto a track's own chain is `unsupported_scope`. Result as `devices.insert` plus `source` |
-| `devices.replace` | `target` (a device ref, a root device or a device inside a chain), `insert:{kind, id\|path}` as for `devices.insert` (a `.bwpreset` path loads that preset in the device's place; an audio file swaps in a fresh Sampler holding it, which resets the replaced Sampler's settings; Sampler to Sampler is honestly `unknown`/`not_observed`, as name, type and pages stay and the API shows no sample); `Device.replaceDeviceInsertionPoint()`; inside a chain the same replacing insertion point natively (`insertion.deviceChain` at the device's index with its replace flag set, as `replaceDeviceInsertionPoint` builds it), verified by a new device object at that index and every other device of the chain unchanged (`native_readback`; an audio file replacing a Sampler is then observable too); a preset of the device itself loads into the same device object (observed on 6.1.7), proven instead by the device's preset name (`device.base.presetName`, DeviceProxy's `presetName`) changing to the file's name without extension, so loading the preset the device already shows is `unknown`/`not_observed`; result as `devices.insert` plus `replaced` and `requestedIdentifierVerified:false` |
-| `presets.search` | Client-side, offline: optional `query`, `deviceName`, `deviceType` (`instrument`/`audio-effect`/`note-effect`), `category`, `limit` (1–1000, default 25), `offset`; see [Device chain edits](#device-chain-edits-and-preset-search) |
-| `presets.save` | `target` (a device ref, at the root or inside a chain), `path` (an absolute new `.bwpreset` file; its name is the preset's name), optional `creator`, `category`, `tags` (words separated by spaces), `description`; version/hash gated, `notRecording`. See [Device chain edits](#device-chain-edits-and-preset-search) |
-| `devices.sampler.get` | `target` (a Sampler: a device ref, at the root or inside a chain); version-gated, read natively. See [Sampler slices and zones](#sampler-slices-and-zones-version-gated) |
-| `devices.sampler.slices.insert` | `target`, `start` (seconds), `expect:{starts}` (every slice start as `devices.sampler.get` returned it); version-gated, `notRecording` |
-| `devices.sampler.slices.move` | `target`, `index`, `start` (seconds), `expect:{starts}`; version-gated, `notRecording` |
-| `devices.sampler.slices.delete` | `target`, `index`, `expect:{starts}`; version-gated, `notRecording` |
-| `devices.sampler.slicing.set` | `target` (a Sampler playing a sliced or a single sample), `mode` (`divisions`, `beats`, `onsets`, `pitch`, `manual`), optional `divisions` (1–64, mode divisions), `beat` (`1/1` .. `1/32T`, mode beats), `sensitivity` (0..1, mode onsets or pitch); version-gated, `notRecording` |
-| `devices.sampler.load` | `target` (a Sampler), `file` (an absolute `.wav`, `.aif`, `.aiff`, `.flac`, `.mp3` or `.ogg` path), optional `keyTracking` (default true); version-gated, `notRecording` |
-| `devices.sampler.zones.set` | `target` (a Sampler playing a multisample), `index`, any of `lowKey`, `highKey`, `lowVelocity`, `highVelocity`, `rootKey`, `keyTracking`, `start`, `end`, `expect:{count, lowKey, highKey, lowVelocity, highVelocity, rootKey, keyTracking?, start, end}`; version-gated, `notRecording` |
-| `devices.sampler.set` | `target` (a Sampler playing a single or sliced sample), any of `keyTracking`, `rootKey`, `sliceTrigger` (sliced only: `key_chromatic`, `key_white`, `key_black`, `select`, `velocity`); version-gated, `notRecording` |
-| `devices.catalog` | optional `query` (case-insensitive substring of name, vendor or category), `category` (case-insensitive exact) and `parameters:true` (client-side: each factory row whose parameter names were measured on the connected Bitwig version gets `parameters`, the names `parameters.list` gives that device once inserted; the data is `data/device_parameters.json` (one table per set of versions with identical names), produced by `scripts/device_parameters.py` with the toolkit's own insert, `parameters.list` and delete on that version; a row without `parameters` has no measured names, and when the connected version has no table the result says so in `parametersUnavailable`). `scope:"installed_bitwig_devices_and_plugins"`. Record list `devices` (`--format`/`--fields` apply): every installed factory `.bwdevice` under the host installation as `{name, insert:{kind:"file", path}, sourceKind:"installed_bitwig_factory_device", category?, description?}` (category and description read at runtime from the install's localization resources, never copied into the repo; the host caches this list), then every plug-in of Bitwig's last scan as `{name, vendor, category, format, insert:{kind:"vst2"\|"vst3"\|"clap", id}, sourceKind:"installed_plugin"}`, read on every call from Bitwig's plug-in caches (`cache/vst-metadata-27`, `vst3-metadata-11`, `clap-metadata-13` in its user settings directory: `~/.BitwigStudio` on Linux, named in `pluginCache`). These are the Linux x64 cache names: on Apple Silicon Bitwig names the VST caches `vst-metadata-arm64-27` and `vst3-metadata-arm64-11`, which are not read, so only CLAP rows appear there; the Windows `*-dpi-aware-cache` files are not read either. A cache file whose header version differs from the number in its name is not read. `insert` is passed unchanged to `devices.insert`. A plug-in file whose scan failed is `{name, format, path, sourceKind, scanError}` with no `insert` (that record layout comes from Bitwig's cache reader in bitwig.jar and has not yet been seen on a real host). A cache file that does not read to its end, or holds an unexpected version or field type, adds no rows and is named in `pluginCacheUnreadable`. It does not rescan. `bitwigIdAvailable:false`: native device UUIDs for `kind:"bitwig"` are not exposed by the install or the API, so insert factory devices by file path |
-| `devices.remote.get` | `target` (root device ref, or Track Controls (its own pages only, without its modulators' pages) or a device inside a chain, both read natively, default page 0, each control with `name`, normalized `value`, `parameter` (the mapped parameter's ref for the device's own parameter, a window track's volume or pan or a window root device's parameter, else `{location:"external"}`) and a ref that `parameters.set` refuses; write the parameter it maps), optional `page` index; without `page`, the extension's own current page (the one this extension last selected, never the page selected in the GUI), and a `page` beyond the page count is `target_not_found` with the count in its message, the page list and the controls of one page with their parameter refs |
-| `devices.remote.define` | `G`, `name` (1–256 UTF-16 units), `slots` (1–8 entries: a parameter ref owned by this device (from `parameters.list`) or by one of its Grid modules (`grid.export` refs), or null; later slots are cleared; on Track Controls any device parameter or a track's volume or pan that the page's own `remote.page.eligible` accepts, and the ref's index counts its own pages only); upsert by page name, no `mode`: a page that already holds these slots is `already_matched`, a changed slot `applied`; the result carries the page `ref`; any root device, version-gated (see [Remote Controls pages](#define-remote-controls-pages)) |
-| `devices.remote.delete` | `target`, a remotePage ref from `devices.remote.define`; one preset page only; a page that is gone is `target_not_found`, another page at that index `target_changed` (see [Remote Controls pages](#define-remote-controls-pages)) |
-| `grid.catalog` | Optional `query` (string, at most 128 UTF-16 units, default empty), `offset` (integer 0–100000, default 0), `limit` (integer 1–256, default 64; `limit:256` lists a whole ~233-module catalog in one call, check `window.complete`); native MODULE types only; matching ignores case, spaces, hyphens and punctuation and every query word must match; a miss adds `suggestions` |
-| `grid.get` | `G`; optional `moduleOffset` (integer 0–100000, default 0), `moduleLimit` (integer 1–4096, default the whole graph), `includeParameters` (boolean, default true), `diagnostics` (boolean, default false), `moduleIds` (1–256 canonical module `instanceId`s), `full` (boolean; step tables return all 256 entries); read-only graph page; a response over the 16 MiB client cap fails with a hint to lower `moduleLimit` (64 works with parameters) |
-| `grid.parameters.set` | `G` plus either one write (`moduleId`, `parameterId`, required `expectedKind`, `expectedValue`, `value`) or `writes`: one or more such entries on this device (as many as the deadline allows, the rest come back `not_applied` / `deadline`), never both; guarded raw compare-and-set; each entry may give `display` instead of `value` for float parameters of a verified `numericUnit` (see Grid usability additions); step tables use `expectedKind:"steps"`, `expectedValues`, `values`, optional `full` (see Step tables) |
-| `grid.voicing.get` | `G`, optional `detail` (`summary` default omits `editContext`; `full` keeps it); Poly Grid voicing, read-only; Note/FX Grid report `supported:false` (see Device voicing) |
-| `grid.voicing.set` | `G`, `expected` and `set` objects of voicing fields; guarded compare-and-set (see Device voicing) |
-| `grid.modules.insert` | `G` plus either one insertion (`typeId` or `typeName`, `x`, `y`) or `modules`: 1–16 such `{typeId|typeName, x, y}` entries on this device, never both. `typeId` is the canonical UUID of exactly one known MODULE entry from `grid.catalog`; `typeName` is matched in order: exact string, exact ignoring case, then loosely (ignoring case, spaces, hyphens and punctuation); the first step with a hit decides and it must be exactly one. Symbol-only names (`<`, `=`, `>`, `≠`, `≤`, `≥`) match only exactly, and `Slope ↗`/`Slope ↘` are distinguished by the exact step. An ambiguous name is rejected with the candidates' `typeId`s: use `typeId`. `x`, `y` are signed32-bit JSON integer tokens, absolute native anchor coordinates; native-resource modules, not file/instance targets; optional `graph` (`"diff"` default, `"full"`) |
-| `grid.modules.move` | `G`, `moduleId`, required `expectedX`, `expectedY`, `x`, `y`; strict signed32-bit integer tokens, absolute native anchor coordinates, singleton no-copy move; optional `graph` |
-| `grid.modules.delete` | `G`, `moduleId`; selective singleton deletion with native bypass/reconnection, never clear-all or missing-is-success; optional `graph` |
-| `grid.modules.set` | `G`, `moduleId`, required raw `expectedCustomName` and `customName`; strict JSON strings, empty allowed, each at most1024UTF-16 code units; single current-module name CAS, not a type/string-panel/selection target; optional `graph` |
-| `grid.connections.set` | `G` plus either one edit (`targetModuleId`, `targetPortKey`, required nullable `expectedSource`, required nullable `source`) or `connections`: one or more such edits on distinct inputs (as many as the deadline allows, the rest come back `not_applied` / `deadline`), never both; each nonnull endpoint is exactly `{"moduleId":"...","portKey":"..."}`; per-input compare-and-set; optional `graph` |
-| `launcher.list` | `target` (track ref), optional `sceneOffset` (from a previous `next`); every scene of that track in windows of 16: `{ref (track), slots:[{ref (slot), clip (clip ref, only when occupied), hasContent, playing, queued, recording, recordingQueued, selected}], window, complete, next?:{sceneOffset}}`. `selected` marks the UI cursor clip (null if not yet observed). If the deadline passes first the result has `complete:false` and `next`; call again with it |
-| `launcher.stop` | `target` (track ref, or `"all"`), optional `at` ([scheduled](#recording-a-launcher-performance)); stop launcher playback on that track, or on every track through Bitwig's Stop Playback of All Tracks (`stop_playback_of_all_tracks`; the public API has no stop-all call). A track result carries `ref` and `playbackState`; `"all"` carries `target:"all"`, `tracks:[{ref, playbackState}]` and `complete` |
-| `launcher.returnToArrangement` | `target` (track ref, or `"all"`); return playback from the launcher to the Arranger (`Track.returnToArrangement`, `Transport.returnToArrangement` for `"all"`; immediate, no launch quantization). Result as `launcher.stop`, plus `complete` for a track |
-| `clips.get` | `target` (launcher clip ref); read-only. `{ref, loop:{length,start}, loopEnabled, playStart, playStop, nextAction, nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay}` in the shape `clips.set` writes; arranger clips are read with `arranger.list` |
-| `clips.insert` | `to` (a slot ref, or `{track, start}` for the arranger timeline), `name` (1–128 UTF-16 units) and the length: `loop:{length}` (integer 1–4096) for a slot, `length` (1/128–65536) for the arranger; optional `notes` (at least one, in the [note record](#notes-one-record-one-range-rule) `notes.get` reads, channel per note; they must fit the length; the [note rules](#note-rules) apply). Empty slots only; arranger: instrument tracks only, no overlap. Launcher: the result adds `noteWrite` in `notes.set`'s result shape. With the [native note binding](#one-undo-step) one native task creates the clip with its name, loop, playback stop and notes as one Undo step (`undo:"one_step"`) and reads the notes back natively (`noteWrite.verification:"native_readback"`); the clip is then selected to read its name and length back. A create not read back is `unknown` (`noteWrite:"not_read_back"`). Without the binding the clip is created through the public calls (`undo:"per_step"`) and the notes written like a public `notes.set` (a create not observed writes none: `noteWrite:"not_attempted"`). The result carries the new clip's `ref` |
-| `clips.import` | `to` (a slot ref, or `{track, start}` for the arranger: client-composed; for a MIDI file also a clip ref), absolute normalized local `path`; readable regular file, empty slot only, never overwrite. An audio file takes optional `stretch` (`sync`, `neutral`, `raw`; version-gated). A `.mid`/`.midi` file is read client-side and written as notes, with optional `track` (index of the file's track) and `tempo` (bool); see [MIDI files](#midi-file-import) |
-| `clips.set` | `target` (clip ref) and at least one of: `name` (1–128), launcher: `color` (`"#rrggbb"`), `loop:{length}` (1/128–4096; loop length, play stop follows), `nextAction` (`play_next`\|`stop`), `nextActionEnabled`, `nextActionLinkToLoop`, `nextActionLoopCount` (1–64), `nextActionDelay`, `launchQuantization`, `launchMode`, `useLoopStartAsQuantizationReference`; arranger: `length` (the start stays), `muted` (mute or unmute the whole clip; one native Undo step read back from the clip; the notes are untouched), `loopEnabled`, `loop:{start?, length?}`; both kinds: `shuffle`, `accent` (0..1). A field the clip kind does not take is `invalid_params`/`unsupported_scope`. Optional `expect` compares bare current values (`name`, `loop:{length}`, `length`, the Next Action fields) before anything is written; a mismatch is `stale`/`target_changed` with `observed`. Fields run through up to three paths in order: Next Action (native, no selection), launch fields (select the clip), then name, color and loop; the first field that does not succeed stops the rest (`not_applied`/`not_reached`). Result: `outcome` (the worst), `fields` (per field `{requested, observed?, outcome, reason?}`), `options` (when launch fields ran) and the clip's new `ref` |
-| `clips.delete` | `target` (clip ref, launcher or arranger); no `ref` in the result. Launcher: needs a stopped transport, recording and automation-write off and an idle clip (`unsafe_state`) |
-| `clips.copy` | `from` (launcher clip ref), `to` (a slot ref of the same track within 16 scenes of the source, or `{track, start}` on the same track's arranger timeline). Target slot must be empty (`target_exists`); `nameChanged` when the host renamed the copy. Result `ref` is the new clip. An arranger clip `from` copies onto a timeline or into a slot of its own track; a scene ref `from` copies onto the arranger (`to:{start}`) and `from:{range:{tracks, start, end}}` into a scene (`to`: scene ref): see [Arranger clips](#arranger-clips-version-gated) |
-| `clips.move` | `target` (arranger clip ref), `to:{start}`; the length is kept, an overlap is refused. Moving launcher clips between slots comes with the cross-slot form |
-| `clips.launch` | `target` (launcher clip ref), optional `at` ([scheduled](#recording-a-launcher-performance)); queued and actually playing are distinct. Needs an active engine; allowed while recording |
-| `clips.record` | `target` (slot ref from `launcher.list`); starts recording into that launcher slot of an armed track (Bitwig's slot record button). The track must be observed armed (`tracks.set` `arm`), else `unsafe_state` and nothing is sent. Needs an active engine; allowed while recording or automation write is on. `applied`: the slot is observed recording; `sent`: recording is queued (launch quantization); `unknown`: neither was observed, never retry. The result has `ref` (the slot ref), `recordingState` and `slot`. It never starts the transport: natively (6.1.4, 6.1.7) a record from a stopped transport stays queued (`sent`, `launcher.list` `recordingQueued:true`) until `transport.set playing:true`, when recording starts; `launcher.stop` (the track) cancels a queued recording. End a recording with `launcher.stop` (the track) or `transport.set playing:false` |
-| `clips.transpose` | `target`, `semitones` (−48..48, nonzero; no observed loop note of any channel may leave 0–127). A launcher clip moves every note of every channel (as an arranger clip does) and is verified on every channel. Selects the clip. An arranger clip ref: see [arranger selection edits](#arranger-clips-version-gated) |
-| `clips.quantize` | `target`, `amount` (above 0, up to 1; morphs note starts between original and the host's own quantize grid, a Bitwig setting not settable here). Selects the clip. An arranger clip ref: see [arranger selection edits](#arranger-clips-version-gated); an arranger audio clip also takes `grid` (`1/2` … `1/32`) and `sensitivity` (0..1) for Quantize Audio there; a launcher clip with either is `unsupported_scope` |
-| `clips.transform` | `targets` (1–1024 clip refs, all launcher or all arranger; arranger clips take `reverse` and `makeUnique` (native) and, note clips only, `legato` and `quantizeToKey`, see [arranger selection edits](#arranger-clips-version-gated)), `op`: `doubleContent` (doubles the loop and repeats the content: API `Clip.duplicateContent()`, selects the clip), `setProjectTempo` (exactly one audio clip, launcher or arranger: see [clip tempo](#clip-tempo)) or one of Bitwig's clip commands (see Clip commands below): note clips take `reverse`, `reversePattern`, `legato`, `quantizeToKey`, `makeUnique`, `mergeDuplicatePatterns`; audio clips take `reverse`, `makeUnique`, `mergeDuplicatePatterns`, `normalize`, `autoFade`, `resetFades` (the table is the bundle's `clipOps`: op → action id and, by clip kind, `verifiedBy`). All targets are checked first (any stale one refuses the whole batch with `entries[]`), then written in order; the first entry that is not applied/already_matched/sent stops the rest, so an unverifiable op over several clips gives one `sent` entry per clip. Result `{outcome, entries:[…]}` |
-| `clips.duplicate` | `target` (launcher clip ref), optional `alias` (true: Duplicate as Alias). Bitwig's Duplicate puts the copy in the slot below; verified by a clip of the source's name appearing there: `created` lists the new refs (`api_readback`). Bitwig does nothing when the slot below is occupied (observed on 6.1.7), so that is refused `target_exists` before anything is selected. A clip command |
-| `clips.slice` | `target` (an audio clip ref, launcher or arranger), `to`: `drumMachine` or `multisample` (Bitwig's Slice to Drum Machine / Slice to Multisample without the dialog, selection or focus), optional `by` (`onset`, `bar`, `1/2`, `1/4`, `1/8` (default), `1/16`, `1/32`), `sensitivity` (0..1, `by:"onset"` only, default 1) and `maxSlices` (1–128, default 128: the first slices). One Undo step adds an instrument track after the last main track: a Drum Machine with one pad (`Slice N`, holding a Sampler) per slice, or a Sampler holding the slices, and a note clip, one note per slice from pitch 36 in slice order, in the clip's scene (launcher) or at the clip's start (arranger); the note clip has an empty name. The slices cut the clip's audio as recorded on its beats (Bitwig's slice-unwarped mode; a clip stretched to another tempo keeps its slice positions in beats, observed on 6.1.7); the dialog's settings, kept in the project, are neither read nor written. The native call names the one top-level track it added (by id, read before and after it in the same task); the result waits for that track in the window and reads its note clip back natively (`native_readback`): result `track`, `clip` (their refs) and `slices` (the note clip's note count). Arranger clips need a stopped transport, like other arranger clip writes. Refused before anything is sent while the project is not ready or recording/automation write is on, when the track window is full (`outside_window`), and while a track creation is unattributed (below). `clips.slice` to `drumMachine`, `multisample` and `slicedSampler` is a track factory (`to:"inPlace"` is not: it is an arranger write); while it runs it holds `clips.slice` in flight, which refuses `tracks.insert`, `tracks.group`, `tracks.duplicate` and other slices (`busy`); if it ends dispatched with its track unattributed, whatever ended it, the hold stays until acked (`unresolved`); it is refused likewise while one of theirs is held. An unobserved slice is `unknown`/`not_observed` and holds the slot (arranger: arranger writes) and the track factories: inspect `tracks.list`, then ack both. Bitwig 6.1.4/6.1.7/6.1.10. `to:"slicedSampler"` (an audio clip, launcher or arranger; no `maxSlices`) does what Bitwig's Slice to sliced Sampler does without its bounce, dialog, selection or focus: in one Undo step it appends an instrument track after the last main track with a Sampler holding the clip's audio event (its own file, from the seconds it starts playing to the seconds it stops) and slices it as Bitwig's command does, Divisions 8 with the slices on the keys from C1 (36) up (observed on 6.1.7: Bitwig's command makes the same slicing). `by` and `divisions` then set the Sampler's own slicing, with the setters `devices.sampler.slicing.set` uses, in the same Undo step: `by:"onset"` is its Onsets mode (`sensitivity`, default the Sampler's 1: every onset), `by:"bar"` and `1/2` .. `1/32` its Beats mode at that length (`bar` is a whole note) on the sample's own detected tempo, and `divisions` (1–64, without `by`) its Divisions mode. It then adds a note clip with one note per slice, on the key the Sampler plays it with, from the slice's start to its end mapped from seconds to the clip's beats, at velocity 127, placed as the other slices place theirs (the source's scene, or the source's start on the new track's main lane; the note clip has an empty name). The clip must hold one audio event (more are `unsupported_scope` before anything is sent). A linear event (a warp map with only its two end anchors) maps its seconds to its beats in proportion; a warped one maps them through its beat markers (each a warp map point on its beat at its second of the audio, straight between them and along the outer stretches past them), so each slice's note starts where the clip plays that audio (6.1.10: after Quantize Audio to 1/8, the onset slices' notes start on the 1/8 grid and the last ends at the clip's end); the Sampler plays every slice at the sample's own speed either way. It makes two Undo steps: the track with its sliced Sampler, then the note clip, planned from the Sampler's slices once their count has stood still above zero for 250 ms (Onsets, Beats and Pitch slices of a file Bitwig is still analysing appear seconds later); slices that do not settle by the request's deadline leave the track without a note clip, `unknown`/`not_observed` with the holds kept. Slices the Sampler puts above key 127 (from the 93rd on) get no note, and `slices` counts the notes (observed on 6.1.10: a vocoder loop sliced at every onset made more slices than keys). The result adds `device` (the Sampler's ref: index 0 on the new track) and `slicing` (when `by` or `divisions` was given) (its slicing settings as `devices.sampler.get` reads them) to `track`, `clip` and `slices`; `slices` is the Sampler's slice count read back in the same task, and the result is applied only when the slicing reads back as asked and the note clip reads back with that many notes, else `unknown`/`readback_mismatch` with the slot (arranger: arranger writes) held: inspect `devices.sampler.get` and `notes.get`. `to:"inPlace"` (arranger audio clip; `by` and `sensitivity` as above, no `maxSlices`; a launcher clip is `unsupported_scope`, a note clip too) is Bitwig's Slice in Place without its dialog: the arranger clip selection's item handler runs the dialog's slice on the clip alone with the mode and sensitivity as values, so the dialog's settings are neither read nor written and no selection is needed; a time selection plays no part (X12f probe, 6.1.7). Grid cuts fall on the arranger's grid lines, not a step from the clip's start: `by:"bar"` cut a 4-beat clip at 0.5 at beat 4 (observed on 6.1.7), and a note grid with no line strictly inside the clip is refused (`invalid_params`) before anything is sent. One Undo step cuts the clip into clips on its lane; the lane is read back in the same task (new clips found by identity) and the clips that now cover the clip's span end to end are the result: `clips` (`{ref, start, length}` in time order), `slices` (their count), `op:"slice"`, `nativeUndo:true` (`native_readback`). An onset slice can start with a sliver of a few thousandths of a beat when the first transient lies just after the clip's start (observed on 6.1.7). Nothing cut (no onset found, or no bar line inside) is `unknown`/`not_observed` without a hold, and Bitwig adds no Undo step for it (observed on 6.1.7: a later Undo reverted the edit before it). Bitwig empties the arranger clip selection as it slices; the user's selection and then the play position are put back on their own short operations (`selectionSideEffect`, `positionSideEffect`), which never change the outcome. Spans that do not read back as such are `unknown` and hold arranger writes: inspect `arranger.list` (the method's static `inspect` names `tracks.list` for the track factories and cannot vary by `to`). A clip command |
-| `clips.stretch` | `target` (audio clip ref), `tempo`: a BPM 20–9999 (Set Event Tempo, launcher or arranger clip, see [clip tempo](#clip-tempo)) with optional `keepEnd` (default true), or `detected` (Detect Event Tempo) / `project` (Set Event to current Project Tempo) on a launcher clip: outcome `sent`, a clip command |
-| `clips.consolidate` | `targets` (2–16 distinct arranger clip refs of one track): Bitwig's Consolidate without a selection; one new clip (no name) from the first target's start to the last target's end replaces every clip in that span and holds their notes or audio at their places, gaps silent. One Undo step, read back from the lane: `clip` and `ref` (the new clip) and `replaced` (the clips it took the place of), each `{ref, start, length}`. Bitwig selects the new clip; the user's arranger clip selection and play position are put back (`selectionSideEffect`, `positionSideEffect`). Bitwig's Consolidate prints note operators into fixed notes ([User Guide, Operator Functions](https://www.bitwig.com/userguide/latest/operator_functions/)): a clip with a fixed Seed has its Chance and Spread printed, Recurrence and Occurrence results are flattened, Repeats are kept. For note clips `baked` lists the operator keys (`chance`, `velocitySpread`, `recurrence`, `occurrence`, ...) that some replaced note carried and no note of the new clip does, and a non-empty `baked` adds a warning. It is a lower bound: an operator some notes of the new clip keep is not listed even when other notes lost it; nothing is worked around (native run 6.1.10: two launcher copies, random Seed, baked `recurrence, occurrence`; two recorded clips, fixed Seed, baked `chance, velocitySpread, recurrence, occurrence`). Needs a stopped transport; an unread result is `unknown` and holds arranger writes (native run 6.1.10: two note clips at 8 and 14 became one 10-beat clip with all four notes; two audio clips rendered both hits) |
-| `clips.pitch` | `target` (audio clip ref, launcher or arranger), `semitones` (−48–48) and/or `cents` (−99–99), not both zero: added to every point of every audio event's Pitch expression. One Undo step, no selection or focus, read back natively; see [audio pitch](#audio-pitch) |
-| `clips.fades.set` | `target` (arranger audio clip ref), `in` and/or `out`, each with optional `length` (beats, ≥ 0; 0 is no fade), `shape` (`slope` or `sCurve`) and `level` (linear gain at the fade's midpoint, 0–4; the Inspector shows it in dB); at least one field. One Undo step, no selection or focus, read back natively; see [clip fades](#clip-fades) |
-| `clips.gain` | `target` (an audio clip ref, launcher or arranger), `deltaDb` (whole dB, −24..24, nonzero; relative, so not idempotent). Every audio event's gain curve is read back natively: each point moved by `deltaDb` (`gainDb {before, after}`), clamped at +18.06 dB; a gain the clamp or silence leaves as it is is `already_matched` with nothing sent. Launcher: composed of Gain +6dB/+1dB (or −6dB/−1dB) commands, as many 6 dB steps as fit, listed in `actions`; one Undo step each; a clip command. Arranger: no command (on an arranger audio clip a command reached the previously selected clip, X9a): in one project transaction each audio event's gain curve gets the change Bitwig's Gain commands make (`audio.gainCurve.changeDb(dB)`: an empty curve gets a point at 0 dB, every point is scaled by 10^(dB/60), clamped at 2), by the whole `deltaDb`, nothing selected; a gain that does not read back is `unknown` and holds arranger writes |
-| `scenes.insert` | Optional `count` (1–128, default 1); appends empty scene(s) after the last scene so existing slots do not move; no scene limit. Observed when the scene count rises by `count`; otherwise `unknown`/`not_observed`. Result `ref`/`refs` of the new scenes (unnamed: `name:null`) |
-| `scenes.list` | optional `sceneOffset`; every scene in windows of 16: `{sceneCount, window, scenes:[{ref, clipCount}], complete, next?:{sceneOffset}}`. An unnamed scene has `name:null` in its ref (no rename protection). Read-only, never selects |
-| `scenes.set` | `target` (scene ref), `name` (1–128). Verified by the name observer after the write: `applied`, or `already_matched` when the name is already current; unobserved: `unknown`/`not_observed`. Result `ref` carries the new name |
-| `scenes.launch` | `target`, optional `at` ([scheduled](#recording-a-launcher-performance)). Needs an active engine; allowed while recording. `applied` when every occupied slot of the scene is observed playing; `sent` when the clips are only queued or the scene has none; else `unknown`/`not_observed` |
-| `scenes.duplicate` | `target`. `Scene.duplicateObject()`; the copy sits directly after the source. Verified by the scene count and the neighbouring names inside the held scene window (`sceneCountBefore`); result `ref` is the copy; otherwise `unknown` |
-| `scenes.delete` | `target`. `Scene.deleteObject()` deletes the scene and the clips in its row (`clipsDeleted`). Needs a stopped transport with recording/automation off, none of the scene's clips playing, queued or recording (`unsafe_state`), and at least two scenes (`limit_reached`). Verified by the count and the remaining names inside the held window; otherwise `unknown` and later scenes have shifted: re-read `scenes.list` |
-| `notes.get` | `target` (launcher or arranger clip ref), optional `range`; every note of the clip as records, see [notes](#notes-one-record-one-range-rule) |
-| `notes.set` | `target` (launcher or arranger clip ref), `notes` (records; empty only with `range`), optional `range` (`"all"` or `{start, end, pitches?}`), or `range` with `update` (field patch of the range's notes, no `notes`); see [notes](#notes-one-record-one-range-rule) |
 
 Transport uses raw BPM and quarter-note beats. Tempo 20–666 is a toolkit-supported range evidenced by a shipped controller, not a claim about every native raw limit. Position/loop start are nonnegative; duration is positive; their sum must remain finite. Recording guard: the recording fields may be written while recording or automation write is on, so recording can always be turned off. Turning one off (`false`) or `playing:false` is always allowed; turning one on or an `automationWriteMode` change needs the record/automation-write state observed (`not_ready` otherwise). Every other field, `playing:true` included (as for `clips.launch` and `scenes.launch`), is refused (`unsafe_state`) while recording or automation write is on, and a mixed call (for example recording off plus `tempo`) is refused whole. Modes are never disabled silently. Recording starts only explicitly: `arrangerRecordEnabled:true` while playing, or `playing:true` and `arrangerRecordEnabled:true` in one call (`playing` is written first), or `clips.record`. Multi-field mutations are not transactions: each field is guarded and separately verified, and earlier changes can remain when a later field fails.
 
@@ -287,33 +145,17 @@ Track volume, pan and remote control values are normalized [0,1]; accompanying h
 
 Mix observations belong to continuously interested bank proxies. An established UUID/existence change invalidates operation generations and masks reads/writes until an actual controller `flush` refreshes previously observed getters with matching identity/existence. This is not an atomic physical-track snapshot. Readable getter baselines do not make prior-generation equality a verified no-op: a post-rebind same-value write can remain `unknown` if the host emits no fresh callback. Agents should submit only fields that differ from a fresh readable `tracks.get` snapshot; inspect the top-level `outcome` and each field's, and never automatically retry an unknown composite result. Legacy selection can remain unreadable until a current-generation selection callback. Old operations never regain validity after same-UUID reappearance.
 
-`tracks.select` and `devices.select` read the editor selection from the native model, never from the cached `selected` value of `tracks.get` (which can be `null` after a project/proxy rebind); they have no setter-style `fields` acknowledgement. Inspect the actual track/device context and any selection-triggered arming before dependent edits. UUID/rebind, cancellation and deadline guards remain active; a failure after dispatch is an unknown result and must stop the caller. A dispatch-only receipt is not permission to repeat the command blindly. While a launcher cursor operation (`clips.insert/import`, or `notes.*` without the native note binding) is running, `tracks.select`, `devices.select` and `actions.invoke` fail fast with `busy`; nothing is queued.
-
 Explicit normalized volume, pan and Remote Control mutations use the native `setImmediately` API: absolute RPC values must not wait for physical-controller pickup. Global takeover preferences are untouched. Remote value writes additionally reject active or unobserved recording/automation-write modes immediately before dispatch.
 
 Device insertion requires the expected count and complete top-level window. Confirmation observes a fresh appended device, a count delta and unchanged prefix; `requestedIdentifierVerified:false` explicitly distinguishes that observation from proof of the requested plug-in/preset identity. File insertion passes the path to the native host API, not a shell. `devices.catalog` checks local factory file presence and reads Bitwig's plug-in scan cache; insertion and rendered musical identity need separate native evidence. Community website UUIDs are not advertised as native device IDs.
 
-### Device chain edits and preset search
-
-`devices.insert` observes the chain's bank: the count must rise by one, every device before the insertion point must be unchanged (name, type) and every device after it must appear shifted by one slot, with the new slot reporting fresh metadata. Optional `params` {name: value} sets initial values on the new device in the same call (see [Insert and configure](#results-errors-and-recovery)). The result adds `parent`, `ref` (the new device's ref, absent when not identified) and `inserted` (that slot's name/type, null if not identified); `verification` is `api_readback` in a track's chain and `native_readback` in a chain inside a device. `position` anchors are device refs of the same parent; an anchor in another parent is `invalid_params`. In a track's chain `start`, `end`, `before`, `after` use the public `startOfDeviceChainInsertionPoint`, `endOfDeviceChainInsertionPoint`, `Device.beforeDeviceInsertionPoint` and `Device.afterDeviceInsertionPoint`. In a chain inside a device the insert, delete and move are the native model operations behind those insertion points and `deleteObject` (the id or path is resolved to a file first; one the host does not know is `invalid_target`, before anything is sent), and each edit is proven by the chain's device objects before and after it: the inserted object is new, the deleted one is gone, the moved one is the same object at its new index, everything else in the same order. Devices with the same name and type are therefore told apart.
-
-`devices.delete` and `devices.move` address one device by ref, require no recording/automation write and, in a track's chain, the complete 16-device window; they compare the chain before and after (observed names/types in a track's chain, device objects in a chain inside a device). Delete reports `deleted`, `beforeCount`, `afterCount`, `before`, `after` and `verification` (`api_readback`, or `native_readback` inside a device). Move reports `moved:{deviceIndex,name,type,toIndex}`, the moved device's new `ref` and `verification` (`api_readback`, or `native_readback`); a device already at the requested position is `already_matched`. In a track's chain a move among devices with identical names and types cannot be told from no move: it dispatches once and the result is `unknown` with a `hint`. For all three, an `unknown` result (`not_observed` or `readback_mismatch`) means read `devices.list` before another edit; nothing is retried. Each edit is one native Undo step. A root chain is limited to 16 devices (a longer chain is `outside_window`); a chain inside a device has no window limit. Moving between chains or tracks is unsupported.
-
-`devices.duplicate` and `devices.replace` on a track's own chain need the same safety and the complete 16-device window (a copy also needs a free slot); inside a chain they are native like the other chain edits. A duplicate is verified like an insertion right after the source, and the new slot must show the source's name and type: a device of another name there is not taken for the copy (`unknown`/`not_observed`). A replacement must leave the count and every other device unchanged and show the request in the target's slot: another type, other Remote Controls page names (observed on 6.1.7: a Polymer preset changed its pages from 7 starting `Main` to 8 starting `Perform`), or another name; for a file request the new name must be the file's name without extension (Bitwig shows a loaded preset's name), so an unrelated rename or a bare name report is not evidence. A preset that changes none of these reports nothing observable; the result is then `unknown`/`not_observed`, never retried: listen or read `devices.remote.get`. Both return the new device's `ref` and `inserted`; `requestedIdentifierVerified` stays false because a name is not proof of the requested preset.
-
-`presets.search` never calls the host. It walks the user library (`~/Bitwig Studio/Library`) and installed packages (`~/.BitwigStudio/installed-packages`, plus the macOS/Windows locations; `BITWIG_PRESET_ROOTS` replaces the roots) for `.bwpreset` files. User-library presets with a plain header yield `device`, `deviceType`, `category`, `deviceCategory`, `creator`, `comment` and `tags` (a list of words, also matched by query words); package presets are encrypted, so only `path`, `creator`, `package` and `folders` are known (`metadataReadable:false`), and `device`/`category` then match folder and package names. Query words must all occur (case, spaces and punctuation ignored) in the name, folders, package, creator or readable metadata; results rank name hits first and carry `insert:{kind:"file",path}` for `devices.insert`. `deviceType` matches only readable metadata. A hit is a file on disk: that the host loads it, and what it sounds like, is separate evidence.
-
-`presets.save` writes a device's current state to a new `.bwpreset` file without the Save Preset dialog, through the calls the dialog makes on OK (6.1.7 probe P-E): the device's preset document (6.1.7 `sgH.qbl()`, 6.1.4 `xlG.qwJ()`; a copy of the device's state, for Grid, built-in and plug-in devices alike), its metadata setters, then `save(File, external, packaged)` (6.1.7 `LrQ.beI`, 6.1.4 `Bf1.cfM`), which starts Bitwig's async save job. No setting changes, and the project does not either: the dialog also writes the new preset's name into the source device in an "Update preset information" Undo step, which is left out. The preset's name is the file's name. `creator`, `category`, `tags` and `description` go into the plain header that `presets.search` reads (`creator`, `category`, `tags`, `comment`); an omitted one keeps what the device's preset already names, and an empty creator becomes Bitwig's own user name, as in the dialog. Tags are saved in the dialog's form: words, lower case, sorted, each once; `tags` without a word is invalid. External samples are embedded, packaged ones are not (the dialog's defaults; with embedding off a Sampler preset only references its sample). Embedding copies the referenced external samples into the preset, so it can be as large as they are, and a large save may still be running at the deadline: that result is unknown; inspect the file, never retry. Refused on the document thread before the preset document is taken and again right before the save: an existing path (`target_exists`), a nearest existing folder that is not writable (`invalid_target`); missing folders are created by Bitwig's job. Bitwig's writer overwrites, so a file created at the path in the milliseconds between that check and its write is replaced; nothing guards that window. Bitwig's own Save Preset puts a preset in `<user library>/Presets/<device name>/`, where `presets.search` finds it; outside the user library it is found only with `BITWIG_PRESET_ROOTS`. The job's end is sampled on the document thread from the document it writes, which the job disposes after writing (6.1.7 `a3u.run` does so in a finally block, so also after a failed write; observed natively only after successful ones). `applied` `{ref, file, bytes, name, verification:"file_readback", nativeVersion, nativeJarSha256}` when the job ended and the file's plain header parses to its end marker and holds every header field written (`creator`, `preset_category`, `tags`, `comment`; the name is in the body); load it with `devices.insert {kind:"file", path}`. Ended without a file: an unknown result, reason `job_failed` (Bitwig shows its own error dialog: ask the user to press OK, then inspect the folder). Not ended within the wait (`deadline`), or a header that does not read back (`readback_mismatch`): an unknown result; inspect the file, never retry.
+### Remote Controls tokens
 
 Remote tokens bind observed track/device/page/control metadata, not persistent physical devices or invisible same-name remappings. Observed lifecycle changes mask affected controls until actual host flush reconciles current previously observed getters; subscription history is retained because unchanged callbacks may not replay. Absent/remapping controls and never-observed/nonfinite getters remain unavailable. Flush refreshes page comparison baselines but never advances write acknowledgement sequences or freshness. Thus a recovered same-value request can dispatch and remain unacknowledged rather than claim a verified no-op. Old tokens and pending operations do not regain validity. Neither remote nor direct parameter controls expose Grid module creation/cables.
-
-`clips.launch` and `launcher.stop` are `applied` when the requested playing/stopped state is observed. Bitwig queues every stop first (observed on 6.1.7 even with launch quantization off and the transport stopped), so `launcher.stop` keeps observing a queued stop until it is stopped or the observation window ends. A confirmed queue at the end is `sent` (`playbackState:"queued"`): accept this only as an explicitly expected dispatch-only result, then independently inspect `launcher.list` for actual playback/stop before dependent edits. If neither the desired state nor a queue is observed within the bounded observation window, the result is `unknown`/`not_observed`: stop the writer, do not retry. These are launcher-state observations, not musical/audio completion or cancellation guarantees.
 
 **Stop all and return to the Arranger.** `playbackState` per track is read from the public observers: `stopped` (`Track.isStopped`: stopped from the launcher, which renders silent), `queued` (`isQueuedForStop`), `launcher` (a slot of the observed scene window playing or queued), else `arranger`; `not_observed` before the track's observers have reported. `launcher.stop {target:"all"}` is `applied` when every track of the track window reads `stopped`, `sent` when the rest are `queued`; `launcher.returnToArrangement` is `applied` when every addressed track reads `arranger`. Anything else after the bounded observation window is `unknown`/`not_observed`; never repeat it. `complete` is false when the read could miss a track: for `"all"` the project has tracks outside the window (bank offset not 0 or more than the window), and for `launcher.returnToArrangement` a launcher clip could play in a scene outside the observed scene window (scene offset not 0 or more scenes than the window). An otherwise `applied` result with `complete:false` is `sent`: inspect `launcher.list` before relying on it. The window's tracks include effect tracks and Master (observed on 6.1.7).
 
 <a id="midi-file-import"></a>**MIDI files.** `clips.import` of a `.mid`/`.midi` file never reaches Bitwig's own MIDI import, which adds an instrument track per MIDI track, asks "Import Tempo Automation" in a modal dialog and cleared the names of scenes 0 and 1 (native, 6.1.7); the host's `clips.import` refuses such a path (`unsupported_scope`). The client reads the file with [mido](https://mido.readthedocs.io/) and writes one track's notes: `track` is the index of a track of the file (required when more than one holds notes; the refusal lists `tracks: [{index, name, notes}]` in `details`). To a slot or `{track, start}`, `clips.insert` creates a clip named after the MIDI track (else the file name), in whole bars of the file's first time signature (4/4 without one); to a clip ref, `notes.set` with `range:"all"` replaces that clip's notes. A note runs from its note-on to the next note-off (or zero-velocity note-on) of its channel and pitch, else to its track's end; of notes starting together on one channel and pitch the longest stays, an earlier overlapping note ends where the next starts, and a note without length is left out (`file.track.dropped`, `shortened`). Only notes are written; controllers, pitch bend and program changes are not imported. `tempo:true` then sets the project tempo and time signature to the file's first ones (`transport.set`; 120 BPM per the SMF default without a tempo event); later tempo changes are listed in `file.tempos` and not written. Result: `outcome` (the worst entry), `ref`, `file {name, track {index, name, notes, dropped, shortened}, meter, tempos}`, `entries` (`clip` or `notes`, then `tempo`); a step that does not succeed stops the rest, and an unknown step keeps the hold its own call leaves.
-
-`clips.import` of any other file shares the launcher mutation/cursor lease, checks the explicit slot is empty immediately before `replaceInsertionPoint().insertFile`, and requires a fresh observed content transition, awaited until the request deadline because Bitwig reads the whole file before the slot shows it (a 10 s wav took longer than the 750 ms observation window, native 6.1.7). The result reports `verification:"api_readback"` and `requestedFileVerified:false`: it does not prove file identity, decoding or audible output. Unsupported native content may silently do nothing; an unobserved dispatched import is `unknown`/`not_observed`, never a retry. The SDK has no atomic conditional insertion; an external edit after the final occupancy check remains a race.
 
 Bitwig stretches a dropped or imported audio file as the Dashboard's Audio Import Stretch behavior says ([User Guide, The Dashboard](https://www.bitwig.com/userguide/latest/the_dashboard/)): Sync to Project (the default) stretches it to the project tempo from the tempo Bitwig detects in the file (6.1.10: a 13.3 s reverse crash came in as a warped 14-beat `stretch` event, as at about 63 BPM; with `raw` it read 26.61 beats at 120 BPM, its own 13.3 s, and its render matched the file; `neutral` read a linear `stretch` event of 26.61 beats), Original speed [neutral] inserts it with stretching on at its own speed, Original speed [Raw] never changes its speed; a drop with a modifier key picks another. `stretch` (`sync`, `neutral`, `raw`) is that modifier: the import goes through the slot's own document insertion point (the one `insertFile` makes) with the copy modifier and the clip insertion's audio import modifier for the mode, on the document thread, then the same content transition is awaited; a host without the binding is `native_unavailable` before anything is sent. Without `stretch` the public path above runs. Where the native readback binds, an applied import also has `audio {events:[{stretchMode, beats, seconds, tempo}]}`, read from the new clip on the document thread: each audio event's stretch mode (`raw`, `stretch`, `stretchSubbands`, `repitch`…, camel case as `clips.pitch` reports it), its length in beats, the seconds of audio between its sample start and end, and its tempo, 60 × beats / seconds, when its warp map is linear (two anchors), else null (a warped event has beat markers and no one tempo). A readback that fails after the slot filled leaves `audio` out and the import `applied`; with `stretch`, which only the readback confirms, it is `unknown` with the slot held, never retried.
 
@@ -338,31 +180,11 @@ With Global Record on (`transport.set arrangerRecordEnabled`), every clip `clips
 
 The batch stops at the first entry that is not `applied`, `already_matched` or `sent`, and the transport then keeps recording: end it with `transport.set playing=false arrangerRecordEnabled=false` (always allowed), inspect `arranger.list` and `automation.points.get`, and never resend the stopped entry. Read the result back with `arranger.list` (each recorded clip at its beat) and `automation.points.get` (`automationClips`).
 
-### Sampler slices and zones (version-gated)
-
-Bitwig 6.1 slices a sample in every Sampler play mode: the slicing modes are Divisions (8–64), Beats, Onsets (with a sensitivity), Pitch and Manual; the Slicing Start and End markers bound the sliced part, and manual slices can be added in any mode next to the computed ones ([Bitwig 6.1 release notes](https://downloads.bitwig.com/6.1/Release-Notes-6.1.html); [user guide, Sampler](https://www.bitwig.com/userguide/latest/device_descriptions); the host's own mouse actions are "Create sample slice", "Move sample slice" and "Delete sample slice"). Bitwig's "Slice to sliced Sampler" makes a Sampler holding a sliced sample in Divisions mode with 8 divisions (6.1.7 native probe), as `clips.slice to:"slicedSampler"` does; `clips.slice to:"multisample"` makes one holding a multisample.
-
-`devices.sampler.get` reads the resource the Sampler plays from the native document, on the document thread, without selecting anything. The Sampler model is the built-in device's `SAMPLE_PLAYER` atom, the lookup Bitwig's own Assign Multi Sample makes; its resource component's current resource is one of three kinds: `sliced` `{slicing:{mode, divisions, beat, onsetSensitivity, pitchSensitivity, start, end}, rootKey, keyTracking, sliceTrigger, slices:[{index, start, end, manual}]}`, `multisample` `{zones:[{index, lowKey, highKey, lowVelocity, highVelocity, sample}]}` or `sample` `{sample}`, where a sample is `{name, rootKey, keyTracking, start, end}`; a Sampler without a sample is `empty`. `mode` is `divisions`, `beats`, `onsets`, `pitch` or `manual`; `divisions`, `beat` (the Beats length, `1/1` .. `1/32`, `T` for triplets), `onsetSensitivity` and `pitchSensitivity` are each mode's own setting, kept while another mode is active; slicing `start`/`end` is the part of the sample that is sliced. Every time is in seconds from the start of the sample file (a two-second file reads `end: 2.0`); a slice's `start`/`end` is its zone's sample region, and `manual` marks a slice made or moved by hand. A device that is not a Sampler is `invalid_target`.
-
-The slice edits call the sliced resource's own operations (insert, move and remove manual slice), each opening Bitwig's own transaction: one Undo step per call, verified natively. They run in any slicing mode and do not change it. `expect.starts` must equal the slices' starts exactly as `devices.sampler.get` returned them, else an error with code `stale` and reason `target_changed`, carrying `observed.starts`, and nothing written; `index` must name one of them. Insert and move refuse a start outside the slicing range `[start, end)` or one where another slice starts (`invalid_params`). A slice already at the requested start is `already_matched`. Bitwig's insert starts the new slice 0.00005 s before the time asked (the new slice's zone is empty, and setting its end pushes its start back by the minimum zone length; 0.1 reads back as 0.09995), and the slice before it now ends there; a moved slice starts exactly where asked, becomes manual and is renumbered in start order; a deleted slice's predecessor now ends where it ended (Bitwig recreates a deleted computed slice when the slicing mode or its settings change). `applied` `{ref, slices, verification:"native_readback", nativeVersion, nativeJarSha256}` when the starts read back are exactly those the edit must leave; otherwise `unknown`/`readback_mismatch` with the slices read back: inspect with `devices.sampler.get`, never retry. Per-slice settings cannot be written.
-
-`devices.sampler.slicing.set` sets the slicing mode and then that mode's own setting with the sliced resource's setters behind the Slicing panel (each opens Bitwig's own named transaction and recomputes the computed slices; a mode's setting recomputes only while that mode is active, so the mode is set first), all inside one document transaction: one Undo step. A setting left out keeps the mode's current one; a setting of another mode is `invalid_params`. Divisions cuts the sliced range into `divisions` equal slices (at most 64), Beats at every `beat` on the sample's detected tempo, Onsets at transients above `sensitivity` (1 uses every onset), Pitch at pitch changes above `sensitivity` (a vocal loop made 0 slices at 0.5 and 7 at 1 on 6.1.10), Manual keeps only the slices made by hand; manual slices stay in every mode and deleted computed slices come back ([Bitwig 6.1 release notes](https://downloads.bitwig.com/6.1/Release-Notes-6.1.html)). A Sampler playing a single sample (a dropped or loaded file) first becomes a sliced one in the same Undo step, through the Sampler factory's slicing, the step Bitwig's Insert sliced Sampler (a Ctrl-drop of a sample) and its Slice to sliced Sampler take: Bitwig's default slicing, played one-shot. Settings already as asked are `already_matched` with nothing sent. `applied` `{ref, slicing, slices, settled, verification:"native_readback"}` when the settings read back as asked; `settled` is false while an Onsets, Beats or Pitch slicing reads no computed slice (`slices` as read right after; while Bitwig is still analysing a newly loaded file, Onsets, Beats and Pitch slices appear moments later, observed on 6.1.10: a dropped 13 s file read 0 onset slices at once and 104 three seconds later, while a file already in the project slices at once); otherwise `unknown`/`readback_mismatch`: inspect with `devices.sampler.get`, never retry. A Sampler playing a multisample or nothing is `invalid_target`.
-
-`devices.sampler.load` is the resource component's own Load Sample (its "Load Sample" transaction, the call Bitwig's Sampler factory makes): the Sampler then plays the whole file as one sample, with `keyTracking` (default true) as the new sample's key tracking. With key tracking the root key is the one the file gives, a note its name ends in, in Bitwig's names (C3 = 60; `chop_Bb4.wav` reads 82, `tone_C5.wav` 84), else C3 (60); Bitwig does not analyse the pitch. Without key tracking the root key is C3 (60) (6.1.10 native readback); the Sampler's other settings stay, and whatever it played before (a sample, slices or a multisample) is replaced. The file is opened through Bitwig's audio metadata reader first: a missing file is `invalid_target`, nothing written. One Undo step. `applied` `{ref, resource, verification:"native_readback"}` (`resource` as `devices.sampler.get` reads it) when the Sampler reads back playing a single sample; otherwise `unknown`/`readback_mismatch`.
-
-`devices.sampler.zones.set` edits one multisample zone: its key range and velocity range (the zone's own setters) and its sample's root key, key tracking and played region in seconds (the sample's setters), as the zone inspector writes them, in one document transaction (one Undo step); a range is widened before it is narrowed, so it never passes through a low end above its high end. Fields left out stay. `expect` is the zone as `devices.sampler.get` returned it (`lowKey`, `highKey`, `lowVelocity`, `highVelocity` and its sample's `rootKey`, `start`, `end`; `keyTracking` is compared when given) and the zone `count`; a mismatch is `stale`/`target_changed` with `observed {count, zone}` and nothing written. A range that would end before it starts is `invalid_params`; a zone already as asked is `already_matched`. `applied` `{ref, zone, verification:"native_readback"}` when the zone reads back as asked; otherwise `unknown`/`readback_mismatch`. Zones cannot be added or removed, and their other settings (gain, loop, crossfades, groups, select range) are not written.
-
-`devices.sampler.set` sets the root key and key tracking of the single or sliced sample a Sampler plays, and a sliced sample's `sliceTrigger` (its slice assignment mode), with the sample's own setters (the ones Bitwig's project API wraps), in one document transaction (one Undo step). Key tracking is the inspector's Keytrack toggle, stored as 0 or 1: on, the key (from the root key) and a note's `transpose` expression pitch the sample; off, every note plays it at its own pitch. `sliceTrigger` picks the slice by key (`key_chromatic`, Bitwig's default, `key_white`, `key_black`: from the First Slice Note up), by the Select parameter at note-on (`select`) or by velocity (`velocity`) ([Bitwig 6.1 release notes](https://downloads.bitwig.com/6.1/Release-Notes-6.1.html)). A slice picked by key plays at its own pitch whatever its key, key tracking or `transpose`; with `select` or `velocity` and key tracking on, the key and `transpose` pitch it (6.1.10 renders of a four-tone sample: `transpose` +12 played the slice an octave up only under `velocity` or `select` with key tracking on). A multisample's root keys and key tracking are its zones' (`devices.sampler.zones.set`): `invalid_target`, as is a Sampler that plays nothing, or `sliceTrigger` on a single sample. Fields left out stay; already as asked is `already_matched`. `applied` `{ref, resource, verification:"native_readback"}` when both read back as asked; otherwise `unknown`/`readback_mismatch`. `devices.sampler.get` reads `rootKey`, `keyTracking` and `sliceTrigger` on a sliced resource and `keyTracking` in every `sample`. Zones made by `clips.slice to:multisample` read `keyTracking: false`.
-
 ### Mixer levels, sends, meters, markers
 
 Guide references are to the Bitwig Studio user guide (5.3 text, the latest published): sends §7.1.6, faders and meters §7.1.8, time signature §2.3.3, cue markers §5.5.1.
 
 **Display-addressed levels.** The controller API has no dB or percent setter and publishes no fader curve, so `{display}` on `tracks.set` `volume`/`pan` and on `tracks.sends.set` `value` bisects the normalized value against the host's own displayed text (`Parameter.displayedValue`): write, wait for the value callback, let the display callback settle two polls, read the text, narrow. The text is only parsed, never converted by a formula: dB needs a `dB` unit, `-inf`/`∞` means the bottom of the scale; pan needs `%`, a side letter or `C`/`Center` (Bitwig itself shows `0.00 %` for centre and `-25.0 %` for left; `25% L` and `C` also parse). A display that cannot be parsed is `invalid_params`/`unsupported_unit` before any write. Success needs the displayed number within half of the last displayed digit of the target; the result carries `displayWrite` keyed by field (`volume`, `pan`, `value`) with `{requested, target, observedDisplay, normalized, originalNormalized, probes, matched, method, failure?, restored?}`, at most 28 writes per field, so several fader moves are written while it searches. An unreachable or unreadable display restores the original value and applies no other field of the call: `not_applied` when the restore is observed (`displayWrite.<field>.failure`: `display_not_reachable`, `display_unparseable`, `probe_not_observed`, or reason `deadline`), else `unknown`. A bare value is the 0–1 number a read returned; pan 0 is hard left, 0.5 is centre.
-
-**`tracks.sends.set`.** The send is addressed by its send ref (`{kind:"send", track, index, name}` from a `tracks.get` send row; `index` is offset-adjusted and the send's name is compared, so a reordered send is `stale`/`target_changed` with `current`; a renamed track does not invalidate it). `value` is written with `setImmediately`, `enabled` last, each verified against an observer callback after the write (`applied`, `already_matched` when nothing needed writing). A level write turns a disabled send on (guide §7.1.6: new projects start with all sends disabled); the result reports `autoEnabled`. With a level, `enabled:false` is always dispatched (the level may switch the send on after the metadata was read); `enabled:true` the send already shows is `already_matched`, since a level never switches a send off. `mode` writes `Send.sendMode()` last, after the level and `enabled`, one of the host's own options matched ignoring case and reported as the listed id (Bitwig 6.1.7 reports some sends' mode as `auto` while listing `AUTO`; both read and compare as `AUTO`) (`tracks.get` send rows carry `mode:{value, options}` and `preFader`, the tap the host reports in effect); an option the host does not list is `invalid_params` before any write, and the mode is verified by its observer like the other fields. `tracks.get` send rows additionally carry `effectTrack` (the track ref of the effect track with the same ordinal as the send, null when not in the window).
-
-**`meters.get`.** Registers `Channel.addVuMeterObserver(128, channel, peak|rms)` for left and right of every bank track at startup (a failed registration makes the method answer `unsupported_scope`). Values are the host's 0–127 steps; the public API gives no dB mapping, so none is claimed. A steady meter fires no callback, so the standing level at window start counts. Per track ref: `peakMax`, `rmsMax`, `rmsMean` (20 ms polls), `callbacks`, `silent`, `targetUnchanged`; plus `playingAtStart`/`playingAtEnd`. Meters move only while audio renders; the default `timeoutMs` (5300) covers the longest window; a smaller explicit `timeoutMs` than `windowMs` + 300 is refused (`invalid_params`). For loudness use `audio.analyze mode=loudness`.
 
 **Cue markers.** `markers.list` reads `Arranger.createCueMarkerBank(1024)`: `{markers:[{ref,name,beat}],window,observationsComplete}` sorted by beat; a marker ref is `{kind:"marker",index,name,beat}`, its rank plus name and beat, not an id. Writes need the whole list inside the window and recording/automation off; `markers.insert` also needs an observed stopped transport and refuses a beat that already holds a marker (`target_exists`). The native call only adds at the playhead and adds nothing where a marker already sits, so insert moves the playhead to `beat` (free, checked above), waits until the playhead is observed there, calls `Transport.addCueMarkerAtPlaybackPosition()` once, identifies the one new marker as the single multiset difference of the list, then names it (and moves it to `beat`, should the host have placed it elsewhere) and puts the playhead back where it was in the same controller callback; `applied` also needs the playhead observed back there. A playhead never observed at `beat` adds nothing and is `unknown`/`not_observed` like an unobserved insert. `markers.set`/`markers.delete` take that ref and compare all of it: no marker at the rank is `stale`/`target_not_found`, another name or beat there is `stale`/`target_changed` with the ref now at that rank as `current`. Every write is verified by comparing the full observed list with the expected one (`applied`); an unobserved result is `unknown`/`not_observed`, leaves a hold (`status.holds`) and blocks further marker writes (`unresolved`) until `ack`. Time-signature change markers (guide §5.5.2) have no public API.
 
@@ -408,8 +230,6 @@ An expression is the value at the note's start. Bitwig stores each as a curve of
 
 `target` is a launcher clip ref (a scene past the count or an empty slot is `stale`/`target_not_found`; another clip or scene name there is `target_changed` with `current`). Arranger clips are not read or written here yet.
 
-**`notes.get`** returns `{ref, loop:{start, length}, range?, count, complete, incompleteReason?, exact, onsetResolution?, unreadFields?, notes}`: every note of every channel, sorted by beat, then pitch, then channel. `range:{start, end, pitches?:[low, high]}` only limits the output to notes whose onset lies in `[start, end)` and whose pitch lies in `[low, high]`; `"all"` (or no range) is the whole clip, notes outside the loop and play range included. `count` is the number of notes in the range; `complete:false` means the response cap cut the list (at most 131072 notes, `maxMessageBytes / 128`, and at most the message cap less 64 KiB of note JSON, which notes with many operators reach first): read the rest by range.
-
 **`notes.get format=grid`** renders the result as a read-only pitch x step grid (client-side; the host call is the plain read):
 
 ```
@@ -425,8 +245,6 @@ read-only: each mark is one notes.get record {beat, pitch, velocity, duration, c
 
 The window is the echoed `range {start, end}`, else the loop; columns start at the whole beat at or before it and the header numbers beats from 1 (beat 0 is column `1`). The step is the coarsest of 1/16, 1/16T, 1/32, 1/32T, 1/64 (a quarter, sixth, eighth, twelfth or sixteenth of a beat) that every onset in the window lies on, to 1/1048576 beat; when none fits, 1/16, and every onset off it is listed under `off-grid` as `pitch@beat vVELOCITY dDURATION [chN]` instead of being drawn. A row is one pitch (Bitwig names, C3 = 60), highest first; when any note has a channel other than 0 every row also names its channel. A cell holds one character, space-separated: `X`/`x`/`o` an onset by velocity, `-` a cell the previous note still sounds in, `.` empty. Notes outside the window are listed under `outside`; fields beyond the note itself (expression or operators) under `operators`, grouped by pitch. More than 64 columns wrap into blocks of whole beats; a window over 1024 columns at 1/16 (256 beats) is refused: give `range`. `complete:false` and `exact:false` each add a line.
 
-**`notes.set`** writes by the range rule:
-
 - **Without `range`** each listed note is written in place: inserted when no note has its (channel, pitch, beat), else the given fields updated. Nothing is removed. `velocity`, `duration` and any operator or expression may be omitted for an existing note (its value stays); a new note needs `velocity` and `duration`. "Give every hat a chance" needs no read first: list the hats with just `beat`, `pitch` and `chance`.
 - **With `range`** the notes whose onset lies in it become exactly the listed ones: unlisted notes in it are removed, in the same Undo step. Every listed note must lie in the range. `range:"all"` with `notes:[]` clears the clip. The recipe for removing or moving notes is one call: `notes.get` the range, edit the list, `notes.set` the same range. A listed note is the whole note here: operators and expressions it does not name are turned off or set back to neutral (`velocity` and `duration` have no default and, when omitted, stay as on the existing note). So writing a `notes.get` result back with the same range restores that range whatever was changed since; a list read with a `--fields` projection restores only what it kept and resets the rest. On the public path expressions are not read and a ranged write leaves them as they are (`unreadFields`).
 - **With `update`** (and `range`, no `notes`) the notes already inside the range are patched and nothing is inserted or removed except a note that changes pitch: `{velocity, velocityScale, velocityAdd, pitchShift, <operators and expressions of a note record>}`. `velocity` sets it first; `velocityScale` multiplies, then `velocityAdd` adds, the result rounded and kept within 1..127; `pitchShift` transposes by semitones (the `transpose` field stays the note-expression); operators follow the no-`range` patch rule (named ones change, `null` turns one off, the rest stay). The same guards and one Undo step apply (`undo:"one_step"`, native readback). `summary.matched` counts the notes the range matched (`updated`, `inserted` and `removed` count what changed; a transposed note is one removal and one insertion, or an update when it lands on a pitch the range also moves). A write changes the clip's stored notes, so every loop or alias clip sharing that content changes with it. A shift beyond 0..127, onto a note outside the range, or into overlap with a note that stays, or two notes of the range on one channel, pitch and beat, is refused whole with `invalid_params`. A range matching nothing, or an update that changes nothing, is `already_matched`. Native note binding only (`native_unavailable` without it). "Make the verse softer" is `{range:{start,end}, update:{velocityScale:0.8}}`; "transpose a section" is `update:{pitchShift:-12}`.
@@ -439,8 +257,6 @@ The result is `{outcome, verification?, reason?, ref, range?, summary:{inserted,
 - A write must put every onset and the range bounds on the 1/128-beat grid, and cannot take `range:"all"` (give `{start: 0, end: <loop end>}`): both are `not_applied`/`native_unavailable` before anything is selected. A range ending past the loop end is refused after selecting (`unknown`, nothing written: end it at the loop end or lengthen the loop with `clips.set`). The write reads the beats it touches (the range, and each listed note from its onset to its end), so an existing note between grid lines is seen at its cell start and not taken for a listed one. A note sustaining into a listed note from before those beats is found by its onset (the grid shows no sustain from an onset outside the window, and a coarser cell under an earlier note's sustain hides an onset): when nothing read on the listed note's channel and pitch lies between it and the start of the run of beats read, every beat from 0 up to that run is read on the write grid too, so the plan sees that note with its duration and refuses the overlap with the native path's message (after selecting, so `unknown` with `reason:"invalid_params"`, nothing written). Times of notes read from the grid are cell starts, so such a message says "about". Everything is read before anything is written: when the deadline cannot cover the read (about 0.25 s per beat, so a write near beat 100 needs about 25 s) the result is `unknown`/`deadline`, nothing written; raise `timeoutMs` (at most 60000). It then runs the same plan, writes cell by cell (a new note, or a changed velocity or duration, with `setStep`; then the note's operators through its note step once the step shows it) and reads back each written window whole, operators included: one Undo step per note (`undo:"per_note"`), or more when operators are set, each setter its own step (`undo:"per_step"`), `verification:"api_readback"`; a window whose content differs from the plan at the deadline (a written note missing, or a note nobody listed) is `unknown`/`readback_mismatch` with `mismatch:{missing, unexpected}`.
 
 Grid data follows observed cursor identity plus a fixed settle delay covering the known Bitwig 6.1.3 refresh debounce; the public API has no grid acknowledgement, so this is not a host-data barrier.
-
-`clips.insert` into a slot initializes the new clip's playback stop to `loop.length` as well as creating its loop extent. Creation is `applied` only when the requested name, loop length and playback stop read back. This avoids the native four-beat default stop on longer clips. It does not configure Next Action or automatic scene sequencing; those controls and scene naming still require the native interface.
 
 For `.mid` / `.midi` imports, the extension validates Standard MIDI File parsing and requires a positive-velocity note-on or another channel event before dispatch. Controller/program/pitch-only MIDI remains eligible for host import. Malformed, metadata-only or note-off-only files return the error `invalid_file`, without placing a hold. Use `clips.insert` for intentional silence. This preflight does not verify decoded host notes, multitrack placement or tempo metadata behavior. Other file formats retain host-side interpretation. An import already dispatched without an observed content transition leaves a hold, released only by an observed completion or by `ack` after you inspect the slot; there is no automatic reset for possible late writes.
 
@@ -464,56 +280,11 @@ Observed on 6.1.4: right after `tracks.group`, the new group's own parent proxy 
 
 There is no `tracks.move`. Probed on 6.1.10 (API 25): `InsertionPoint.moveTracks` of a track's `before`/`afterTrackInsertionPoint`, given a bank track, dispatched and changed nothing, both for a top-level reorder and for a move into a group (the tree read back unchanged; `moveDevices` is the one that works). The public API has no other track move, and `Application.createAudioTrack` is the only track factory, so a track is placed in a group at creation (`tracks.insert` with an anchor inside the group) and an existing track cannot be moved in.
 
-**`tracks.insert` with groups.** `Application.createAudioTrack/createInstrumentTrack/createEffectTrack(position)` insert into the root group's main or effect list (`kWY.cfM(track, min(position, count), …)` and `kWY.cfM(index, …)` in the inspected binary). A `position` anchor `{before|after: trackRef}` is turned into the anchor's top-level ordinal in its list; in a grouped project that ordinal counts only top-level tracks: a group counts once, its children do not. Insertion is refused (`unsupported_scope`, no factory) only while `tree.complete` is false. Otherwise attribution additionally requires the new track to be observed top-level at the expected top-level ordinal of its list. A new track observed inside a group, at another index, or a group appearing during a flat-project insertion is never named and stays `unknown`. `insertion.parentScope` is `top_level_of_grouped_project` or `flat_project`. A hold `tracks.insert` blocks further inserts and groupings until `ack`.
-
-**`tracks.group`** `{targets:[1–1024 distinct track refs], name?}` creates one group containing exactly those tracks without using the UI selection. The tracks must be adjacent siblings of one parent, in order (top level or the same group); otherwise `invalid_params`/`unsupported_scope` before anything is dispatched. After Redo of a named group it comes back collapsed and its children are not listed until it is expanded (a bank limitation). Effect and master tracks are refused (`unsupported_scope`). Needs observed recording and arranger automation write off, a complete window with at least one free track slot (room for the group) and `tree.complete`; another insertion or grouping in flight is `busy`, a running launcher cursor operation `busy` (it holds the selection lease the grouping takes).
-
-- **Native operation.** Gated like the other private bindings: the exact supported Bitwig version and hashed JAR (`host.json`), else `native_unavailable`. On the native document thread it resolves each bank proxy (`ControlSurfaceProxy.getDeepestTarget`) to a native track (`zwV`), corroborates its UUID (`RYd.kFU()`, or a group's channel alias `kWY.TD2().kFU()`, matching the public channelId), takes the common parent `RYd.QNk()` (must be one `SC` group), and checks owning-project/context lifecycle. It then calls `SC.MRY(List)`, the model operation behind the track-group command `group_tracks(tracks)`.
-- **What the native operation does.** In one undoable transaction it creates a group at the first listed track's index, copies that track's color, expands it, moves the tracks into it in list order, and selects the new group. Tracks are passed in flat order, so their order is kept. When tracks hold plug-ins, Bitwig may first save plug-in states asynchronously, so observation waits up to 3 s within the deadline. With `name` the extension opens one outer transaction `g2L.cfM("Group Tracks", false)` around `SC.MRY(List)` and the group's own setter `iYN.d_(String)` (the call the public `setName` ends in): the transaction manager reports only the outermost begin and end to the undo recorder, so grouping and naming are one Undo step. Found by inspecting the 6.1.4 JAR offline; the native check is in the pull request.
-- **Verification** is public: exactly one new UUID in the window, of type Group, whose parent is the original parent; every requested track's `parent` is the new group; every other track's parent is unchanged. The requested tracks keep their relative order. All of this must be seen in two consecutive observations. The result is `{ref (the group), verification:"api_readback", group:{children (track refs), parent, nativeOperation, nativeUndo:true, undoGrouping, selectionSideEffect}}`. With `name`, `fields.name` reads the group's observed name back (`applied`, else `unknown`/`not_observed`).
-- **Unknown outcomes.** A dispatched grouping that is not attributed is an `unknown` result with a `reason` (`not_observed`, `target_changed` or `side_effect`). It holds both `tracks.insert` and `tracks.group` (refused `unresolved`): inspect `tracks.list`, then `ack` the hold; never retry.
-- **Not covered:** moving tracks into an existing group, grouping effect tracks, and group-owned effect tracks as targets (they are listed with their parent). Ungrouping is `tracks.ungroup` below.
-
-### Convert and ungroup (version-gated)
-
-The guide offers Convert to Audio/Instrument/Hybrid Track and Ungroup in the track header's context menu; both act on the selected tracks. The public API has neither, so both are native commands, gated like the other private bindings (exact Bitwig version and hashed JAR, else `native_unavailable`). Both need recording and arranger automation write off and take the selection lease (a running launcher cursor operation is `busy`).
-
-- **`tracks.convert`** `{target, to: hybrid|audio|instrument}` on an audio, instrument or hybrid track (others are `unsupported_scope`). On the native document thread the extension reads the project's track selection, selects the target alone, dispatches Bitwig's own command id through the selection's command descriptor (6917 instrument, 6918 audio, 6919 hybrid; the same ids on 6.1.4 and 6.1.7), and sets the previous selection back. The command keeps the track's UUID, so the ref stays valid; Bitwig may rename the track (e.g. "Inst 5" becomes "Hybrid 5"). Hybrid keeps audio and note content. Bitwig enables a conversion only when it drops no content (observed on 6.1.7: a hybrid track with audio clips converts only to audio, with note clips only to instrument, with both to neither); the extension applies that rule first, from the track's own content: the live predicates Bitwig's rule itself uses (`track.player` has audio clips / has note clips, over the track's clips) rather than the menu's enabled state, which is cached per selection and lags behind clip changes (observed on 6.1.7). To audio needs no note clips, to instrument no audio clips, to hybrid always works. A refused conversion selects and sends nothing and returns `not_applied`/`host_refused` with `hasAudioClips`, `hasNoteClips` and `next` (remove those clips first). Verified by the public `trackType` reading the requested type (`api_readback`).
-- **`tracks.ungroup`** `{target}` on an expanded group track, with `tree.complete` (a collapsed group's tracks are not in the bank, so it is `not_ready` with the fix to expand it; Bitwig restores a group collapsed after Undo). The extension calls the group's own ungroup operation (no selection needed to run it). The children move into the group's parent at its place, in order; nested groups stay groups; the group track and its devices are removed. Bitwig then selects the last moved child, so the previous selection is set back (without the removed group). Verified by the group leaving the bank and every former direct child now reporting the group's former parent, every other parent unchanged and the children in their old order, on two consecutive polls. The result lists `children` (refs) and `parent` (null at top level).
-- **One Undo step.** Each command runs inside one outer native transaction (`Convert Track`, `Ungroup`); the transaction manager reports only the outermost begin and end, so one Undo reverts the call. Undo does not restore the selection.
-- **Selection.** `selectionRestored` is true when the selection reads back as exactly the tracks selected before (the converted track counts as itself). When false, the result adds `selectionNote`: the command's own selection remains; tell the user. `native.selectedTracksBefore` is how many tracks were selected.
-- **No hold.** Unlike `tracks.insert`/`tracks.group`/`tracks.duplicate`, convert and ungroup place no hold and need no `ack`: they add no track whose later appearance could be misattributed, and the result reads the type or tree back directly.
-- **Unknown outcomes** (`not_observed`, `target_changed`) mean inspect `tracks.get`/`tracks.list` before another edit; never retry. Observed on a 6.1.7 probe (five runs each): convert to hybrid kept the UUID and the notes and added one Undo step; the group's ungroup operation added one step and replaced the selection with the last moved child.
-
 ### Arranger clips (version-gated)
 
 The guide places clips on the timeline by dragging from the Browser "to the desired timeline position" ([arranger clips §5.1.1](https://www.bitwig.com/userguide/latest/arranger_clips_and_the_browser_panel)). It copies launcher clips to the arranger by dragging them onto a track's timeline ([acquiring launcher clips §6.2.2](https://www.bitwig.com/userguide/latest/acquiring_and_working_with_launcher_clips)). It moves and resizes clips by dragging their body and edges (§5.1.2–5.1.4).
 
 The public controller API has no arranger-clip enumeration or creation. `ControllerHost.createArrangerCursorClip` only follows the UI-selected clip (used by the selection edits below). These methods therefore use exact native bindings behind the same version/JAR-hash gate (`native_unavailable` otherwise). They reach the clips on one track's **main clip lane** without selecting anything:
-
-- player track `ynF.HVx()` → lane `Tsu`;
-- `sru.iAj()` → note-clip timeline `VDz`, which holds instrument (`kOI`) and audio (`Nbl`) clips;
-- events `qIe.cfM()`, in event order (creation order on 6.1.4, not start order); `arranger.list` sorts them by start.
-
-| Method | Parameters / operation |
-|---|---|
-| `arranger.list` | `target` (track ref) optional; read-only; `format=timeline` renders it as text (below). Without `target` it reads every existing Audio/Instrument/Hybrid track of the track window (one native lane read each, inside one native job); clips are in track order, then by `start`. `clips:[{ref, start, length, end, bar, name, kind:"instrument"|"audio"|"other", muted, loopEnabled, loop:{start, length}, playStart, playStop}]`, `count`, `markers:[{ref, name, beat}]` and `markersComplete` (the `markers.list` rows and its `observationsComplete`), `tempo` (bpm), `timeSignature`, `window` (the track window); `ref` is `{kind:"clip", track, lane:"main", start, name}`. `bar` follows the transport's time signature lane (`automation.points.get`, owner `{kind:"transport"}`, id `timeSignature`): each stretch counts bars of `numerator * 4 / denominator` beats at the signature in force there, the lane's first point's also before it (fractional off a bar line; how Bitwig numbers bars after a change off a bar line is not yet observed). `barSource` says where bars came from: `timeSignatureLane` (the lane has points), `currentTimeSignature` (it has none: the current public time signature) or `currentTimeSignatureLaneUnread` (the lane could not be read: no binding, or the transport changed under the read; bars use the current public time signature). `bar`, `tempo` and `timeSignature` are null until the transport has reported them. Start/length are `SMz.x3t()`/`asx.nfq()`; timing uses the same native properties as `clips.get`. No stopped transport needed |
-| `clips.insert` (arranger) | `to:{track, start}` (0–4194304), `length` (1/128–65536), `name` (1–128), optional `notes` (1–256 note records with their operators and expressions, beats from the clip start, must fit `length`; the [note rules](#note-rules) apply) and `channel` (0–15, default 0, only with notes). Instrument tracks only. Inside one project transaction it builds the clip with `g1d.cfM(start, length)`, inserts it with `PSn.cfM(event, false, false, null)` ("Insert Event", without the range-clearing overwrite), names it with `Ob.g_(name)` and adds each note with `AGr.MRY(n1.cfM(beat, duration, velocity/127), channel, pitch, null)` ("Insert Note"; the row factory `YeP.TMF(channel, key, create)` takes the channel first and asserts 0..15). Readback: exactly one new clip, the created object, at the requested start/length/name; every note row of the clip (`YeP.wGc()`) is read back with channel, key, beat, duration, velocity, operators and expressions |
-| `clips.copy` (to arranger) | `from` (launcher clip ref), `to:{track, start}` on the same track. Copies that occupied slot onto the track's arranger lane through Bitwig's copy-launcher-clips-to-arranger operation: `shO.cfM([slot], slot, start, i3D.COPY, false, null, null)`, a unique copy rather than an alias. The slot must be on the track's main lane. The copy's length is the clip's arrangement length `zZi.Mb2()` (`expectedLength`). Readback: exactly one new clip at `start` with that length |
-| `clips.copy` (arranger to arranger) | `from` (arranger clip ref), `to:{track, start}` on any Audio/Instrument/Hybrid track (a note clip needs an Instrument or Hybrid track, an audio clip an Audio or Hybrid track, else `unsupported_scope`; any overlap at the destination is `overlap`; all before anything changes), optional `alias:true` on the source clip's own track only (another `to.track` is `unsupported_scope` before anything changes: Bitwig does not share a pattern across tracks; a cross-track alias did not read back as one, native E2E on 6.1.4 and 6.1.7). In one project transaction ("Copy Arranger Clip"): the clip's own copy `SMz.zxZ()`, its start set (`SMz.wGc`) and inserted into the destination timeline (`PSn.cfM(event, false, false, null)`), as Bitwig's own time range copy does; a plain copy is then made unique (`t3q.wNO()`, which Bitwig's copy engine calls for a copy and not for an alias). Readback: exactly one new clip, the inserted copy, at `start` with the source's length and name, and pattern identity (`zZi.gCt()`): a copy uses a pattern of its own and the source's is unchanged; an alias uses the source's (`aliasOf` names the source). `pattern:{clips}` is how many clips use the new clip's pattern (`T2.Hnt()` → `Iwu.cfM()`). Nothing is selected (`selectionSideEffect:"none"`); `undoGroupingVerified:false` |
-| `clips.copy` (arranger to launcher) | `from` (arranger clip ref), `to` (a slot ref of the clip's own track; another track is `unsupported_scope`, a taken slot `target_exists`, a scene the project does not have `target_not_found`, all before anything changes). Bitwig's paste of arranger clips into a slot takes its clips and anchor from the clipboard and calls a model method; the call is made directly with the clip: `vna.cfM([clip], clip, SUv.MRY([clip]), lane, scene, false, false, null, null)` (copy, not alias; no track mapping; no selection; no completion, the one place the paste selects the new slot). On the clip's own lane it runs in its own transaction ("copy arranger clips to clip launcher") and the copy is in the slot when it returns; the launcher and arranger selections and the scene count read unchanged and one Undo removes the copy (C1 native probe, 6.1.4 and 6.1.7); the call does not use the clipboard (code path). Readback: the slot holds a new clip with the source's name, kind and length; the copy's loop is turned on. Result `ref` (the launcher clip), `clip` (its values), `source` (the arranger clip ref), `selectionSideEffect:"none"`, `undoGroupingVerified:false`. The slot is held from dispatch until the readback; an unknown copy keeps it held until `ack` after `launcher.list` |
-| `clips.copy` (scene to arranger) | `from` (scene ref), `to:{start}`. Every Audio/Instrument/Hybrid track of the track window whose slot in that scene holds a clip takes part (none: `target_not_found`); a held slot is `unresolved`. Bitwig's copy of launcher clips to the arranger (`shO.cfM(slots, slots[0], start, i3D.COPY, false, null, null)` on the first track's lane, the binding of the single-clip copy) is given all those slots in one call: with the anchor's own lane as the target each slot maps onto its own track. Bitwig lays every clip of the scene at the longest clip's arrangement length (a 4- and a 2-beat clip beside an 8-beat one become 8 beats; PR 191 native E2E, 6.1.4 and 6.1.7), so every track is checked first over that length (an overlap on any is `overlap`, nothing changes). Readback per track: exactly one new clip at `start` with that longest length. One Undo step; nothing selected (C1 native probe, 6.1.4 and 6.1.7, two tracks); the call does not use the clipboard (code path). Result `scene`, `clips` (per track `{ref, clip}`), `selectionSideEffect:"none"`, `undoGroupingVerified:false`; an unknown outcome holds arranger writes like any arranger write |
-| `clips.copy` (range to scene) | `from:{range:{tracks, start, end}}` (the `arranger.time` range shape), `to` (scene ref). The model method behind Bitwig's "copy arranger time selection to clip launcher" (`vna.cfM(project, lane, scene, lanes, lane, start, end, SUv.cfM(lanes), false, null, null, null)`, with the first listed track's lane as target and anchor so each lane maps onto itself) in one project transaction ("Copy Arranger Time Selection to Clip Launcher"; the call has none of its own). Each lane's clips in the range become one launcher clip as long as the range (two clips make one, named `""`); a lane with nothing in the range gets none. Refused before anything changes: a clip crossing `start` or `end` (`invalid_params`, as `arranger.time`; how Bitwig copies it was not probed), a taken slot on any listed track (`target_exists`), no clip in range on any track (`target_not_found`), a missing scene (`target_not_found`; scenes are never added). Readback per track: the slot holds a new clip as long as the range, or stays empty when the track had nothing in range. The call does not use the clipboard (code path); the selections and the scene count read unchanged and one Undo removes every new clip (C1 native probe, 6.1.4 and 6.1.7). Result `scene`, `clips` (per track `{track, ref, clip}`, `ref`/`clip` null for a track with nothing in range); every listed slot is held from dispatch until the readback |
-| `clips.set` / `clips.move` / `clips.delete` (arranger) | `target` is the arranger clip ref, located on the lane by its start and name: no clip starting there is `stale`/`target_not_found`, another name there is `target_changed` with `current`. `clips.set {length}` (`asx.lYc`, start kept) then `{name}` (`Ob.g_`), `clips.move {to:{start}}` (`SMz.wGc`, length kept; `to.track` naming another track is the cross-track move below), `clips.delete` (`PSn.cfM(Collection)`, "Delete Events"). Move/resize/rename run in their own project transaction (`g2L.cfM(label, false)` … `g2L.cfM(false)`). An already-matching value is not rewritten (`already_matched`). `expect` compares `name` and `length` first. `muted` runs after them as its own native step (`note.muted` / `note.setMuted`, the mute accessor Bitwig's notes and clips share; project transaction "Mute Arranger Clip" or "Unmute Arranger Clip") and is read back natively: `arranger.list` rows carry `muted`. After them, `loopEnabled`, `loop:{start?, length?}` (as `arranger.list` reads them), `shuffle` and `accent` go through the arranger cursor clip, a selection edit (below); each has its own field outcome (`shuffle` and `accent` are read back from the cursor clip, not natively). Play start and stop are not written: on 6.1.4 and 6.1.7 the cursor clip's play-stop setter does not set the clip-time value (`playStop:4` read back 2 with the loop on; with the loop off it shortened the clip) |
-| `clips.move` (to another track) | `target` (arranger clip ref), `to:{track, start}` with another track: the same checks as an arranger copy, then in one project transaction ("Move Arranger Clip") the clip's copy is put on the other track's lane and the clip deleted (`PSn.cfM(Collection)`). The moved clip keeps its content (its notes read back equal after the move) but not the source's pattern object (PR 182 native E2E, 6.1.4 and 6.1.7), so whether an alias stays an alias after a move is not established. Readback: one new clip on the destination with the source's length and name, and the clip gone from its own lane; `ref` is the new ref; `previous` is the clip's record before the move (`{ref, start, length, end, name, kind, …}`), the same shape the same-track move returns |
-| `notes.get` / `notes.set` (arranger) | The same record, range rule and native binding as a launcher clip; the clip is located by start and name on its lane and nothing is selected; one Undo step. No public path: without the binding the result is `native_unavailable`/`host_mismatch` |
-| `clips.transpose` / `clips.quantize` (arranger) | A selection edit through the arranger cursor clip (`Clip.transpose`, `Clip.quantize`), note clips with notes only. Verified by native readback: transpose, every note of every channel moved by `semitones`; quantize, the same notes apart from their starts with a start moved (amount 1 with nothing moved is `unknown`/`not_observed` without a hold). Result `compared {notesBefore, notesAfter}` |
-| `clips.quantize` (arranger audio clip) | Bitwig's Quantize Audio without its dialog: the arranger clip selection's item handler runs the dialog's Quantize Audio on the clip alone, in Bitwig's own one Undo step, synchronously, moving beat markers on the clip's transients toward the grid by `amount` (the position amount). It reads the project's Quantize Audio settings, and the public path that takes settings as values needs a non-public adapter, so those settings take the values of fresh settings (Bitwig's defaults: grid 1/16, sensitivity 1, start amount 1, end amount 0, no swing or humanize, existing beat markers kept, the editor grid not used) with `amount`, `grid` and `sensitivity` applied, for that one call only: they are put back property by property right after it in the same native task, also when the call fails, and read back (`settingsSideEffect`: `restored`; `changed` with `settingsChanged`, the properties that differ; `unknown` when they cannot be read). They are not part of the Undo history and do not mark the project modified (X12g probe, 6.1.7). Accepted residual: if Bitwig itself dies during that one synchronous call, the project's settings keep the fresh values (they are the dialog's remembered values, nothing else). Nothing is selected, and a clip the user selected stays selected (observed on 6.1.7). Bitwig computes the markers' tempos after its Undo step, so the clip's beat markers (the committed warp points of each audio event: sample time and tempo) are read natively until every tempo is set, then compared with before: changed is `applied` (`native_readback`, `compared {markersBefore, markersAfter}`); set and unchanged is `unknown`/`not_observed` without a hold at any amount (probably already quantized to this grid); markers still unfinished at the deadline are `unknown` and hold arranger writes. `grid` or `sensitivity` on a note clip is `unsupported_scope` |
-| `clips.transform` (arranger) | `reverse` on arranger note and audio clips is not a command: in one project transaction ("Reverse") the clip event's own reverse runs (`clip.event.reverse`, given the project's arranger editor; the call Bitwig's Reverse makes on each selected clip), nothing selected or focused (6.1.10). It mirrors the clip's content: a note at beat b lasting d in a 4-beat clip moved to 4 − b − d, and each audio event's sample start and end swap (rendered audio played backwards, one Undo step; 6.1.10 native run). Only the clip's own content is mirrored: arranger automation and an automation clip over the same span stay as they were (6.1.10 native run). Verified by the notes reading back mirrored in the clip's loop, or its play range when it does not loop (a note at b lasting d at start + end − b − d; operators and expressions are not compared, since Reverse also reverses expression curves) (`compared:{notesBefore, notesAfter}`; a note clip without notes is `not_applied`/`no_notes`, nothing sent) or every audio event's sample range read back swapped (`compared:{events}`); otherwise `unknown`/`readback_mismatch` with arranger writes held. `legato`, `quantizeToKey` on arranger **note** clips: Bitwig's clip command under arranger focus. Focus moves to the arranger timeline (`aYp.SI()` → `aFm.Lcd()`, read back) before the clip is selected, and both are asserted again right before the dispatch (not reached: `not_applied`/`not_ready`). Verified by the notes changing. `focusSideEffect` `restored` or `arranger`. Arranger audio clips are refused before anything is selected: in the native run, `normalize` and `gain` on an arranger audio clip ran on the previously selected clip, so `normalize` and `clips.gain` are launcher-only. While the arranger holds a time selection, only the first arranger command is taken; later ones are `not_applied`/`not_ready` until a clip click clears the time selection (6.1.7). `makeUnique` on arranger clips (note or audio) is not a command: in one project transaction ("Make Unique") the clip is made unique (`t3q.wNO()`), nothing selected or focused; a clip whose pattern no other clip uses is `already_matched` with nothing written. Verified by the clip's pattern changing and being used by it alone (`pattern:{clips:1}`); every target is located before any is written |
-| `clips.split` | `target` (arranger clip ref), `at` (1–1024 arranger beats, increasing, each strictly inside the clip, else `invalid_params` with nothing sent). Bitwig's Split on the arranger time selection (`wyB.Nnn()`): for each point the selection's lanes are set to the clip's lane and its range to the point (S2: Split cuts at both ends of the range, once when they are equal; the play-head plays no part), all in one project transaction, so one Undo step (not verified: `undoGroupingVerified:false`). No focus moves. Readback: one more clip per point, a clip spanning each consecutive pair of edges; `ref` is the first part, `created` the refs of the others. The time selection is put back with the clip selection |
-| `arranger.selection.get` | none. The arranger clip selection (`selection.panel.objects`, its items) and time selection (`selection.panel.time`: its lanes and `from`/`to`), mapped by identity onto the main clip lanes of the window's audio, instrument and hybrid tracks: `clips` (arranger.list rows with refs) and `time` (`{tracks, start, end}`, or null when no lane has one; `lanesElsewhere` counts time-selected lanes that are not main clip lanes, such as automation or take lanes); `selectedElsewhere` counts selected clips outside those lanes. It is the arranger editor's model selection: Bitwig's selection-based commands run on the focused panel's selection and the Inspector need not show it. It reads what the user selected in the GUI too (native probe, 6.1.10: a time range drawn with the mouse read back with its lane and its range as the Inspector's Time Range showed it) |
-| `arranger.selection.set` | `clips` (0–1024 arranger clip refs; replaces the clip selection, after emptying the time selection, because a time selection keeps a clip selection from taking, X9a) or `time` (`{tracks, start, end}`; Bitwig then empties the clip selection, 6.1.10), one of them. Read back as `arranger.selection.get` reads: `applied`, else `unknown`/`readback_mismatch` with nothing held (selection is not project state and not in the Undo history). Do not combine it with a selection-based Bitwig command or `actions.invoke`; edit with the selection-free clip methods, which take refs. Native probe (6.1.10): it sets the model selection the arranger draws, but Bitwig's own commands run on the selection of the panel that has keyboard focus: after setting the selection with nothing focused, the `reverse` action changed no clip (a note at 0 in a 2-beat clip stayed at 0) and the Inspector still said "No item selected". `clips.consolidate` with a selected target reports `selectionSideEffect: replaced`, the target being gone. This is why the clip edits here call the model directly instead of selecting and dispatching. The launcher is not covered: its public API selects one slot at a time and its selection is not read |
-| `arranger.time` | `range:{tracks, start, end}` (1–1024 distinct track refs, `end` after `start`), `op`: `insertSilence`, `remove` or `duplicate`. The lanes are read first and the clips each one is expected to hold afterwards are worked out: `insertSilence` moves clips from `start` on later by `end-start`; `remove` deletes clips inside `[start, end)` and moves later ones earlier; `duplicate` copies clips inside to `end` and moves later ones later. A clip crossing `start` (or `end`, for `remove` and `duplicate`) is `invalid_params` with nothing changed. Then the arranger time selection (`wSr.Z1C()`) gets the tracks' main lanes and the range (`Bg1.cfM(Collection)`, `wyB.cfM(start, end)`, read back, else `not_applied`/`not_ready`) and Bitwig's own Time menu call on it runs: Insert Silence `wyB.E1b()`, Remove Time `zRo.fex()`, Duplicate Time `zRo.Wbp()` (each one named transaction: "Insert Empty Arranger Time Range", "Delete Arranger Time Range", Duplicate Time). Readback: every listed lane holds exactly the expected starts, lengths and names, else `unknown`/`readback_mismatch` with arranger writes held; `tracks:[{track, clips}]` lists the lanes after. The time selection and clip selection are put back (`selectionSideEffect`; a selected clip the command deleted is left out and reported `replaced`), then the play position, which Bitwig moves to the range (`range.start` for Insert Silence, `range.end` for Duplicate Time; native E2E 6.1.4), is set back and read back (`positionSideEffect` `restored` or `moved`). A track that is not Audio, Instrument or Hybrid is `unsupported_scope`. Native E2E (6.1.4): all three ops left the listed lanes as expected, an unlisted track, the markers and the tempo unchanged; Duplicate Time's copy is not an alias. Cut and Paste Time use the clipboard and are not offered; Wrap is not offered |
 
 **Arranger selection edits** (S2): the clip is located on its lane and checked (kind, value rules, `expect`) before anything changes; then the user's arranger clip selection and time selection are recorded (once per call; a batch's entries share it), the clip is selected alone in the arranger clip selection (`AJH.EV()` → `tWF.iAj()` → `wSr.dnz()`, set with `Bg1.cfM(Collection)`, read back with `zRo.FzB()` and the clip cursor `zRo.Bws()`). A cursor-clip edit first empties the clip selection and sets its clip cursor to none (`zRo.MRY(null)`), waits until the API arranger cursor clip is observed empty, then selects the clip and waits until the cursor clip shows its track, loop and play values (either wait timing out is `not_applied`/`not_ready`, nothing sent); the clip cursor is put back with the selection. Residual: the API's observed values arrive one host push behind the document, so a stale observation inside that one push could still let the write reach the previous cursor target; the native readback of the target then does not match and the result is `unknown` with arranger writes held, never a false `applied`. Afterwards both selections (and focus, for a command) are put back on their own short operation, which never changes the outcome: `selectionSideEffect` `restored` or `replaced`. Selecting the clip moves Bitwig's play position (to the clip start; a split, to the cut) on 6.1.4 and 6.1.7, so the position read before the call is then set back on its own short operation and read back: `positionSideEffect` `restored` or `moved`, never changing the outcome. Residual: the position readback can pass on an observation one host push stale; no extra wait is added, because some edits never move the position. Writes need what every arranger write needs and share its quarantine. Native X9a E2E (6.1.7, core on 6.1.4) proved notes, transpose, quantize, the loop fields, reverse, legato and quantizeToKey on the arranger selection, and split.
 
@@ -546,348 +317,27 @@ One cell is one bar at the current time signature (4 beats, with a note, when it
 
 **Not covered:** take/comp lanes, other clip lanes, group-track (meta) clips and effect/master tracks. Which clip, fade and automation clip tasks are supported, and which are natively verified, is in the generated capability map: [arranger clips](docs/capabilities.md#arranger-clips), [audio events](docs/capabilities.md#audio-events) and [automation](docs/capabilities.md#automation). Offline, every binding resolved against the inspected 6.1.4 JAR. Native behavior is established only by the native tests listed in VERIFICATION.
 
-### Arranger automation points (version-gated)
+### Grid concepts
 
-The guide draws arranger automation in a track's Automation Lane section: "double-click any area of the automation lane" creates a point, and ALT-double-clicking a transition resets it "to linear interpolation" ([automation, ch. 9: The Arranger's Automation Lane Section; Drawing and Editing Automation](https://www.bitwig.com/userguide/latest/automation)). The public controller API cannot read or write points (only `hasAutomation`, `deleteAllAutomation` and touch), so these methods use exact native bindings behind the version/JAR-hash gate (`native_unavailable` otherwise). Paths follow Bitwig's own model tests and lane seeding:
+Callers reach a Grid through `grid.describe`, `grid.export`, `grid.render`, `grid.apply` and `grid.probe`; the host methods they compose (`grid.get`, `grid.modules.*`, `grid.connections.set`, `grid.parameters.set`, `grid.voicing.*`, `grid.catalog`) are `expose: false` and cannot be called.
 
-- player track `ynF.mvz()` → lane set `euS`; parameter reference `eD.cfM(bDH)`; find lane `LEn.Hnt(z2y)`;
-- create lane `YW.MRY(z2y, false, false, false)` ("Add Automation Lane" without the seed point at the current value or the UI reveal);
-- `lkr.LaE().tSS()` → point timeline `PQT`; points `qIe.cfM()` (`hMP`, ordered by beat): beat `SMz.x3t()`, value `vcm.cfM(point)` through the lane range `PQT.wGc()` (an `aL`, normalized 0..1), interpolation `dfo.FzB()` (`jRs` HOLD/LINEAR), curve `hMP.dU_()`, spread `dUn.dS_()` (a decimal point's `decimal_value_event/spread`, kept in the range's plain units: Bitwig's own Adjust Spread clamps it to 0..max-min; reported divided by that span, `aL.UNj()` − `aL.FzB()`, so 0..1 like the value: observed natively on track volume and EQ-5 frequency, gain and Q; other decimal ranges map linearly (offline, 6.1.7 bytecode); option and time signature points have none; 6.1.7 `GiG.dT_()`);
-- new point `bU.MRY(beat, value, jRs, curve)` (the requested curve, else 0 for a new point and the kept curve for an updated one; the point clamps it to [-1, 1]), its spread `dUn.Hnt(spread × span)` when not 0 (the requested or kept spread, as for curve; 6.1.7 `GiG.sCA`), insert `PQT.cfM(point, index)`, delete `PSn.MRY(point)`;
-- display text, as the parameter itself shows it: the lane range maps normalized to plain (`aL.MRY(double)`, linear) and back (`aL.cfM(double)`, clamped to 0..1); `fY.cfM(gDs, plain, {ADD_UNIT_LABEL, LIMITED_LENGTH})` formats a plain value exactly as the controller's `rce.qFI()` display does, and `fY.cfM(String, gDs)` is the host's text-entry parser (6.1.7: `aG.Gef`/`aG.beI`, `gf.beI`; these keys are resolved on first use).
+The native compatibility gate accepts only the Bitwig versions `src/bitwig_agent/shared/host.json` lists, each with its exact loaded host JAR SHA-256; `status` with `detail:"full"` reports the gate result in its `grid` section. Unsupported or unresolved bindings fail closed: no guessed reflection names, GUI selection or fallback.
 
-Targets are parameter refs, as reads return them: a track's volume (`FNX.tSS()`, class `A` "Volume") or pan (`FNX.nfq()`, `mAq` "Pan") of its mixer channel `ynF.TbN()`, as `tracks.get` returns them (`{kind:"parameter", owner:<track ref>, id:"volume"|"pan"}`); a direct parameter of a device on the track or inside one of its chains, as `parameters.list` returns it (`{kind:"parameter", owner:<device ref>, id, name?}`; the device is walked to from its root device as `chains.list` does and the parameter is `jsd.MRY(id)`, its ref compared); or `{kind:"parameter", owner:<gridModule ref>, id:<parameter key in the grid.export spec>}`: a float (`Opy`) Grid module parameter on a top-level device of the same track. A Remote Control ref is `invalid_params`/`unsupported_scope` (`next`: `parameters.list`, the parameter it maps), and so is a modulator parameter. The parameter's owning track must be the track the ref names.
+**Strings.** A string panel's text is preserved exactly (empty, whitespace and Unicode, no trimming or coercion), bounded at 1024 UTF-16 units.
 
-**Transport lanes.** `{kind:"parameter", owner:{kind:"transport"}, id:"tempo"|"timeSignature"|"rootKey"|"scale"}` names one of the project's own lanes. The controller Project proxy's target is the project; its transport (`AJH.tHK()` → `SEJ`) has its own lane set (`wn.iSC()`) and parameters: tempo `wn.skE()` (`nby`), time signature `wn.jKQ()` (`vCA`) and the key signature's Root Key and Scale (`Tuv.NC()` → `Hz2.ODA()`/`vpw()`, as `project.key.get`). Bitwig's own `Issue6566Test` finds the Root Key and Scale lanes this way. Tempo's lane is decimal: write `{display:"128 bpm"}` or the normalized value (20–666 BPM). It stores only linear points with curve 0 and no spread: Bitwig reads a point written there with hold, a non-zero curve or a non-zero spread back as linear, curve 0, spread 0 (measured on 6.1.4 and 6.1.7, on a lone point and inside the lane alike; track volume keeps them), so such a point is `unsupported_scope` before anything is written; a step is two points at one beat. Root Key and Scale are option lanes (`aX`): `display` is the option label (`"D"`, `"Minor"`), `{display}` takes a label (a bare string is `invalid_params`), and a normalized value snaps to the nearest option (`aX.cfM(double)` → option value → `aX.FzB(int)`). The time signature lane (`bN`) stores a time signature code (`bN.cfM(double)`, code / 2^31-1) that Bitwig's codec formats and parses (`pHd.nVd(int)`, `pHd.cfM(String)`: `"7/8"`, `"3+3+2/8"`; -1 for text it cannot read); its points' values are written and compared exactly, by code (code / 2^31-1, which the range truncates back to the same code for every code), so it takes `{display}` or the `value` a read returned, and a read written back is `already_matched`. A normalized value is accepted only when its code is one a read could return: Bitwig's own validity check (`pHd.cfM(int)`, 6.1.7 `bMt.beI(int)`: numerator 1..99 in at most four groups of 0..63, denominator 2, 4, 8 or 16, ticks 8, 12, 16, 24, 32 or 48 and a multiple of the denominator) passes and its display parses back to the same code; anything else (`0.5`, say) is `invalid_params` before anything is written (an arbitrary code stored a nonsense signature on 6.1.7 and wedged Bitwig 6.1.4's main thread). A time signature point's value comes from its raw value (`dfo.tp2()`, the code): the range cannot normalize a point. Option and time signature points always hold with curve 0 and have no spread: `linear`, a non-zero `curve` or a non-zero `spread` there is `invalid_params`. A transport lane takes no `scope`. 6.1.7: `yrG.cHZ()`, `FHC()`, `rtH()`, `aS.beI(double)`/`MgQ(int)`, `bM.beI`, `bMt.gNZ`/`beI`.
+**Step tables.** Steps, Pitches, Gates, Probabilities and Accents read as `kind:"steps"`: the first `stepCount` entries of an `arrayLength` array (up to 256), each within -128..128 (a finite sanity bound; the shared native generators work in -1..1).
 
-**Launcher automation clips.** `scope:{clip:<launcher clip ref>}` (a clip `launcher.list` read, on the parameter's own track; another track is `invalid_target`) reads and writes the launcher automation clip under that clip on the parameter's lane, as Bitwig 6 plays it with the clip ([6.0 release notes, Automation Clips](https://downloads.bitwig.com/6.0/Release-Notes-6.0.html)). A lane has one launcher slot per scene: `lkr.ODA()` → `JQZ`, slot `JQZ.UNj(scene)` (`btv`), its clip `btv.BDm()` (`la1`), points `la1.tp2()` (`PQT`), in beats from the clip start; the launcher clip is resolved and guarded as for `notes.get`, and must be its track's slot at that scene (`xJo.Hnt(scene)`), as Bitwig's own "Create Automation Clip" pairs an automation slot with its track's slot. `lane.exists` is whether that automation clip exists. A point write needs the automation clip to exist (`target_not_found` with `next: "automation.clips.insert"` otherwise, nothing written); `automation.clips.insert` creates it with the lane's own "Create Automation Clip" (`cNX.MRY(scene, length)` → `lkr.cfM(int, double)`, as the empty automation slot's Create Clip command calls it): in one project transaction it adds the arranger lane when missing (a MIDI lane with its parameter, as for a write), then the clip (length: the launcher clip's), which takes the loop and play range of the track's clip at that scene (seen with a native probe read; the API does not report an automation clip's loop) and holds one linear point at beat 0 with the parameter's current value, Bitwig's own seed (write `range:"all"` to replace it). Bitwig's call changes no selection: it only refreshes the launcher slot selection when the new automation slot is already in it (`tWF.cfM(yZL)`); a selection of two slots and the cursor clip read the same before and after it (6.1.7 and 6.1.4), so the result reports `selectionSideEffect:"none"`. One Undo removes the clip with the lane it created (observed with a MIDI lane on 6.1.7 and 6.1.4). 6.1.7: `eIn.SQL()`, `uUV.unz(int)`, `u2l.Bqd()`, `eOj.mEL()`, `PiT.sCA(int)`, `STo.Gef(int, double)`; raw value `LCN.mEL()`.
+**Device voicing.** A Poly Grid has `voices` (1–64), `voiceStacking` (1–16), `monoMode`, `retriggerMode` and related fields, and only the fields that differ are written. A Note or FX Grid has no voicing model.
 
-**Clip automation.** The guide's clip automation is automation "attached to an Arranger clip instead of the track's timeline", and "When you are working with Launcher clips, all automation is done in clip editing mode" ([the Automation Editor Panel: Clip Editing Mode](https://www.bitwig.com/userguide/latest/the_automation_editor_panel)). Bitwig 6 keeps it in automation clips that belong to a note or audio clip: "Automation clips on the Clip Launcher will follow their parent note/audio clip", "Editing parent note/audio clip boundaries can affect automation clips as well" (Global Automation Behavior Follow or Lock, and each lane's When parent is edited), and pre-v6 "automation lanes within note/audio clips" are converted ([6.0 release notes, Automation Clips and Automation Editing](https://downloads.bitwig.com/6.0/Release-Notes-6.0.html)). In the 6.1 JARs the note and audio clip's own clip automation writers are empty (the note and audio clip base class overrides its four automation point writers with a bare `return`: 6.1.4 `pBi`, 6.1.7 `Pb`, 6.1.10 `GrV`, bytecode), and an arranger automation clip's parent is the note or audio clip around it on the track's main lane (6.1.10 `OfM.DIG()`). Track automation (the lane) and clip automation (an automation clip) do not mix over one range: Bitwig plays the clip instead of the lane there. So `scope:{clip}` names a clip's own automation clip: for a launcher clip ref the launcher automation clip under it (above); for an arranger clip ref (`arranger.list`, on the parameter's track) the arranger automation clip at exactly its place, read and written as `scope:{automationClip:{start, length}}` with the clip's start and length (content beats), which Bitwig's own model test (AutomationFollowPreviewTest) inserts at a note clip's place to get a following automation clip. The clip is located and guarded as for arranger clip edits; a clip that moves during the call is `target_changed`. A shorter automation clip inside the clip is not its own one here: address it with `scope:{automationClip}`. `automation.clips.insert` with an arranger clip ref inserts at the clip's place as the `automationClip` scope does. Any automatable target can be clip automation, MIDI CC, pitch bend and channel pressure lanes included. What carries it along (observed on 6.1.10, 6.1.7 and 6.1.4): `clips.copy` from a launcher clip to the arranger puts an automation clip with the same points at the copy's place, a copy from an arranger clip into a slot puts one under the new slot, and a slot-to-slot copy carries it too, and `clips.delete` of a launcher clip removes it (observed on 6.1.10); Bitwig's own launcher copy copies the automation slots of the lanes that follow the clip (6.1.10 `uWV.sPF(true)` in `PBA`, bytecode). On the arranger the pairing is by place only; whether an automation clip goes along when its clip is edited is Bitwig's editing behaviour, and the arranger forms of `clips.move`, `clips.copy` and `clips.delete` apply it on the clip's own track. A lane follows on the arranger (`automation.lane.follows(true)`, 6.1.10 `uWV.sPF`) when its When parent is edited is Always follow, never when it is Always locked or Locked on arranger, and with Use editor setting while the project's Global Automation Behavior is Follow (bytecode); Bitwig's own editing takes the automation clips inside the clip's span on those lanes (6.1.10 `PBA`). In the transaction of the edit each one is moved by the clip's shift, copied (made unique, or an alias with `alias:true`) or deleted: it leaves its place with the lane content's Delete Events and lands the way Bitwig's own Wrap Related Automation places a new automation clip (`wyE.sxw(GrV)`): the lane content's points in its new range are cleared (`automation.laneContent.clearRange(start, end, false)`) and the clip is added (`event.list.add`). Before anything is written, an automation clip that would land on another automation clip on its lane is `overlap`. The result's `automationClips` lists each one read back at its new place with the same points (beat, raw value, interpolation and curve of each; `{from, to}`) or gone (`{from, deleted:true}`), and the automation clips on following lanes that cross the clip's edges, which stay where they are (`{from, crossing:true}`). A copy onto another track gets none and the source keeps them (`{from, copied:false}`): lanes do not map across tracks. A clip that has automation clips is not moved onto another track (`unsupported_scope`, nothing changes): Bitwig's own cross-track drag was not observed, and moving the clip alone would orphan its automation. `clips.set` resizing does not adjust them. What the lane content does around them (observed alike on 6.1.10, 6.1.7 and 6.1.4 with a volume lane holding points before and after the clip): where an automation clip lands, a hold point with the lane's value at its start and a linear point with the value at its end are added and the lane point before it turns hold, as for Insert Clip; where one leaves, the lane keeps its edge points and the point before it turns hold; a deleted automation clip's end point goes with it. The carried automation clip keeps its points (`pointsHash` unchanged). The keys bind on first use. There is no automation inside an arranger note or audio clip to write to instead.
+**Raw values.** A raw write takes the kind's own token: JSON `true`/`false` for a boolean, a signed 32-bit integer for an integer, the option's **value** (not its list position) for an enum, a finite number within the native range for a float. Nothing is coerced or clamped. For Hgx controls such as Attenuate VALUE, raw `0.5` is native `50%`; bipolar mode changes the raw minimum and is a separate operation.
 
-**Arranger automation clips.** An arranger lane's content is itself the timeline of its automation clips (`GVR` events, each a `la1` at `SMz.x3t()` for `asx.nfq()`, its points `la1.tp2()`); Bitwig plays a clip instead of the lane over its range. An arranger read lists them as `automationClips:[{start, length, playStart, loopEnabled, loop:{start, length}}]` (the clip timing `arranger.list` reports for a clip, `eib.Nnn()`). `scope:{automationClip:{start, length}}` names the clip at exactly that place on the parameter's lane (else `lane.exists:false`; a point write is then `target_not_found` with `next: "automation.clips.insert"`); its points are in content beats: a point at beat `b` plays at `start + b - playStart` while the loop is off, so points before `playStart` or after `playStart + length` are kept but never play (they are not refused). `automation.clips.insert` with that scope calls the lane content's Insert Clip, `CM.Hnt(start, length, null)` (6.1.7 `MzC.sCA`), as Bitwig's own AutomationClipStretchTest does, inside one project transaction that first adds the lane when missing; Insert Clip adds the new clip to a selection only when it is given one (bytecode), and none is passed. Only temporary probe code has observed this (runs `2026-12-02-010328-6.1.7` and `2026-12-02-011451-6.1.4`): an arranger selection of existing clips, the clip cursor and the time selection read the same before and after the insert. The CLI cannot set an arranger selection, so the E2E does not repeat it. What Bitwig does, observed on 6.1.7 and 6.1.4: the lane's automation over the range is copied into the clip (the lane points inside it and the values at its edges; a flat or empty lane gives one hold point with the value there), the lane points strictly inside are removed and lane points are added at the clip's edges, so the lane plays as before outside the clip (between touching clips no lane point remains); the clip's content starts at the bar line at or before `start`, so `playStart` is the rest (start 45 in 4/4: `playStart` 1), and its loop is off over its play range. One Undo removes the clip with the lane it created and restores the lane points: after an insert at 8/8 over lane points, the lane read back with its pre-insert `pointsHash` (runs `2026-12-02-022911-6.1.7` and `2026-12-02-023042-6.1.4`). A clip already at exactly that place is `already_matched`. One overlapping another automation clip is refused (`overlap`; Bitwig's Insert Clip would cut the other), and nothing is written. One that only touches another (16/8 and 0/8 beside 8/8) is inserted, and the neighbour keeps its place and its points (same runs). The readback needs the lane to hold exactly its earlier clips and the new one. the readback needs the lane to hold exactly its earlier clips and the new one. Without scope an arranger write never reaches behind a clip: a `range` reaching into one (`"all"` always does when the lane has one), or a listed point strictly inside one, is refused as `overlap` with `next: "automation.points.set"` and nothing written. Transport lanes take no scope; their automation clips are listed and guarded like a track lane's.
+**Connections.** Connections are stored native-model links, not a proven active signal graph: Note Grid with Enable All Expressions off shows fewer cables than the model holds. The reader does not infer activation from link existence.
 
-Lanes must be decimal, option or time signature lanes: others (boolean) are `unsupported_scope`.
+**Names and files.** Native names are not always inspector wording (`Hold Time` versus `Timeout`, `Clip Mode` versus `Clipping`). A `.sfz` file's `sample=` paths resolve relative to the `.sfz` folder, and an absolute path is appended to that folder, so keep the samples next to it and name them relatively.
 
-| Method | Parameters / operation |
-|---|---|
-| `automation.lanes.list` | `target` (a track ref; a group track's lanes live on its own channel). Read-only, native, no stopped transport needed; `native_unavailable` without the binding, never an empty list. One pass over the track's lane set (`track.channel.automationLanes()` → lanes in Bitwig's order), each lane's target parameter (`automation.lane.parameter`, declared by the lane's base class) matched by identity to the parameters `automation.points.get` addresses on that track: its volume and pan, the level of each send in the observed send window, each MIDI lane `tracks.get` lists as `midiLanes`, and the direct parameters of each observed root device. `ref` (the track ref), `lanes:[{target, name, count, pointsHash, automationClips, reason?}]` and `verification:"native_readback"`. `target` is the parameter ref `automation.points.get` takes unchanged, or `null` with a `reason` for a lane of a parameter this version does not map (a device inside a chain, a Remote Controls page, a modulator, a Grid module, a send outside the observed send window, a device outside the observed device window, or a track control other than volume, pan, a send level or a MIDI lane), so the lane is listed, never dropped; `name` is Bitwig's own parameter name, `null` when unreadable; `count` and `pointsHash` are those of the lane's arranger timeline as `automation.points.get` computes them (`pointsHash` is `null`, with `pointsHashReason`, for a lane whose values `automation.points.get` does not read, a boolean parameter's, and for a lane holding more than the 65536 points `automation.points.get` reads; such a lane is still listed and mapped; when two candidates are the same native parameter the first names the lane); `automationClips` is the number of arranger automation clips on the lane |
-| `automation.points.get` | `target` (a parameter ref as above), optional `scope:{clip}` (a launcher or arranger clip ref) or `scope:{automationClip}` (above), optional `range:{start, end}` (inclusive). Read-only, no stopped transport needed. `ref`, `automationClips` on the arranger (above), `lane:{exists, count, pointsHash}` (SHA-256 over every point's beat, value, interpolation, curve and, only when it is not 0, spread, so a lane without spread keeps the hash it had before spread was read; an empty or missing lane is `e3b0c442…b855`) cover the whole lane; `points:[{beat, value, display, interpolation:"linear"\|"hold", curve, spread}]` lists every native point in range in lane order, any number at one beat (a step is several points at one beat, the last carrying the shape of the segment that follows), as many as the message allows (`pointsInRange`, `truncated`); `display` is the parameter's own text for `value`, `curve` the bend of the segment to the next point, -1..1, `spread` the range (normalized like `value`, 0..1) in which Bitwig lets the point land anew on each pass, the Inspector's Spread ([6.0 release notes](https://downloads.bitwig.com/6.0/Release-Notes-6.0.html)); 0 on stepped lanes |
-| `automation.clips.insert` | `target` and `scope` (required: `{clip}` or `{automationClip:{start, length}}`) as `automation.points.get`. Creates the launcher automation clip of that parameter under that launcher clip, or the arranger automation clip at that place or at that arranger clip's place (above); when it is there nothing is written (`already_matched`). `applied` once the automation clip reads back (else `unknown` / `readback_mismatch`). Returns `ref`, `scope`, `lane:{exists, count, pointsHash}` and `points` of the automation clip, `automationClips` (arranger), `laneCreated`, `nativeUndo`, `undoGroupingVerified:false`, `selectionSideEffect:"none"`. Same requirements, holds and quarantine as `automation.points.set` |
-| `automation.points.set` | `target` and `scope` as `automation.points.get`, `points` (0–65536 `{beat 0–4194304, value, interpolation?, curve? -1..1, spread? 0..1}`, beats non-decreasing (points at one beat in order; Bitwig 6.1.7 holds three or more at one beat, so there is no per-beat limit and a read always writes back), inside `range` when it is `{start, end}`), optional `range` (`{start, end}` inclusive, or `"all"`), optional `expect:{pointsHash}` from a fresh get (mismatch: `stale`/`target_changed` with `observed`). The range rule: **without `range`** only the listed points are written (inserted, or updating the point in the same place) and nothing is removed; at a beat where the lane holds more points than are listed the write is refused with nothing written (an `invalid_params`/`invalid_target` error, "beat 8 holds 2 points (a step); list all of them in order, or give a range"), and listing more updates the lane's points in order and inserts the rest after them; **with `range`** the points with `start <= beat <= end` (every point for `"all"`) become exactly the listed ones; of two adjacent range writes the later one owns the boundary beat (list every point there to keep a step). `value` is normalized 0–1 or `{display:"800 Hz"}`, read by the host's own parser on the target parameter (a bare number reads in the unit the parameter shows: `{display:"50"}` where it shows `50.0 %`): text it cannot read, a number in another unit than the parameter shows, or text whose resolved value the parameter displays differently (the parser ignores an unexpected unit and reads text without a number as 0, measured on 6.1.4 and 6.1.7), is an `invalid_params`/`unsupported_unit` error; a value past either end of the parameter's range is an `invalid_params`/`out_of_bounds` error (as for `parameters.set`); both name the range as the parameter displays its ends, and nothing is written. Points are identified by beat and their order at that beat (lane order on the lane, array order in the request); omitted `interpolation`/`curve`/`spread`: without `range` they keep the value of the point at the same beat and order (a new point: `linear`, 0, 0); with `range` they are `linear`, 0 and 0. A point updated by value alone so keeps a spread set in Bitwig. Written beats and `range` bounds snap to a 2^-20 beat grid and values to a 1e-9 grid; order and range membership are checked on the snapped beats (two beats that snap together form a step). Points are compared on these grids (curve and spread too, as `automation.points.get` returns them), so points read back and written as `{beat, value, interpolation, curve, spread}` with `range:"all"`, or any request sent twice (a display resolves to the same value each time), are `already_matched`. Removed and updated points are deleted and the new ones inserted at their lane index (with the requested or kept curve) inside one project transaction (`g2L.cfM("Set Automation Points", false)` … `g2L.cfM(false)`); untouched points are not rewritten. A missing lane is created in that transaction; an empty request on a missing lane creates nothing. Bitwig keeps its own base point at beat 0 when a lane's last points are deleted: with nothing requested, that one point remaining counts as cleared (`applied`), and a lane holding only it is already cleared |
+**Unknown topology writes.** A topology write that returns `unknown` / `deadline` places no hold: the native load can still land after the request returned. Read the device with `grid.export` before writing again; never retry blindly. A native failure or unknown outcome quarantines topology writes on that device only, released by inspecting with `grid.export` and `ack grid:<device>`.
 
-**Shift a range of an existing lane.** `automation.points.set` with `shift: {range: {start, end}, offset?, scale?}` (start < end; replaces `points` and `range`, and takes `expect`) moves the existing points with `start <= beat <= end` to `displayed number * scale + offset` (defaults 0 and 1), in the unit the parameter displays (dB, Hz, %, the unit of `display` on a read): `offset: -3` on a volume lane lowers it 3 dB there. Each value is shifted as the number it displays, in the base unit (a `kHz` display counts in Hz, `ms` in seconds): the displayed number, already rounded to the display's digits, is multiplied by `scale`, offset, written as display text and read by the host's own parser, and the result is checked to read back as that text; the result lands at the display's resolution (0.1 dB, 1 Hz) and is clamped to the parameter's range, and `summary.clamped` counts the clamped values written, edge points included (a point at -inf dB stays). So `offset: 0, scale: 1` is not a no-op: it re-quantizes the points to the displayed digits. Only plain numbers in dB, %, Hz, s, st, ct, oct, bpm or degrees (or no unit) shift; any other display (a side such as `40 L`, a name, a ratio) or text the parser does not read back is `unsupported_scope`, and a non-finite result is `invalid_params`. The lane outside the range is unchanged: the write adds a point at each edge holding the value the lane has there (an edge on a point needs none), so the shifted section starts and ends with a step, not a ramp. An edge inside a hold or straight segment is split exactly; one inside a curved segment is `invalid_params` (move the edge onto a point). A range with no points inside is `target_not_found` (`shift` moves points, it does not draw), a stepped lane (time signature, options) `unsupported_scope`; the arranger-clip overlap rule is that of a range write. A shift is relative, so sending it twice moves twice: guard it with `expect`.
-
-**Group tracks.** A group track's lanes (volume, pan, sends, MIDI lanes and the parameters of devices on the group) are on its channel alias, the group's own master channel, and are addressed by the group's track ref like any track's; the playing group follows them (observed on 6.1.10). A group track holds no clip of its own, so `scope {clip}` with a group lane fails closed before anything is written (native run 6.1.10): a clip ref on the group track is `unsupported_scope` (`automation.points.set` and `automation.clips.insert`), a clip on another track `invalid_target`, an empty group slot `target_not_found`; the group's arranger lane reads back unchanged.
-
-**Send levels.** `{kind:"parameter", owner:<send ref from tracks.get>, id:"level"}` names a send's level lane on any track that has sends, a group track included. The send ref is located and compared as for `tracks.sends.set`; the controller Send proxy's target is the native send, and its level (`mixer.send.level`, 6.1.10 `Dnl.Fa()`, the parameter the proxy writes; bound on first use) is the lane's parameter. It takes every form a track parameter does: the arranger lane, `scope:{clip}` and `scope:{automationClip}`, and `{display}` values as the send shows them.
-
-**MIDI lanes.** A track's MIDI CC, pitch bend and channel pressure lanes are track-owned parameter refs: `{kind:"parameter", owner:<track ref>, id:"midi/<channel 1-16>/cc/<0-119>"}`, `"midi/<channel>/pitchBend"` or `"midi/<channel>/pressure"` (NRPN is not covered). `tracks.get` lists the existing ones in `midiLanes`; a group's MIDI lanes live on its channel alias (the group's own master channel) and are addressed by the group's track ref. The parameter is Bitwig's own MIDI parameter of that channel, type and number in the channel's MIDI parameter container (`ynF.iyL()` → `g3K`; 6.1.7 `yzh.FiU()` → `xQO`), looked up again by (channel, type, number) on every call because Undo and Redo replace it (`g3K.MRY(I,wsY,I)`, which never creates; 6.1.7 `xQO.Gef`). A read of a missing lane creates nothing (`lane.exists:false`). A write that needs the lane gets the parameter with Bitwig's get-or-create (`g3K.cfM(I,wsY,I)`; 6.1.7 `xQO.beI`) and adds the lane inside the same project transaction, so one Undo removes lane and parameter together and, unlike the UI's "Add MIDI lane", no seed point is added. The value is the message value: CC normalized `n/127` with display `0.0`..`127.0`, pitch bend normalized 0.5 = `0.00 %` (display `-100 %`..`100 %`; observed on 6.1.7). `{display}` needs the lane's parameter, so the write that creates a lane takes normalized values (`unsupported_unit` otherwise). Clearing a MIDI lane leaves Bitwig's beat-0 base point, which counts as cleared like on any lane. The lane's messages enter the track's device chain: plug-ins, hardware instruments and MIDI-reading modulators follow them; Bitwig's own instruments did not follow pitch bend from a lane (Polysynth with P. Bend → Expr., observed on 6.1.7).
-
-**Safety and evidence:**
-
-- **Writes:** need an observed stopped transport with recording and arranger automation write off (`Requires: stopped`). Track proxy, UUID, lane set, parameter (Grid binding re-guarded), lane and timeline identity, owning project/context lifecycle and model thread are checked before and after the native call. Decimal (`aL`), option (`aX`) and time signature (`bN`) lanes are supported; a transport lane re-checks the project proxy, transport and lane set, a launcher automation clip also the launcher clip, its slot and track and the automation clip's point timeline, an arranger automation clip the point timeline of the clip at its place.
-- **Readback:** the whole lane is read back: untouched points are the same native objects, the removed and updated ones are gone, and the lane equals the expected list (canonical beat, value, interpolation, curve, spread). Results add `previous:{count, pointsHash}`, `summary:{inserted, updated, removed, unchanged}`, `laneCreated`, `verification:"native_readback"`, `nativeUndo:true`, `undoGroupingVerified:false`.
-- **Unknown outcomes:** a mismatch is `unknown` / `readback_mismatch`; it and any other post-dispatch failure return an unknown result and hold further automation writes (`automation.quarantine`, refused `unresolved`) until you inspect `automation.points.get` and `ack` it. Reads stay available. Never retry.
-- **Values** are normalized through the lane's own range; whether they equal the public normalized volume/pan values of `tracks.get` is not yet observed natively.
-- **Planning** (expect, display values, the range rule, readback comparison) is the domain's; the native adapter only reads the lane and executes the deletes and inserts the plan names, in one transaction.
-
-`arranger.list` reads the time signature lane for its `bar` column; when that read fails it falls back to the current time signature (`barSource`). A missing lane of a parameter whose range is unsupported (boolean) reads as empty; writing it is `unsupported_scope`. The X11 bindings (transport, option and time signature ranges, launcher automation clips) and arranger automation clip creation bind on first use, so a failure there disables only those paths; the arranger automation clip listing also binds on first use, but every arranger read and write needs it (writes are guarded by it).
-
-**Not covered:** wrapping or flattening automation clips, moving or resizing arranger automation clips, transport lanes' automation clips (listed, not created or written), launcher automation clips of group tracks (a group's slots hold no clips), NRPN lanes, Remote Control and modulator parameters, non-float Grid controls, automation clip Seed, and automation mode/override state. Offline, every binding resolves against the inspected 6.1.4 and 6.1.7 JARs and the display bindings format and parse alike on both; native behavior of device-parameter lanes, curve writes and display values is not yet observed.
-
-### Track routing and device sidechains (version-gated)
-
-The guide's Track I/O Settings give each track an input chooser that "lets you select which signals are getting routed into the track" and an output chooser that "lets you select where the track's final audio is getting routed to" ([recording clips, Track I/O Settings](https://www.bitwig.com/userguide/latest/recording_clips)). Dynamics, Gate, Transient Control and plug-ins have a sidechain source chooser ([sidechaining tutorial](https://www.bitwig.com/learnings/sidechaining-tutorial-49/)); the Audio Sidechain, Audio Rate and Note Sidechain modulators take a project signal ([modulators](https://www.bitwig.com/userguide/latest/modulator/)). The public controller API exposes none of these as settable entries, so these methods use exact native bindings behind the version/JAR-hash gate (`native_unavailable` otherwise). They call the same model operations as Bitwig's own routing menus (`bhe`/`bhg` outputs, `bhv`/`bhy` inputs and sidechains), its DAWproject importer/exporter and its internal "Route input" command:
-
-- track proxy `getDeepestTarget()` → `zwV`; channel `zwV.JJY()` → `xJo` (a group's channel equals `kWY.TD2()` and carries the group's public trackId); identity `RYd.kFU()`;
-- output chooser `ynF.OnS()` → `j2s`: current `UZr()`, set `IwV(twn)` ("Change Routing Destination"), clear `wGc()`, accept check `MRY(Object)`; destinations are a channel's `Tfs()` (audio input, `DfX`) or `Ccl()` (note input, `WIv`);
-- input chooser `ynF.ADn()` and a device routing component's `GjM.eej()` → `lbA`: current `UZr()`, set `cfM(qy)` ("Change Routing Source"), clear `wGc()`, accept check `MRY(Object)`; sources are a channel's `LIl()` (pre-fader), `SLC()` (post-fader), `RbC()` (note output) and the project's `pHd.cCk()` (All ins), `JhA()` (computer keyboard), `tB1()` (on-screen keyboard); `w3i.rGR()` gives an entry's channel and `bCo.qm()` its name;
-- sidechain components: every `W2w` below the device found by `com.bitwig.ramona.core.zjj.cfM(device, W2w, null)` whose nearest device (`AVL.IwV(xlG)`) is that device, so nested chain/layer devices are excluded; kinds come from `W2w.cfM()` (`kCk` groups), `PBl.aA_()`/`UNj()` give `componentId`/`label`, `D3M` audio, `gjc` note, `aBN` plug-in audio, `NgI` audio-in; a modulator host is `tad` (`modulatorId` `tad.kFU()`), a Grid module host `rSf`.
-
-An entry is `{kind, track?}`, where `track` is a track ref (`{kind:"track", id, name}`, the name being the track's public name, since native bus names are blank or generic); a read's entry is copied verbatim into the write or into `expect`, and its display name is reported beside it (`name`, `sourceName`). Requestable output kinds: `none`, `track_audio_input`, `track_note_input`. Requestable input/sidechain kinds: `none`, `pre_fader`, `post_fader`, `track_notes` (each with the source `track`), `all_ins`, `computer_keyboard`, `onscreen_keyboard`. Input kinds also include two hardware entries, `{kind, id, name}`: `hardware_audio_input` (an audio input bus of the audio settings, `id` the bus UUID; only the named input busses of Settings > Audio are listed, a PipeWire or JACK feature; device channel groups are not) and `hardware_note_input` (a controller's note input, `id` `controllerUUID/instance/noteInputIndex`). `name` is display only: matching is by `kind` and `id` (case-insensitive). Sidechain sources do not take hardware kinds (a hardware source may read as an entry but cannot be set). Anything else (device outputs, host-application buses, master's hardware output, "Add MIDI Controller", which is a preferences change) reads as `{kind:"other", name, nativeType}` (the name may be empty) and can only appear in an `expected…` field, where it is matched on the exact name and, when given, `nativeType`. Track entries are tracks of the current 16-track bank.
-
-| Method | Parameters / operation |
-|---|---|
-| `tracks.routing.get` | `target` (track ref), optional `includeChoices`. The result carries `ref`. Read-only, no stopped transport. `output:{entry, kinds, writable, reason?, choices?}`; `input:{entry, kinds, nativeSourceGroups, writable, choices?}` or `null` with `inputUnavailableReason` for track types without an input chooser (only Audio/Instrument/Hybrid have one, and the native track kind `ynF.BNq()` must agree). The input's kinds follow the track kind as Bitwig's `bhB.LzO` derives them: audio → pre/post-fader, instrument → note sources, hybrid → both. Master's output is read only (hardware). `choices:[{entry, name, accepted}]` lists `none` plus the entries of every track in the 1024-track window with `accepted` from the native accept check (rejected entries are listed, not hidden), and, on an input chooser, the hardware entries (`accepted:true`, not cycle-checked); `hardwareInputs:{audio, notes}` is null for each kind that is listed, else the reason (for example `audio_backend_has_no_named_busses` (ALSA), `no_named_input_busses_add_one_in_settings_audio` (PipeWire/JACK with no named input bus), `this_input_takes_no_hardware_notes`, `native_unavailable: ...`); tracks that do not resolve natively are reported in `unresolvedTracks` (`{ref,type,reason,message}`). `nativeTrackKind` and `nativeRole` (`track`, `group`, `root_group`) are diagnostics |
-| `tracks.routing.set` | `target` (track ref), `output` and/or `input`, optional `expect:{output?, input?}` (the entry from a fresh get, for fields this call writes; compare on kind, the `track` id or the exact `name` of kind other: `stale`/`target_changed` with `observed`). The result carries `ref`. Refused before any write: `kind_mismatch` (requested kind outside the chooser's kinds; the native setter does not check audio vs note), `routing_cycle` (a track routed to itself, output and input naming the same track in one call (each accept check sees only the current graph), or the native accept check is false), `unsupported_scope` (no input chooser, master output, or no listable hardware), `outside_window` (an entry's track is not in the 1024-track window), `target_not_found` (a hardware `id` that is no longer listed); a hardware kind the track's input cannot take (audio bus on an instrument track, note input on an audio track) is `kind_mismatch`. Every field is checked before the first write, and the track's selectors must still be the same objects; then both change inside one project transaction (`g2L.cfM("Change Track Routing", false)` … `g2L.cfM(false)`, the GUI's wrapper). An already-equal field is not rewritten |
-| `devices.sidechain.get` | `target` (a top-level device ref from `devices.list`), optional `includeChoices`. `components:[{ref (sidechain ref), label, kind, host:"device"\|"modulator"\|"grid_module", nativeSourceGroups, kinds, writable, reason?, source, sourceName, choices?}]`, at most 256. The sidechain ref is `{kind:"sidechain", device, index, id (componentId), modulatorId?, moduleId?}`; `index` is a position in this read |
-| `devices.sidechain.set` | `target` (the sidechain ref a get returned: its `index`, `id` and owning modulator or Grid module are compared, so a shifted component is `stale`/`target_changed` with `current`), `source`, optional `expect:{source}`. Same checks and refusals as `tracks.routing.set` (kinds from the component); audio-in and unknown components are `unsupported_scope`. One transaction `"Change Sidechain Source"`. Needs recording and automation write off; unlike `tracks.routing.set` the transport may play (pending native verification on 6.1.7). The result carries `ref` |
-
-**Safety and evidence:**
-
-- **Writes:** declared `requires`: `tracks.routing.set` needs an observed stopped transport with recording and automation write off, `devices.sidechain.set` only recording and automation write off (`notRecording`; pending native verification on 6.1.7: reverted if changing a sidechain while playing proves unsafe). Bank window, track UUIDs, native channel identity, owning project/context lifecycle and model thread are checked before and after the native call; device targets use the same root-device corroboration as `modulators.*`.
-- **Readback:** each changed chooser's current entry must be the requested native object (or empty for `none`): `fields.<field>.outcome` is `applied`, `already_matched` or `unknown` with `requested`, `previous` and `readback`. Both setters silently ignore a cyclic or unchanged value, so a mismatch is never called "not applied". Results add `verification:"native_readback"`, `nativeUndo`, `undoGroupingVerified:true` (6.1.7 native E2E: Bitwig's own "Change input" edit merges with the call's transaction into one Undo step), `nativeVersion`, `nativeJarSha256`.
-- **Unknown outcomes:** a field read back `unknown` makes the result `unknown` / `readback_mismatch`; it and any post-dispatch failure hold routing and sidechain writes (`routing.quarantine`, refused `unresolved`) until you inspect `tracks.routing.get` / `devices.sidechain.get` and `ack` it. Reads stay available. Never retry.
-- **Accept check:** `MRY(Object)` builds the project routing graph, tests, and clears its transient field, as the GUI menu does when it opens.
-
-**Not covered:** hardware outputs, hardware sidechain sources, "Add MIDI Controller", host-application buses and "New audio input/output" entries, device and chain outputs as sources, note-output MIDI channel, plug-in MIDI destinations, and tracks outside the 1024-track window. Offline, every binding was resolved against the inspected 6.1.4 JAR through the runtime gate; native behavior (which destinations Master and effect tracks accept, whether a group's channel UUID equals its track id for every track kind) is not yet observed.
-
-### Export audio and tracks.bounce (version-gated)
-
-The guide exports with the Export Audio dialog ([exporting audio](https://www.bitwig.com/userguide/latest/exporting_audio)); Bounce in Place "presents no dialog box" ([bouncing to audio](https://www.bitwig.com/userguide/latest/bouncing_to_audio)). The public API has neither. Both methods start Bitwig's own render job (a `DLy`) where its UI does, behind the version/JAR-hash gate (`native_unavailable` otherwise):
-
-- **Export:** `xlG.cfM(tracks, basePaths, wav, flac, flacDepth, mp3, …, vorbis, …, opus, …, start, end, tap, wavDepth, dither, realtime, sampleRate)`, the call the dialog makes after building its paths (flags matched to the `export_wav/flac/mp3/vorbis/opus`, `dither` and `real_time` preferences it reads). Paths are extensionless: the WAV writer appends `.wav`, the encoder `.<format>`. Each requested `fileType` sets its flag (`ogg` is the vorbis flag); mp3/vorbis/opus use Bitwig's `HIGH` quality, realtime is passed off. The `.mp3`/`.ogg`/`.opus` extensions are expected from the encoder, not yet confirmed on a native host.
-- **Bounce in place:** static `SUv.MRY(project, tracks, start, end, tap)`, which builds an `x2r` job that replaces the range on each track's main lane with one audio clip in one undoable action. The audio goes to the project's managed audio folder.
-- **Bounce to a new track** (`inPlace:false`, the Bounce dialog with In-Place off): the dialog's operation `Wsu.cfM(requests, options).IwV()` with one request per track over the range and a fresh options object from the public factory `Yhp.cfM(tap)` with In-Place set off, so the options the dialog remembers are never read or written. Its job (`sfh`) inserts one audio track right after each source track, carrying one audio clip over the range, in one undoable action; the source track is not changed. Observed on 6.1.4 and 6.1.7: the new track is named `^<source name>` (as the dialog names it) and takes the source's color; with `post_fader` its fader is set to 0 dB, since the source's fader is already in the audio; one Undo removes the new track with its clip. Tracks with default names (`Inst 5`, `Audio 6`) below the new track are renumbered by Bitwig, so refs read before carry stale names: re-read `tracks.list`.
-
-| Method | Parameters / operation |
-|---|---|
-| `export.audio` | `sources` (1–1024 distinct: `"master"` and/or track refs; groups render their own master channel), `directory` (existing absolute folder), `baseName` (1–128, no `/`, `\`, control characters, leading dot or surrounding whitespace), `start`, `end` (after start, at most 65536 beats later), `fileType` (`wav`, `flac`, `mp3`, `ogg` (Vorbis), `opus`, or a list of 1–5 distinct types rendered by the one native export), optional `bitDepth` (16/24, 32 = float for wav, refused with `flac`; default 24; for wav/flac only, it is otherwise the depth of Bitwig's intermediate render), `sampleRate` (44100/48000; omitted = current), `tap` (`post_fader` default, `pre_fader`), `dither`, `overwrite`. Files: `<baseName>.<fileType>`, or `<baseName>-01`, `-02`, … in `sources` order, one per source and type (source-major). `{outcome:"applied", fileType (echoed as sent: a string for one type, an array for a list), files:[{source (`"master"` or the track ref), file, bytes, written, fileType, encoding?, channels?, sampleRate?, bitDepth?, frames?, durationSeconds?, codec? (mp3/ogg/opus), valid}], mayOpenFileManager:true, warnings?, next?, …}`. Each track renders as it is set to play (native-confirmed on 6.1.4): the arranger only while it follows the arranger; a launcher clip it plays or queues overrides the arranger and is rendered instead; a track stopped from the launcher (`Track.isStopped`) renders silent. For every requested track in such a state, or following an arranger with no clip in range (for a group, on none of the tracks inside it, since its own lane holds none) while only the launcher has clips, `warnings` names the state and the fix and `next` lists it (`launcher.returnToArrangement {target:"all"}`, `clips.copy` where the arranger is empty); the files are still written and playback state is never changed |
-| `tracks.bounce` | `targets` (1–1024 distinct audio, instrument or group track refs), `start`, `end`, `tap` (`pre_fx`, `pre_fader`, `post_fader`), `inPlace` (default `true`; `false` bounces onto a new track right after each target and leaves the target unchanged; it needs the new tracks inside the track window, else `outside_window`). `{outcome:"applied", tracks:[{track (ref), newTrack? (ref, inPlace false), clip, clipRef, clipsBefore, clipsAfter, trackTypeBefore, trackTypeAfter, warning?}], nativeUndo:true, …}`. Observed on 6.1.4: bouncing an instrument track turns it into a Hybrid track; deleting the bounced clip does not turn it back, Undo does. `warning` is set when the observed public type changed; the type can lag the job by a flush, so re-read `tracks.get` |
-
-**Before dispatch (errors, nothing changed):** observed stopped transport with recording and automation write off; existing output files (`target_exists`, unless `overwrite`) or a missing directory (`invalid_target`); a job of ours or Bitwig's already running (`busy`); a remote-session project (`unsupported_scope`); Bitwig's own refusals (`host_refused`: `g2L.FXc()` — project not open, engine not connected, recording, no project directory — or an inactive project engine, where the native call would return silently); missing files or plugins (`needs_confirmation`: the job would ask in a dialog). A group track is bounced from its own output (the group's channel), as Bitwig 6's group Bounce in Place does (release notes 6.0: "capture the group output without altering the children"): in place the audio clip lands on the group's own lane (named `<group> Master-bounce-1`), and the group's tracks keep their clips, which the group clip plays over (observed on 6.1.10); `arranger.list` does not read group lanes. To a new track, Bitwig inserts the new track after the group's own tracks and names it `^<group> Master`, so the readback expects it there.
-
-**Verification:** dispatched once, never retried. The job registers as `g2L.oQj()` synchronously; none observed after dispatch is an `unknown` result. Completion is the job's `DLy.LaE()` latch, which also counts down on failure, so success is read back:
-
-- export: every file new or changed, nonempty, and a valid RIFF/WAVE (PCM or float) or FLAC STREAMINFO header with the requested bit depth and sample rate and at least one frame; an mp3 must hold an MPEG audio frame header (sync, version and layer not reserved) at its start or right after an ID3v2 tag (the tag's size, and its footer when flagged, skipped), an ogg/opus file with an Ogg page whose first packet is the Vorbis (`\x01vorbis`) or Opus (`OpusHead`) identification header (`not_mp3`, `not_ogg`, `codec_mismatch`). Compressed files are identified, not decoded: no bit depth, sample rate or frame count, and silence is not detected (`audio.analyze` reads WAV; export a WAV alongside to check the level). Otherwise `job_failed`: an error when nothing was written, else an `unknown` result.
-- bounce: the lane is read before and after (the `arranger.list` readback, diffed by native clip identity). In place, each track must have exactly one new audio clip at `[start, end]` and nothing else overlapping the range; clips cut at the range edges may come back as new objects outside it. To a new track, each target's lane must be unchanged, the track right after it in the track list must be new and hold exactly one audio clip at `[start, end]`, and the track list must be the one before plus one new track per target. No lane or track list changed is the error `job_failed`; any other difference is an `unknown` result (`readback_mismatch`) and holds further bounces (`render.quarantine`, refused `unresolved`) until you inspect `arranger.list` and `ack` it. Only a job's first verification can hold; later `jobs.get` reads just report.
-
-A job without its latch by the deadline returns a running handle `{job:{id:"render:<session>:<n>", method, state:"running", progress:{phase, elapsedMs}}, next}`; follow it with `jobs.get`, which returns the call's own result. Further renders are `busy` while it runs (a job hold in `status.holds`); a bounce that completed after its request returned must be verified with `jobs.get` before the next render. After inspecting, `ack` on the job hold gives the job up so a job Bitwig never completes does not block further renders. A request that fails after dispatch names its `job` too.
-
-**Side effects:** on a successful export Bitwig opens the folder in the file manager (`kd.FzB()` is constant true in 6.1.4; not suppressed). A playing transport is refused rather than stopped by the job.
-
-**Not covered:** compressed-format quality settings, realtime rendering, custom taps, loop/selection-derived ranges, launcher-clip bounce, bounce options other than the tap (bit depth, dither, real time), and normalization. Every binding resolves on the inspected 6.1.4 and 6.1.7 JARs.
-
-### Device modulators
-
-Device modulators (the 43 types of a device's Modulators browser: LFO, Random, Steps, ADSR, Macro, …) on one root device, typically a Poly Grid. The main use is modulating Grid module controls that have no input port (envelope times, step counts, drive, pulse width). Same loaded-JAR version gate. A modulator is addressed by its ref `{kind:"modulator", device, id, name}` (`id` is the native UUID; the `name` is compared only when the modulator itself is the target); its controls by parameter refs owned by it.
-
-| Method | Params | Native operation |
-|---|---|---|
-| `modulators.list` | `target` (root device ref), optional `offset` 0–100000 (default 0), `limit` 1–128 (default 64) | read: the modulators with refs, typed `parameters`, read-only string `panels`, `outputs` and each output's `mappings` |
-| `modulators.get` | `target` (modulator ref) | read: the same row for one modulator |
-| `modulators.describe` | optional `type` or `query`, `lang`, `installationRoot` | client-side, offline: with `type`, per-control help (`docKey`, `title`, `description`, `documentedValues` marked unverified); without it, every type (ranked by `query`) with category and description from Bitwig's own help files |
-| `modulators.insert` | `to` (root device ref), one of `typeName`/`typeId`, optional `params` {name: value} and `map` [{`target`, `amount`, `outputId?`, `transfer?`, `enabled?`}] (see [Insert and configure](#results-errors-and-recovery)) | the modulator browser's insertion point (`ModulatorGridInsertionPoint`, as Bitwig's own test harness uses), appended below the existing modulators |
-| `modulators.delete` | `target` | the auxiliary device grid's undoable delete (shared with `grid.modules.delete`) |
-| `modulators.map` | `source` (modulator ref), optional `outputId`, `target` (parameter ref of the device itself, of a Grid module or of a modulator on the same device, or a direct parameter of another device, a root device or one inside a chain), one of `amount` or `depth`, optional `transfer`, `enabled`, `expect {amount}` | the public modulation add, wrapped by Bitwig in a named undo transaction; on an existing mapping it sets only the amount, so a changed `transfer` or `enabled` is written with the mapping's own setters (as Bitwig's inspector does), all in one project transaction |
-| `modulators.steps.set` | `target` (parameter ref of a step array from `modulators.list`/`get`), `values` (1..256 numbers within -1..1), optional `expect {values}` | `steps.array.set(float[])` (the Grid steps array operation) with exact readback; see below |
-| `modulators.unmap` | `source`, optional `outputId`, `target`, `expect {amount}` | Bitwig's "Clear modulation" undo transaction |
-
-A Steps modulator's step values (Bitwig's data array, the `steps.array` model Grid Steps modules use) are one `parameters` entry of its row: `ref` (id of the array, `DATA` natively) and `value {kind:"steps", controlFamily:"step_array", arrayLength, stepCount:null, values, valuesComplete, minimum:-1, maximum:1, valueDomain:"modulator_steps_slider_range"}`; `values` holds every step (up to 256) as the 32-bit floats the model stores, within the Steps sliders' -1..1, `arrayLength` is the whole array (64 on 6.1.10; the Step Count control `STEPS`, 16 by default, is a separate integer parameter and does not cut `values`), and a Steps modulator's trigger controls (`CLEAR_TRIGGER`, `RANDOM_TRIGGER`, `NUDGE_LEFT`, `NUDGE_RIGHT`) stay in `unsupported`. The native model stores any finite float (6.1.10: 2, -3 and 100 read back exactly, nothing is clamped), but the Steps sliders are bipolar, so `modulators.steps.set` refuses a value outside -1..1 as `out_of_bounds` before anything is written (a read reports `minimum`/`maximum` -1..1, the same range; `grid.steps` keeps its own -128..128 bound). It is written with `modulators.steps.set` (`parameters.set` stays scalar): the list goes from step 0, steps beyond it stay, a list longer than `arrayLength` is `out_of_bounds`, and `expect {values:[...]}` compares the live steps over its own length (a mismatch is `target_changed` with `observed:{value}` holding the whole array). The whole array is replaced in one native operation and read back exactly (32-bit floats, nothing clamped): `applied` with `previousValues` (the live steps over the list's length), `already_matched` when nothing differs, and `readback_mismatch` as `unknown` when the array does not read back. Recording and automation write must be off, as for every control. Verified natively on 6.1.10 (one Undo step restores the whole array; 6.1.7 and 6.1.4 not run).
-
-A modulator control is written with `parameters.set` (owner kind `modulator`): the bare raw value of its `kind` (`float`, `integer`, `boolean`, `enum` option value), `{display}` for a float in a unit the host's display table converts (`unsupported_unit` otherwise) or `{label}` for an enum, whose `options` are `[{value,label}]`; `expect {value}` compares the raw value first. It is the same external-controller raw write as `grid.parameters.set` and runs while playing.
-
-Rows carry `ref`, `index`, `name`, `typeId`, `x`, `y`, `contentsAvailable`, `parameters:[{ref?,name,value:{value,display,kind,minimum,maximum,options?,...}}]` (the `ref` is absent for an empty `parameterId`, which a ref cannot carry), `panels:[{id,kind:"string",value}]` (read-only native string panels, empty strings and Unicode preserved without trimming; they are not parameter refs) and `outputs:[{outputId,mappings:[{target,amount,transfer,enabled,polyphonic,scaledByAnotherSource,modulationRange,depth}]}]` (`modulationRange` and `depth` are absent when the mapping has no target), and `sidechains` for a modulator with a sidechain source chooser: the chooser ids, such as Note Sidechain's `SOURCE` and Audio Sidechain's `SIDECHAIN`. `devices.sidechain.get` lists each with the sidechain ref (its `modulatorId`) that `devices.sidechain.set` takes; a Note Sidechain takes `track_notes` (native run 6.1.10: set to another track's notes and read back). A mapping `target` is a parameter ref (owner this device, for one of its direct parameters as `parameters.list` names them, or a Grid module or a modulator on it) or, for another control of the device (one not among its direct parameters) or of something else, `{location:"device"|"external", path, parameterId}`. Inserting a modulator of a type the device already has renames the existing one (`LFO` becomes `LFO 1`, observed on 6.1.7): refs read before carry the old name and are `target_changed`, so read `modulators.list` again after an insert. `modulators.list` returns `parent`, `count`, `window:{offset,limit,total,returned}`, `complete` (false for a partial page, unmaterialized contents or unsupported controls, listed in `unsupported`), `nativeMutation:false`. A modulator whose device was never opened has `contentsAvailable:false` and no parameters; nothing is loaded to read it. Limits apply to work: 4096 primary members, 256 direct children per modulator, 256 mappings per output, 1024 UTF-16 units per native text, and the 16 MiB message cap less a margin for the serialized response; overflow is `out_of_bounds`, never clipped data. Secondary and nested modulators are not covered.
-
-`modulators.map` is an upsert: with no mapping between the output and the target it creates one (`transfer` default `linear`, `enabled` default true); with one it writes the `amount`, `transfer` and `enabled` it is given and keeps the ones it omits. `outputId` may be omitted only when the modulator has exactly one output. `amount` is Bitwig's own mapping amount: a depth in the target's own value units, not a normalized share. Measured audibly on Polysynth on 6.1.4 and 6.1.7 (a Button modulator held at 1): Pitch amount 0.5 raised the note +0.494 semitones, 1.0 raised it +1.001 and 12 raised it +12.002; the Pitch value range is −36..36, so its `modulationRange` is 72. Filter Frequency is in semitones too (3.92..142.1, range 138.18), Output in linear gain (0..1.259), Pan −1..1 (range 2), Filter Resonance 0..1 (range 1). Every mapping row carries the target's `modulationRange`; for any target other than those measured, read it and choose `amount` as a share of it. Native readback found a range on every target kind (6.1.4 and 6.1.7): track volume 1.26 (linear gain) and pan 2 from Track Controls, a device parameter on the same or another track, another modulator's control (LFO Rate 3.399), a Grid module control (ADSR Release 2), enums (Filter Type 7, OSC1 Octave 5, Unison Voices 15) and booleans (1). The row's `modulationRange` is its whole value span in those units: `amount / modulationRange` is the share of the control's span, and |`amount`| may be at most `modulationRange`. Beyond it rejects (`invalid_params`); nothing is clamped or rescaled. `depth` (-1..1) gives the depth as a fraction of that span instead of `amount`: the extension reads the target's `modulationRange` in the same pass and writes `depth × modulationRange` as the amount, so `depth:0.25` sweeps a quarter of any control's span (a quarter of the cutoff's 117, where `amount:0.3` is a quarter of a percent of it). A request gives exactly one of `amount` and `depth` (`invalid_params` otherwise); every mapping row carries `depth` (`amount / modulationRange`) next to `amount` (a target whose range is not a positive finite span refuses `depth` with `invalid_params`, and its rows carry none); the amount read back matches the one asked to a millionth of its size, and `expect {amount}` still names the raw amount. `expect {amount}` names the amount the mapping has now (a mapping that is absent has none): another one is `stale` with reason `target_changed` and `observed:{amount}`. `modulators.unmap` of a mapping that is not there is `already_matched`. `transfer` is one of `linear`, `rectify_pos`, `rectify_neg`, `abs_linear`, `inv_abs_linear`, `cubic`, `inv_cubic`. Polarity is not a mapping property: it is a modulator parameter (for example an LFO's bipolar switch). Bitwig refusing an output/target pair (for example a modulator modulating itself) is `unsupported_scope`. Results carry `ref` (the target parameter ref for `map`/`unmap`, the new modulator for `insert`), `previousMapping` and `mapping`. A target owned by the device is one of its direct parameters, its `parameters.list` ref (found natively as the object behind `device.base.parameter(id)`); `modulators.list` reads such a mapping back with the same device-owned ref. A direct parameter of another device, a root device of the track or a device inside a chain (its `parameters.list` ref), is found natively below its root device, as for a Track Controls modulator; Bitwig's own acceptance (`modulation.source.accepts`) then decides whether the modulator reaches it, and one it refuses is `unsupported_scope`: observed on 6.1.7, a root device's modulator reaches a device inside its own chains and not another top-level device of the track. A Remote Controls control of the source's own device (`{kind:"parameter", owner:<remotePage ref>, id:"0".."7"}` from `devices.remote.get`) maps the parameter its slot drives, found natively on the page at that index of the device's pages, the page's shown name compared (another name is `target_changed`, an empty slot `target_not_found`); that parameter may belong to a part inside the device (a Grid-based device's module, such as Polymer's filter). A Grid module or modulator control of another device rejects before anything is sent.
-
-Structure writes (insert, delete, map, unmap) need recording and arranger automation write off and a stopped transport; value writes run while playing but need the write-context prerequisites of Grid parameter writes (undo manager idle, device lock owned by the default document context, control settable and untouched). Order: ref resolution and `expect`/range checks, prepare, re-read and re-check, then one native call; nothing is retried or rolled back. Insert, delete, map and unmap verify in a later document event: exact mapping readback (amount, transfer, enabled), or membership equal to the previous list plus exactly one modulator of the requested type (insert) or minus the deleted one. A disagreement after dispatch is an `unknown` result (`readback_mismatch`). Unmaterialized contents return `native_unavailable` for edits. A missing modulator, output or control returns `stale` with reason `target_not_found` and `next`; a renamed modulator or control, or a changed membership or amount, returns `target_changed` with `current`. `status {detail:"full"}` carries a `modulators` section (edit bindings known to be available or why not, the edit methods, the stopped-transport rule); binding availability is not native acceptance.
-
-**Track Controls.** Every track, group and the master track has one hidden Track Controls device (UUID `4b59d46a-…`, "Track Controls"; `zwV.er_()` → `FUR`, 6.1.7 `sJU.es_()` → `QkE`), which holds the modulators and Remote Controls pages of the track header; the master track's are the project's. Its ref is `{kind:"device", track:<track ref>, role:"controls"}`; it is accepted only where a modulator or page owner is (`modulators.list/insert`, the `device` of a modulator or remotePage ref, `devices.remote.*`), never by `devices.*` device edits or `parameters.list`. A Track Controls modulator maps a device parameter (any device, inside chains too), a track's volume or pan, or a control of another of its own modulators; Python checks only the shape, and Bitwig's own acceptance (`modulation.source.accepts`) decides the reach: the track and the tracks inside it for a track or group, the whole project for the master track; a target outside it is `unsupported_scope`. Grid module controls, other devices' modulators and MIDI lane parameters are not Track Controls targets here. Its mapping rows read a target outside the device back as a ref when the window can name it: a window track's volume or pan as `{kind:"parameter", owner:<track ref>, id}`, a window root device's direct parameter as its `parameters.list` ref; anything else (a device inside a chain, a track outside the window) stays `{location:"external", path, parameterId}`, a known gap. The `map` result names the target as the request did. `tracks.get` returns a track's Track Controls ref as `controls`.
-
-Root targeting uses the public observed index/name and native owning-track corroboration, not persistent physical-device identity. Both reads and edits report `nativeMutation` and `nativeUndo` as what was dispatched; owning project/context checks are not the application's active-project identity, and unobserved same-metadata replacement, native ABA and atomic model snapshots are not guaranteed. Prior 6.1.3 native coverage was limited to materialized primary Macro string panels and establishes nothing about 6.1.4 instance coverage, DSP, Undo, MIDI or whole-toolkit acceptance. See the current [verification record](VERIFICATION.md).
-
-### Version-gated Grid controls
-
-`grid.catalog` and `grid.get` are hidden read-only Grid methods (agents use `grid.describe` and `grid.export`; Grid availability is the `grid` section of `status` with `detail:"full"`). Their schemas come from the same strict Python catalog used by CLI and MCP: extra fields, explicit nulls, numeric strings and boolean-as-integer values are rejected. The standard client `timeoutMs` option remains envelope metadata, not a Grid parameter. No implicit selected-device target is accepted.
-
-The native compatibility gate accepts only the Bitwig versions `src/bitwig_agent/shared/host.json` lists (**6.1.4**, **6.1.7** and **6.1.10**; 6.1.10 and 6.1.7 are maintained, 6.1.4 is best-effort), each with its exact loaded host JAR SHA-256. Matching a filename or an unrelated installed JAR is insufficient. `status` with `detail:"full"` reports (in its `grid` section) the actual gate/binding result and separates catalog, structure and typed-parameter coverage; it does not promise full coverage merely because the host version matches. Unsupported or unresolved bindings fail closed rather than trying guessed reflection names, GUI selection, installation or automatic fallback.
-
-`grid.catalog` filters native MODULE names (case, spaces, hyphens and punctuation ignored; every whitespace-separated query word must occur in the name, so `lowpass` and `low pass` find `Low-pass`) and returns deterministically ordered `{typeId, name}` entries with a `window` reporting `total`, `offset`, `limit` and `complete`. When nothing matches, up to five nearest names (edit-distance ratio on the normalized names) come back as `suggestions: [{typeId, name}]`. An empty query includes all mapped MODULE entries; it is not a device/preset catalog. Type UUIDs identify module types, not instances in a patch. `devices.catalog` remains the separate factory-device file discovery API.
-
-`grid.get` takes `target`, the device ref from `devices.list` (a root device; a device inside a chain is `unsupported_scope`). For example, the following JSON has a valid shape but its refs must be replaced with discovered live ones:
-
-```json
-{"target":{"kind":"device","track":{"kind":"track","id":"12345678-1234-1234-1234-123456789abc","name":"Lead"},"index":0,"name":"Poly Grid"},"moduleOffset":0,"moduleLimit":32,"includeParameters":false}
-```
-
-For layout, wiring and module naming, use the structure-only example above. To get one module's parameter IDs, pass `moduleIds` (1–256 current `instanceId`s, UUID case-insensitive): only those rows are returned, with parameters, without paging every module. Ids absent from the graph are listed in `missingModuleIds`; a filtered read is never top-level `complete`, and `window` counts the selected rows. Connections remain the incoming links of the returned modules. `grid.get` rows are enough for parameter CAS writes: a parameter row's `kind` and `value` are valid `expectedKind`/`expectedValue` while still current (stale ones are refused as an error), so `grid.get` with `moduleIds` is the fresh read for a single value or a coupled boolean panel's linked parameter. None of this changes the `includeParameters:true` wire default or makes several pages atomic.
-
-By default rows omit the obfuscated native `modelClass` of modules and ports, the per-port and per-parameter `path`, the top-level `device`/`graph` class metadata, `coverage`, `nativeRevisionAvailable` and `identityCaveat`; no write needs them. `diagnostics:true` restores them. The constant caveats they carried: coverage is mapped modules and ports only (nested children not traversed, connections are incoming links within the same graph, no native revision, unit and display readers unverified); `instanceId` is a current native UUID that changes across project reopen and must be reacquired; `localKey` and paths change after edits; the native owning-track UUID is corroborated before and after capture; device index and name remain public observations that can lag native rebinding and cannot distinguish same-track same-name replacement; there is no persistent device identity, native ABA detection or cross-request atomicity.
-
-The result includes target metadata, modules, connections, a bounded window and explicit coverage/identity limitations. Read instance UUIDs, catalog type UUIDs and list-local keys as separate identities. Native instance UUIDs are not persistent: all seven observed module UUIDs changed on same-process project reopen while types, positions, ports, typed values and stored topology matched. Reacquire identifiers after reopening; labels and list-local keys are not substitutes for persistent identity. Unknown model types, unsupported parameter fields and excluded pages must not be interpreted as a complete graph. `includeParameters=false` requests structure without parameter values. A sequence of pages is not an atomic snapshot and no native revision is fabricated.
-
-`window.complete` means the module page covers the current module window. Top-level `complete` additionally requires no recorded unsupported coverage: a structure-only read intentionally has `complete:false` with `parameters_not_requested`, and a full module page can still report unknown native children. Check the requested coverage and returned structure; do not require top-level `complete:true` merely to use an otherwise complete layout/wiring/name page, or mistake it for lossless native export.
-
-Native path ancestry also changed after group insertion/save/reopen; device-local data survived, but full path strings are not stable identifiers. `target.nativeOwningTrack` reports before/after corroboration: derive the native device's nearest WSA track ancestor, apply the public channel-ID mapping (including kWY's channel alias), and compare its UUID with the requested track before graph traversal and again after capture. Missing ownership/alias/UUID rejects `native_unavailable`; mismatch rejects `target_changed`. There is no fallback to a name or old public observation. Device position remains `public_observed_only`; this guard does not establish persistent device identity, same-track same-name replacement detection, native ABA detection or cross-request atomicity.
-
-In `grid.get`, modules expose `instanceId`, `localKey`, `typeId`, `x`, `y`, `width`, `height`, input/output ports and optional typed parameters. Footprints use native grid units, not pixels; unavailable dimensions remain null/partial. `name` is the native effective instance name; `customName` is its raw override (empty means no override); `typeName` comes from the catalog type UUID lookup. Ports retain their keys/paths and add native `name`, including disconnected inputs. Typed parameters retain structural `path` and add local/preset `parameterId`, stored `name` and `shortName`. These identifiers and labels are not promised persistent or globally unique. Empty native names remain empty; unavailable metadata is explicit JSON null with a field-specific `unsupported` reason, never a guessed fallback. Parameter `supported` describes the typed observation, not complete metadata coverage.
-
-With `diagnostics:true`, `device.modelClass`, `graph.modelClass`, module/port `modelClass` and (always) `editContext.ancestorUndoManager.modelClass` expose concrete native runtime classes for compatibility diagnostics. They are not stable public identifiers or permission to mutate.
-
-Float `numericUnit` is the native definition's **unit-kind token**, not a promise that the raw number is already in that unit; use the existing native display string for presentation. Integer `displayPrefix`/`displaySuffix` are native presentation affixes. Apart from the few verified display-write units in Grid usability additions, formatter output and labels define no reversible numeric-input grammar. Context-dependent/localized UI equivalence is not universally guaranteed. Connections describe **incoming stored links to the returned modules**: each source belongs to the same graph but can lie outside the module page. Therefore an endpoint absent from the current page does not imply a broken cable. Inspect `complete`, `unsupported` and `window` (and, with `diagnostics`, `coverage`/`identityCaveat`).
-
-Connections are **stored native-model links**, not a proven active/audio/note signal graph. Independent native inspection found Note Grid with Enable All Expressions off showing four visible cables while the model retained eight links, including disabled expression paths. The reader does not infer activation from link existence or silently filter these paths. Use the native UI/behavior as a separate oracle until activation metadata is mapped and verified.
-
-The `grid` section of `status` with `detail:"full"` exposes `gatePassed`, `available`, `binding` and `runtimeVerification` separately. `catalog`, `structure`, `nativeOwningTrack`, `typedParameters`, `display`, `moduleFootprint`, `moduleNames`, `typeNames`, `parameterNames`, `portNames`, `numericUnits`, `integerDisplayAffixes` and `parameterInspection` describe availability, coverage and binding failures. Native ownership is required for graph reads; failure disables structure/dependents, not the independent catalog. Context bindings gate parameter inspection separately without disabling existing graph reads. Descriptive metadata groups bind independently; missing labels remain null/partial. `native_unavailable` means a required binding/observation is unavailable, `out_of_bounds` a traversal bound, and `kind_mismatch` a non-Grid target; do not collapse these into an empty graph. Standard target/readiness/stale-context/deadline errors still apply.
-
-The four read operations use the mapped native document dispatcher with deadline/cancellation and explicit target/ownership checks; they do not mutate the host or select a device. Both application dispatch-thread status and `Q_().isEventDispatchThread()` are checked. `Q_` returns the current scoped executor, not an executor owned by that model; ancestry and UUID checks remain separate. Read coverage does not establish parameter/topology writes or native undo. Insertion and cable writing are separately specified below.
-
-Native names are not always inspector wording (`Hold Time` versus `Timeout`, `Clip Mode` versus `Clipping`). Nonempty FX numeric Remote Controls, native UUID races and the kWY track-alias branch lack comprehensive native coverage. Track scalar/send observations do not establish selection readability after reopen. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-#### String panels
-
-Exact `xMn` models (not arbitrary `btw` subclasses) appear in `grid.get` as `supported:true`, `kind:"string"`, `controlFamily:"string_panel"` with their actual identifier, path and native String value. `name`, `shortName` and `display` remain null; `string_panel_labels_unmapped` and `string_panel_display_unmapped` keep coverage partial. No numeric range, options, units or dependent-coverage claim is fabricated. Observation and write support are reported separately (see `status` `grid.stringPanels` (with `detail:"full"`)).
-
-Empty strings, whitespace and Unicode are preserved exactly, without trimming, truncation or scalar coercion. The bridge's existing1024 UTF-16-unit text bound applies: null/wrong-type values reject `native_unavailable`, overflow rejects `out_of_bounds`. This is not a native string-length limit. A graph page with `includeParameters:true` can therefore reject on an oversized mapped string that was previously opaque; `includeParameters:false` does not read parameter values. Exact single-parameter inspection does not read unrelated values.
-
-String panels retain common lifecycle/project/context/thread/default-transaction/context-predicate/undo/device-lock observations. Their actual `btw.cfM():com.bitwig.ramona.core.ESe` value property supplies descriptor-only `isSettable`; scalar license/touch are inapplicable, reported null with `scalarLicenseTouchApplicable:false`, as for boolean panels. False settable/non-writable context observations do not prevent otherwise valid reads. Unlike boolean panels, no coupled scalar consumer is required or reported.
-
-`status` `grid.stringPanels` (with `detail:"full"`) separately reports exact native string-panel binding coverage and inspection availability (`inspectionAvailable`), and the write operation as `writeAvailable` (with `writeReason` when false): the write binds independently (`btw.hUR(String):void`, final public, declared on the string-panel base `btw`) behind the same exact host version and JAR-hash gate, and its failure leaves string reads, scalar and boolean-panel support intact. Binding does not establish runtime acceptance; live string-panel GUI/selection/persistence checks remain separate.
-
-A string-panel write is `grid.parameters.set` (single or batch entry) with `expectedKind:"string"`, a JSON string `expectedValue` (exact current text) and a JSON string `value`, each at most 1024 UTF-16 units, empty allowed, preserved verbatim (no trim, normalization or coercion); `display` is not valid with string kind. It uses the same kind of checks as the boolean-panel path (without a coupled scalar and without the scalar-specific parameter guard): native binding, kind/text compare-and-set before any no-op, the common edit-context/lifecycle/skip-predicate writability checks, dispatch, deadline check, context guard and an exact native readback; an unobserved requested text is an `unknown` result (`readback_mismatch`; never retried or rolled back). The native operation is the Undo-aware "Change Value" model change; Undo grouping is not verified. Results carry `outcome` (`applied`, or `already_matched` when nothing needed writing), `previousValue`, `requestedValue`, `mutationDispatched`, `verification:"native_readback"` and no coupling fields. A scalar request aimed at a string panel rejects `target_changed`, and a string request aimed at another kind likewise. The Label module displays the module name, not a string panel; rename it with `grid.modules.set` (or `grid.apply`).
-
-#### Step tables
-
-Exact `imU` models (the `FDM` float array behind Steps, Pitches, Gates, Probabilities and Accents) appear in `grid.get` as `kind:"steps"`, `controlFamily:"step_array"` with `parameterId` (the native identifier, possibly empty), `values` (the first `stepCount` entries, the module's `STEPS` value; `full:true` returns up to 256), `arrayLength` (native declared length; the schema default is 256 but 64 was observed natively on 6.1.4 for all five modules, so it is not tied to `STEPS`), `stepCount` (null with `step_count_unavailable` if `STEPS` is unreadable; then 64 entries), `valuesComplete`, `minimum` -128 and `maximum` 128. A native array shorter than its declared length reads zero-padded. Entries are 32-bit floats printed in their shortest decimal form. The reported -128..128 `minimum`/`maximum` is only a finite sanity bound (the shared native generators and transforms work in -1..1), not a per-module range; writes are never clamped. Natively observed on 6.1.4 (Poly Grid, values set in the UI and read back): Pitches values are in Grid pitch units, Gates are 1/0, Accents are 0/0.5/1, Probabilities are 0..1. Steps unipolar/bipolar was not part of that observation. Triggers has no step array.
-
-A write is `grid.parameters.set` (single or batch entry) with `expectedKind:"steps"`, `expectedValues` (1–256 entries compared after rounding to float with the first live entries; the CAS window is its own length, bounded by `arrayLength`, not the live `STEPS`, so a batch that also changes `STEPS` stays all-or-nothing at preflight; normally pass the prefix from `grid.get`), `values` (1–256 entries within -128..128, not longer than `expectedValues`; rejected `invalid_params` otherwise) and optional `full`. It replaces the whole native array with `values` patched in at step 0, so every other entry stays unchanged, through the recorded `FDM.FzB(float[])` change, behind the same version and JAR-hash gate, CAS, context guards and exact whole-array readback as string panels (`unknown` / `readback_mismatch` on mismatch, never retried). Results carry `outcome`, `previousValues`, `requestedValues`, `verification:"native_readback"`. Undo grouping is not verified. `status` `grid.stepArrays` (with `detail:"full"`) reports `inspectionAvailable` and `writeAvailable`.
-
-Child models that hold no user data (`BgP`, `Kiy`, `HQh`, `L1`, `uUS`, `fwH`, `qzH`, `Znu`: engine feeds, indicators, display state) are classified internal: they are not listed and not unsupported (module `internalChildren` counts them; `diagnostics` lists them as `reason:"internal_child_model"`), so `complete` reflects only real gaps.
-
-#### Device voicing
-
-`grid.voicing.get` reads the device's voice model (`xlG.Mb2()` → `jBG`): `voices` 1–64, `voiceStacking` 1–16, `monoMode` `true_mono`|`digi_mono` (native TRUE_MONO / ALTERNATING_VOICES), `retriggerMode` `never`|`on_note_on`|`always`, `notePriority` `last`|`high`|`low`, `legatoGlide`, `stealSameKey`, `allowOverlappingNotes`, and `mode` (`poly` when `voices` > 1, else the stored `monoMode`; mono is `voices` 1, not a separate switch). Natively observed on 6.1.4: a fresh Poly Grid reads `voices` 1, `monoMode` `true_mono`; setting `voices` 4 with `voiceStacking` 2 and back read back exactly with `changedUnrequested` empty. Only Poly Grid has the model: Note Grid and FX Grid return `supported:false` with a reason, and the write rejects `unsupported_scope`.
-
-`grid.voicing.set` takes `expected` (exact current values, at least every field in `set`; extra fields are more preconditions) and `set` (at least one field). Stale expectations are refused as an error before dispatch, even for a no-op; nothing is clamped. Fields are written in a fixed order through the final recorded `SOn` setters, then read back exactly; `changedUnrequested` lists other fields the native change moved. The result `outcome` is `applied` when a field was written, else `already_matched`. Same recording/automation guards (playing is allowed), context checks and unknown-after-dispatch rule as the other Grid writes; undo grouping is not verified. `status` `grid.voicing` (with `detail:"full"`) reports availability.
-
-#### Define Remote Controls pages
-
-`devices.remote.define` gives a device (a root device, or a device inside a chain, found natively below its root device as `chains.list` finds it) a named Remote Controls page whose knobs drive chosen parameters of the device itself (for example a `Perform` page over a Polysynth's Cutoff and Resonance) or, on a Grid device, scalar parameters of its modules (for example a `Macros` page over the `VALUE` parameters of eight Value modules), shown in the device panel's Remote Controls page list. Bitwig generates one page per Grid module that has parameters, but none collecting arbitrary modules; this fills that gap without the UI's map mode.
-
-Model (inspected on 6.1.4; same version and JAR-hash gate): the device's Remote Controls host (`xlG.AgD()` → `pnr`) lists pages in the order **preset pages** (`LQR.BNq()` → `sZK`; "stored in the current preset"; a serialized field of the device's Remote Controls host), plugin pages, device pages (`BQF.fFs()` → `riz`), chain pages, one page list per Grid module (named after the module) and modulator pages. Only preset pages are created, edited or deleted: they are what the UI's "Add New Page" and the controller API's `createPresetPage` create, and the only list that can hold Grid module parameters. The page eligibility predicate (`vNq.cfM(v3U)`, also used by the UI's map mode) admits, on a device page, only parameters whose nearest `yzd` ancestor is the device (a Grid parameter's nearest is its module), while a preset page admits any remote-mappable parameter whose nearest device is the page's device.
-
-`slots[k]` is slot `k` (0–7). Each non-null entry is a parameter ref owned by the target device (its `parameters.list` ref; the id is the direct parameter's, found natively as the object behind `device.base.parameter(id)`, and a missing one is `target_not_found`) or, on a root device, by a gridModule ref of it (the `refs` of `grid.export` plus the parameter key; a device without a Grid is `kind_mismatch`; a Grid device inside a chain takes only its own parameters, a module's is `unsupported_scope`); a device-owned ref that carries a `name` is compared too, another name is `target_changed` before anything is written; a ref of another device or another owner kind rejects `unsupported_scope`. A slot entry is `{parameter, label?}`: `label` (at most 256 UTF-16 units) is shown instead of the parameter's own name; a slot without one maps with Bitwig's default name and keeps the label an existing mapping has. A changed label alone clears and remaps the slot (the native map ignores an unchanged target). Only scalar parameters (`float`, `integer`, `enum`, `boolean`) map; boolean/string panels and step tables reject `unsupported_scope`. The same parameter in two slots rejects `invalid_params`. Null and trailing absent entries leave the slot empty.
-
-The call is an upsert by `name`, with no `mode`: it edits the one preset page of that name in place, mapping slots that differ, clearing slots the request leaves empty and keeping matching ones; with no such page it creates one. A same-named device, module or plugin page is `target_exists`; several same-named preset pages are `ambiguous_name`. Names are compared as the page list shows them: module pages by module name, unnamed preset/device pages by their native fallback (`Perform` for the first preset page, else `Page <position>`).
-
-Before any dispatch the writer resolves every slot (module, parameter, scalar kind, native mappability: a remote-mappable `bDH` whose nearest device is the target), checks an existing page's own eligibility for each parameter, the device's licence (the native create does nothing for an unlicensed device: `unsafe_state`), and the same document-context guards as the other Grid writes, applied to the device (owning project and attached context, default transaction, skip predicate, idle undo manager, device lock owner); recording and arranger automation write must be off (a playing transport is fine). Then it calls the native operations the UI uses, each its own named undoable change: `riz.OzW()` ("Create Page", inherited by `sZK`; it also selects the new page in the device panel), the public final recorded name setter `faW.cfM(String)`, `vNq.cfM(int, String, SYo)` with `iok.TMF(bDH)` ("Map Remote Control Slot", what the UI's map mode reaches through `vNq.cfM(int, v3U)`) and `vNq.MRY(int)` ("Delete Remote Control"). A new page's own eligibility is rechecked before its first slot is mapped.
-
-The result reads back exactly: the page is in the preset-page list and in the visible page list, its stored name is `name`, and every slot holds the requested native parameter object and, when the request gave one, its label (or is empty). It returns `{outcome, ref (the remotePage ref, when the page is visible), page:{name, kind:"preset", visible, pageIndex}, created, slots:[{parameter: <the slot's parameter ref>, label?}|null ×8], operations:[{op:"create"|"rename"|"map"|"clear", slot?}], pages:[visible page names; right after the write Bitwig may not have refreshed every name yet (observed on 6.1.7), so read devices.remote.get for current names], mutationDispatched, verification}` where `outcome` is `applied` when something was written, else `already_matched` (nothing dispatched), and `verification` is `native_readback`. `pageIndex` is the index in the device's visible page list, the list `devices.remote.get` observes (after its next host flush), so `devices.remote.page` can select it. Each operation is a separate Undo step (`undoGroupingVerified:false`). After the first dispatch any failure, including a readback mismatch, is an `unknown` result (`readback_mismatch` for readback): nothing is retried or rolled back; inspect with `devices.remote.get`. A new page that refuses a slot natively is left created, named and empty (`unsupported_scope`/`unknown`); the unknown result carries the page's `ref`, so `devices.remote.delete {target: ref}` removes it.
-
-`devices.remote.delete` deletes the page its remotePage ref names (the one preset page of that name, at the ref's visible index) through `riz.cfM(FyM)` ("Delete Page") under the same guards and verifies it is no longer listed (`outcome:"applied"`); a device/module/plugin page of that name rejects `unsupported_scope`, a missing page `target_not_found`, a page at another index `target_changed`. `status` with `detail:"full"` reports `grid.remotePages`. Bindings were resolved offline against the gated JAR; live Bitwig behaviour (visibility in the dropdown, Undo, save/reopen) is not established by these checks.
-
-#### Write one Grid parameter
-
-For a supported scalar or boolean panel, take the target from a recent `grid.get` parameter row . Send the device `target`, `moduleId`, `parameterId`, the row's `kind` as `expectedKind`, its raw `value` as `expectedValue`, and the requested raw `value`. The writer compares them with the live value and rebinds itself: a stale expectation rejects `target_changed` before any dispatch, even for a no-op, so no extra read is required first. String panels take `expectedKind:"string"` with string `expectedValue`/`value` (see `status` `grid.stringPanels` (with `detail:"full"`)). The server independently rebinds and rechecks live context; earlier `editContext` JSON is never authorization.
-
-**Batch.** `writes` is one or more full single writes on one device (a call stops at its deadline: the writes not reached come back `not_applied` / `deadline`) (a repeated `moduleId`/`parameterId` pair rejects `invalid_params`; the single-write fields must then be absent). Every entry's live CAS, range, option and context checks run first; if any fails nothing is written and the call is an error (nothing changed) naming each failing entry (`#index reason: message`). Then entries dispatch in order, each as the ordinary single guarded write, and stop at the first entry that is not `applied`/`already_matched`: later entries are `not_applied` / `not_reached`; a batch also stops when the deadline is near (`not_applied` / `deadline`: resend only the entries that came back `not_applied`, the written ones no longer match their expectations); nothing is retried or rolled back. The result is `{outcome (the worst entry), written, writes:[{moduleId, parameterId, outcome, reason?, message?, previousValue(s), value(s), display?, requestedDisplay?, displayMismatch?, previousCoupledParameter?, coupledParameter?}]}`; a boolean-panel entry carries the same coupled-parameter observations as a single panel write. An entry refused before its own dispatch is `not_applied` with its `reason` and `message`; one that failed after its dispatch is `unknown`, whatever the error. Boolean-panel entries are preflighted too (support, linked bipolar parameter, context), so an unresolvable coupling writes nothing. If nothing was written and nothing is unknown, the call is an error instead.
-
-| Kind | Accepted raw values |
-|---|---|
-| `boolean` | JSON `true`/`false` only, not0/1 |
-| `integer` | Signed32-bit JSON integer tokens, within the actual native range |
-| `enum` | Signed32-bit JSON integer tokens matching an actual listed option **value**, not its list position |
-| `float` | Finite JSON numbers within native range; integer tokens must be exactly representable as binary64 |
-
-Numeric strings, nulls, booleans-as-numbers, fractional/exponent tokens for integer/enum, nonfinite numbers and silent clamping are rejected. The TCP decoder preserves number lexemes before domain validation. Float fractional/exponent values use finite binary64 conversion; numeric positive/negative zero compare equal. Kind and exact raw-value preconditions precede even a no-op. A mismatch rejects `target_changed`; range/options/type failures reject `invalid_params`.
-
-For scalar controls, the native editor invokes only the exact public final raw controller operation `aLw.UNj(double):void` for mapped rce/Hgx/iS3/Lig/RuU/nhW implementations. Exact Hgx→rXz→rce inheritance is checked; other subclasses are not automatically authorized. It adds no engine-input setter, parser, transaction wrapper, gesture/touch management, lock acquisition, retry or rollback. Live ownership/membership/lifecycle, project/context/default-transaction, thread, license/property, touch/undo and device-lock-owner relations are checked on the document callback before dispatch. The public controller's safely published stopped/nonrecording/nonautomation observations and monotonic epoch also reject observed changes/ABA while queued or completing. This is **observed safety**, not atomic native transport/recording exclusion.
-
-For Hgx controls such as Attenuate VALUE, raw `0.5` means native `50%`, not raw `50`. Bipolar mode changes the live raw minimum; the same descriptor may change in place. Range is reread before dispatch, with no clamping or automatic mode change. A numeric write does not toggle bipolar/STEREOIZE or flatten panel references into a compound value. Changing bipolar mode is a separate native operation that can coerce a negative value to zero.
-
-Results contain `outcome` (`applied` when written, else `already_matched`), the selected actual `parameter`, `previousValue`, `requestedValue`, `mutationDispatched` and `verification` (`native_readback`), plus the explicit `target` identity. A guarded already-matching request never invokes the setter. `nativeMutation`/`nativeUndo` indicate that the undo-aware native controller operation was invoked. Constant limits no longer echoed per result: Undo grouping is not verified, there is no engine acknowledgement, safety is observed nonrecording/nonautomation rather than atomic transport exclusion, and model readback is not DSP acknowledgement. After dispatch, native failure, timeout/cancellation, serialization or late target/safety failure is an `unknown` result. Inspect actual state before another write.
-
-`status` `grid.parameterWrite` (with `detail:"full"`) is independently gated; unavailable writer bindings do not disable reads. Its `nativeUndoAwareOperation` describes the setter route; it exposes no dedicated Undo command or grouping guarantee. `graphWrites` describes the separately gated insertion, module move/delete/rename and single-input connection surface below, not scalar parameters or full topology editing. The capabilities call itself remains read-only.
-
-Representative scalar observations do not establish all-module write behavior, disabled Note Grid DSP, atomic native transport exclusion or general undo grouping. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-#### Boolean panels with a coupled scalar
-
-The existing `grid.parameters.set` method also supports exact BMo boolean panels, not arbitrary BMo subclasses or every native GUI toggle. Discovery reports `kind:"boolean"`, `controlFamily:"boolean_panel"` and the panel's own `parameterId` (observed `BIPOLAR` on Attenuate). Unmapped labels/display remain explicit null with unsupported reasons. The panel is not a scalar controller: its `effectivelyLicensed` and `parameterTouched` are null, with `scalarLicenseTouchApplicable:false`, not invented false/true permission.
-
-Inspection and writing require one uniquely referenced, exact Hgx control in the same module. `get` adds `coupledParameter` and `coupledEditContext`; the panel and scalar retain separate native identity/context checks. The writer uses the panel's public final `xqx.MRY(boolean):void`, never the numeric setter. It checks common panel context/property/undo/lock constraints plus the linked scalar's license/touch/context constraints. That linked-scalar policy is conservative toolkit policy, not a claim that native GUI code applies the identical guard.
-
-Supply fresh `expectedKind:"boolean"`/`expectedValue` and a JSON boolean `value`. This is one panel CAS, not a two-control atomic transaction. The response adds actual `previousCoupledParameter` and `coupledParameter`, so a native range change or value coercion is visible. It reports `outcome:"applied"` with `verification:"native_readback"` on a dispatched match, or `already_matched` without a setter. Turning BIPOLAR off may clamp a negative VALUE to zero; turning it on is not a request to recover an earlier negative value. Scalar writes still reject values outside their current range.
-
-`status` `grid.booleanPanels` (with `detail:"full"`) reports binding, inspection/write availability, operation and coupling requirements separately. No new RPC name, implicit GUI fallback, retry, rollback, Undo-group guarantee or DSP acknowledgement is introduced. Bounded coupled-control observations are not universal grouping, DSP acknowledgement or whole-project preservation; prior failed selection and audio-alignment criteria remain failures as summarized in [VERIFICATION](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-
-#### Insert one catalog Grid module
-
-`grid.modules.insert` requires `target`, `x`, `y` and exactly one of `typeId`/`typeName`, or `modules` instead of the last three. Discover the device target through `tracks.list`/`devices.list` and the canonical MODULE type UUID through `grid.catalog`; UUID hex case is accepted, but shortened UUID syntax, names, instance IDs and arbitrary resource paths are not substitutes. Coordinates are absolute native grid units, not pixels/deltas; decimal/exponent tokens, booleans, strings, nulls and out-of-int32 values reject. There is no implicit selection, default position, automatic connection or retry. `typeName` may replace `typeId`; see the batch form below.
-
-The adapter verifies exactly one matching MODULE catalog entry, resolves its existing resource via native `TL.cfM(UUID):File`, constructs the public unnamed-package adapter, then calls `g2L.cfM(String[],ZuD)`. This normal loader can complete synchronously on a cache hit or asynchronously; parsing/conversion is not a pure read. On delivery, it requires exactly one mapped, detached, nondeleted, unowned module with the requested type and a fresh instance UUID. It rechecks the unchanged destination membership/identity/type/footprints/layout, target/owning-track/project/context, observed stopped/nonrecording/nonautomation epoch, native placement prerequisites and deadline before invoking public `IcG.cfM(Collection,int,int,false,null)`. It does not use the String convenience-placement overload or fabricate a module from catalog metadata.
-
-The destination must contain at most127modules before loading and again before placement, so the inserted graph has at most128. Existing and incoming footprints must be positive; endpoints and prospective maximum-X plus cumulative widths must fit signed32-bit, and the entire occupied Y span must be at most65536 before native placement/layout allocation. Incoming dimensions are checked after loading the real module: a geometric rejection can therefore be an `unknown` result even though placement never ran. Do not infer that nothing changed from a message mentioning pre-allocation bounds. These limits are stricter than validating each coordinate independently. Native collection placement may reflow the whole graph rightward, including the inserted module; insertion does not inherit the move operation's occupied-anchor rejection. A later document event requires exactly one added module, unchanged survivor identities/types/footprints, unchanged Y and nondecreasing X relative to old/requested anchors. The inserted module keeps its identity/type/row but may change footprint once attached (variable-size modules such as Merge and Sum size themselves); the after layout re-checks every footprint and bound. The returned diff (or `graph:"full"`) comes from the full bounded actual membership/layout and mapped incoming connections, without parameter values; opaque children and unmapped coverage remain excluded.
-
-Results include `outcome:"applied"`, `operation:"insert"`, `moduleId`, `typeId`, `requestedPosition`, `actualPosition` (a push right on the same row by native reflow is still `applied`; a row change is `unknown` / `readback_mismatch`), `loaderDispatched`, `placementDispatched`, `mutationDispatched`, `nativeMutation`, `nativeUndo`, `nativeLifetimeSettled:true`, `verification:"native_readback"` (a later document event observed the bounded native graph) and the topology diff above (`modulesAdded` holds the new module's row with ports). `mutationDispatched` starts at loader launch, not placement: conversion has native effects. `nativeLifetimeSettled` means the tracked native lifecycle reached healthy later-event settlement, not atomic commit, all future work drained, audio acknowledgement or persistence. The new `moduleId` and its port keys come straight from the row; parameter IDs need one `grid.get` with `moduleIds`.
-
-The first delivered callback is claimed exactly once **before** checking the RPC deadline/future/target. Rejected placement invokes the delivered native completion's Exception overload once; accepted placement invokes its success overload only after native placement returns. The adapter uses `bTA(null)` so outward notification cannot precede native rejection cleanup, and returns normally for native captured-context pop. Native cleanup is conditional detached-object cleanup, not guaranteed full release or rollback. Duplicate delivery, early error without cleanup acknowledgement, cleanup/placement/callback failure or failed settlement poisons admission; a missing terminal callback leaves it pending. No cancellation handle or timeout-as-cancellation promise exists.
-
-A `grid.modules.insert` that returns `unknown` / `deadline` places no hold: the native load can still land after the request returned. Read the device with `grid.export` before inserting again; never retry blindly.
-
-Native lifetime settlement is independent of RPC completion, timeout, disconnection and extension close: a later native document event checks target/context and actual layout before releasing its reservation. It does not depend on controller scheduling or a live request deadline. A settled lifetime is not re-poisoned solely because later JSON/result delivery fails. After loader dispatch, failure/timeout/late request rejection is an `unknown` result, even when placement was rejected and native cleanup ran; inspect actual state rather than retrying.
-
-`status` `grid.moduleInsert` (with `detail:"full"`) separates `bindingAvailable`, admission-aware `available`, and `bindingIdentity` from native acceptance. Loaded-class inspection uses `Class.forName(...,false,actualExtensionLoader)`, actual Class equality/public signatures and CodeSource equality; it constructs nothing and invokes no resolver, conversion or insertion. Its `runtimeConversionVerified:false`/`runtimeInsertionVerified:false` are inspection-scope facts, not a historical test ledger. Binding inspection does not exercise construction/conversion or insertion.
-
-Native insertion coverage is bounded, not an all-type acceptance claim. In particular, later healthy state or musical measurements cannot authorize continued writes after an unknown outcome. Prior failed insertion criteria remain failures; see [VERIFICATION](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-#### Insert from a file, and replace a module in place
-
-`grid.modules.insert` (single or batch entry) also takes `file`, an absolute path the loader opens instead of the type's own module resource, through the same `g2L.cfM(String[],ZuD)` load as a module insertion, whose Grid load policy (`bTA`) takes module, multisample (`.multisample`, `.sfz`) and Surge `.wt` wavetable files: a multisample becomes a Sampler module holding it, a `.wt` a Wavetable module using it. It refuses plain audio files (`.wav`, `.aif`, `.flac`, ...: "File type not supported"), so they are refused (`invalid_params`) before anything loads; a sample dropped on the Grid in Bitwig goes through another converter that has no binding here. The delivered module must still be of the requested type (a Sampler for a multisample, a Wavetable for `.wt`), else the insertion is refused before placement. A path that is not a readable file is `not_applied`/`invalid_file` before anything loads. The result adds `file` and `fileContentReadBack:false`: the module, its type and position are read back, the loaded content is not (listen, or `audio.capture`).
-
-`grid.modules.replace` takes `target`, `moduleId` (the module to replace), exactly one of `typeId`/`typeName`, and optional `file`. It loads the new module like an insertion, then calls Bitwig's own Replace Module, `IcG.cfM(rSf old, rSf new, false, completion)` (`grid.patchGraph.replace`; `false` is a plain replace, no type conversion), and requires its completion to report success. Another type becomes a new module at the replaced one's position (a push right on the same row is still `applied`) with the cords of every port key both types have; the replaced module is gone. The same type keeps the module and copies the freshly loaded module's state into it (`sameModule:true`): its position stays, its parameters and name return to the loaded defaults, and the cords that survive the copy are read back like any other (observed on 6.1.7 and 6.1.4: the module id and every cord stayed; an observation, not a guarantee); this is how an existing Sampler or Wavetable takes another file. A later document event requires one module for one (another type) or unchanged membership (same type), survivors unchanged as for insertion. The result has `operation:"replace"`, `moduleId`, `replacedModuleId`, `sameModule`, `customName`, `actualPosition`, `connectionsKept` and `connectionsDropped` (the cords on the replaced module before, each found or not, with the module id swapped, in the graph read after) and the diff. Admission, holds and `unknown` handling are those of insertion; a failed native completion after dispatch is `unknown` and holds the device. The replace itself is one Undo step (Bitwig's "Replace Module" transaction); a rename afterwards (as `grid.apply` does) is a second, so undoing a `grid.apply` replace takes two Undo steps (observed natively).
-
-A `.sfz` file's `sample=` paths are resolved the way Bitwig resolves them: relative to the folder of the `.sfz` file, and an absolute path is appended to that folder rather than used as it is (observed natively), so keep the samples next to the `.sfz` and name them relatively.
-
-#### Shared topology lifecycle admission
-
-Insert/move/delete/rename/connection editors share `GridTopologyQuarantine`: a String-only process marker in `System.getProperties()` (`dev.bitwigagent.grid.topology.native-lifetime.v1`), synchronized on that Properties object. It stores idle or the pending-owner UUID (one native topology lifetime at a time) and one record per quarantined Grid device (`...native-lifetime.v1.device.<trackId>/<device>`), never extension/native object references. It therefore spans ordinary extension classloader replacement in the same JVM; restarting only the extension does not clear a pending lifetime or a device quarantine. It is **not isolation from hostile replacement/removal of System properties** and is not a project revision lock or atomic native transport permission.
-
-Pending, malformed or inaccessible marker state fails admission closed for every device. A device quarantine blocks only topology writes to that device (other devices, other domains and `project.save` keep working). `topologyAdmissionBlocked` is the process-wide block (pending lifetime, bad marker); `topologyQuarantined` is true if any device is quarantined; `topologyQuarantine` is `{state: idle|pending|quarantined, devices:[...], next}` with one entry per quarantined device: `id` (the `ack` id, `grid:<trackId>/<device>`), `origin`, `trackId`, `device` and the recorded detail (operation, moduleId, error). Two kinds: **native failure** (native exception, early error, duplicate/unexpected callback, cleanup failure, reader/binding failure; the outcome is unknown) and **settlement mismatch** (the insertion's callbacks returned normally but the later graph check disagreed: `readback_mismatch`, `target_changed`, `unsafe_state`, which can mean a pending placement list, busy undo or another Dt, or `out_of_bounds`). Both are released only by an explicit `ack` of that device's id (in `status.holds`, `topologyQuarantine.devices[].id` and the refusal's `next`: "Inspect with grid.export, then ack grid:<device>."), which re-reads the device and releases it only if it observes a consistent graph (every module mapped with a unique UUID and valid footprint, the bounded graph complete), no pending placement, idle undo and the default Dt; never by time, a later read or an automatic retry, and no Bitwig restart is needed. A release returns `{outcome:"applied", recorded?, found:{moduleCount, modulesBefore?, connectionCount, module?}, next, target}`; an inconsistent graph is the error `readback_mismatch` and the hold stays; an id that is not held, a pending lifetime, a hold rewritten while it was checked or an unobserved device is `unknown_hold`. While a native lifetime is pending, topology writes are refused `busy`; on a held device, `unresolved`. A late callback after a timeout is rejected, cleaned and settles by itself (pending until then). Normal insertion settlement releases only its matching owner; ordinary synchronous topology invocations reserve/release around native invocation and poison on synchronous failure. Prelaunch rejection releases its reservation. Reads and scalar writes remain independently gated. A missing settlement (the pending lifetime never ends) still requires a full Bitwig JVM restart; a restart does not prove rollback or cancel work already dispatched. Save the project first (`project.save`) if a restart is unavoidable. Later unrelated native failures are not globally detected.
-
-**typeName and batch.** `typeName` resolves against the native catalog before anything loads: exactly one MODULE entry must match (exact string, then case-insensitive exact, then normalized name; first step with a hit decides); zero or several are refused as `invalid_params` listing candidates (matching names, else nearest names; ambiguous entries with their `typeId`s). `modules` (one device, no count cap beyond the 1024-module device total) first resolves every type, checks catalog membership, destination count plus the batch (at most 1024) and int32/y-span limits of the requested anchors; any failure is an error naming each failing entry and inserts nothing (module footprints are only known after loading, so a footprint-dependent rejection happens after that entry's loader dispatch: that entry is then `unknown`, like a single insert, and a clean pre-placement rejection releases the topology quarantine). Entries then run in order through the ordinary single-insert path, each settling before the next starts (a later insert can push earlier modules right, so give anchors with that in mind), and stop at the first entry that is not `applied`, or when the time left is below max(1.5 s, 2 x the slowest entry so far): that first un-run entry is `not_applied` / `deadline`, the rest `not_applied` / `not_reached`, and the batch `not_applied`. The result is `{outcome (worst entry), written, modules:[{typeId, requestedPosition, outcome, reason?, message?, moduleId?, actualPosition?}], slowestEntryMs, mutationDispatched, nativeMutation, nativeUndo, verification, …}` plus one topology diff for the whole batch (none when a dispatched entry failed: the last observed graph is not current). `actualPosition` is refreshed from the final graph, so it agrees with the diff and is a valid `expectedX`/`expectedY` for a follow-up move. An entry that failed after its loader dispatch is `unknown`: the topology quarantine applies as for a single insert and nothing is retried. If nothing was written and nothing is unknown, the call is an error instead.
-
-#### Topology write results
-
-Insert, move, delete, rename and connection writes share one result shape. The server captures the bounded graph (no parameters) before and after the edit and returns, by default, the **diff**; `graph:"full"` returns the whole bounded after-graph instead (rows omit native `modelClass`/`path`). Diff fields are absent when empty:
-
-| Field | Meaning |
-|---|---|
-| `modulesAdded` | Full rows (`instanceId`, `typeId`, `name`, `customName`, `x`, `y`, `width`, `height`, `inputs`, `outputs`) for new modules; ports are included so an inserted module can be wired without another `grid.get` |
-| `modulesRemoved` | `{moduleId, typeId, name}` |
-| `modulesMoved` | `{moduleId, from:{x,y}, to:{x,y}}`, including modules moved by native reflow |
-| `modulesRenamed` | `{moduleId, from, to, name}` with raw `customName` and the new effective `name` |
-| `connectionsChanged` | `{target:{moduleId,portKey}, from, to}` with `null` for disconnected; any input anywhere in the graph, so native repair side effects are visible |
-| `moduleCount` | Modules after the edit |
-| `graphComplete:false`, `graphUnsupported` | Present only if native coverage was partial (`parameters_not_requested` is not such a limit) |
-
-The operation fields (`operation`, `moduleId`, positions, names, `previousSource`/`actualSource`, `mutationDispatched`, `nativeMutation`, `nativeUndo`, `verification`, the insert lifecycle flags) and the explicit `target` identity are unchanged. Constant disclosures no longer repeat in every result and apply to all of them: `nativeUndoScope` (native undo-aware operation, grouping/commit unverified), `undoGroupingVerified:false`, `engineAcknowledgement:false`, `safetyScope` (observed stopped/nonrecording/nonautomation, not atomic transport exclusion), `contextScope` (same project root/default transaction/idle undo/lock-owner observations, not atomic permission), `graphScope`/`projectScope` (the bounded graph holds modules, ports and same-graph sources, not DSP, opaque nested children or project-wide routing), `observationScope` (an ordinary later event after normal end-event drain, not universal cleanup) and the maxima (1024 modules, occupied Y span 65536).
-
-#### Move or selectively delete a Grid module
-
-Discover a fresh `instanceId` and native `x`/`y` with `grid.get`; retain the same device `target`. For `grid.modules.move`, supply those positions as `expectedX`/`expectedY`, and absolute destination `x`/`y`. All four must be signed32-bit JSON integer tokens: decimals, exponent tokens, booleans, strings and nulls reject, without coercion or clipping. CAS is checked before a same-position no-op. Missing IDs reject `target_not_found`, including repeated deletion; neither operation accepts implicit selection or catalog type IDs.
-
-Movement passes one actual singleton List and `copy=false` to the native absolute-anchor operation. An anchor anywhere inside another module's half-open footprint rejects before dispatch; a new rectangle overlapping another module while its anchor is outside that footprint can trigger **native whole-graph rightward reflow**. Unselected modules may move, and the selected module's actual X can differ from the requested X. This toolkit does not implement another layout algorithm. Deletion uses the native selective List operation, including bypass/reconnection and full-graph cleanup; it is not simply removing incident cables and is never clear-all.
-
-Both editors require complete bounded module membership (maximum 1024), positive native dimensions, checked int32 endpoints/translation/cumulative horizontal bounds and occupied vertical span at most65536. They independently recheck stopped/nonrecording/nonautomation observations and safety epochs, live device/graph ownership, every participating module's attachment/project/lifecycle, initialized context/root/default transaction, idle undo observations, device-lock owner, graph native veto and project closing/saving flags. Parameter-specific license/settable/touch rules are not transplanted. These observations do not establish global transaction idleness, a revision lock or atomic permission.
-
-Native callbacks cannot finish the RPC before native close. After native return, a later actual document event re-resolves the target, checks all survivors and serializes their full bounded layout and mapped incoming connections. Move observations must preserve every unselected Y, selected requested Y, and X at least the original/requested baseline; incompatible results are unknown, not successful reflow. The returned diff (or `graph:"full"`) omits parameter values and retains explicit opaque-child/coverage limits.
-
-Results expose `operation`, `moduleId`, `previousPosition`, `mutationDispatched`, `nativeMutation`, `nativeUndo` and `verification` (`native_readback` when something was written), plus the topology diff. All carry `outcome`: `applied` when something was written, else `already_matched` (delete: `applied`). Move adds `requestedPosition` and `actualPosition` (a push right on the same row by native reflow is still `applied`; a row change or a leftward move is an `unknown` result, `readback_mismatch`); delete adds `removedModuleId` and `removed:true`. Native undo-aware dispatch is not proof of one-call/one-Undo grouping, commit, DSP or persistence.
-
-Unexpected synchronous native invocation/callback failure quarantines the shared insert/move/delete/rename/connection editors through the process guard described above; reads and scalar writing remain independently gated. The translated failure retains its actual cause chain; it is not rollback evidence. Preflight rejection does not quarantine. The failed device is quarantined, not the process: inspect `topologyQuarantine.devices` and the actual state, then `ack` it; ordinary extension classloader replacement is not a reset. Native failure, timeout, late context/safety/verification or serialization failure after dispatch returns `unknown`, never an automatic retry/rollback. `moduleMove`/`moduleDelete` report independent availability and limits.
-
-Native move/delete coverage does not establish sample/null equivalence, disabled Note Grid DSP, general Undo grouping, race safety or injected-failure behavior. An original relative-envelope criterion failed six of 48 near-silent windows; a later absolute-error description is not retroactive passage. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-#### Rename one current Grid module
-
-`grid.modules.set` requires exactly the device `target`, a canonical current `moduleId`, and both `expectedCustomName` and `customName`. Copy `moduleId` from `grid.get.instanceId` and the expected raw string from that row's `customName`. Effective `name`, catalog `typeName`, type UUID, local key, path, position and GUI selection are not substitutes. No batch or selected-module fallback is provided.
-
-Both name fields are strict JSON strings of at most1024UTF-16 code units; empty and whitespace-only strings are allowed and preserved. There is no trimming, stringification, truncation or special treatment of `"false"`/`"null"`. Null, omitted values and other JSON types reject `invalid_params` before enqueue. Empty `customName` resets the native override; its effective fallback is independently read, not filled from the catalog. Raw CAS rejects `target_changed` even for an otherwise matching no-op.
-
-`moduleRename` has an independent availability gate requiring the exact declared public-final `com.bitwig.flt.document.core.master.device.Dgc.iHb(String):void` inherited by a real native `rSf`, raw/effective-name readers, actual owning device/track and shared topology context. Unrelated parameter/display/catalog/footprint bindings do not authorize or disable this name setter. At most128actual mapped modules are admitted; native names are bounded too. No move-only occupied-span limit, fake Grid owner, scalar setter, protected UI property or copied UI outer transaction is used.
-
-The writer revalidates the requested current UUID/object membership, complete bounded member identities, native owning target and project/root/default-Dt/idle-Undo/lock-owner observations before dispatch and on a later document event. Controller delivery also rechecks explicit target epochs and stopped/nonrecording/nonautomation safety. These observations are not native atomic permission, a revision lock, DSP acknowledgement or detection of invisible same-name device replacement.
-
-A changed request dispatches exactly one native setter; an authorized no-op dispatches none but still performs context, CAS and later observation. Success returns `outcome` (`applied`, or `already_matched` for a no-op), `operation:"rename"`, `moduleId`, `previousCustomName`, `requestedCustomName`, `actualCustomName`, `previousName`, `actualName` and the topology diff (or `graph:"full"`, without parameters). The first three name fields describe raw override semantics; effective before/after names are reported separately. A changed name carries `verification:"native_readback"`; a no-op carries none. Read `mutationDispatched`, `nativeMutation` and `nativeUndo`; the constant scope disclosures are listed under topology write results.
-
-Native property bookkeeping is undo-aware, but one-call/one-Undo grouping, equivalence to the UI's outer transaction, commit, rollback, persistence and unchanged audio are not inferred from setter return. Native invocation failure poisons the shared topology guard; unknown outcomes do not permit a blind retry. Current UUIDs must be reacquired after reopening. Controlled-source naming audio acceptance remains unproved; bounded persistence observations do not repair missing baseline controls. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
-
-#### Connect, replace or disconnect one Grid input
-
-Use `grid.get` to discover the fresh destination module `instanceId` and exact input `key`. Supply them as `targetModuleId` and `targetPortKey`, together with the same device `target`. Both `expectedSource` and `source` are **required**, including explicit JSON `null`: null means disconnected, not omitted/default. A nonnull endpoint has exactly `moduleId` (fresh canonical UUID) and `portKey` (exact output key). Keys are case-sensitive, untrimmed strings of at most1024 UTF-16 units; empty syntax is allowed but must resolve to an actual port. Unknown fields, wrong directions and missing endpoints reject.
-
-`expectedSource` must match the input's current source before even a no-op. Set `source:null` to disconnect; supply an output endpoint to connect or replace. Endpoints must be exact members of the bounded same graph, not just objects with matching owner/key. No implicit selection, cross-graph cable, automatic retry or compensation is provided. Reacquire IDs and current state after reopening or any uncertain outcome.
-
-The native route is public final `device.cXR.cfM(led)`, preserving the native undo-aware wrapper rather than bypassing it through a typed setter. Runtime destination class must be exactly `device.Wkj` and ancestor undo manager exactly `master.tj2`; unreviewed subclasses reject. `connectionWrite.available` reports binding/quarantine availability, **not per-target permission**. The writer rechecks all bounded modules/ports, ownership, lifecycle, project/context/default transaction, idle undo observations, device-lock owner and observed stopped/nonrecording/nonautomation epoch. Maximum 1024 modules and port/item bounds apply; move-only footprint/Y-span limits do not apply to cables.
-
-Native repair can disconnect the requested source, alter other inputs or change project routing. Results report `outcome`, `previousSource`, `requestedSource`, `actualSource`, `mutationDispatched` and the topology diff (or `graph:"full"` without scalar values). A native repair mismatch (`actualSource` differs from `requestedSource`) is `unknown` / `readback_mismatch`, a real observed result, not silently retried or relabeled success. Compare `connectionsChanged`, which lists every changed input in the graph, not only the requested one. A written change carries `verification:"native_readback"`, which observes an ordinary later event after normal end-event drain, not universal cleanup/future-work completion, DSP acknowledgement or verified Undo grouping. The bounded graph does not certify project-wide routing preservation.
-
-Synchronous native setter/listener/close failure triggers the shared topology quarantine. Later asynchronous native failures are not globally detected; absence of quarantine is not proof of global host health. Unknown results require inspection, not a reset/retry.
-
-Full MIDI preservation failed in a native connection case: a sentinel note was observed at beat 1 initially versus beat 2 finally under the same 1/8-beat grid. Native mutation versus unacknowledged-window observation remains unresolved. Later first-read corrections do not retroactively pass this criterion. Rejected-cycle repair and Note Grid DSP remain unexercised; there is no generalized grouping, atomicity or project-wide-routing guarantee. Selection/sends remain partial. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
+See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results).
 
 ### Architecture and evidence boundary
 
@@ -905,17 +355,7 @@ A launcher clip is addressed by a clip ref `{kind:"clip", track, slot:{scene}, n
 
 **Scene window.** The launcher exposes 16 scenes at a time; there is no scene limit. Every operation that addresses a slot or scene holds the `SceneWindowLease` while it scrolls the window to its scene, settles, dispatches and verifies. Operations at the same window position share it; a write facing a window another operation holds is `pending`/`busy` (nothing changed), while `scenes.list`, `launcher.list` and `context.get` wait for the lease until their deadline. A copy within 16 scenes of its source holds the window that shows both.
 
-`clips.get` reads timing and Next Action settings of one launcher clip without selecting a clip or moving the editor cursor; `clips.set` writes them. They require the same exact, mapped Bitwig binary/hash as the existing private bindings; another version fails closed. A matching name is a guard, not a persistent clip UUID.
-
-`clips.set` Next Action fields: `nextAction`, `nextActionEnabled`, `nextActionLinkToLoop`, `nextActionLoopCount` (1..64, used while linked to the loop), and `nextActionDelay` (the Next Action Time, used while not linked). `nextAction` is one of Bitwig's Next Action functions (User Guide, Acquiring and Working with Launcher Clips, Next Action Section) by the host's own names: track actions `stop`, `return_to_arrangement`, `return_to_previous_clip` (Return to Last Clip), `play_next`, `play_previous`, `play_first`, `play_last`, `play_random`, `play_other`, `round_robin`; clip block actions `play_first_in_block`, `play_last_in_block`, `play_random_in_block`, `play_other_in_block`, `round_robin_in_block`, `play_first_in_next_block`, `play_random_in_next_block`, `play_first_in_previous_block`, `play_random_in_previous_block`, `play_first_in_other_block`, `play_random_in_other_block`. The 6.1.4, 6.1.7 and 6.1.10 jars carry these 21 and no others. Times are quarter-note beats. For one complete clip loop followed by the next clip, use `nextAction=play_next`, enabled=true, linkToLoop=true, loopCount=1. Use `stop` on the last clip. Clips in a scene must have matching timing for synchronized transitions; this API does not configure every track automatically.
-
-`clips.set` also takes `launchQuantization`, `launchMode` (each one of the ids the host lists through `EnumValue.enumDefinition()`, returned as `options` in the result; an unlisted id is `invalid_params` before the clip is selected) and `useLoopStartAsQuantizationReference`. These are public `Clip` properties, so unlike the Next Action fields this path binds the launcher cursor clip (it **selects the clip** and takes the selection lease), and needs observed stopped transport with recording and automation write off. `name`, `color`, `loop:{length}`, `shuffle` and `accent` (the clip's own groove settings: `Clip.getShuffle`, a boolean, and `Clip.getAccent`, normalized 0..1; a new clip reads `true` and 0.5) use the same cursor binding; like the launch fields, `clips.get` does not report them. The release actions and the ALT launch settings (Inspector: on Release, Main/ALT) are not in the public API, so they are not available. Fields of the three paths may be mixed in one call: they run in the order Next Action, launch fields, then name/color/loop/shuffle/accent, and the first field that does not succeed stops the rest (`not_applied`/`not_reached`). Only fields that differ from the readback are written (`already_matched` otherwise); a written launch field is `applied` only when its value callback fired after the write and the readback matches, else `unknown` with `not_observed`/`readback_mismatch`; each field reports its own outcome under `fields`. The idempotent setters do not hold. `loop:{length}` sets the loop length and then the play stop (`loopStart + length`); `color` is `"#rrggbb"` read back within one 8-bit step per channel, as for `tracks.set` (natively `#ff8800` is stored as `#fe8800`): `applied` with the stored color as `observed`; a larger snap (natively `#000000` reads back `#515151`) is `unknown`/`readback_mismatch`.
-
-`clips.delete` and `clips.copy` use the slot proxies and do not select; delete reads back the slot empty, copy the target slot's content transition and equal name (`nameChanged:{from,to}` if the host renamed the copy). Bitwig's transpose, quantize and duplicate content act on every channel of the clip (observed natively), and all three read every channel back: `clips.transpose` shifts every onset cell with velocity and duration kept; `clips.quantize` keeps the onset count, pitch multiset and loop length while at least one cell moves (positions inside a grid cell are not observable, so a clip already on grid reads as unobserved); `clips.transform` with `op:"doubleContent"` doubles the loop with the original first half unchanged; all three select the clip as the cursor clip, bind it like the public note path, and read the whole loop in one 1/32–1/16 window, so need a loop of at most 32 beats with notes for transpose/quantize (`unverifiable_clip`/`no_notes`, nothing changed). Unobserved `delete`, `copy`, `transpose`, `quantize` below amount 1 and `doubleContent` are `unknown` and place the same per-slot hold as create/import (the target slot for a copy): later writes on it are refused `unresolved` until `ack`. `quantize` with `amount` 1 snaps to the host grid and is idempotent: no visible cell movement is `unknown`/`not_observed` without a hold. `clips.transform` over several targets is a batch: every ref and slot is checked before any write, then each target is written in order and the first entry that is not `applied`/`already_matched`/`sent` stops the rest. A batch whose deadline passes between entries returns the entries done so far, the rest `not_reached`; an entry whose scene window never settles gets that as its own result, never the whole call's.
-
 ### Clip tempo
-
-`clips.stretch` with a BPM and `clips.transform` op `setProjectTempo` work on one audio clip, launcher or arranger, through Bitwig's own model, with no dialog, selection or keyboard focus (Bitwig versions in `status` `supportedBitwig`). A clip that is not audio is `not_applied`/`unsupported_scope` with nothing written. `clips.stretch` on an arranger clip needs a stopped transport and a settled project; `setProjectTempo` only reads the clip.
 
 - `clips.stretch {tempo:<BPM>}` is Bitwig's Set Event Tempo: every audio event of the clip plays at that fixed tempo. `keepEnd` true (Bitwig's default) keeps each event's audio end, so its length in beats changes (a 4 s event at project tempo 120 set to 140 grows from 8 to 9.33 beats); false keeps its length in beats as far as its audio reaches (an event never runs past the end of its audio: a 4 s event at 120 set to 90 still ends at 6 beats). Warped events are taken too (beat markers: a warp map with more than two anchors, as an imported or bounced clip has): the User Guide (Clip Menu Functions) says Set Event Tempo "sets a fixed tempo for the contained audio events", and natively every event plays through one linear segment afterwards. A clip with no audio events is `not_applied`/`unsupported_scope` before anything is sent. Once the project's tempo lane exists it keeps a base point even when cleared, so `setProjectTempo` then always writes and engages the automation override, also at an equal tempo. One Undo step. Verified natively: each event's tempo is read from its warp map (60 × its length in beats over the audio seconds it plays) before and after, `eventTempo:{before, after}` (null for a warped event, which has no one tempo), and every event must play linearly and read back within 0.01 BPM (the model is float: 140 reads back 139.999995); `eventLength:{before, after}` gives each event's length in beats, which shows `keepEnd`. The clip's own BPM, which Set Project Tempo uses, does not change. A tempo that does not read back is `unknown`/`readback_mismatch` and holds the slot (launcher) or arranger writes; inspect and `ack`, never retry.
 - `clips.transform {op:"setProjectTempo", targets:[<one audio clip>]}` is Bitwig's Set Project Tempo: the project tempo becomes the clip's tempo (its own BPM, which Bitwig sets on import; Set Event Tempo leaves it alone). A clip with no tempo of its own (a clip copied from an arranger range reads -1, and Bitwig then leaves the project tempo unchanged) is `not_applied`/`unsupported_scope`. One Undo step. Verified by the transport tempo reading back (`api_readback`, `tempo:{from, to}`); a project already at exactly that tempo, stopped and without tempo automation, is `already_matched` with nothing written (otherwise the tempo is written). Like Bitwig (User Guide, Clip Functions: Set Project Tempo), it overrides tempo automation where the project has some: Bitwig's model sets the tempo and switches the tempo automation's override on when the tempo has an automation lane; natively, with a tempo automation point at 100 BPM, the transport read the clip's 120 afterwards. Every result's `note` says so. Unobserved, it is `unknown`/`not_observed` with nothing held: read `transport.get`, never retry. The result is the `clips.transform` batch shape with one entry.
@@ -930,166 +370,3832 @@ The settings adapter uses pinned model methods for Next Action and the same nati
 
 Native validation on Bitwig 6.1.4 (before the ref reshaping): all 56 clips in a seven-scene project returned matching timing and Next Action settings. Reversible enabled false/true, action stop/play_next and loop-count 2/1 writes were independently read back. On 6.1.10 every one of the 21 actions and the link-to-loop and delay writes were read back with `clips.get`, and a clip with `play_previous` after one loop handed playback to the clip above it. Scrolling the scene window past scene 15 has only simulated-host evidence until the P2-L native checklist is run.
 
-### Audio pitch
+<!-- BEGIN METHOD REFERENCE (generated by `pixi run capabilities`; do not edit by hand) -->
 
-`clips.pitch` shifts the pitch of one audio clip, launcher or arranger, as Bitwig's Transpose functions do ("adjusting ... the pitch expression of each audio event", User Guide, Clip Functions), here by any number of semitones and cents: in one project transaction ("Shift Pitch") every audio event first gets a Pitch point when it has none (Bitwig's own `note.expressionEdits.ensurePoint(event, TRANSPOSE, null)`: one point at the curve's value, 0) and then every point of its Pitch curve moves by `semitones + cents / 100`, with no selection or keyboard focus (6.1.10 static analysis of Bitwig's audio-pattern transpose). Bitwig keeps Pitch within −96–96 semitones and clamps a point beyond it, so a shift that would take any point out is refused `not_applied`/`out_of_bounds` before anything is sent. One Undo step. Verified natively: `events` lists each audio event's `stretchMode` (Bitwig's stretch mode constant in lower camel case: `raw`, `repitch`, `stretch`, `elastiquePro`, …), `audible` (false in `raw` and `repitch`) and `pitch:{before, after}`, its points in semitones; applied once every point moved by the shift (`shift` in the result), else `unknown`/`readback_mismatch`, holding the launcher slot or arranger writes. A failure part way through (after some events were shifted) is `unknown` with the same hold: the events already shifted stay shifted until Undo. The User Guide (Inspecting Audio Clips) says Raw ignores pitch and Repitch ignores pitch expressions, so the result's `note` says so when an event is in one of them; the pitch is stored either way. Native run (6.1.10): an imported 220 Hz clip shifted −12 rendered at 110 Hz and +3 st −20 cents at 259 Hz; one Undo restored 220 Hz. A clip that is not audio, or has no audio events, is `not_applied`/`unsupported_scope`; note clips take `clips.transpose`.
+## Method reference
 
-### Clip fades
+Every method an agent can call, from the method table in `src/bitwig_agent/protocol/`: the description is what MCP and `<verb> --help` show, and the fields, types, defaults and limits come from the schema each request is validated against. A shared type such as a ref is defined once under [Shared types](#shared-types). Methods with `expose: false` are internal to the host and not listed.
 
-`clips.fades.set` sets the clip-level fade in and fade out of one arranger audio clip, the fields of the arranger clip Inspector's [Fade section](https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips#fade_section), through Bitwig's own model with no selection or keyboard focus (version-gated). Each side takes `length` (beats; 0 is no fade), `shape` (`slope`, linear, or `sCurve`) and `level`; omitted fields and sides are kept. `level` is the linear gain at the fade's midpoint, which the Inspector shows in dB: 1 (the default) is 0.0 dB, 0.5 is −6.0 dB, 2 is +6.0 dB, 4 is +12.0 dB and 0 is −Inf dB (observed on 6.1.7); playback follows it. Bitwig stores a length on the 1/1048576-beat grid (0.3 reads back 0.3000001907…), and a length is compared on that grid. Bitwig keeps both fades inside the clip: it clamps each to the clip's length and shortens the other so the two fit (observed on 6.1.7), so fades whose lengths, kept ones included, add up to more than the clip are refused `not_applied`/`out_of_bounds` before anything is sent. An imported clip starts with no fade, `sCurve` and level 1. A clip that is not audio is `not_applied`/`unsupported_scope`. Launcher clips are not taken: they hold the same fields, but a launcher clip with a fade in and a fade out set played at a constant level when captured (6.1.7), while the arranger clip played both fades. Needs a stopped transport and a settled project, like other arranger clip writes. One Undo step (one Undo reverted a write of four fields). The result has `fades:{before, after}`, each `{in, out}` of `{length, shape, level}`, and `clipLength` (beats), verified natively (`native_readback`); fades already as requested are `already_matched` with nothing written. Fades that do not read back as requested are `unknown`/`readback_mismatch` and hold arranger writes: inspect `arranger.list` and `ack`, never retry.
+- **status**: [`status`](#status)
+- **context**: [`context.get`](#contextget)
+- **project**: [`project.read`](#projectread), [`project.save`](#projectsave), [`project.saveAs`](#projectsaveas), [`project.open`](#projectopen), [`project.activateEngine`](#projectactivateengine), [`project.key.get`](#projectkeyget), [`project.key.set`](#projectkeyset), [`project.analyze`](#projectanalyze), [`project.analyzeTree`](#projectanalyzetree)
+- **export**: [`export.midi`](#exportmidi), [`export.audio`](#exportaudio)
+- **song**: [`song.view`](#songview), [`song.diff`](#songdiff)
+- **diagnostics**: [`diagnostics.get`](#diagnosticsget)
+- **ack**: [`ack`](#ack)
+- **jobs**: [`jobs.get`](#jobsget)
+- **tracks**: [`tracks.list`](#trackslist), [`tracks.get`](#tracksget), [`tracks.set`](#tracksset), [`tracks.sends.set`](#trackssendsset), [`tracks.select`](#tracksselect), [`tracks.insert`](#tracksinsert), [`tracks.group`](#tracksgroup), [`tracks.delete`](#tracksdelete), [`tracks.duplicate`](#tracksduplicate), [`tracks.convert`](#tracksconvert), [`tracks.ungroup`](#tracksungroup), [`tracks.routing.get`](#tracksroutingget), [`tracks.routing.set`](#tracksroutingset), [`tracks.bounce`](#tracksbounce)
+- **meters**: [`meters.get`](#metersget)
+- **markers**: [`markers.list`](#markerslist), [`markers.insert`](#markersinsert), [`markers.set`](#markersset), [`markers.delete`](#markersdelete)
+- **devices**: [`devices.sidechain.get`](#devicessidechainget), [`devices.sidechain.set`](#devicessidechainset), [`devices.list`](#deviceslist), [`devices.get`](#devicesget), [`devices.set`](#devicesset), [`devices.select`](#devicesselect), [`devices.catalog`](#devicescatalog), [`devices.insert`](#devicesinsert), [`devices.delete`](#devicesdelete), [`devices.move`](#devicesmove), [`devices.duplicate`](#devicesduplicate), [`devices.replace`](#devicesreplace), [`devices.remote.get`](#devicesremoteget), [`devices.sampler.get`](#devicessamplerget), [`devices.sampler.slices.insert`](#devicessamplerslicesinsert), [`devices.sampler.slices.move`](#devicessamplerslicesmove), [`devices.sampler.slices.delete`](#devicessamplerslicesdelete), [`devices.sampler.slicing.set`](#devicessamplerslicingset), [`devices.sampler.load`](#devicessamplerload), [`devices.sampler.set`](#devicessamplerset), [`devices.sampler.zones.set`](#devicessamplerzonesset), [`devices.remote.define`](#devicesremotedefine), [`devices.remote.delete`](#devicesremotedelete)
+- **transport**: [`transport.get`](#transportget), [`transport.set`](#transportset)
+- **chains**: [`chains.list`](#chainslist), [`chains.set`](#chainsset), [`chains.insert`](#chainsinsert)
+- **parameters**: [`parameters.list`](#parameterslist), [`parameters.set`](#parametersset)
+- **presets**: [`presets.search`](#presetssearch), [`presets.save`](#presetssave)
+- **grid**: [`grid.describe`](#griddescribe), [`grid.apply`](#gridapply), [`grid.probe`](#gridprobe), [`grid.export`](#gridexport), [`grid.render`](#gridrender)
+- **modulators**: [`modulators.list`](#modulatorslist), [`modulators.describe`](#modulatorsdescribe), [`modulators.get`](#modulatorsget), [`modulators.insert`](#modulatorsinsert), [`modulators.delete`](#modulatorsdelete), [`modulators.steps.set`](#modulatorsstepsset), [`modulators.map`](#modulatorsmap), [`modulators.unmap`](#modulatorsunmap)
+- **launcher**: [`launcher.list`](#launcherlist), [`launcher.stop`](#launcherstop), [`launcher.returnToArrangement`](#launcherreturntoarrangement)
+- **clips**: [`clips.get`](#clipsget), [`clips.insert`](#clipsinsert), [`clips.import`](#clipsimport), [`clips.set`](#clipsset), [`clips.delete`](#clipsdelete), [`clips.copy`](#clipscopy), [`clips.move`](#clipsmove), [`clips.launch`](#clipslaunch), [`clips.record`](#clipsrecord), [`clips.transpose`](#clipstranspose), [`clips.quantize`](#clipsquantize), [`clips.transform`](#clipstransform), [`clips.duplicate`](#clipsduplicate), [`clips.slice`](#clipsslice), [`clips.stretch`](#clipsstretch), [`clips.fades.set`](#clipsfadesset), [`clips.consolidate`](#clipsconsolidate), [`clips.pitch`](#clipspitch), [`clips.gain`](#clipsgain), [`clips.split`](#clipssplit)
+- **notes**: [`notes.get`](#notesget), [`notes.set`](#notesset)
+- **scenes**: [`scenes.list`](#sceneslist), [`scenes.insert`](#scenesinsert), [`scenes.set`](#scenesset), [`scenes.launch`](#sceneslaunch), [`scenes.duplicate`](#scenesduplicate), [`scenes.delete`](#scenesdelete)
+- **arranger**: [`arranger.selection.get`](#arrangerselectionget), [`arranger.selection.set`](#arrangerselectionset), [`arranger.list`](#arrangerlist), [`arranger.time`](#arrangertime)
+- **automation**: [`automation.lanes.list`](#automationlaneslist), [`automation.points.get`](#automationpointsget), [`automation.points.set`](#automationpointsset), [`automation.clips.insert`](#automationclipsinsert)
+- **audio**: [`audio.route`](#audioroute), [`audio.capture`](#audiocapture), [`audio.analyze`](#audioanalyze), [`audio.compare`](#audiocompare), [`audio.exportReference`](#audioexportreference)
+- **actions**: [`actions.list`](#actionslist), [`actions.invoke`](#actionsinvoke)
+- **dialog**: [`dialog.answer`](#dialoganswer)
+- **batch**: [`batch`](#batch)
 
-### Scenes
+### `status`
 
-`scenes.list`, `scenes.insert`, `scenes.set`, `scenes.launch`, `scenes.duplicate` and `scenes.delete` address a scene by a scene ref `{kind:"scene", index, name}` (zero-based absolute `index`; `name` is `null` for an unnamed scene and is compared on every call, so a rename since the read is `stale`/`target_changed` with `current`). Bitwig labels an unnamed scene by its position ("Scene N"), which shifts when scenes are inserted or deleted; the ref reports such a scene as unnamed, so `duplicate`/`delete` verification relies on the count, the clip count of the copy and explicitly named neighbours inside the held scene window. They use the public `SceneBank`/`Scene` proxies and do not select or move the cursor. Structure edits (`duplicate`, `delete`) wait for a settled project like `scenes.insert` and are refused (`busy`/`unresolved`) while a launcher cursor operation is pending or any launcher mutation is unresolved, because they shift the slot rows those holds are keyed on. No scene operation retries: `unknown` means re-read `scenes.list` before anything else.
+*read-only · host call*
 
-#### Grid usability additions
+Observe project/transport state, not proof of audio or persistence. projectModified: true = unsaved changes, null = unobserved (treat as unsaved). dialogOpen: true when Bitwig shows a modal dialog, then dialog {title, message, buttons} and projectReady=false (projectReadyReason modal_dialog): project writes are refused dialog_open until it is answered (dialog.answer, or the user); null = this host cannot tell (no native binding). detail=full adds the implemented methods by domain, windows, units and binding availability. Also returns hostVersion, apiVersion, projectName, engineActive, playing, the two window capacities, instance {pid, parentPid, display, waylandDisplay} (which Bitwig process answered), extension {version, build}, holds [{id, ackable, description}] and parameterBindingDiagnostics (current bank target, callback counters, cache generation: not a full callback trace); a gate-open host adds nativeVersion and nativeJarSha256. The client adds extensionMismatch when extension and client versions differ (the call still succeeds), supportedBitwig and bitwigSupport {version, tier: maintained|best-effort|untested|none, note, next?}. projectReady (true/false/null) with projectReadyReason and projectChangedMsAgo is a heuristic, there is no project-loaded event: null = project name not yet observed (blocks nothing); false = project changed within the last 3 s (project_changed_settling: extension start, project switch/recovery, Save As), track bank unsized (track_bank_unobserved) or modal_dialog; true = settled. While false, structural writes (tracks/devices/clips/scenes insert, delete and move, tracks.group, clips.set/delete on arranger clips, Grid writes) fail not_ready, and dialog_open while a dialog is open; project.saveAs and project.activateEngine are never gated. Dialog message is null for a dialog without one; buttons are among yes, no, ok, cancel. A write whose result is unknown carries dialog when one is open then (for example a save a dialog blocks). detail=full also lists parameterIdentityScope, writeSemantics, projectSaveAs {method, available, reason?, binding, verification} and render {methods, available, reason?, binding, verification} (bindings bind on first query, never dispatch). A snapshot, not a project identity or host-test certificate.
 
-- **Catalog.** The native module catalog entry carries only id, name, kind and a resource path (`modules/<name>.bwmodule`); there is no category, tag or description, so `grid.catalog` `query` matches names only (`Low-pass`, not `Filter`). Nothing is invented on top.
-- **Parameter display.** A `grid.parameters.set` single result's `parameter.display` and each batch entry's `display` is the native display string read back after the write (the same source as `grid.get`), e.g. `"2.09 kHz"`; omitted when the parameter has no observable display (boolean panels). Raw values remain the native domain; pitch-unit parameters are MIDI-note valued (Low-pass `CUTOFF` raw 84 displays `"1.05 kHz"`, 96 `"2.09 kHz"`).
-- **Display writes.** A `grid.parameters.set` entry (single or batch) may carry `display` instead of `value`, with `expectedKind:"float"` and the usual `expectedKind`/`expectedValue` CAS. Exactly one of `value`/`display`. The text is a number plus an explicit unit suffix; conversion exists only for the float `numericUnit` tokens below, kept in one table (`GridDisplayUnits`). Any other unit is refused as `unsupported_unit`.
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `detail` | string |  |  | = "full" | full adds each domain's binding and coverage section; omitted, status is the brief project state. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
-  | `numericUnit` | Suffix | raw | Evidence |
-  |---|---|---|---|
-  | `hertz` | `Hz`, `kHz` | MIDI note: `raw = 69 + 12*log2(f/440)` | host rows (84 -> 1.05 kHz, 96 -> 2.09 kHz) and the native converter's `440*2^((x-69)/12)` |
-  | `percent` | `%` | `raw = percent/100` | 17 recorded raw/display pairs over ranges -1..1, 0..1, 0..2 |
-  | `decibel` | `dB` | `raw = dB` | one recorded pair (-96 -> `-96.0 dB`) and the native converter's `20*log10` over dB-valued raw |
+```json
+{}
+```
 
-  The token alone does not fix the scale (Detune has token `hertz` but a linear Hz raw; `seconds` rows follow differing power curves; `semitones_relative`/`module_semitones` have only zero pairs and stay unsupported). So the host first requires the row's current raw value to reproduce its current display under the table's model to the shown precision, else `unsupported_unit`; a current display of zero cannot confirm a scale and also rejects. The write is then the ordinary raw CAS with the converted raw value (range checked, no clamping). After the write the new display is compared with the requested text to the precision shown: the result carries `requestedDisplay` and `displayMismatch` (single result and each batch entry). A mismatch is only reported; nothing is written again.
-- **Connection batch.** `connections:[{targetModuleId,targetPortKey,expectedSource,source}]` (distinct targets; the batch stops at its deadline and the edits not reached are `not_applied` / `deadline`) on one device. Every `expectedSource`, port membership and runtime support is checked against the live graph first; any failure is an error that writes nothing, naming each failing entry. Entries then run in order through the ordinary single-input path (each its own later-event observation) and stop at the first entry that is not `applied`/`already_matched`; later entries are `not_applied` / `not_reached`; a batch also stops when the deadline is near (`not_applied` / `deadline`: resend only the entries that came back `not_applied`). A native repair that left a different source is `unknown` / `readback_mismatch` and stops the batch, but the graph was observed, so the diff is kept. The result is `{outcome (worst entry), written, connections:[{targetModuleId, targetPortKey, outcome, reason?, message?, previousSource?, actualSource?}]}` plus one topology diff for the whole batch. A failure after an entry's native dispatch is `unknown`: the shared topology quarantine applies as for a single edit, no diff is returned (the last observed graph is not current), and nothing is retried. A failure before the first dispatch is an ordinary error.
+```json
+{"detail": "full"}
+```
 
-#### `grid.describe`: module documentation (client-side)
+### `context.get`
 
-Not a host method and needs no running Bitwig: it reads `<installationRoot>/resources/localization/{Module-descriptions,Modules,Categories}-resources[_lang].properties` from the local install (never copied into this package). Args: exactly one of `type` (module display name, loose spelling, or typeId) or `query` (keywords; ranked by name, keywords and description; `limit` 1..50, default 10); `lang` en|de|es|fr|ja|ko|zh (default en; missing keys fall back to English); `installationRoot` (else `$BITWIG_INSTALLATION_ROOT`, the install holding `$BITWIG_API_JAR`, then `/opt/bitwig-studio`).
+*read-only · host call*
 
-`type` returns `{name, typeId, resourceId, description, keywords, category, categoryDescription, ports:[{key,name,direction,description?}], parameters:[{id,name,description?}], rawEntries, revisions?}` for the bundled schema of the connected host. Modules map to resource ids by normalized name (plus a small override table); port and parameter notes are matched best-effort by key/name, so a missing `description` does not mean the item is undocumented: check `rawEntries` (all resource entries under the module's prefix). A module with no resource entry has `resourceId: null`. Missing resources fail with `invalid_params` naming `installationRoot`.
+One read-only orientation call (does not select or move the cursor): projectName, playing, tempo, the two recording/automation safety flags, sceneCount, tracks [{ref (a track ref), index, name, type, selected, launcherSlots [{ref (clip), playing}] occupied slots of scenes 0-15 only}], launcherSlotsComplete (false when more scenes exist: read them with launcher.list), selectedTrack (track ref) and cursorClip (clip ref): the clip the user has selected in the launcher/editor, at any scene. Unobserved values are null, never guessed; cursorClip is null when no clip is selected or it lies outside the observed 1024 tracks. Your own notes.get/notes.set/clips.insert calls move cursorClip. Also projectModified (observed Project.isModified()), instance, projectReady/projectReadyReason (as in status) and engineActive. It enters scene window 0 itself and waits for an operation holding another window; pending/busy only when the deadline passes first, and a cursor clip it cannot reach by then reads null. launcherSlots refs are null if unobserved. notes.* without the native note binding also move cursorClip.
 
-#### `grid.apply`: declarative patch (client-side)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
-Not a host method: the Python client (MCP tool and `bitwig-agent grid apply`) composes the guarded Grid calls above; the extension is unchanged. Spec: `target` (as `G`), `modules:[{name, type|typeId, x, y, params?}]`, `connections:[{from:"module.OUT", to:"module.IN"}]` (split on the last `.`; endpoints must be declared modules; one source per input), optional `namespace`, `prune`, `pruneAll`, `dryRun`. A module's identity is its unique non-empty `customName`. **Partial mode:** a module entry without `type` or `typeId` is `{name, params}` only and sets those params on the live module of that name (value forms as below, validated against that module's live type before any write); it never inserts, moves or retypes. `x`, `y` and `replace` on such an entry, and `prune`, `pruneAll` or `replace` anywhere in a spec that has one, are `invalid_params`; a name that is not in the device is `invalid_params` with the nearest names. Example: `modules:[{name:"F: lp", params:{CUTOFF:{display:"800 Hz"}}}]`.
+```json
+{}
+```
 
-Blocks: `blocks:{name:{params?:{p:default}, modules, connections?}}` and `instances:[{block, prefix?, dx?, dy?, args?}]` are expanded client-side before any validation (no nesting). Inside a block module names and connection endpoints are local; an instance's module is named `prefix+local`, its x/y shifted by `dx`/`dy`, and a params value that is exactly `"${p}"` (also inside `{display}`/`{label}`) is replaced by the instance's `args.p` or the block default, keeping its JSON type. Top-level `connections` reach instance modules by expanded name (`"D1: osc.OUT"`). Every check below (unique names and cable targets, types, ports, footprints, display units) runs on the expanded spec; `dryRun` plans it, and the result adds `instances:[{block, prefix, modules:[names]}]`. `modules` may be omitted when instances supply them.
+### `project.read`
 
-`{display}` seconds writes: for the (type, parameter) pairs in `SECONDS_PARAMS` (`grid/display.py`: AD/AR/ADSR/Pluck/Comb envelopes and Delay/Mod Delay/Freq Shift+ with raw = cbrt(seconds); Logic Delay, Gate Length, Gate Repeat, Lag, Average, Curves, Segments, Slope, Follower(RF), Velo Mult, CV Out, Sampler GRAIN_SIZE, Ø Lag with raw = log10(seconds); each row carries its schema default raw/display pair as evidence, re-checked by a test) the client converts `"3 ms"`/`"0.5 s"` to a raw value (suffix `ms`/`s`, range-checked against min/max) and writes that raw value; the skip compare uses the live display's precision. Other seconds parameters (All-pass Delay TIME, Audio Out HOLD_TIME, Long Delay TIME: default pair fits neither mapping unambiguously) reject display writes offline.
+*read-only · host call · rows under `reads`*
 
-Order: validate whole spec (types, port keys, parameter ids/kinds/ranges/enum labels, footprint overlaps against the schema sizes and untouched modules, `{display}` writes the host would refuse: only hertz/percent/decibel (plus the seconds table below), nonzero default display; nothing written on failure, did-you-mean in `details.problems`) and read the graph (null `customName` fails closed); delete (prune); move existing modules to x/y in a collision-free order (vacate first, cycles parked at a free anchor; bounded); batch insert by `typeId` (16), renaming each batch's applied entries immediately (so a partial batch never leaves unnamed modules; after `unknown` they are listed in `unnamedModules`); re-read and move only what native reflow displaced; re-read parameters, batch `grid.parameters.set` (64, CAS from the fresh row; equal values skipped; `{label}` maps to the option value; `{display}` skips when the live display already shows it at its own precision); re-read, batch `grid.connections.set` (32, `expectedSource` from the fresh read). Existing modules are reused (type mismatch or duplicate name rejects before any write); unlisted inputs are left alone unless `prune`, which also disconnects them and deletes modules whose `customName` starts with `namespace` but are absent from the spec (never unnamed or out-of-namespace ones). String parameters (e.g. Comment `TEXT`; at most 1024 UTF-16 units, multi-line ok) are written with `expectedKind:"string"` and the live text as CAS; equal text is skipped. Step arrays (Steps, Pitches, Gates, Probabilities, Accents) are written as `"params":{"DATA":{"steps":[1,0,0.5]}}` (or `{"steps":"${row}"}` in a block with a list arg); the parameter id is the live row's `kind:"steps"` id (the bundled schema has none, so only the module type, finiteness, 1..256 entries and -128..128 are checked offline; `arrayLength` is checked against the live row, before any write for existing modules). The grid.get reads use `full:true`; the requested entries are compared with the live prefix of the same length after float32 rounding, equal arrays are skipped, otherwise one `expectedKind:"steps"` write with `expectedValues` = that live prefix (entries beyond the list stay unchanged). Top-level `voicing:{voices, voiceStacking, monoMode, ...}` (any `grid.voicing.set` fields) converges Poly Grid voicing: `grid.voicing.get` runs right after offline validation (also for `dryRun`), a device without voicing (Note/FX Grid) fails `invalid_params` before any write, and only differing fields are written (first phase, `expected` = their live values; equal voicing is `alreadyMatched.voicingFields`). `modules:[]` is allowed only with `prune:true` and a non-empty `namespace` and deletes every namespace module. A name that exists with another type is refused unless `replace:true` (spec-level default or per module): `grid.modules.replace` swaps it in place (Bitwig's Replace Module), renames the new module and wires per spec; cords on port keys both types have stay, undeclared cords on ports the new type lacks are dropped (listed in `plan.droppedConnections` and a warning). A `Sampler` entry may carry `sample:{file}` and a `Wavetable` entry `wavetable:{file}` (an absolute path: a `.multisample` or `.sfz` file, a `.wt` wavetable; plain audio files are refused, see above): the module is inserted from that file. The file is not read back, so `grid.export` does not show it and a re-apply leaves an existing module's content alone (a warning says so) unless `replace:true`, which reloads it in place from the file: the same module, its parameters back to the loaded defaults, then the spec's params and cords written again. Each replace step in `steps` reports `connectionsKept`, `connectionsDropped`, `sameModule` and, for a file, `file` with `fileContentReadBack:false`; an insert step that loaded files lists them in `files` with `fileContentReadBack:false`. A replace and the rename after it are two Undo steps. Use a delimited `namespace` such as `"H: "`: matching is by prefix, so `"H"` would also delete `Hello`. The result carries `notes` (measured behaviour for the module types used, from the connected host's `data/grid_notes_<version>.json`, value-free) and `warnings` (e.g. oscillator `PITCH_IN` connected while `PITCH_MOD` is 0). Validation is offline against the bundled schema of the connected host (`status` `grid.hostVersion` (with `detail:"full"`)); unsupported versions use live `grid.catalog` and check ports/parameters after insertion.
+The reads a project acquisition makes, in one host job: tracks.list, arranger.list, notes.get of each arranger instrument clip (one native job), devices.list of each track with notes, and the transport tempo and timeSignature lanes (automation.points.get); with include also tracks.get, tracks.routing.get, devices.list, modulators.list, devices.sidechain.get, automation.lanes.list and automation.points.get. Returns reads [{method, target?, result | error}] where result is what that method returns for target and error is the error it would answer ({code, reason, message, next?}), a read not started before the deadline an error with reason deadline; a failing tracks.list or arranger.list ends the job with that entry; an unreadable element is an error entry, never omitted or empty. The per-track reads cover the page of limit track rows from offset; truncated {shown, total, nextOffset} is present when more rows follow (call again with offset = nextOffset); tracks.list and arranger.list repeat on every page, the transport tempo/timeSignature lanes are read on the first page, muted tracks' notes only with includeMuted. Reads of one native domain (arranger, routing, automation) run one after another, the others side by side, results in the order issued. Up to 60 s; the acquisition behind project.analyze, song.view and project.analyzeTree. Read-only; no selection.
 
-Warnings (also in `dryRun`, rules in `grid_notes_<version>.json`): PITCH_IN with PITCH_MOD 0; a phase cable into a step module with `DEVICE_PHASE` on; filter `KEYTRACK` > 0 in a Poly Grid; modules with no connections (Note In excepted); oscillators/envelopes whose outputs are all unused; a raw oscillator `DETUNE` write below 0.5 in magnitude (the scale is raw = cbrt(Hz), range +-3, so raw 0.25 is 0.02 Hz, effectively no detune; `{display:"1.5 Hz"}` converts and does not warn). `dryRun` stays read-only and adds `wouldFail:[{reason,message}]` for what a real apply would certainly be refused for: transport state (`unsafe_state`: recording or automation write on, or playing when the spec inserts, deletes, renames, moves or rewires; a spec that only writes parameter values, step arrays, voicing or partial entries may play), an unreadable target (then `plan` is empty). `{display}` writes the host converts itself and may refuse (`unsupported_unit`) are a warning, not a `wouldFail`; filter `CUTOFF` Hz/kHz is converted client-side (raw = MIDI note). A real apply returns `diagnosticsMarker` taken right after the build (pass it as `diagnostics.get` `sinceMarker`). Unknown parameter/port errors list the valid ids and near or case-insensitive matches; overlap errors name the blocker as `'customName' (Type@x,y)`.
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `include` | mixer\|devices\|automation[] |  |  |  | Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, modulators.list, devices.sidechain.get), automation (automation.lanes.list, automation.points.get). |
+| `includeMuted` | boolean |  |  |  | Also read the notes of muted tracks (they are left out by default). |
+| `offset` | integer |  | `0` | ≥ 0, ≤ 1023 | First track row of this page. |
+| `limit` | integer |  | `50` | ≥ 1, ≤ 1024 | Track rows one page covers (the paging unit). |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
 
-The first non-success step (host error, `not_applied`, `unknown`) stops the run with no retry. Result: `{outcome, applied:{inserted,renamed,moved,paramsWritten,connections,disconnected,deleted}, alreadyMatched:{modules,positions,params,connections}, steps, moduleIds, params?, warnings?}` (`params` maps `"module name.PARAMETER"` to the display the host read back after each written parameter), where `outcome` is `applied` if anything was written, else `already_matched`; when stopped it is the stop's outcome (`not_applied` or `unknown`) with `reason`, `failure:{phase,method,response}` (method is an agent-callable method such as grid.export, or the step name when a hidden building block failed; response is the raw host response), `notReached` (phases not started and what was left undone) and `next`. `dryRun` returns `dryRun:true` (no `outcome`), `planned` counts and `plan` (moves of inserted modules are decided after insertion). Re-applying a spec converges: reused work costs reads only. `pruneAll:true` (mutually exclusive with `namespace`/`allowOutsideDisconnect`; implies `prune` and `replace`; `modules:[]` allowed) manages the whole device for generator specs whose modules span many prefixes: every live module the spec does not declare (unnamed ones included, `external` excepted) is deleted, a same-named module of another type is replaced, and every undeclared input of a declared module is disconnected. Deletes run before moves and inserts, so freed footprints are reusable; all of it is in the `dryRun` plan (`deletes`, `replaces`, `connections`) and in `warnings` (`pruneAll: deleting/replacing/disconnecting ...`). It is destructive: run `dryRun` first. Use ONE spec per Grid device (sections as namespaces inside it, so cross-section cables are expressible); two specs sharing a namespace with `prune` delete each other's modules.
+```json
+{}
+```
 
-#### `grid.export`: read a live patch by names (client-side)
+```json
+{"include": ["mixer", "devices", "automation"], "offset": 50}
+```
 
-Not a host method: it pages the Grid read (all pages, `not_ready` rather than a partial read; params pages of 64) and joins UUIDs to names. Read-only: it writes no file, so a pipe or the structured result is the way to keep it. Args: `G`, optional `namespace` (customName prefix), `includeParams` (`changed` default / `none` / `all`; `changed` = differing from the bundled 6.1.4 defaults).
+### `project.save`
 
-It returns `{spec, refs, sizes, moduleCount, connectionCount, includeParams, unnamed?, warnings?}` (no `outcome`: nothing is written). `spec` is a `grid.apply` spec for the device: `target` (the device ref), `modules:[{name, type, x, y, params?}]` (raw values; enum as `{label}`; strings; step arrays as `{steps}`), `connections:[{from:"name.OUT", to:"name.IN"}]`, `voicing` on a Poly Grid (whole device only), and with `namespace`: only that prefix, `namespace`, and `external` (outside modules the kept cables reference). The spec holds only names and the device ref, so a saved export replays after an extension restart: applying it to the same device is `already_matched`. `refs` is `{module name: gridModule ref}` (a gridModule ref plus a parameter key is the parameter ref that `devices.remote.define`, and later automation and modulation, take) and `sizes` is `{module name: [width, height]}` in Grid cells, as the host measured them; neither is part of the spec. A module without a unique `customName` is named `_<type>_<x>_<y>` and listed in `unnamed` (warning); `grid.apply` matches unnamed live modules by that name, but modules sharing a customName must be renamed first.
+*writes · host call · inspect with `status`*
 
-`grid.apply` additions: `external:["X: sum", ...]` names live modules that cables may reference without declaring them (checked after the first read, `invalid_params` if missing or not unique; type, position and params untouched, never pruned or deleted). `prune` only disconnects unlisted inputs of declared modules inside `namespace`; inputs of declared modules outside it are kept and named in a warning (`X: sum.IN2 (from H: add.OUT)`) unless `allowOutsideDisconnect:true`, which cuts them and lists them in the warning and in `plan.connections`. (Without `namespace` every declared module is in scope, as before.)
+Save the project via the native Save action, dispatched once when Project.isModified is observed true or not yet observed (null); outcome applied only when it is observed false afterwards. Every result carries projectModified. Otherwise outcome unknown, reason not_observed, never re-invoked: an untitled project opens a Save As dialog needing GUI/user completion, and an already open modal dialog (e.g. Recover Projects after a crash) blocks the save unseen. Check projectModified before retrying. With projectModified already false (Bitwig does not mark some edits, such as a track's arm), the open project's own file is still written, through Bitwig's Save Project pipeline as with collect but copying nothing: applied with the completion callback and the file rewritten. Still already_matched with nothing written: an untitled project; with a warning, where the pipeline is unavailable or cannot save the file in place (auto-backups copy, file outside a project folder). With collect (Collect and Save, version-gated): Bitwig's own Save Project pipeline saves the project's file in place without a dialog and copies the chosen samples into the project's samples folder; Bitwig's Collect and Save points the project at the copies (not read back; verificationScope not_reopen). The original files stay where they are, and no setting changes. Bitwig copies into the folder's samples/ (a name already taken gets a number). Copies are full duplicates and packaged can pull in whole sound libraries (gigabytes): ask the user before collecting, packaged especially. external = samples outside any project folder or package, packaged = samples from installed packages. Refused before dispatch (invalid_target, nothing changed): an untitled project or one opened from auto-backups (also under versions/; Bitwig would open its Save dialog; next: project.saveAs), a file outside a project folder (the save job would move it into a new folder). outcome applied {file, projectFolder, fileWritten, projectName, projectModified:false, collect, copied} with Bitwig's completion callback and the file rewritten (a save without collect has no collect or copied); copied (relative paths, auto-backups left out; only once the save completed without failure) lists the files new in the project folder since dispatch; anything else written there during the save is included, and null means the folder could not be listed. timeoutMs defaults to 30000. Results, busy, ack and jobs.get as for project.saveAs (a long save returns job saveAs:<session>:<n> with method project.save).
 
-#### `grid.render`: layout image (client-side)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `collect` | [CollectArgs](#collectargs) |  |  |  | Collect and Save: copy these samples into the project folder while saving in place; Bitwig points the project at the copies. The project must have a file. |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
 
-Not a host method: the Python client (MCP tool and `bitwig-agent grid render`) pages the Grid read (structure only, 128 per page, until `window.total` is reached; `not_ready` rather than a partial drawing) and fetches parameters only for Comment modules (their `TEXT`). Read-only toward Bitwig; the only side effect is the file at `outPath`. Args: `G`, `outPath` (absolute normalized; `target_exists` unless `overwrite:true`), `fileType` `svg` (default) or `png` (via `rsvg-convert`, else `magick`; otherwise `invalid_params`), `namespace` (customName prefix highlighted, others dimmed), `showConnections` (default true), `scale` (0.25..4). Modules are drawn at grid x/y with their width/height, coloured by category (one table in `grid_render.py`: sequencing, random, pitch, oscillator, envelope, filter, fx, output, visualization, text, other), titled by `customName` (else type) with the type below, Label modules as headers, Comment modules with their text, cables from output to input side.
+```json
+{}
+```
 
-The written file is read back (its size and the SVG or PNG header): `outcome:"applied"` with `verification:"file_readback"`, else `unknown`/`readback_mismatch`. Result: `{outcome, verification?, outPath, fileType, bytes, imageSize, moduleCount, connectionCount, boundingBox:{x,y,width,height}, categories, overlapCount, overlaps:[[a,b]...] (footprint pairs, max 50), unconnectedCount, unconnected (max 50; Label/Comment excluded), sections:[{prefix,moduleCount,boundingBox}] (from `"P: "` name prefixes), density (occupied cells / bbox cells), namespace?}`.
+```json
+{"collect": {"external": true}}
+```
 
-#### `audio.route`, `audio.capture`, `audio.analyze` (client-side, no host call)
+### `project.saveAs`
 
-Verify what Bitwig outputs without hearing it. Linux/PipeWire only for route/capture (error `unsupported_platform` elsewhere or without `pw-link`/`pactl`/`pw-record`); all subprocesses use explicit argument lists and a 5 s timeout. Errors use the usual `{code,reason,message,next?}` envelope. `audio.route` `silent`/`restore` read the PipeWire links back after writing and return `applied` (`already_matched` when a route changed nothing) with `verification:"system_readback"`, or `unknown`/`readback_mismatch` when the links read back are not the requested ones; `audio.capture` returns `applied`; `status` mode and `audio.analyze` carry no outcome. A `pw-link` that fails or times out after links may have changed is an unknown result (`job_failed`/`deadline`).
+*writes · host call · inspect with `status`*
 
-- `audio.route {mode: silent|restore|status}`: only the links of ports `Bitwig Studio:out1/out2` are touched. `silent` creates/reuses the null sink `bwtest`, saves the previous targets in `$XDG_CACHE_HOME/bitwig-agent/audio-route.json` (default `~/.cache`) before moving the links to `bwtest:playback_FL/FR`; `restore` re-links exactly the saved targets, drops the `bwtest` links and deletes the state file. Idempotent. `not_ready` when no output link exists. Result: `links:[{from,to}]`, `silent`.
-- `audio.capture {seconds 0.5..1800, outPath, overwrite?, fromStart?, allowAudible?, soloTrack?, stopOthers?}`: `outPath` is an absolute `.wav`, refused if it exists (`target_exists`) unless `overwrite:true`. Requires silent routing (`not_isolated`) unless `allowAudible:true`, which only waives that requirement. The recording always comes from Bitwig's own output ports: a dedicated `pw-record` node (unique name `bwagent-capture-<pid>-<id>`, no autoconnect, 48 kHz stereo s32) is linked from `Bitwig Studio:out1`/`out2` (checked with `pw-link -o`; `not_ready` otherwise) with `pw-link`, so other applications and the default sink monitor are never recorded. Only the links it created are removed afterwards; existing links are never changed. `fromStart` (default true): `transport.set` playing=false, position=0, start recording, playing=true, wait `seconds`, playing=false, stop `pw-record` with SIGINT. `fromStart:false` never touches the transport. `soloTrack` really solos that track: it reads every track's solo (`tracks.list` + `tracks.get`; `not_ready` when a state cannot be read, `target_not_found` for an unknown track), sets `solo` on the target and clears it on other soloed tracks (`tracks.set`; the host has no exclusive-solo write), and restores every changed state afterwards, also on failure. It still refuses (`not_isolated`) while other tracks have playing launcher clips unless `stopOthers:true` stops them first. `otherTracksPlaying` names every track with a playing launcher clip as `context.get` reads it before recording, with a warning when it is not empty: those clips may be in the recording (a muted track or one routed elsewhere is listed but not heard). With `soloTrack` a successful capture always returns `[]`: other playing tracks are either refused (their names are in the `not_isolated` details) or stopped by `stopOthers` and listed in `stoppedTracks`. Arranger clips are not listed. Result: `path, durationSeconds, peak, peakDb, rms, rmsDb, clipping (peak>=0.999), silent, source:{ports,node}, otherTracksPlaying`, plus `soloed, previousSolo, unsoloed, restored[, restoreFailed]` with `soloTrack`.
-- `audio.analyze {path, mode: level|onsets|mono_pitch|probe|loudness|bands|stereo|pump|dynamics|spectrum|hits, bpm?, bars?, beatsPerBar?, skipSeconds?, method?: flux|envelope, threshold?, windowSeconds?, windowBeats?, reference?, key?, spectrogramPath?, bands?: [[loHz, hiHz], ...], stepBeats?, recoveryDb?, dipWindowMs?, referenceLevel?: pre|settled, nearPeakDb?, tempoChanges?: [[beat, bpm], ...], hits?: [{beat|seconds, key?, velocity?}], refineMs?, maxWindowMs?, decayDb?, cleanMarginDb?, presenceDb?, maxHits?, hitOffset?, hfBand?: [loHz, hiHz], spikeDb?, maxSpikes?, channel?: mid|left|right|side, startBeat?, endBeat?, startSeconds?, endSeconds?, offsetBeats?, sections?: [{name, startBeat|startSeconds, endBeat|endSeconds}]}`: offline, any platform; needs the optional `audio` extra (numpy, scipy, soundfile: `pip install 'bitwig-agent[audio]'`, Arch `python-numpy python-scipy python-soundfile`), otherwise `unsupported_platform` naming that command (`audio.capture` refuses the same way before recording, since it reports levels). `path` is an absolute `.wav` or `.flac`, decoded by libsndfile (a file holding NaN or infinite samples is `invalid_params`) (8/16/24/32-bit PCM, float, RF64, FLAC; a WAV header left unfinalized by `parec`/`pw-record` with data size 0 is read to the end of the file). Times are seconds from file start. `channel` picks the analyzed signal: `mid` (L+R)/2 (default), `left` (channel 0), `right` (channel 1) or `side` (L-R)/2; a mono file's one channel is both left and right (side is silence); `analyzedChannel` echoes it. Every result carries `provenance{metric, inputs, method}` (the standard or algorithm used) and `units` for its main fields. **Spans and sections** apply to every mode: `startBeat`/`endBeat` (needs `bpm`; `offsetBeats` is the beat at the file's first sample, default 0, e.g. -4 for one 4/4 bar of lead-in) or `startSeconds`/`endSeconds` (either form per bound) analyze that stretch only and add `startSeconds`/`endSeconds` analyzed (rounded to 1 ms) next to the bounds as given; `sections` (1..128) analyzes each entry separately and returns `sections[{name, <bounds>, startSeconds, endSeconds, ...the mode's fields}]`, with fields that are the same in every section (`limits`, `channelWeights`, `channelLayout`; `note`, `bandEdgesHz`, `peakResolutionHz`) stated once at the top. Spans follow the analysis core's one clamping rule (`Section.resolve`, shared with `project.analyze`): a span past either end of the file is clamped to it and adds `startClamped:true`/`endClamped:true` (a start before the file, such as a beat in a lead-in with `offsetBeats`, is clamped rather than refused); a span that lies outside the file, or is empty, is `invalid_params`. A span replaces `skipSeconds`; `sections` also refuses `spectrogramPath`. Detectors that need context (onsets, mono_pitch) still see the audio before the span start, as with `skipSeconds`. `level`: `peak, rms, silenceRatio, windows[{t,peak,rms,rmsDb}]`. `windowBeats` (1/16..64, `level` and `bands`, needs `bpm`, not with `windowSeconds`) sets the window to that many beats and adds `windowBeats` and each window's `beat` (`t` x bpm / 60 + `offsetBeats`: beat 0 is the file start by default, as after `audio.capture` from the start). Windows start at the nearest sample to each exact multiple of the window length, so a long file stays on the beat grid. `reference` (`level` only, an absolute `.wav` or `.flac`) analyzes the same span of that file (same span, window length and channel) and adds per window `referenceRmsDb` and `deltaDb` (`rmsDb - referenceRmsDb`, `null` when either side is silent or the reference is shorter), plus `reference` and `summary{meanDeltaDb,minDeltaDb,maxDeltaDb}` over the windows with a delta (`null` when none). `onsets`: `method` `flux` (default) picks spectral-flux peaks standing `threshold` above their neighbourhood as a fraction of the strongest peak; `envelope` takes rising crossings of `threshold` (default 0.15) times the 5 ms peak envelope; `silent:true` below about -40 dBFS. `mono_pitch`: onsets plus the dominant spectral peak 10 ms later as fractional MIDI (4096-point FFT: monophonic, fundamental-dominant material only) with `summary{pitchClasses, range, intervals, stepwiseRatio, repeatRatio, leaps, leapRecoveryRatio, tuneError}` and, with `bpm`, `grid{positions16, offsetSeconds, onBeatRatio}`. `probe`: signed 10 ms means (at most 2000; page with `skipSeconds`), for a logic/CV signal wired straight to Audio Out. `bands` (the `channel` signal, default mid, windows of `windowSeconds`, default 8, each sampling up to 16 Hann frames of 4096 samples): `windows[{t, rms, centroidHz, bandsDb:{sub,low,mid,high,air}}]` with band power relative to the window's total in dB (edges 60/250/2000/8000 Hz, `null` when empty; `bands: [[loHz, hiHz], ...]` replaces them, each band named `lo-hi`, listed in `bandEdgesHz`), plus `stereoCorrelation` over the span (L/R Pearson, whatever `channel` is; `null` for mono). `key` (`"F:aeolian"`; ionian, dorian, phrygian, lydian, mixolydian, aeolian, locrian, harmonic_minor) adds per-window and overall `chroma{inKeyShare, topPitchClasses}`: the power of every FFT bin at 50-1500 Hz folded to pitch classes, after a low-pass (80 dB down from 2 kHz) and decimation to about 4 kHz so higher partials cannot fold into the range; empty (`inKeyShare:null`) when that power is 60 dB or more below the window's total power (all frequencies); drums, noise and inharmonic partials pollute it, so use it on pitched material. `spectrogramPath` (absolute `.png`, replaced if present) writes a 256-row log-frequency spectrogram (30 Hz to 16 kHz, 80 dB range, at most 800 columns) and returns `spectrogram{path,width,height,...}`.
-- `audio.analyze mode=stereo` (spans and sections honored; needs two channels, else `invalid_params`; reads left and right, so `channel` is refused and `analyzedChannel` is `all`): how the channels relate over the span, as a whole and per band. `correlation` (Pearson r of L and R, -1..1; `null` when a channel has no power), `sideFraction` (side power / (mid + side power), side = (L-R)/2 and mid = (L+R)/2: 0 for identical channels, 1 for opposite, 0.5 for independent equal noise), `sideToMidDb` (`null` when either is silent), and the mono-fold cost `monoFoldLu`: ITU-R BS.1770-4 integrated loudness of the mid signal on both channels (`monoLufs`) minus that of L and R (`stereoLufs`), negative when the fold loses level (quadrature channels read -3.01 LU; `null` when either loudness is). `bands[{band, loHz, hiHz, correlation, sideFraction, sideToMidDb}]` repeat the three figures on zero-phase Butterworth band-passes (order 4 per edge, applied forward and backward; a band starting at 0 Hz is a low-pass). `bands: [[loHz, hiHz], ...]` (1..16 pairs, `loHz` below `hiHz`) sets the edges; the default is 0-120, 120-500, 500-2000, 2000-6000 and 6000-16000 Hz, a plain five-way split that carries no genre target. A band is named `lo-hi` as requested; an upper edge above 99 % of Nyquist is cut there (`clamped:true`, `hiHz` shows the edge used) and a band starting above it is left out and listed in `skippedBands`. Each band is filtered from ten periods of its lowest edge before the span (as far back as the file starts), so a span with audio before it carries no filter start-up; one at the file start under 256 samples is refused. Filter leakage makes figures of a band that holds almost no energy approximate.
-- `audio.analyze mode=pump` (needs `bpm`, `offsetBeats` places beat 0; spans and sections honored; `channel` as usual, default mid): the beat-synchronous envelope of each band, for sidechain-style ducking or any pulse. The signal is zero-phase band-passed (the `bands` of `stereo`, same default; order 4 per edge) and its 5 ms RMS envelope read in a window of `stepBeats` (0.25..16, default 1) from every beat that is a multiple of `stepBeats` (so the grid is anchored at beat 0, not at the span start) and has a whole window and a pre-beat span inside the audio (each band is filtered from ten periods of its lowest edge, at least 30 ms, before the span, so its first beat counts when audio precedes it). Per beat: the reference level is `referenceLevel` `pre` (default, the median envelope 30-10 ms before the beat) or `settled` (the 90th percentile over the second half of the window: for pumps that are still recovering when the next beat comes, since `pre` then sits below the level the band reaches); the dip is the lowest envelope within `dipWindowMs` of the beat (default 120, at most half the window) and its depth is that minus the reference level, in dB; recovery is the time from the dip until the envelope is within `recoveryDb` (0.1..12, default 1) of the reference level, absent for a beat that does not recover inside the window. A beat whose pre-beat level is under -80 dBFS (the band is silent) is not measured. Result: `stepBeats`, `recoveryDb`, `windowMs`, `dipWindowMs`, `referenceLevel`, `envelopeTimesMs` (every 10 ms, or wider so that at most 200 points cover the window) and `bands[{band, loHz, hiHz, beats, medianDipDb, dipDbP25, dipDbP75, medianDipMs, medianRecoveryMs, recoveredFraction, envelopeDb}]`: `envelopeDb` is the beats' mean envelope in dB re the reference level at `envelopeTimesMs`; `medianRecoveryMs` is `null` when no measured beat recovers; when the median dip is shallower than `recoveryDb` there is no dip to time: `medianDipMs` and `medianRecoveryMs` are `null` and `reason` says so; `beats` is 0 (with no other field) when none was measurable, as for a span too short for a whole window. Beat windows are measured in chunks, so memory stays bounded on long files. On the kawaii-bass-v3 drops (beats 128-192) `referenceLevel: settled` reads bass 90-250 Hz -20.9 dB and 129 ms, chords 300-2000 Hz -10.5 dB and 134 ms, presence 2000-6000 Hz -8.5 dB and 105 ms, against the dogfood's own script at -21.0/138, -10.2/130 and -8.5/102. With `tempoChanges`, `windowMs`, `dipWindowMs` and `envelopeTimesMs` follow each section's tempo: they are stated once when every section has the same, otherwise in each section.
-- `audio.analyze mode=dynamics` (spans and sections honored; reads every channel like `loudness`, or the one signal `channel` names as mono; `analyzedChannel` is `all` without it): `crestFactorDb` (sample peak over RMS across the channels; 3.01 dB for a sine), `peakDbfs`, `rmsDbfs`, the BS.1770 `integratedLufs`, `shortTermMaxLufs` (null under 3 s) and `truePeakDbtp` of `loudness`, `plrLu` (peak-to-loudness ratio: true peak minus integrated loudness) and `psrLu` (peak-to-short-term ratio: true peak minus the highest short-term loudness), each `null` when its loudness is, and `nearPeakRatio` (the share of samples of every channel at or above the peak less `nearPeakDb`, 0.1..12, default 1, echoed as `nearPeakDb`; a hard-limited master reads high, a sine reads 0.30 at 1 dB). With `bpm`, the downbeat punch: for every downbeat (a multiple of `beatsPerBar`, 1..32, default 4, so bar 1 starts at beat 0 as in `bars`) with 60 ms of audio before it and 30 ms inside the span, the peak over the 30 ms after it over the RMS from 60 to 10 ms before it, in dB: `downbeats` (how many), `beatsPerBar`, `downbeatPunchMedianDb`, `downbeatPunchDbP25` and `downbeatPunchDbP75` (a downbeat after silence is not counted). The BS.1770 figures (`integratedLufs`, `shortTermMaxLufs`, `truePeakDbtp`, `plrLu`, `psrLu`) need a span of 0.4 s to 1800 s (`shortTermMaxLufs` and `psrLu` 3 s); outside that, or in digital silence, they are `null` with the reason in `loudnessNote` while crest, peak, RMS, near-peak ratio and punch are still returned. True peak is an estimate (see `loudness`).
-- `audio.analyze mode=spectrum` (spans and sections honored; the `channel` signal, default mid): the long-term average spectrum and how spiky the high band is. `ltasDb` is Welch's averaged periodogram (8192-point Hann segments) summed into ISO 1/3-octave bands from 25 Hz to 16 kHz (below Nyquist) in dB relative to the total power of those bands, at `ltasCentersHz` (stated once with `sections`); `null` for silence. `tiltDbPerOctave` is the least-squares slope of those levels over log2 of the centre frequency (white noise +3.0, pink noise 0; `null` under three bands). The high band is `hfBand` (default `[4000, 12000]`, clamped under Nyquist, echoed as `hfBandHz`; `hfNote` says why it is missing when the span or the sample rate is too small): its zero-phase Butterworth band-pass, RMS over 10 ms hops, gives `hfP50Db`, `hfP99Db` (dBFS) and `hfP99MinusP50Db` (how far the loudest moments stand above the typical level). A high band whose envelope never rises above -120 dBFS (digital silence) has nothing to measure: `hfP50Db`, `hfP99Db`, `hfP99MinusP50Db`, `hfSpikes` and `hfSpikesPerMinute` are `null`, `spikes` is empty and a `silenceNote` says so, as in `loudness`; a floor value is never reported as a level. A spike is an envelope peak at least `spikeDb` (1..40, default 8, echoed) above the median of the half second around it, at least 50 ms from the next; `hfSpikes` counts them, `hfSpikesPerMinute` is the rate and `spikes[{t, excessDb}]` (times and the rate follow the actual sample hop, which is not exactly 10 ms at every rate) lists the `maxSpikes` strongest (0..200, default 10) in time order, each with `beat` and `bar` (bar 1 starts at beat 0; `beatsPerBar` default 4) when `bpm` is given. A span under 1024 samples is `invalid_params`. Measured on the v5 master (`kawaii-bass-v5`, 155 bpm): LTAS identical to the reference computation (max difference 0.00 dB), whole-file p99-p50 18.9 dB against 18.1, 403 spikes against 354 for the reference's causal filter and 2048-point frames (the zero-phase band-pass keeps bass out of the quiet frames, so p50 reads about 1 dB lower).
-- `audio.analyze mode=hits` (`hits` required; spans and sections honored; `channel` as usual, default mid): what each note-aligned hit of a stem sounds like, so drum categories can be judged without project writes. `hits` (1..4000) are the note starts of one stem from project data (muted notes and other tracks' notes left out), each `{beat|seconds, key?, velocity?}`; a beat goes through the tempo map (`bpm`, or `tempoChanges` [[beat, bpm], ...] in increasing beat order, each tempo holding until the next, with `offsetBeats` the beat at second 0), seconds count from the file start. Each time is refined to the onset the audio shows within `refineMs` (default 20, the range of groove and humanize): the frame of a 2 ms RMS envelope (1 ms hop) with the largest log-envelope rise, then the first sample at 10 % of that frame's peak; `offsetMs` is the move. A hit sounds (`detected`) when the peak of its first 30 ms is at least `presenceDb` (default 6) over the peak of the 15 ms before it and above -80 dBFS; one that does not (a `chance` below 1 note that did not play, or a note under a louder ring) is `detected:false`, measured no further and does not end another hit's window. The window of a sounding hit ends at the next sounding hit (`endedBy:next`), when the envelope falls `decayDb` (default 30) below its peak (`decay`), after `maxWindowMs` (default 500, `max`) or at the file end (`file`). Per hit: `t` (the note time, s), `key`, `velocity`, `offsetMs`, `detected`, `clean`, `windowMs`, `endedBy`, `preDb` and `residueDb` (peak before the onset in dBFS, and re the hit's peak), and, when the window is at least 5 ms (`measured`): `peakDb`, `rmsDb`, `attackMs` (onset to envelope peak), `decayMs` (peak to the end of the window, null unless `endedBy` is `decay`), `centroidHz`, `flatness` (geometric over arithmetic mean of the Hann-windowed power spectrum, 0 for a tone, near 1 for noise), `bandShares` (share of window power per band; `bands`, default 0-120, 120-500, 500-2000, 2000-6000, 6000-16000 Hz) and `thirdOctaveDb` (dB re the summed band power at `thirdOctaveCentersHz`, base-2 centers from 25 Hz up to Nyquist). A hit is **clean** when its window was not cut by another hit (`endedBy` not `next`) and `residueDb` is at most `-cleanMarginDb` (default 20: a residue peak at 10 % of the hit's moves its level by under 0.9 dB). `pads[]` has one entry per `key` (null for hits without one) with `hits`, `detected`, `clean` counts and `features`: for a pad with clean hits the median of each feature (`method:clean`, `confidence:high`); with none, the hit-minus-pre-hit difference of the Welch power spectral densities (the same length before the onset, clipped at 0) giving the spectral features only (`method:difference`, `confidence:low`, `levelsWithheld:true`: no level, attack or decay); `method:null` when nothing could be measured. The per-hit rows are paged like `actions.list`: `hits[]` holds `maxHits` rows (0..4000, default 100; 0 for pads and counts only) from `hitOffset` (default 0) in the order given, while `hitCount`, `detectedCount`, `cleanCount` and `pads` always cover every hit; `hitOffset` is echoed and, while rows follow, `truncated` counts them and `nextHitOffset` is the next page's `hitOffset` (both absent on the last page). With `sections` each section is paged the same way. `params` and `thirdOctaveCentersHz` are stated once at the top with `sections`. A section measures the hits that start in it on the whole file, so a window may run past the section end. No thresholds depend on genre: the defaults are measurement limits, each overridable.
-- `audio.analyze mode=loudness` (spans and sections honored; every channel is read with the weights below unless `channel` names one signal, which is then measured as mono and `channelLayout` reads `mono`): ITU-R BS.1770-4 K-weighting, 400 ms blocks at 75 % overlap, per-channel weights (mono 1, stereo 1+1, six channels as 5.1 in WAV order L R C LFE Ls Rs with 1.41 for surrounds and LFE excluded, other counts all 1), -70 LUFS absolute and -10 LU relative gates. Result: `integratedLufs` (null when no block passes the gate), `momentaryMaxLufs` and `shortTermMaxLufs` (3 s, null under 3 s) are the loudest windows, `loudnessRangeLu` (EBU 3342: short-term values gated at -70 and -20 LU, 95th minus 10th percentile; null when under 3 s), `samplePeakDbfs`, `truePeakDbtp` and `perChannelTruePeakDbtp`. Silence is a measurement, not an error: a span of digital silence (all samples zero, as a stem's empty section) has no level in dB or LUFS, so every such figure is `null` (never `-inf`, `inf` or `NaN`, which JSON cannot carry) and `silenceNote` says why; the section still returns, so one call can cover sections with gaps. The same holds in every mode: a value that cannot be measured is `null`, with the reason in a note or `reason` field. `gating:{blocks,absoluteGated,relativeGated,relativeThresholdLufs}`, `channelWeights`, `channelLayout`, `limits[]`. `bars: true` (needs `bpm`; `beatsPerBar`, default 4) adds `bars[{bar, startBeat, endBeat, integratedLufs}]`, the gated integrated loudness of every full bar inside the span, numbered with bar 1 at beat 0 (with `offsetBeats` the file may start later in the song); a bar only partly inside is left out. `bar` is the key other per-bar results share. Limits: the 48 kHz K-weighting coefficients are the standard's, other rates are the same analog prototype through a bilinear transform; mono reads about 3 LU below the same signal on two speakers; true peak is the peak of the signal oversampled 4x by scipy's polyphase FIR (the Annex 2 method, not a certified meter: tones read within about +0.02 dB, wideband content near Nyquist up to about 1 dB low, as any 4x meter); at most 1800 s per span; it measures the file, not Bitwig's meters (the guide, §7.1.8, documents only peak/RMS).
+Save the current project to an explicit path without a dialog (also an untitled one), through Bitwig's own Save Project pipeline; the open project then lives there (name = file name). path is the final file: <projects>/<Name>/<Name>.bwproject creates the project folder <Name>, or name a .bwproject inside an existing project folder. Bitwig creates <Name>/ with its .bitwig-project marker (dispatched as <dir>/<Name>.bwproject); the refusal names the path that works. Refused before dispatch (an error, nothing changed): a path outside Bitwig's projects folder unless allowAnyPath (path_not_allowed), an existing file unless overwrite (target_exists; Bitwig moves the old file into the project's auto-backups), an existing non-empty folder without the marker (target_exists), other layouts (invalid_target), auto-backups paths or the name template (invalid_params), a save already running (busy). outcome applied {file, projectFolder, createdProjectFolder, overwrote, fileWritten, fileBytes, expectedProjectName, projectName, projectModified:false, nativeCompletion, nativeVersion, nativeJarSha256, verificationScope} only with Bitwig's completion callback, the file written (nonempty, new or changed), projectModified=false and projectName = Name. host_refused (an error, nothing written) when Bitwig refused (recording, already saving); job_failed (a failed write; Bitwig restores the previous file but the open project may already carry the new name/path, or a native call throwing after dispatch) is outcome unknown; no confirmation before the wait ends is still running, not unknown: {job:{id, method, state:running, progress}, next}; follow it with jobs.get, which returns this call's own result (project saves are busy until Bitwig's callback, or until you ack the job hold after inspecting). Until the callback arrives project.save and project.saveAs return busy and status.holds lists the job; once the request has returned, ack on it gives the save up (for example when a modal dialog blocks the callback). Never resend it; inspect the file and status when a result is unknown. Files in the old or another project folder are copied in (the dialog default); other external samples stay referenced. status detail=full projectSaveAs says whether the binding is available. The call waits up to 30000 ms.
 
-#### `audio.compare`, `audio.exportReference` (client-side; offline)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `path` | string | yes |  | length ≤ 4096 | Final project file: <dir>/<Name>/<Name>.bwproject for a new project folder (Bitwig names a new project's folder after it, so a plain folder of another name cannot hold it), or any .bwproject inside an existing project folder (one holding .bitwig-project). Absolute; no ~ expansion. |
+| `overwrite` | boolean |  |  |  | Allow replacing an existing file at path (Bitwig keeps the old one in the project's auto-backups folder). |
+| `allowAnyPath` | boolean |  |  |  | Allow a path outside Bitwig's configured projects folder. |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
 
-`audio.compare {a, b?, repeat?, modes?: [loudness|stereo|pump|dynamics|level|spectrum|hits], reference?, level?, targets?: {"mode.field": {min, max}}, limit?, bpm?, tempoChanges?, beatsPerBar?, hits?, channel?, startBeat?, endBeat?, startSeconds?, endSeconds?, offsetBeats?, sections?}` is a read: it measures `a` (and `b`, and `repeat`) with `audio.analyze` for each of `modes` (default `loudness`; the same span, sections, `channel` and `bpm`) and compares the numbers, and writes nothing. The pure comparison is `analysis_tree/compare.py`; `analysis_tree/audio_compare.py` measures, loads the ranges and delivers both tools. Needs the optional `audio` extra like `audio.analyze`, and at least one of `b`, `reference` or `targets`. A field is `mode.field` (`loudness.integratedLufs`); the items of the `stereo` and `pump` band lists are addressed by band name (`pump.bands[120-500].medianDipDb`, `stereo.bands[0-120].sideFraction`); other lists (windows, bars, curves) have no stable address between two renders and are not compared. Only a field that its metric declares in `resolution` (the smallest step it reports) is a measurement; the call and file fields (`sampleRate`, `durationSeconds`, span, band edges, `stepBeats`, `beatsPerBar`, ...) and counts of the grid or the gate (`downbeats`, `loudness.gating.*`) have none and are not compared. `spectrum` bands are addressed by centre frequency (`spectrum.ltasDb[1000]`, from `ltasCentersHz`, also where sections state them once) and `hits` pads by key (`hits.pads[36].features.peakDb`, `...thirdOctaveDb[<centre>]`, `...bandShares.<band>`); the per-hit rows and spikes are not compared. `bands` mode is not offered (its windows are time-keyed). A target must name a measured mode. **The tempo and meter are the ones given, never estimated:** `beatsPerBar` (1..32, default 4; needs `bpm` or `tempoChanges` and a mode of `loudness`, `dynamics` or `spectrum`) sets the downbeats of `dynamics.downbeatPunch*` and the bars of `spectrum` spikes, and goes only to the modes that read it, so the punch of 3/4 or 7/8 material is measured on its own downbeats.  `bpm` or `tempoChanges` (not both, as `audio.analyze` takes them) places beats in spans, sections and `hits`; `pump`, beats in a span or section, hits in beats, and a range of a grid-dependent field (`dynamics.downbeatPunch*`, in a target or in the reference) are refused (`invalid_params`) without one. `hits` (the note starts of one stem) goes with mode `hits` and only with it, and is measured identically in every render.
+```json
+{"path": "/home/me/Bitwig Studio/Projects/Agent Sketch/Agent Sketch.bwproject"}
+```
 
-- **Reference** (`reference`, an absolute `.json`): `{version: 1, source: {kind: external|runs|request, label}, levels: {"<level>": {"<mode.field>": {min, max, median, n, p10?, p90?}}}}`. Levels name nodes of the analysis tree (`mix`, `group:drums`, `cat:kick`, ...); `level` (default `mix`) picks one and is the `node` of the findings. Ranges are data: the importer takes any summary whose `{min, max, median, n}` objects (at any depth, named by their dotted path or an alias) become ranges. Inline `targets` replace the reference's ranges of the same fields. Ranges of a mode that was not measured are not checked and are listed in `unmeasuredRanges`.
-- **Against ranges:** every range of a measured mode is checked in every section: `in` (ends included), `low` or `high`; a field that could not be measured (null, not finite, absent) is `unknown`, never silently in. Every field not `in` is a finding: `{id, node, section, field, kind: different|unknown, value, range: {lo, hi, median, source}, verdict, deviation?: {units, amount, rangeWidths}, refs: {file}, suggestion: null, delta?}`, the shape of a `song.diff` finding (an unknown finding has no `deviation`). `rangeWidths` is the distance outside over `max - min` (null for a range of zero width). Findings are ranked by `rangeWidths` (then id; unknown last) and at most `limit` (default 10) are returned, `truncated` counts the rest. `summary` counts `in`/`low`/`high`/`unknown`; `unranged` lists the measured fields that have no range. `suggestion` is null: a comparison alone does not derive the value to set.
-- **Against a previous run** (`b`, baseline `a`): `deltas[{section, field, before, after, noise, verdict}]` for the fields that moved past the noise and are not findings, `delta` on a finding, and `quiet` counting every field of the quiet verdicts. `noise` is `max(2 * |a - repeat|, resolution)` per field from `repeat`, a second render of `a`'s state, where `resolution` is the smallest step the metric reports (the `resolution` map of the `audio.analyze` result, its rounding); without `repeat` a change past the resolution is `unknown_noise`. Verdicts: `unchanged` (no move past the resolution), `unknown_noise`, `within_noise` (moved no more than the noise), then past the noise `closed` (back inside the range), `improved` / `worsened` (nearer / farther from it) or `moved` (no range, or inside it). `unchanged`, `within_noise` and `unknown_noise` are in `quiet`, not in `deltas`.
-- `pass` is true when no field is outside its range or unknown and no delta worsened.
+### `export.midi`
 
-`audio.exportReference {paths, outPath, overwrite?, modes?, level?, bpm?, tempoChanges?, beatsPerBar?, hits?, channel?, startBeat?, endBeat?, startSeconds?, endSeconds?, offsetBeats?}` (an edit: it writes a file) measures each of `paths` over the whole file or one span (`sections` are refused: a reference holds whole-span values) and writes a version 1 reference of source kind `runs` to `outPath` (`.json`, `target_exists` unless `overwrite`): per `mode.field` the range over the files that measured it, under `level`, with stdlib `statistics` (median, inclusive p10 and p90). Returns `{outcome: applied, verification: file_readback, path, level, files, fields}` (the file is read back as `audio.compare` reads it).
+*writes · host call · inspect with `status`*
 
-#### `project.analyze` (client-side; reads only)
+Write the notes of the Arranger timeline to a standard MIDI file through Bitwig's own Export MIDI job (the call its dialog makes; version-gated), changing no setting: type 1, 960 ticks per beat, one MIDI track per track that has content (arranger clips, launcher clips or automation), named after it, notes from arranger clips only, the project tempo and time signature in the first. Launcher clips are not exported (Bitwig's rule): put them on the arranger with clips.copy first. Refused right before the job starts (an error, nothing written): an existing path (target_exists), a missing or read-only folder (invalid_target); Bitwig's writer overwrites, so a file created at that path in the milliseconds before it writes is replaced. outcome applied when Bitwig reported completion and the file reads back as MIDI (the JDK parser): {file, bytes, midiType, ticksPerBeat, tempo, notes, tracks [{name, notes}], nativeVersion, nativeJarSha256}, verification file_readback; an arranger without notes still writes a file and adds a warning. Completed without a file: outcome unknown, reason job_failed (Bitwig shows an error dialog: ask the user to press OK, then inspect the folder). Not completed in time (deadline), or a file that does not read as MIDI (readback_mismatch): outcome unknown; inspect the file, never retry.
 
-`project.analyze {midiPath?, metrics?, tracks?, melodyTracks?, startBeat?, endBeat?, startSeconds?, endSeconds?, offsetBeats?, sections?: [{name, startBeat|startSeconds, endBeat|endSeconds}], timeoutMs}` computes objective metrics from project data instead of audio. Three layers: acquisition into a neutral song model, metric modules registered in the shared analysis registry as `project.<name>`, and result shaping with the shared envelope (`provenance {metric, inputs, method}`, `units`, `sections[]`, `bars[]` joined on `bar`).
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `path` | string | yes |  | length ≤ 4096 | The new .mid or .midi file, in an existing folder. Absolute; no ~ expansion; refused if it exists. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
-- Acquisition from the open project uses only reads: `tracks.list`, `arranger.list` (clips, cue markers, tempo, time signature), `notes.get` of every arranger instrument clip (native, exact onsets; a clip's content is placed from its play start and wraps at its loop end, a note is cut where its pass ends; muted notes are left out) and `devices.list` of every track with notes (a `Drum Machine` marks the track's notes as drum hits), and the two transport lanes. Nothing is written or selected. Launcher clips are not on the timeline and are not read; muted tracks are left out (`song.source.excluded`; the song model keeps refs and can keep muted tracks flagged for `song.view`, which `project.analyze` does not ask for; whether a clip is an alias of another is unknown, as Bitwig lists no pattern identity); a cut note list makes `song.source.complete` false (`partialClips`). With `midiPath` (an absolute `.mid`/`.midi`) the file is read offline instead: one track per file track with notes, `marker` meta events as cue markers, channel 10 as drums, the first tempo.
-- Bars follow one time signature from bar 1 at `originBeat` (default 0; 4 for a one-bar 4/4 lead-in, which is then bar 0; `song.originBeat` echoes it). Seconds follow the tempo: from the project, the transport's tempo lane (`automation.points.get`, owner transport, id tempo: each point's bpm, from its normalized value over 20-666 bpm (native 6.1.10: value = (bpm - 20) / 646, display `128.40 BPM`) and confirmed by its display text, holds to the next, a step is two points at one beat, a lane starting after beat 0 holds the current tempo before it; `bpm` is then null and `tempoChanges` lists them) or, with no lane points, its current tempo; a linear tempo ramp is held at its start value, and a lane that cannot be read, is cut, has a bpm its display does not confirm or an interpolation other than linear or hold keeps the current tempo, all listed under `song.source.unknown` (with the read's `reason`) and making `complete` false; the first point of the time-signature lane is the one meter, later changes are not followed and are listed there too (`meter_changes_not_followed`); from a MIDI file, every tempo event (`song.tempoChanges` lists them as `[beat, bpm]` and `bpm` is null), while time-signature changes after the first are not followed and are listed under `song.source.meterChangesIgnored`. `offsetBeats` is the beat at second 0 for every seconds value (for a render that starts after a lead-in), under either tempo; without an observed project tempo it is `invalid_params`.
-- Sections are the shared analysis core's: `sections` (or a top-level `startBeat`/`endBeat`/seconds span) is read by `sections_from_args` and each put on the song's beats by the core's one clamping rule (`Section.resolve`, shared with `audio.analyze`; a missing end is the end of the song). A top-level span crops the song first, and the cue markers inside it are the sections: each starts a section that runs to the next one; material before the first marker is `(start)`; no markers make one `(song)` section. A span or section that resolves to no beats (end not after start) or lies outside the song (start at or after its end, end at or before its start) is `invalid_params`; one that runs past either end is clamped to the song and says so (`startClamped`/`endClamped` on `song.span`, or on the section in `song.sections` and in every metric's `sections[]`). `song.span` is the analyzed stretch. Also `invalid_params`: a bound in seconds without a project tempo, and an unknown metric name. `tracks` keeps only the named tracks for every metric.
-- Metrics (default all; a named metric that needs a missing extra is `unsupported_platform`, an unnamed one is listed under `skipped`):
-  - `density`: per bar and section the active tracks (a note of an instrument track, or a clip of an audio track, overlaps the span) and note onsets per beat; per section the `layers` and the ones `added`/`removed` against the previous section. A section or span without a whole bar has null counts and a `reason`.
-  - `phrases`: per section its start bar, length in bars, `startsOnBarLine` and `multipleOf`, the largest power of two up to 32 that divides a whole number of bars (null when fractional).
-  - `peak`: the first whole bar where active tracks reach their maximum, the first bar where onsets per beat do, the first section with the highest mean active tracks, and the first sounding beat: a time-to-peak proxy from the project, not from audio. Without a whole bar in the span the fields are null with a `reason`.
-  - `harmony` (optional `analysis` extra: music21, BSD-3-Clause): Krumhansl-Schmuckler key (with the next two `candidates`; `name` such as `Eb major`, and `spec` such as `Eb:ionian`, which `audio.analyze key` takes; flat spellings throughout) of the analyzed span (the song unless a span crops it; `key.startBeat`/`endBeat` say which) and of each section, from the beats each pitch class sounds (drum tracks left out); per bar the chord tones (pitch classes sounding at least half as long as the bar's top one, at most five), the bass (the lowest pitch sounding at least a quarter of the bar), music21's chord name, Roman numeral in the span's key (`roman` with figures, `degree` without) and the bass's scale degree (`bassDegree`, such as `4` or `b7`); per section the `progression` of degrees and the `bassProgression`, equal neighbours merged.
-  - `melody`: for each pitched track (`melodyTracks` narrows) its skyline (highest pitch per onset): range, steps (1-2 semitones), leaps, repeats, `stepShare`, contour direction counts and the climax (first onset of the highest pitch) with its position from the first onset (0) to the last note end (1); per section range and mean pitch.
-  - `velocity`: mean, population standard deviation, extremes and distinct values of the written velocities for the song, each track and each section; `spreadShare` and `chanceShare` are the shares of notes with `velocitySpread` or `chance` < 1, which Bitwig re-rolls at playback.
-  - `mixer` (from the project only; a MIDI file gives `channels: null` with a `reason`): `tracks.get` of every track in the window, groups, effect tracks and the master included. Each `channels[]` row carries `track`, `type` and `parent` (track refs), `volume {ref, value, display, db}`, `pathDb`, `pan {ref, value, display, position}`, `mute`, `solo` and `sends[{ref, value, display, db, name, enabled, preFader, effectTrack}]`. dB is parsed from the host's display text, never converted, and is `null` for `-inf`; `pathDb` adds the faders of every enclosing group (`null` when one is silent); `position` is `(value - 0.5) * 2`, -1 left to 1 right. The summary has `faderDb {min, max, spread}`, `atUnity`, `silentFaders` (every track but the master), `muted` and `soloed` as track refs, and `sends[{effectTrack, from[{track, send, db, preFader}]}]`, the enabled, non-silent sends per effect track by its ref. Each section lists `pan[{track, position}]` for every track sounding in it (as `density` counts them) and how many sit `left`, `centre` (within 0.005 of 0) and `right`, with `meanAbsPan`. Only this metric reads `tracks.get`: one host read per track in the window, on top of the arrangement reads.
-  - `devices` (from the project only; a MIDI file gives `tracks: null` with a `reason`): per track in the window `tracks.routing.get` (its `output`, `{entry, name}`) and `devices.list`, and per root device `modulators.list` and `devices.sidechain.get`. Each `tracks[]` row has `track`, `type`, `parent` and `output`, and `devices[{device, name, type, modulators[{modulator, name, typeId, mappings[{target, depth, enabled}]}], sidechains[{sidechain, label, kind, source, sourceName}]}]`, refs throughout. The summary has `groups[{group, children}]` and `feeds[{output, name, tracks}]` (the tracks per output), by track ref, `deviceNames` (counts), `sidechainSources` (every component with a source set, with its `source` entry, such as another track's pre-fader signal) and `modulation` (every modulator with a mapping). A read that fails, such as a native read without a binding, makes that element `null` and lists it under the row's `unread` (`unread` counts them); devices inside chains, and preset names, are not read.
-  - `roles`: per track with notes (`track` is its ref), over the song and in each section's `tracks`, its lowest, median and highest written pitch (`medianPitch` as a MIDI note) and `polyphony`, the mean count of its notes sounding at each of its onsets. These are descriptors; no role label is assigned.
-  - `automation` (from the project only; a MIDI file gives `lanes: null` with a `reason`): `automation.lanes.list` of every track in the window, then `automation.points.get` of each lane that maps to a parameter ref. `lanes[]` lists every lane with `track`, `target` (the parameter ref, or `null`), `name`, `count`, `pointsHash`, `automationClips` and, when unmeasured, `reason`. `tracks` gives each track's lane count, or `lanes: null` with the failed read's `method`, `reason` and `message` when its list could not be read (unknown, not empty). A lane whose `automation.points.get` `pointsHash` differs from the listed one changed between the reads and is listed unmeasured with that reason. Each section lists, per measured lane, `start`, `end`, `min` and `max` value (normalized 0..1 as the lane stores it), `travel` (summed absolute change), `direction` (`up`, `down` or `flat`), `travelPerBar` and `rampIntoEnd`, the change over the last bar before the section's end. A lane's value at a beat is held or linear between its points, and a section's `end` is the value arriving at its end (a step exactly there belongs to the next section); segment curves are not applied, and arranger automation clips' own points are not read.
-- Every value is a measurement without a target or genre default. Results carry `song` (source, bpm, beatsPerBar, span, sections, tracks with kind, note and clip counts and drums) and `metrics` by name.
+```json
+{"path": "/home/me/Music/Exports/Agent Sketch.mid"}
+```
 
-#### `project.analyzeTree` (client-side; renders, then reads the files)
+### `project.open`
 
-`project.analyzeTree {start?, end?, tailBeats?, modes?: [loudness|stereo|pump|dynamics|level|spectrum], reference?, targets?: {"mode.field": {min, max}}, tracks?: [trackRef], overrides?: [{track, role?, category?}], tap?: post_fader|pre_fader, calibrate?, since?, limit?, offset?, nodeLimit?, nodeOffset?, cacheDir?, timeoutMs?}` or `project.analyzeTree {run, limit?, offset?, nodeLimit?, nodeOffset?, cacheDir?}` (an edit: it writes render files; needs the audio extra and a stopped transport). One analysis of the mix, every group and every track that plays in the span.
+*changes state, not content · host call · requires `stopped` · inspect with `status`*
 
-- **Reads** (the `project.analyze` acquisition with devices; nothing is written or selected): `tracks.list`, `arranger.list`, `notes.get` per arranger instrument clip, `devices.list`, `tracks.routing.get`, `modulators.list`, `devices.sidechain.get`, the tempo and time-signature lanes, `status`.
-- **Roles** (`analysis_tree/classify.py`, data in `role_tokens.json`): a group's role is its override, else a role token in its name (drums, bass, harmony/keys, lead, vocals, fx); a track inside such a group takes it at the group's confidence (high), the nearest classified group winning. Any other track: routed into a role group's input (medium; the track is then a child of that group in the tree, and the group plays when it does), a Drum Machine (medium), a name token (medium), then register and polyphony of its notes (bass: median pitch below 48, monophonic; harmony: polyphony from 2.5; lead: monophonic from pitch 60; low). A drum track's category (kick, snare_clap, hats, cymbals, toms, perc; `drum_taxonomy.json`) comes from the override, then its track and device names; effect tracks and the master have no role.
-- **Render:** one `export.audio` of the master, then every playing group and track in track-window order, FLAC 24-bit, over `start`..`end`+`tailBeats` (defaults: the song's start and end, one bar), `tap`. Muted tracks and tracks that play nothing in the span are listed under `skipped`; `tracks` limits the track stems (groups and the mix always render). Only `start`..`end` is measured. The export's own outcomes apply: an `unknown` result (a job that did not complete) is returned whole as the call's result, with its `job`, and is never retried.
-- **Measure and compare:** each file through `audio.analyze` (`modes`, default loudness and spectrum; the project tempo, `offsetBeats` = start), then against the range of the node's reference level in `reference` and/or the mix `targets`: `mix`, `group:<role>`, `cat:<category>`, `track:<role>`. A node whose level the reference lacks is measured only. Findings have `audio.compare`'s shape plus `level`, `method: "stem"`, `confidence` (the classification's) and `attribution {parent}`; ranked across the tree by range widths outside.
-- **Result:** `outcome: applied`, `verification: file_readback`, `runId`, `fingerprint` (SHA-256 of the project reads and settings), `viewHash` (`song.view`'s, read in the same call), `span`, `summary {nodes, compared (nodes compared with a range or, with `since`, with the earlier run), fields {in, low, high, unknown} (range verdicts only; the since verdicts are in `compare.summary`), skipped}`, `cost {jobs, renderedSeconds (audio rendered, tails included), renderWallSeconds (time in export.audio), wallSeconds, reads, cacheHits, writes: 0}`, `findings` (`limit` default 10, `offset`; `truncated {shown, total, nextOffset?}` when cut), `unknown` (reads that failed), `skipped`, `tree {path, total, nodes (nodeLimit default 20, nodeOffset; truncated as above)}` and `noise` with `calibrate`. `tree.json` in the run folder holds every node: `id` (`mix`, `group:<name>`, `track:<name>`; a repeated name gets `#2`), `kind`, `label`, `refs`, `parent`, `children`, `role {role, confidence, source, group}`, `category`, `level`, `file`, `findings`, `metrics` (the unchanged `audio.analyze` envelope of each mode, with its provenance, units and resolution) and `values` (the flattened `mode.field` numbers, derived from them).
-- **Paging a run:** `run: <runId>` with `limit`/`offset`/`nodeLimit`/`nodeOffset` returns that run's stored findings (`result.json` in its folder holds the full ranking) and tree nodes with `stored: true`; nothing is read from Bitwig, rendered or ranked again, so pages of one run never overlap or lose items (a new analysis of a project with random sources ranks differently). Any other argument with `run` is refused; a pruned run is `invalid_params`. `truncated.nextOffset` is the offset to pass with `run`.
-- **Cache:** `$XDG_CACHE_HOME/bitwig-agent/analyze-tree/<project>/<runId>/` (`cacheDir` overrides) keeps the run's stems and `tree.json`; `metrics/` keeps the envelopes by file sha256, modes, analysis arguments and a digest of the analyzer (package version, cache schema and the audio and analysis code), so a changed metric is never served stale (a file already measured counts in `cacheHits`); the oldest runs are removed past 4 GiB. Renders are not reused between runs: the fingerprint sees the project data `song.view` reads, not device parameters, so a stem cannot be proved unchanged without rendering it.
-- **`calibrate`:** four jobs instead of one: a warm-up render, discarded (the first render after `project.open` differs from every later one, observed on 6.1.10), then the stems three times (A1, A2, A3). Each node's `noise {exact, nullDb, residualDb}` is its worst pair of the three (`exact`: all three identical; about +3 dB: uncorrelated; drum synths and Pad of the kawaii v6 project differ, untouched tracks are bit-exact). Each measured field of each node also gets a noise threshold, `max(2 * max|Ai - Aj|, resolution)` over all three pairs (`audio.compare`'s rule extended to the pairs), kept in `tree.json` (`thresholds`, not in the paged rows); an exact node's threshold is the metric's resolution. One pair left about 30% of the fields of a random node reading `moved` by chance; three renders make the threshold the widest spread seen, but a change just past it is still weaker evidence than one many times over (`overNoise`).
-- **`timeoutMs`:** default and ceiling 600000: the wall budget of the whole call, renders included (a calibrate run renders the mix and every stem four times: 627 s on one project, 2159 s on a larger one, so calibrate may need the whole budget). A render that outlives its wait is followed with `jobs.get` inside the budget. A render still running when the budget is spent, or acknowledged, ends the call as `unknown` / `not_observed` with nothing measured and no run stored; its `next` names the job and says to call again: a new run renders again, and only measurements of files with identical content come from the metric cache (`cost.cacheHits`); `run` pages only a stored, finished run. A render that ends unknown stops the call with that result. An MCP client's own request timeout may be shorter.
-- **`since: <runId>`:** compares this run with an earlier one. `start`, `end`, `tailBeats`, `modes` and `tap` default to that run's (another value is `invalid_params`: two spans are not comparable; `targets` are checked against the inherited modes). Nodes are matched by track identity (the track id, stored per row in `tree.json`), never by their numbered display id, so a reorder or a repeated name cannot pair a node with another track's baseline; a node without a match, or from a run stored without identities, is listed in `onlyBefore`/`onlyAfter`. The earlier side is not rendered again: its stored envelopes are the baseline, so a comparison costs one job (four with `calibrate`). Each node both runs have is judged field by field with `compare.delta`: `unchanged` (within the metric's resolution), `within_noise`, `unknown_noise` (no noise measured), and past the noise `closed`, `improved`, `worsened` (against the node's reference range) or `moved` (no range or inside it). The noise is this call's own `calibrate` thresholds when it has them, else the earlier run's, else none. The result adds `compare {since, viewHash {before, after, equal} (equal: the project data song.view reads is unchanged, so a move comes from device parameters, sound content or noise), noise (calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict over the tree), changes (the fields past their noise, ranked by how many times over it, `overNoise`; a change with zero noise ranks first when the node's renders were identical (`noiseExact`) and after every ratio when the pairs merely agreed; each {id, node, field, units, before, after, change, noise, overNoise, noiseExact, verdict}; limit/offset page it, `truncated` as above)}`; each tree row gets `compare {quiet, changed}`, and findings outside their range carry `delta`. Stored runs page `compare.changes` with `run`. Run `calibrate` on the first run (or on both) for a noise, and render once after `project.open` before it: the first render after open differs. Renders are not reused (see Cache), so nothing is skipped; only the earlier side and cached measurements are.
+Open a project file without a dialog, through Bitwig's own open of a document by path: Bitwig opens it in a new project tab and selects it, and the controller follows the selected project; the project open before stays open in its tab, unsaved edits kept. A file already open in another tab selects that tab. The selected project's own file is already_matched, nothing sent. Refused before dispatch: a path that is not an existing .bwproject file (invalid_target), a path that is not a .bwproject (invalid_params), a playing transport or recording (unsafe_state). outcome applied only with Bitwig's completion callback, the controller's projectName equal to the file name and the selected project's file equal to path (the result has file, expectedProjectName, projectName, selectedFile, nativeVersion, nativeJarSha256; verification native_readback); a same-name project still selected is unknown, reason readback_mismatch; host_refused (an error) when Bitwig refused (for example while quitting); a failed open is outcome unknown, reason job_failed; no confirmation before the deadline is outcome unknown, reason not_observed (a dialog, for missing files or a newer version, may be waiting). Inspect status, never retry. A newly opened project's audio engine may be inactive: check status.engineActive and use project.activateEngine. The call waits up to 30000 ms.
 
-#### `song.view` (client-side; reads only)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `path` | string | yes |  | length ≤ 4096 | An existing .bwproject file. Absolute; no ~ expansion. |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
 
-`song.view {level?: 0|1|2|3, maxNotes?, bars?: "33-48"|"7"|{from, to}, tracks?: [name], originBeat?, format?: json|text|intent, timeoutMs}` reads the open project into one bar-anchored view (decision 0010). It composes the `project.analyze` acquisition (`tracks.list`, `arranger.list`, `notes.get` of each arranger instrument clip, `devices.list`, the transport tempo and time-signature lanes) with `project.key.get` and the shared metrics `project.density`, `project.phrases` and `project.harmony`; it measures nothing itself and writes and selects nothing. Levels are cumulative.
+```json
+{"path": "/home/me/Bitwig Studio/Projects/Agent Sketch/Agent Sketch.bwproject"}
+```
 
-- **Level 0, the song map.** `song {bpm, tempoChanges?, timeSignature, beatsPerBar, originBeat, bars, endBeat, endSeconds, key {declared, estimated}}` (`declared` is `project.key.get`: `root`, `scale`, `scaleName`, and `spec` such as `F:ionian` when the scale is a named mode; `estimated` is the `project.harmony` key with its `metric`, `null` for a song without pitched notes), `sections` (cue markers as bars: `name`, `startBar`, `bars`, `multipleOf`, `startBeat`, `endBeat` and the `marker` ref; material before the first marker is `(start)`) and `tracks` (every `tracks.list` row: `name`, `type`, `ref`, `parent` (the group's name), `mute`, and `drums` for a track with notes). Bar 1 starts at `originBeat`, with one meter: the first time signature of the transport lane (changes are listed under `source.unknown`).
-- **Level 1, the bar grid** (`bars`, `barRange {from, to, songBars, clamped}`). Neighbouring bars with the same section and layers are merged into ranges `{from, to, section, layers, perBar}`. A layer is a track that sounds: `{track, ref, clips: [clip refs that sound], mute?}` (an instrument track sounds by its notes, any other by its clips). `perBar` rows join the metrics on `bar`: `chord` (`{name, bass, tones, roman, degree, bassDegree}` from `project.harmony`, `null` for a bar without pitched notes) and `onsetsPerBeat` (`project.density`). Silent bars before bar 1 (a lead-in) are left out. `bars` (a song range; past the song it is clamped and `barRange.clamped` says so, outside it is `invalid_params`) and `tracks` (exact names, narrowing only the layers; the chords and onsets stay whole) page the grid.
-- **Level 2, the notes** (`notes`: `[{track, ref, mute?, bars: [{bar, notes}], unknown?}]`, `offGrid`). A note belongs to the bar it starts in and is placed by `beat` from that bar's start (0-based, as note records are), with `pitch` (MIDI; 60 is C4 in the text, which Bitwig's UI shows as C3), `duration`, `velocity`, `channel`, `chance` and `velocitySpread` when set, and where it comes from: `clip` (the arranger clip ref), `contentBeat` (the beat inside the clip content, which `notes.set` addresses), `pass` (the loop pass it plays in, 0 for the first) and `alias`, which is `null` (unknown: Bitwig lists no pattern identity), so a fix in looped content changes every pass and a fix in an aliased clip other clips too. Notes off the 1/64 beat grid are also listed exactly under `offGrid [{track, bar, beat, pitch}]`. `bars` and `tracks` narrow the notes too. Past `maxNotes` (default 2000, at least one bar is always shown) the result is cut at a bar line and `truncated {shown, total, nextBars}` names the bars left out. A clip whose `notes.get` failed is listed in its track's `unknown` (clip ref, span, reason), never as no notes. The text view adds one block per track (`|bar| pitch@beat:duration` with `!velocity` unless 100, `?chance`, `~spread`, beats counted from 1, `pass` in the bar marker when a loop pass after the first plays there), `off-grid:` lines and `truncated:`.
-- **Level 3, the mix** (`mix`: `[{track, ref, type, mute, solo, volume, pan, sends, devices, automation}]`, one per `tracks.list` row, narrowed by `tracks`). The channel is the `project.mixer` strip (`volume {ref, value, display, db}`, `pan {ref, value, display, position}`, `sends`). `devices` is the root chain: `[{name, ref, type, index, bypass, sidechains}]` where `bypass` is `devices.get`'s `enabled` inverted (one extra read per root device, counted under `source.reads`) and `sidechains` the `devices.sidechain.get` components (`ref`, `label`, `kind`, `kinds`, `writable`, `source`, `sourceName`). `automation` is every lane of the track `[{target, name, count, pointsHash, automationClips, sections}]` with, per section, the `project.automation` shape in the intent's words: `direction` (`rise`, `fall`, `flat`), `start`, `end`, `min`, `max`, `travel`, `rampIntoEnd` (normalized, four decimals). A lane the view cannot shape has `unknown` instead of `sections`: the failed read's message, `truncated` when `automation.points.get` returned fewer points than the lane counts (cut at its cap), or `no_parameter_ref` for a lane of a parameter this version does not map. A chain, a device's bypass or sidechains, or a track's lane list that could not be read is `{unknown: reason}` and listed in `source.unknown`; a failing `tracks.get` is the error it answered.
-- **Muted tracks** are shown and flagged (`mute`), and `source.excluded` lists them as left out of the metrics (chords and onsets), as `project.analyze` leaves them out.
-- **Fail closed.** An element that cannot be read is never shown as empty, zero or false: it is `{unknown: reason}` (`key.declared`, `key.estimated`, a chord) or a layer with `unknown: "notes"` (a clip whose `notes.get` failed, with nothing else of the track sounding in that bar), and listed in `source.unknown [{element, method, reason, next?}]` (with `startBeat`/`endBeat` for a clip). A failing `tracks.list` or `arranger.list` is an error carrying that read's `reason` and `next`. `source.complete` is false when any read was cut or unknown (also `partialClips`, an unobserved lane, ramps or meter changes the model does not follow).
-- **Determinism.** The same project state gives the same bytes: tracks in `tracks.list` order, clips by start, notes by `(start, channel, pitch)`, no randomness and no clock. `source.viewHash` is the SHA-256 of the canonical JSON of the rest of the result (sorted keys, no spaces, floats at nine decimals), `source.reads {total, byMethod}` counts the reads the acquisition made (one `project.read` job answers them). The reads are not atomic: a project edited meanwhile can tear the view, so compare `viewHash` before and after when it matters.
-- **`format=text`** is the read-only text view of the same records (a header with the `viewHash`, the song line, sections, tracks, one line per bar range with its chords, layers and mean onsets per beat, one line per `source.unknown` entry, and a footer naming the write calls). It is never input: write with the refs in the JSON.
+### `project.activateEngine`
 
-- **`format=intent`** is the view as an intent document (JSON text, `help song.intent` prints the schema, the protocol bundle exports it as `songIntent`) for what the level shows: `timeline.originBeat`, `song {bpm, timeSignature, key (the declared spec), bars}`, `sections` (cue markers only), `tracks {kind, drums?}` at every level; `mix` at level 3 (per track `devices` (the chain's names in order), `sidechain {device, from}` (the first device whose sidechain a track feeds: the schema holds one) and `automation` (per device-parameter lane and per section a cue marker starts: `parameter {device (name, or chain position where two share a name), name}`, `bars`, `direction`, `range [min, max]`); lanes of a track's own volume, pan or sends are not expressible); `bars` at level 1 (per range the sounding `layers`, muted tracks left out; per bar the `chord` as a symbol such as `Dm`, `Bb`, `Dm/F`) and `notes` at level 2 (per track `exact` notes per bar: `beat` from the bar start, `pitch`, `duration`, `velocity`, `channel` when not 0). When the view was cut at `maxNotes` (a bar line, so each bar listed is whole and later bars are absent) the document carries `truncated {shown, total, nextBars}`: the lock is partial and the bars in `nextBars` carry no expectation (the diff ignores the field; export again with `bars`/`maxNotes` to lock them). It never locks anything unreadable (an unknown layer, a track with an unreadable clip, an unknown chord, or a chord whose music21 symbol does not read back to the same tones, is left out), carries no tolerances, and a windowed view gives a windowed skeleton. It is a starting point to edit, not a write.
+*changes state, not content · host call · inspect with `status`*
 
-**Intent schema v1** (decision 0010, `protocol/song.py`): `{intent: 1, timeline?, song?, sections?, tracks?, bars?, notes?, mix?, energy?, tolerance?}`. Every field but `intent` is optional (absent means no expectation), unknown fields are `invalid_params`, and any target may carry a `source`. Tracks are matched by name (`tracks`, `notes`, `mix` are keyed by it; `notes` also takes `"*"`). Bar keys are song bars, `"5"` or `"5-8"` (negative for a lead-in). Notes are the ordinary note records (`beat` 0-based from the bar start, `pitch` a MIDI number or a name where 60 is C4, `duration`, `velocity?`, `channel?`); `exact` is a track's complete note list for a bar, `rules` (`scale`, `range`, `onsetsPerBar`, `grid`, `operators: none`) states constraints for a range. `mix` is keyed by track name: `devices [{name}]` (an ordered subsequence of the root chain), `sidechain {device, from}` (the track feeding the named device) and `automation [{parameter {device: name|chain position, name|id}, bars, direction?: rise|fall|flat, range?: [low, high]}]` (the lane's value at the start and end of the bars give the direction, its lowest and highest the range, within `tolerance.parameter`); `energy` and `tolerance` are defined for the diff and are not emitted.
+Activate the audio engine for the current project (native "Activate Engine For Project" action, dispatched once, never retried). After a Bitwig restart the recovered project can have engineActive=false: clip launches then return not_observed and captures are silent. outcome applied only when hasActiveEngine is observed true within the request deadline (already_matched if it already was); otherwise outcome unknown, reason not_observed. clips.launch, audio.capture and grid.probe refuse with engine_inactive until this succeeds. Dispatched only when hasActiveEngine is false; every result carries engineActive.
 
-#### `song.diff` (client-side; reads only)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
-`song.diff {intent, levels?: [0|1|2|3], bars?, tracks?: [name], originBeat?, limit?, offset?, timeoutMs}` compares an intent document (`help song.intent`; the CLI takes `--intent @intent.json`) with the open project as `song.view` reads it (decision 0010). It acquires once (the view's reads, each once; `originBeat` defaults to the intent's `timeline.originBeat`, else 0), compares, and writes and selects nothing. `bars` and `tracks` only narrow which findings are reported. `energy` is not compared yet (the audio join), and a `mix` left out of `levels` is not compared: both are listed under `summary.notCompared`. A `mix` raises the view to level 3 (the mixer, devices and automation reads).
+```json
+{}
+```
 
-- **Comparators**, one row each: `song.bpm` (within 0.01), `timeSignature`, `bars` (exact); `song.key` against the declared key (the estimated key is attached as `estimated`, never a finding of its own); `sections` (a cue marker with that name whose start bar is the section's; one after the song's end is `unknown`: the view lists only sections inside the song); `tracks` (`kind` case-insensitive, `drums`); `bars.*.layers` (the complete set of sounding tracks in each bar, muted tracks excluded); `bars.*.chord` (the symbol's pitch classes contained in the bar's chord tones and bass from `project.harmony`, and the same bass; flats are written `Bb`, `Dm/F`); `notes.*.exact` (a track's complete note list in a bar: a note matches on channel (when given), pitch and an onset within `tolerance.onsetBeats`, then `duration` and, only when given, `velocity` within their tolerances; an unmatched expected note is `missing`, an unexpected one `extra`); `notes.*.rules` (`scale`, `range`, `onsetsPerBar`, `grid`, `operators`, each finding naming the offending notes). `mix.*.devices` (the names as an ordered subsequence of the root chain: a name absent is `missing`, one that is there but not after the device matched before it is `different`; extra devices are allowed); `mix.*.sidechain` (a device of that name has a sidechain component whose source is the track `from`; no such device is `missing`, a source set to another track `different`); `mix.*.automation` (the parameter's lane, by device name or chain position and parameter name or id, over the bars: `direction` is the lane's value arriving at the end of the bars against its value at their start, `rise`/`fall` beyond `tolerance.parameter`, else `flat`; `range` is its lowest and highest value there, each within `tolerance.parameter`, compared at the metric's four decimals; no lane, or a lane without points, is `missing`; a lane the view could not shape is `unknown`; `rule` lists the failing parts). A range key (`"5-8"`) applies to each bar; where entries overlap (exact notes and rules alike) a named track beats `"*"`, then the narrower key wins, and only that entry applies. Onsets are paired by an optimal assignment per pitch and channel.
-- **Tolerances are the document's.** Without `tolerance` a comparison is exact (to float noise); the code holds no defaults. bpm is the one fixed rule (0.01).
-- **Finding:** `{id, level, kind, path, bar, expected, actual, tolerance, source, refs, suggestion}` plus the fields of its comparator (`missing`/`extra` names for layers, `rule` for rules, `reason` for unknown, `provenance`, `suggestionNote`, `suggestedBy`). `kind` is `missing`, `extra`, `different`, `unknown` or `ambiguous`. `source` echoes the intent target's. A name no track has is one `missing` finding (`L0.track.<name>`) and a name two tracks share is one `ambiguous` finding with `candidates` (both refs): neither is compared further. `unknown` means the actual could not be read (a failed `notes.get`, an unreadable key, chords without the analysis extra, bars cut by the view): it is never a pass, never a failure, never carries a suggestion and is never retried.
-- **Suggestion:** `{calls: [{method, params}], verify, affects, cost}` or null. It is built only from refs and values read in this call, each call is validated against its protocol model before it is returned, and nothing is sent: pass `calls` to `batch` as written. `affects` lists the bars where the edited content sounds (loop passes, aliases). A section marker is not suggested at a beat where another section already starts (the host refuses it). The calls are `project.key.set` (root pitch class and scale mask), `markers.insert` (and `markers.delete` first for a marker at the wrong bar), `notes.set` (a patch addressed by the clip ref and content beat the view recorded; a range with `pitches` and no notes deletes an extra note; `chance`/`velocitySpread` null clears an operator) and `clips.insert` (one clip for a bar no clip lies under, carried by the first missing note of the bar; the others say `suggestedBy`); at level 3 `devices.insert` (a missing device, `after` the device matched before it or at `start`, with the `insert` of the one `devices.catalog` row named exactly so), `devices.sidechain.set` (the one writable sidechain component, source kind kept or `post_fader`, `expect` the current source) and `automation.points.set` (a linear point at the first bar and a `hold` point a tick before the next bar line (so the segment ends inside the bars and the point at that bar line stays), from the intent's range and direction, replacing the points in `range`, `expect.pointsHash` of the lane; a lane that does not exist is addressed by its `parameters.list` ref). The lookups a suggestion needed (`devices.catalog` by name, `parameters.list` of a device) are listed under the result's `lookups`. At level 3 a suggestion is withheld, with `suggestionNote`, for a device inserted after one that is missing too or into a full 16-device window, a catalog or parameter list that does not name exactly one row, a lane with automation clips (they play instead of the lane's content), a missing range (nothing to write), a flat direction over a range that spans values, a sidechain component that is not writable or more than one that could be meant, and a track that would feed itself. The sidechain `from` track is resolved over every track, whatever `tracks` narrows to: a name no track has or two share is the `L0.track.<name>` finding, and a device of that name whose sidechains could not all be read makes the finding `unknown`. There is none for a missing track, a layer, a chord, or a rule other than `operators`, and none for a note whose clip holds no note in that bar (the content position is not known): the finding says what is missing. A suggestion is withheld, with `suggestionNote`, when it cannot be made well-formed, when the edited clip's content equals another clip's (possible aliases, `aliasCandidates`: Bitwig lists no pattern identity, so the scope of an edit is unresolved), when a delete would take another note (another channel, or a muted one, which the view does not list) at the same beat and pitch, or when a note or a longer duration would cross the end of a loop pass. The alias note names the other clips and says to make this one unique (`clips.transform` op `makeUnique`) and diff again. A note is placed through the clip's play start and loop passes, and `affects` lists every bar that content sounds in. A clip that could not be read whole (`notes.get` incomplete, `source.partialClips`, or failed) makes the notes, the layers and the chords of the bars it overlaps `unknown`.
-- **Result:** `summary {total, byLevel, differences, unknown, viewHash, complete, notCompared?}`, `findings` (ordered by level, bar, id; `limit` default 100 and `offset` page them, `truncated {shown, total, nextOffset?}`) and the view's `source`. After applying suggestions, `song.diff` again: the loop is closed when no findings are left or the rest are intent questions.
+### `project.key.get`
 
-#### `grid.probe` (client-side; Linux/PipeWire)
+*read-only · host call*
 
-`grid.probe {target, port:"<module name>.<OUT key>", seconds 0.2..1800, mode: probe|mono_pitch|onsets|level, allowAudible?, bpm?, skipSeconds?, method?, threshold?, windowSeconds?, timeoutMs ≤ 60000}`. Composed from `transport.get`, the Grid read, `grid.connections.set`, `audio.capture` and `audio.analyze`: refuses (`not_isolated`) unless output is on the silent sink (or `allowAudible`) and recording/automation write are observed off, stops a playing transport because rewiring cables is a structural write (it stays stopped, as after `audio.capture`), snapshots the cables into every `Audio Out` of the device, rewires the probe port to one existing Audio Out (the one already wired, else the first; the others are disconnected; no module is created), records from the start of the arrangement, then restores. The restore re-reads the graph and rewrites each Audio Out input by compare-and-set against the probe wiring; an input that someone else changed meanwhile is left alone. Result `{outcome:"applied", port, audioOut, cablesChanged, restored:true, capture, analysis, transportStopped}`. A capture or analysis error is returned after the restore. If the restore cannot finish the result is `{outcome:"unknown", reason:"job_failed", left, …}` with `left` (inputs still changed, with their original source) or, when the graph itself could not be read, `originally` plus `restoreError`; reconnect them with `grid.connections.set` first. Nothing is retried.
+Read the project Key Signature (the transport bar's Root Key and Scale) from Bitwig's native model: root and scale are {value, label, options:[{value, label}]} with Bitwig's own option lists (root 0..11; scale value is a pitch-class bit mask, e.g. Major 2741, Minor 1453; label null for a mask outside the list), scaleName is Bitwig's own name of the current scale ('minor', or 'custom [...]'). verification native_readback. Result also carries nativeVersion and nativeJarSha256. Needs the native gate (exact supported Bitwig and JAR hash): native_unavailable otherwise (also for a key the running version's name table lacks), the public API has no key signature. Note FX such as Arpeggiator and Note Transpose follow the key with Use Global Key.
 
-#### `diagnostics.get` (client-side)
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
-Not a host method except one `status` call (for `instance.pid`). Args: `sinceSeconds` (1..86400, default 300) xor `sinceMarker` (opaque, from a previous result), `maxEvents` (1..500, default 50, newest kept; `droppedOlderEvents` says how many were cut). The Bitwig log (`~/.BitwigStudio/log/BitwigStudio.log`; macOS `~/Library/Logs/Bitwig/BitwigStudio.log` and Windows `%LOCALAPPDATA%\Bitwig Studio\log\BitwigStudio.log` are documented locations, unverified; `BITWIG_LOG_PATH` overrides) is read from the end in 1 MiB chunks, capped at 64 MiB. Not found: `{supported:false, platform, searched, note, dialogs}`.
+```json
+{}
+```
 
-The log is shared by all of the user's instances; each start writes a `Starting application version` header. The section is chosen by the process start time of `status.instance.pid` (Linux `/proc`) against those headers (within 120 s): `attribution.method` `pid_start_time`, else `latest_section`. `attribution.certain` is false, with `uncertainty[]`, when status or the start time is unavailable, a later start exists in the log (lines may interleave), several Bitwig processes run, or the read cap was hit. `sinceMarker` is valid only for the same section and an unchanged log; otherwise it is ignored with a `warnings` entry and `sinceSeconds` applies. Log times are local time.
+### `project.key.set`
 
-`grid_rejected` bursts while a Grid build is still inserting modules are expected (the graph is incomplete between inserts and cables); judge only events after the build, using the `diagnosticsMarker` of `grid.apply`.
+*writes · host call · requires `notRecording` · inspect with `project.key.get`*
 
-Result: `{platform, logPath, window, events:[{time, lastTime?, level, component, category, message (<=300 chars), count, detailLines?, gridComponent?, engineReady?}], summary:{counts, totalEvents, engineReady?, gridRejectedComponents?}, marker, attribution, dialogs}`. Identical consecutive events merge into `count`; stack-trace lines are not returned, only counted in `detailLines`. Categories: `grid_rejected` (`component X should be rejected from the network because ...`: the device was dropped from the audio network and is silent), `engine` (`FloatDocument.isEngineReadyChanged(a->b)`), `extension` (warn/error from extension/controller/script components, or an error mentioning them), `exception` (Java `...Exception`/`...Error`, `Caused by`), `dialog`, `other` (other warn/error; info lines are ignored). Known benign noise (`Cannot use realtime priority`, `Analyzing audio...`) is dropped. The extension/controller/exception patterns are heuristic: only `grid_rejected` and `engine` lines were observed natively (Bitwig 6.1.4).
+Set the project Key Signature: root and/or scale, each an option label from project.key.get (case-insensitive, e.g. root 'D', scale 'Minor') or its integer value. A choice outside Bitwig's own list is invalid_params before anything is written. Changed fields are written in one native transaction, one Undo step ('Set Key Signature'), then read back from the model: per-field outcome applied/already_matched with verification native_readback, or unknown with readback_mismatch (inspect project.key.get, never retry; further key writes are refused as unresolved until ack project.key after project.key.get). Fields that already match are not written; the result is the read's fields plus fields {root?, scale?} with requested, observed (in the form requested) when it differs, nativeUndo:true and undoLabel. Native readback is the model value, not proof that a device follows the key, nor save/reopen. Recording or automation write blocks it (unsafe_state); playback may run. native_unavailable without the native gate.
 
-Dialogs: modal UI (Dashboard, Save Project?, Recover Projects) was searched for in the real log and leaves no line; it is not detectable. The only observed signal is the `notifications` logger (e.g. `Update Available - vX: ...`), reported as `dialog` although it is a toast, not proof of a blocking modal.
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `root` | integer \| string |  |  | length ≥ 1, length ≤ 4096 | Root Key: an option label of project.key.get (case-insensitive) or its integer value; Bitwig's own list (e.g. 'D' or 2). |
+| `scale` | integer \| string |  |  | length ≥ 1, length ≤ 4096 | Scale: an option label of project.key.get (case-insensitive) or its integer value; Bitwig's own list (e.g. 'Minor' or its pitch-class mask 1453). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"root": "D", "scale": "Minor"}
+```
+
+```json
+{"scale": 2741}
+```
+
+### `project.analyze`
+
+*read-only · client-side, no host call*
+
+Objective metrics from project data, not audio: the arrangement's notes and clips (tracks.list, arranger.list, notes.get of each arranger instrument clip, devices.list, tracks.get for mixer, tracks.routing.get, modulators.list and devices.sidechain.get for devices, automation.lanes.list and automation.points.get for automation, the transport tempo and time-signature lanes; nothing is written or selected), or an absolute MIDI file with midiPath (offline). Launcher clips and muted tracks are left out. The transport's tempo lane gives the tempo and its first time signature the one meter; tempo ramps (held at their start), meter changes and unreadable lanes are listed under song.source.unknown. Sections are the cue markers (material before the first is '(start)'; none: one '(song)' section), or sections=[{name, startBeat, endBeat}]; startBeat/endBeat crop the song; originBeat is where song bar 1 starts; offsetBeats is the beat at second 0 for every seconds value. metrics (default all): density (active tracks and onsets per beat per bar and section, layers added/removed at each section boundary), phrases (section length in bars, largest power-of-two multiple), peak (first bar/section of maximum density: a time-to-peak proxy), harmony (music21 key per song and section, chord, Roman numeral and bass degree per bar; drum tracks left out; needs the optional analysis extra), melody (range, step/leap, contour, climax of each pitched track's top line; melodyTracks narrows), velocity (mean, stdev, extremes, randomized share per track and section), mixer (every track's fader, pan, mute, solo and sends with refs from tracks.get, dB as displayed, pathDb through enclosing groups, enabled sends per effect track, pan placement of the tracks sounding in each section; project only; one tracks.get per track), devices (per track its output, root devices, modulator mappings and sidechain sources with refs, group children, tracks per output; project only; per track tracks.routing.get and devices.list, per root device modulators.list and devices.sidechain.get), roles (register and polyphony per track and section; no labels), automation (every arranger lane with its parameter ref from automation.lanes.list; per section and lane its range, travel, direction and ramp into the section's end; project only; one automation.lanes.list per track and one automation.points.get per mapped lane). Each metric names its method under provenance. Values are measurements without targets or genre defaults; compare them against a reference or your intent. Details. Tempo: lane points hold to the next, a step is two points at one beat, a lane starting after beat 0 holds the current tempo before it (bpm is then null and song.tempoChanges lists [beat, bpm]); with no lane points the current tempo; a lane that cannot be read, is cut, has a bpm its display does not confirm or an interpolation other than linear or hold keeps the current tempo and is listed under song.source.unknown with complete false; later time-signature changes are listed as meter_changes_not_followed (meterChangesIgnored for a MIDI file, whose every tempo event is listed in tempoChanges). A bound in seconds without a project tempo is invalid_params, as is an unknown metric name. Sections and spans: a top-level span crops the song first and the cue markers inside it are the sections; a span or section that resolves to no beats or lies outside the song is invalid_params, one past either end is clamped (startClamped/endClamped on song.span, the section and every metric's sections[]); tracks keeps only the named tracks for every metric. Reads: a clip's content is placed from its play start and wraps at its loop end, a note is cut where its pass ends (a cut list makes song.source.complete false, partialClips), muted notes are left out, a Drum Machine marks the track's notes as drum hits; launcher clips are not on the timeline. Muted tracks are left out (song.source.excluded). midiPath: one track per file track with notes, marker meta events as cue markers, channel 10 as drums, the first tempo; mixer, devices and automation return null with a reason. Bars follow one time signature from bar 1 at originBeat (4 for a one-bar 4/4 lead-in, which is then bar 0). Results carry song {source, bpm, beatsPerBar, span, sections, tracks with kind, note and clip counts, drums} and metrics by name; a named metric that needs a missing extra is unsupported_platform, an unnamed one is listed under skipped. density: active tracks (a note of an instrument track, or a clip of an audio track, overlaps the span) and onsets per beat per bar; per section layers and the ones added/removed against the previous section; a section or span without a whole bar has null counts and a reason. phrases: start bar, length in bars, startsOnBarLine and multipleOf (largest power of two up to 32 dividing a whole number of bars, null when fractional). peak: first whole bar of maximum active tracks, first bar of maximum onsets per beat, first section of highest mean active tracks, first sounding beat. harmony: Krumhansl-Schmuckler key with the next two candidates (name such as Eb major, spec such as Eb:ionian, which audio.analyze key takes; flat spellings) per span and section; per bar chord tones (at most five, sounding at least half as long as the top one), bass (lowest pitch sounding at least a quarter of the bar), chord name, roman and degree, and bassDegree; per section the degree progression and bassProgression with equal neighbours merged. melody: the skyline (highest pitch per onset) per pitched track: range, steps (1-2 semitones), leaps, repeats, stepShare, contour counts, climax (position 0 first onset to 1 last note end); per section range and mean pitch. velocity: mean, population stdev, extremes and distinct values of the written velocities; spreadShare and chanceShare are the shares of notes with velocitySpread or chance < 1, which Bitwig re-rolls at playback. mixer: channels[] rows with track, type, parent, volume {ref, value, display, db}, pathDb (null when a group is silent), pan {ref, value, display, position} (position = (value - 0.5) * 2), mute, solo, sends[{ref, value, display, db, name, enabled, preFader, effectTrack}]; dB is parsed from the host display text and null for -inf; summary faderDb {min, max, spread}, atUnity, silentFaders, muted, soloed, sends per effect track; per section pan[{track, position}] with left/centre/right counts and meanAbsPan. devices: tracks[] rows with track, type, parent, output and devices[{device, name, type, modulators, sidechains}]; summary groups, feeds, deviceNames, sidechainSources, modulation; a failed read makes that element null and counts under unread; chains inside devices and preset names are not read. roles: lowest, median and highest written pitch and polyphony (mean count of its notes sounding at each of its onsets). automation: lanes[] with track, target (parameter ref or null), name, count, pointsHash, automationClips and a reason when unmeasured; a lane whose points.get pointsHash differs from the listed one changed between reads and is unmeasured; per section and lane start, end, min, max (normalized 0..1), travel, direction (up, down, flat), travelPerBar and rampIntoEnd (change over the last bar); values are held or linear between points, segment curves are not applied, and arranger automation clips' own points are not read.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sections` | [AnalysisSection](#analysissection)[] |  |  | items ≥ 1, items ≤ 128 | Sections [{name, startBeat\|startSeconds, endBeat\|endSeconds}] in place of the cue markers; every metric reports each in its sections[] (name, startBeat, endBeat, startClamped/endClamped where the song clamped it). |
+| `startBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze from this beat (see offsetBeats). |
+| `endBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze up to this beat. |
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze from this time (seconds from the start). |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze up to this time; an end past the input is clamped to it (endClamped). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in before beat 0). Shifts every beat given or reported. |
+| `midiPath` | string |  |  | length ≥ 1, length ≤ 4096 | Analyze this absolute .mid/.midi file offline instead of the open project (no Bitwig needed); its marker events are the cue markers. |
+| `metrics` | density\|phrases\|peak\|harmony\|melody\|velocity\|mixer\|devices\|roles\|automation[] |  |  | items ≥ 1 | Metrics to run; default all (harmony is skipped without the analysis extra). |
+| `tracks` | string[] |  |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | Only these tracks, by exact name; default every track with notes or clips. |
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts (default 0; 4 for a one-bar 4/4 lead-in, which is then bar 0). Every bar number follows it; beats and offsetBeats do not move. |
+| `melodyTracks` | string[] |  |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | melody: only these tracks; default every pitched track. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{}
+```
+
+```json
+{"metrics": ["density", "harmony"], "offsetBeats": 4}
+```
+
+```json
+{"midiPath": "/tmp/song.mid"}
+```
+
+### `project.analyzeTree`
+
+*writes · client-side, no host call*
+
+Hierarchical audio analysis of the open project in one pass (client-side; needs the optional audio extra and the transport stopped): reads the tracks, clips, notes and devices (nothing in the project is written or selected), classifies each track and group, then renders the mix, every group and every track that plays in the span in ONE export.audio job (FLAC 24-bit, post_fader; tailBeats extra render after end, analysed only up to end), measures each stem with audio.analyze (modes) and compares it with the range of its reference level: mix, group:<role>, cat:<category> (a drum track named kick, snare, clap, hat, cymbal, tom, perc...) or track:<role>. Roles come from groups first (a group named Drums, Bass, Harmony/Keys, Lead, Vocals or FX, or overrides, gives its tracks that role at high confidence); a track outside a role group uses routing into one, a Drum Machine, a name token, then its register and polyphony, at most medium confidence. Result: runId, fingerprint, viewHash (song.view's, of the project as read), span, summary, cost {jobs, renderedSeconds, renderWallSeconds, wallSeconds, reads, cacheHits, writes}, findings ranked by range widths outside (limit/offset; truncated {shown,total,nextOffset?} when cut) in song.diff's shape with method stem, confidence and attribution {parent}, unknown (unreadable reads), skipped (muted tracks, tracks playing nothing in the span) and tree {path, total, nodes (paged by nodeLimit/nodeOffset)}: each node carries its values ({mode.field: number}, per-band and per-frequency entries included), so tracks and groups compare from this one call without audio.analyze per stem; tree.json in the run folder holds every node with its refs, role, level, file, the values and the unchanged audio.analyze envelopes (metrics). Pass run=<runId> to page the stored findings and nodes without rendering again. calibrate renders a discarded warm-up and the stems three times and adds noise per node. timeoutMs (default and ceiling 600000) is the wall budget of the whole call, renders included: a render that outlives its wait is followed with jobs.get inside that budget. A render still running when the budget is spent, or acknowledged, ends the call as outcome unknown, reason not_observed, nothing measured and no run stored; its next names the job to follow and says to call again (a new run renders again; only measurements of files with identical content come from the cache). A render that ends unknown is an unknown result: follow its job with jobs.get; it is never retried. Measurements of a file already measured come from the cache (cost.cacheHits); renders are not reused (the fingerprint cannot see device parameters). since=<runId> adds compare {since, viewHash {before, after, equal}, noise (calibrate|since|none), nodes {compared, onlyBefore, onlyAfter}, summary (fields per verdict), changes (fields past their noise, ranked by how many times over it; limit/offset; truncated)}; call calibrate on the first run (or on both) so the changes have a noise, and render once after project.open before the first run. To compare two runs call again with since=<runId> and read compare.changes; do not diff nodes by hand. Details. Writes render files (and tree.json) under cacheDir, default $XDG_CACHE_HOME/bitwig-agent/analyze-tree/<project>/<runId>/; the oldest runs are removed past 4 GiB; metrics/ keeps the envelopes by file sha256, modes, analysis arguments and an analyzer digest, so a changed metric is never served stale. Roles: a group's role is its override, else a role token in its name; a track inside such a group takes it at high confidence (nearest classified group wins); other tracks, at medium confidence at most: routed into a role group's input (the track is then a child of that group, and the group plays when it does), a Drum Machine, a name token, then register and polyphony (bass: median pitch below 48 and monophonic; harmony: polyphony from 2.5; lead: monophonic from pitch 60; else low). A drum track's category (kick, snare_clap, hats, cymbals, toms, perc) comes from the override, then its track and device names; effect tracks and the master have no role. Render: master first, then every playing group and track in track order, FLAC 24-bit over start..end+tailBeats (defaults: the song's start and end, one bar), tap pre_fader|post_fader; muted tracks and tracks playing nothing in the span are listed under skipped; tracks limits the track stems (the mix and groups always render); only start..end is measured; an unknown export result is returned whole with its job and never retried. Measure: each file through audio.analyze (modes, default loudness and spectrum; project tempo, offsetBeats = start); a node whose level the reference lacks is measured only. Result: outcome applied with verification file_readback; fingerprint is the SHA-256 of the project reads and settings; summary {nodes, compared, fields {in, low, high, unknown} (range verdicts only), skipped}; tree.json node: id (mix, group:<name>, track:<name>; a repeated name gets #2), kind, label, refs, parent, children, role {role, confidence, source, group}, category, level, file, findings, metrics, values. run=<runId> returns the stored findings (result.json in its folder holds the full ranking) and nodes with stored:true without reading Bitwig, rendering or re-ranking, so pages never overlap; any other argument except limit/offset/nodeLimit/nodeOffset/cacheDir/timeoutMs is refused, a pruned run is invalid_params, and truncated.nextOffset is the offset to pass. calibrate: four jobs instead of one (a warm-up render, then the stems three times: A1, A2, A3); each node's noise {exact, nullDb, residualDb} is its worst pair (exact: all three identical; about +3 dB: uncorrelated); each measured field gets a threshold max(2 * max|Ai - Aj|, resolution) over the pairs, kept in tree.json; a change just past it is weaker evidence than one many times over (overNoise); a calibrate run may need the whole timeoutMs budget, and an MCP client's own request timeout may be shorter. since: start, end, tailBeats, modes and tap default to that run's (another value is invalid_params); targets are checked against the inherited modes; nodes are matched by track identity (the stored track id), never by display id, and unmatched ones are listed in onlyBefore/onlyAfter; the earlier side is not rendered again (its stored envelopes are the baseline), so a comparison costs one job (four with calibrate); verdicts per field are unchanged, within_noise, unknown_noise, then closed, improved, worsened or moved; the noise is this call's calibrate, else the earlier run's, else none; changes[{id, node, field, units, before, after, change, noise, overNoise, noiseExact, verdict}] rank a zero-noise change first when the node's renders were identical, each tree row gets compare {quiet, changed}, and findings outside their range carry delta; viewHash equal means the project data song.view reads is unchanged, so a move comes from device parameters, sound content or noise.audio.compare fits files outside a run, or reference ranges, when there is no earlier run to compare with.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number |  |  | ≥ -65536, ≤ 65536 | Span start in beats (default: the start of the song). |
+| `end` | number |  |  | ≥ -65536, ≤ 65536 | Span end in beats (default: the end of the last clip, rounded up to a bar). |
+| `tailBeats` | number |  |  | ≥ 0, ≤ 256 | Beats rendered after end so effect tails are in the file; only start..end is analysed (default one bar). |
+| `modes` | loudness\|stereo\|pump\|dynamics\|level\|spectrum[] |  |  | items ≥ 1, items ≤ 6 | audio.analyze modes measured per stem (default loudness and spectrum); fields are named mode.field. |
+| `reference` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute .json reference (audio.exportReference): each node is compared with the ranges of its level. |
+| `targets` | object |  |  |  | Inline {mode.field: {min, max}} ranges for the mix level; they replace the reference's ranges of those fields. |
+| `tracks` | [TrackRef](#trackref)[] |  |  | items ≥ 1, items ≤ 64 | Only these tracks get a stem of their own (default every track that plays in the span); the mix and the groups always do. |
+| `overrides` | [TreeOverride](#treeoverride)[] |  |  | items ≥ 1, items ≤ 256 | Roles and drum categories you know, in place of the group, name and note evidence. |
+| `tap` | post_fader\|pre_fader |  |  |  | Export tap (default post_fader). |
+| `calibrate` | boolean |  |  |  | Render a warm-up (the first render after project.open differs from every later one; discarded), the stems three times: each node reports noise {exact, nullDb, residualDb}, how far its worst pair of renders differs, and every measured field gets a noise threshold, max(2 * max\|Ai-Aj\|, resolution) over the pairs, that a later call's since judges its changes by. Four jobs instead of one. |
+| `since` | string |  |  | pattern `^\d{8}T\d{12}Z-[0-9a-f]{8}$` | A runId of an earlier run to compare with: start, end, modes and tap default to that run's (another value is refused), and each node's fields are judged against its envelopes: unchanged, within_noise, improved, worsened, moved or closed. The noise is this call's own calibrate, else that run's, else unknown_noise. |
+| `limit` | integer |  |  | ≥ 1, ≤ 200 | Findings (and changes) returned, ranked (default 10). |
+| `offset` | integer |  |  | ≥ 0, ≤ 100000 | Findings to skip (paging; default 0). |
+| `nodeLimit` | integer |  |  | ≥ 1, ≤ 500 | Tree nodes returned (default 20). |
+| `nodeOffset` | integer |  |  | ≥ 0, ≤ 100000 | Tree nodes to skip (default 0). |
+| `cacheDir` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute folder for renders and measurements (default $XDG_CACHE_HOME/bitwig-agent/analyze-tree). |
+| `run` | string |  |  | pattern `^\d{8}T\d{12}Z-[0-9a-f]{8}$` | A runId from an earlier call: return its stored findings and tree nodes at limit/offset and nodeLimit/nodeOffset, without reading Bitwig or rendering again (only those, cacheDir and timeoutMs may accompany it). |
+| `timeoutMs` | integer |  | `600000` | ≥ 100, ≤ 600000 |  |
+
+```json
+{}
+```
+
+```json
+{"reference": "/tmp/ref.json", "modes": ["loudness", "spectrum", "dynamics"], "calibrate": true}
+```
+
+```json
+{"start": 32, "end": 64, "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}}
+```
+
+### `song.view`
+
+*read-only · client-side, no host call · views `format=text`, `format=intent`*
+
+The open project as one bar-anchored, deterministic view, read only (tracks.list, arranger.list, notes.get of each arranger instrument clip, devices.list, the transport tempo and time-signature lanes, project.key.get; nothing is written or selected). Level 0 is the song map: tempo (and tempo changes), time signature, originBeat, the declared key (project.key.get) and the estimated key (project.harmony), sections (cue markers as bars, length and power-of-two multiple from project.phrases), markers (every cue marker with its beat and ref, also one that is no section such as an End marker at or after the song end) and every track (type, group parent, mute, drums). Level 1 adds the bar grid: equal neighbouring bars merged into ranges with the section, the layers that sound (each with its track ref and the clip refs that sound in the range) and per bar the chord (name, Roman numeral, bass degree from project.harmony) and onsets per beat (project.density). Level 2 adds each track's notes bar by bar (beat from the bar start, pitch, duration, velocity, chance and velocitySpread when set) with the clip ref, content beat and loop pass each note comes from (alias is unknown: Bitwig lists no pattern identity) and the notes off the 1/64 grid under offGrid; maxNotes cuts at a bar line (truncated.nextBars). Level 3 adds mix, per track: volume, pan and sends (tracks.get), the root devices with bypass (devices.get) and sidechain components with their source (devices.sidechain.get), and each automation lane's shape per section (direction rise, fall or flat, start, end, min, max, ramp into the section's end, from automation.lanes.list and automation.points.get; a lane cut at the read's cap or without a parameter ref is {unknown}). Muted tracks are shown and flagged (mute), while the chords and onsets leave them out. Bars come from originBeat and the song's one time signature. Nothing unreadable is shown as empty: an element that could not be read is {unknown: reason} and listed in source.unknown with the read, reason and next; source.complete says whether every read was whole. A failing tracks.list or arranger.list is an error carrying that read's next. source.viewHash is the SHA-256 of the canonical JSON of the view: the same project state gives the same hash. The reads are not atomic: a project edited meanwhile can tear the view, so compare viewHash before and after when it matters. format=text is the read-only text view; it is never input, write with the refs in the JSON. format=intent is the view as an intent document (help song.intent), for what the level shows: the song map, at level 1 the layers and chords, at level 2 the exact notes, at level 3 the device names, the sidechain source and the automation shape of each device parameter. Details. Bar 1 starts at originBeat with one meter (the first time signature of the transport lane; changes are listed under source.unknown). Layers: a track sounds by its notes (instrument track) or its clips; silent bars before bar 1 (a lead-in) are left out; bars past the song are clamped (barRange.clamped) and tracks narrows only the layers, not chords and onsets. Notes: a note belongs to the bar it starts in, beat 0-based from that bar's start, pitch MIDI with 60 = C4 in text (Bitwig's UI shows C3), contentBeat is the beat inside the clip content that notes.set addresses; a fix in looped content changes every pass and a fix in an aliased clip other clips too; a clip whose notes.get failed is listed in its track's unknown, never as no notes; text view lines are |bar| pitch@beat:duration with !velocity unless 100, ?chance, ~spread, beats counted from 1. Mix: devices is the root chain [{name, ref, type, index, bypass, sidechains}] (bypass is devices.get's enabled inverted, one extra read per root device counted under source.reads; sidechains carry ref, label, kind, kinds, writable, source, sourceName); a lane's unknown is the failed read's message, truncated (automation.points.get returned fewer points than the lane counts) or no_parameter_ref; a chain, bypass, sidechain or lane list that could not be read is {unknown: reason} and listed in source.unknown; a failing tracks.get is the error it answered. Fail closed: an unreadable key, chord or layer is {unknown: reason} (a layer with unknown: 'notes'); source.unknown [{element, method, reason, next?}]; source.complete is false when any read was cut or unknown (partialClips, an unobserved lane, ramps or meter changes the model does not follow). Determinism: tracks in tracks.list order, clips by start, notes by (start, channel, pitch); no randomness or clock; viewHash hashes sorted-key canonical JSON with floats at nine decimals; source.reads {total, byMethod} counts the acquisition's reads. format=intent locks only what the level shows and what is readable (an unknown layer, a track with an unreadable clip, an unknown chord or a chord symbol that does not read back to the same tones is left out), carries no tolerances, and a windowed view gives a windowed skeleton; when cut at maxNotes it carries truncated {shown, total, nextBars} and those bars carry no expectation; chords are symbols such as Dm, Bb, Dm/F; it is a starting point to edit, not a write.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `level` | 0\|1\|2\|3 |  |  |  | 0: the song map (tempo, meter, key, sections, tracks); 1 (default): plus the bar grid; 2: plus each track's notes bar by bar; 3: plus the mix (fader, pan, sends, devices with bypass and sidechain source, automation shape per section). Levels are cumulative. |
+| `bars` | string \| [BarSpan](#barspan) |  |  |  | Song bars to show in the bar grid: "33-48", "7" or {from, to} (bar 1 starts at originBeat). A range past the song is clamped (barsClamped); one outside it is invalid_params. |
+| `tracks` | string[] |  |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | Only these tracks (exact names) in the bar grid's layers and the mix; the song map and the chords stay whole. |
+| `maxNotes` | integer |  |  | ≥ 1, ≤ 100000 | Level 2: the most notes shown (default 2000). Past it the result is cut at a bar line and truncated {shown, total, nextBars} names the bars left out; narrow with bars and tracks. |
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts (default 0; 4 for a one-bar 4/4 lead-in, which is then bar 0). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{}
+```
+
+```json
+{"level": 0}
+```
+
+```json
+{"level": 2, "bars": "5-8", "tracks": ["Lead"], "originBeat": 4}
+```
+
+### `song.diff`
+
+*read-only · client-side, no host call*
+
+Compare an intent document (help song.intent) with the open project as song.view reads it, for levels 0-3, and return typed findings; read only, nothing is written, and a suggestion is never sent. One acquisition feeds the comparison (the same reads as song.view, each once). Every comparator is one row of a table: song.bpm (within 0.01), timeSignature and bars (exact), song.key against the declared key (project.key.get; the estimated key is shown alongside, never a finding), sections (a cue marker with that name at the start bar), tracks (kind, drums), bars.layers (the complete set of sounding tracks per bar), bars.chord (the symbol's tones contained in the bar's chord tones and the same bass, from project.harmony), notes.exact (the track's complete note list in a bar: a note matches on channel, pitch and an onset within tolerance.onsetBeats, then duration and, when given, velocity within their tolerances; the rest is missing or extra) and notes.rules (scale, range, onsetsPerBar, grid, operators), mix.devices (an ordered subsequence of the root chain by name), mix.sidechain (the named device has a sidechain fed by the track) and mix.automation (a device parameter's lane over the bars: direction by its first and last value, range by its lowest and highest, within tolerance.parameter; no lane or no points is missing). A document with no tolerance compares exactly: the code holds no defaults. Findings: {id, level, kind, path, bar, expected, actual, tolerance, source, refs, suggestion}, kind one of missing, extra, different, unknown (the actual could not be read: never a pass, never a failure, never a suggestion, never retried) or ambiguous (two tracks share a name: refs of both, never a guess). A rule finding names the rule and the offending notes. suggestion is {calls: [{method, params}], verify, affects, cost} built only from refs read in this call and validated against the protocol model of each call (pass calls to batch as written, or null where no single call fixes it: a missing track, a chord, a scale); affects lists the bars a looped or aliased edit changes. A suggestion that cannot be made well-formed, or might change data it does not name or cannot take effect, is null with suggestionNote. Suggestions for a missing device or lane read devices.catalog by name or parameters.list of the device (listed under lookups). The result: summary {total, byLevel, differences, unknown, viewHash, complete, notCompared?}, findings (ordered by level, bar, id; paged by limit and offset with truncated {shown, total, nextOffset}) and the view's source. After applying suggestions, run song.diff again: the loop is closed when it has no findings left or the rest are intent questions. Details. bars and tracks only narrow which findings are reported; energy is not compared yet and a mix left out of levels is not compared (both under summary.notCompared); a mix raises the view to level 3; originBeat defaults to the intent's timeline.originBeat, else 0. Comparators: a section after the song's end is unknown (the view lists only sections inside the song); tracks match by name (a name no track has is one missing finding L0.track.<name>, a name two tracks share one ambiguous finding with candidates; neither is compared further); mix.devices: a missing name is missing, one not after the device matched before it is different, extra devices are allowed; mix.sidechain: no device of that name is missing, a source set to another track is different; mix.automation compares the lane's value at the start and end of the bars (rise/fall beyond tolerance.parameter, else flat) and its lowest and highest, at the metric's four decimals; no lane or a lane without points is missing, a lane the view could not shape is unknown; flats are written Bb, Dm/F; note onsets are paired by an optimal assignment per pitch and channel. Where intent entries overlap (exact notes and rules alike) a named track beats "*", then the narrower bar key wins. Without a tolerance the comparison is exact to float noise; bpm is the one fixed rule (0.01). Findings also carry the comparator's fields (missing/extra names for layers, rule for rules, reason for unknown, provenance, suggestionNote, suggestedBy); source echoes the intent target's. A clip that could not be read whole (notes.get incomplete, partialClips, or failed) makes the notes, layers and chords of the bars it overlaps unknown. Suggestions are built only from refs and values read in this call and nothing is sent: the calls are project.key.set, markers.insert (markers.delete first for a marker at the wrong bar; not at a beat where another section already starts), notes.set (addressed by clip ref and content beat; a range with pitches and no notes deletes an extra note; chance/velocitySpread null clears an operator), clips.insert (one clip for a bar no clip lies under, carried by the first missing note of the bar; the others say suggestedBy) and, at level 3, devices.insert (after the device matched before it or at start, with the one devices.catalog row named exactly so), devices.sidechain.set (the one writable sidechain component, expect the current source, source kind kept or post_fader) and automation.points.set (a linear point at the first bar and a hold point a tick before the next bar line, replacing the points in range, expect.pointsHash of the lane; a missing lane is addressed by its parameters.list ref). There is none for a missing track, layer, chord or a rule other than operators, nor for a note whose clip holds no note in that bar. A suggestion is withheld, with suggestionNote, when it cannot be made well-formed, when the edited clip's content equals another clip's (aliasCandidates; fix by clips.transform makeUnique and diff again), when a delete would take another note (another channel, or muted) at the same beat and pitch, when a note or longer duration would cross the end of a loop pass, and at level 3 for a device inserted after one that is missing too or into a full 16-device window, a catalog or parameter list that does not name exactly one row, a lane with automation clips, a missing range, a flat direction over a range spanning values, a sidechain component not writable or ambiguous, and a track that would feed itself. A note is placed through the clip's play start and loop passes, and affects lists every bar that content sounds in.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `intent` | [Intent](#intent) | yes |  |  | The intent document (help song.intent); the CLI takes --intent @intent.json. |
+| `levels` | 0\|1\|2\|3[] |  |  | items ≥ 1, items ≤ 4 | Which levels to compare (default [0, 1, 2, 3]): 0 the song map, 1 the bar grid (layers, chords), 2 the notes, 3 the mix (devices, sidechain, automation). energy is not compared yet and is listed under summary.notCompared. |
+| `bars` | string \| [BarSpan](#barspan) |  |  |  | Only findings in these song bars: "33-48", "7" or {from, to} (bar 1 starts at originBeat). |
+| `tracks` | string[] |  |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | Only findings about these tracks (exact names). |
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts; default the intent's timeline.originBeat, else 0. |
+| `limit` | integer |  |  | ≥ 1, ≤ 1000 | Findings per page (default 100). |
+| `offset` | integer |  |  | ≥ 0, ≤ 1000000 | Findings to skip; the result's truncated.nextOffset. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"intent": {"intent": 1, "song": {"bpm": 150}}}
+```
+
+```json
+{"intent": {"intent": 1, "timeline": {"originBeat": 4}, "song": {"bpm": 150, "timeSignature": "4/4", "key": "F:ionian", "bars": 8}, "sections": [{"name": "verse", "bars": "1-4"}, {"name": "pre", "bars": "5-8"}], "tracks": {"Lead": {"kind": "instrument"}, "Drums": {"kind": "instrument", "drums": true}}, "bars": {"5-8": {"layers": ["Drums", "Lead"]}, "1": {"chord": "F"}}, "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": 69, "duration": 1}]}, "rules": {"7-8": {"scale": "F:ionian", "range": [65, 84], "onsetsPerBar": [4, 8], "grid": "1/16"}}}}}, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]}
+```
+
+### `diagnostics.get`
+
+*read-only · client-side, no host call · rows under `events`*
+
+Client-side: host problems invisible through the API, read from Bitwig's shared log (Linux ~/.BitwigStudio/log; macOS/Windows documented paths, else status unsupported). One status call picks this instance's log section by process start time; attribution.certain=false says when other instances may be mixed in. Events {time, level, category: grid_rejected|engine|extension|exception|dialog|other, message, count}; grid_rejected = a Grid device silently dropped from the audio network (check after Grid topology writes), engine = isEngineReady flips. Modal dialogs (Dashboard, Save?, Recover) are NOT in the log. Returns marker: pass it as sinceMarker next time to see only what happened since. grid_rejected bursts WHILE a build is in progress are expected (the graph is incomplete between inserts and cables): only events after the build count, so use the diagnosticsMarker that grid.apply returns as sinceMarker. Default last 300 s, maxEvents 50 (droppedOlderEvents counts the events cut). The log (BITWIG_LOG_PATH overrides; macOS and Windows locations are documented but unverified) is read from the end in 1 MiB chunks, capped at 64 MiB; not found returns {supported: false, platform, searched, note, dialogs}. The log is shared by all instances and each start writes a 'Starting application version' header: the section is chosen by the process start time of status.instance.pid (Linux /proc) within 120 s of a header (attribution.method pid_start_time, else latest_section); attribution.certain is false, with uncertainty[], when status or the start time is unavailable, a later start exists in the log, several Bitwig processes run, or the read cap was hit. sinceMarker is valid only for the same section and an unchanged log, otherwise it is ignored with a warnings entry and sinceSeconds applies. Log times are local time. Result: {platform, logPath, window, events[{time, lastTime?, level, component, category, message (at most 300 chars), count, detailLines?, gridComponent?, engineReady?}], summary{counts, totalEvents, engineReady?, gridRejectedComponents?}, marker, attribution, dialogs}; identical consecutive events merge into count, stack-trace lines are only counted in detailLines, info lines and known benign noise (realtime priority, Analyzing audio...) are dropped. Categories: grid_rejected ('component X should be rejected from the network because ...': dropped from the audio network, silent), engine (FloatDocument.isEngineReadyChanged), extension (warn/error from extension, controller or script components), exception (Java Exception/Error, Caused by), dialog, other (other warn/error). Only grid_rejected and engine lines were observed natively (Bitwig 6.1.4); the extension and exception patterns are heuristic. dialog is only the notifications logger (e.g. an update toast), not proof of a blocking modal: modal UI leaves no log line and is not detectable.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sinceSeconds` | integer |  |  | ≥ 1, ≤ 86400 | Look back this many seconds (default 300); exclusive with sinceMarker. |
+| `sinceMarker` | string |  |  | length ≥ 1, length ≤ 512 | Opaque marker from a previous diagnostics.get call: only events written after it. |
+| `maxEvents` | integer |  |  | ≥ 1, ≤ 500 | Keep the newest N deduplicated events (default 50). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"sinceSeconds": 300}
+```
+
+### `ack`
+
+*changes state, not content · host call · inspect with `status`*
+
+Release one unresolved hold after you have inspected the state it covers. A write whose outcome is unknown leaves a hold that refuses further writes in its domain (the refusal's next names the id; status lists every hold). ack does not undo or repeat anything; it records that you looked. A Grid device hold (id grid:...) first re-reads the device graph and stays if it is inconsistent. In-flight holds (ackable=false) are refused as busy. A long job's hold becomes ackable once its request returned: ack then gives the job up so the domain admits writes again while the native work may still finish (jobs.get keeps reporting it, acknowledged:true). Result {outcome:"applied", id, released}; an unknown id is stale/unknown_hold. Holds live in the extension's memory: reloading it clears them without settling the pending native work.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"id": "routing.quarantine"}
+```
+
+### `jobs.get`
+
+*read-only · host call*
+
+Follow a long job (export.audio, tracks.bounce, project.saveAs) that outlived its wait: that call returned {job:{id, method, state:"running", progress}, next}, which is not an error and not unknown. jobs.get waits up to timeoutMs (default 180000, up to 600000) and returns as soon as the job ends. Still running: the same handle again, job.progress {phase, elapsedMs}; call jobs.get again. Ended: the original call's own result at the top level (outcome, verification, files or tracks, reason, message, next, elapsedMs...), verified now, with job {id, method, state, acknowledged?} attached, so its outcome and exit code mean what the original call's would have. state unknown (dispatched, but Bitwig showed no job) is outcome unknown: inspect the real state, never retry. Only the current job of its kind is known: an id this host session never issued or a replaced job (the extension restarted, or a later job took over) is also outcome unknown, reason not_observed, state unknown: inspect the files or arranger.list and status, never resend; a malformed id is target_not_found. A bounce whose first verification is unknown refuses further bounces until you inspect arranger.list and ack the hold. A bounce not yet decided after Bitwig finished it keeps answering running (phase verifying) until the arranger readback shows the clip or the apply grace passes. phase is dispatching, rendering, saving or verifying. A batch stops at a running handle. Read-only.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `timeoutMs` | integer |  | `180000` | ≥ 100, ≤ 600000 |  |
+
+```json
+{"id": "render:a1b2c3:1"}
+```
+
+### `tracks.list`
+
+*read-only · host call · rows under `tracks`*
+
+Discover tracks in the flat bounded track window (tree pre-order). Each row has ref (a track ref to pass back), index, name, type, isGroup, groupExpanded (groups), parent (the group's track ref, null at top level), depth and parentResolved, plus the mix columns volume and pan {value 0..1, display}, mute, solo, arm and sends [{name, display, enabled}] (null while unobserved; tracks.get has refs and completeness); tree.complete says every parent was observed. A mix table is --format=tsv --fields=name,volume.display,pan.display,mute,solo. All indices are zero-based. Also returns scope flat_track_bank and window {offset, capacity, total, complete}; a track outside the current window is rejected rather than silently selecting another target. Inspect window completeness before choosing targets.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+### `tracks.get`
+
+*read-only · host call*
+
+Read one track's mix state and bounded sends. ref is the track ref; controls is the ref of its Track Controls (the owner of its track modulators and Remote Controls pages; the master track's are the project's); volume and pan are {value 0..1, display, ref} (ref is a parameter ref for automation.points.*), pan 0.5 is centre; monitorMode and crossFadeMode are {value, options} with the host's own options; midiLanes lists the parameter refs of the track's existing MIDI automation lanes (CC, pitch bend, channel pressure; a group's are on its own channel; NRPN lanes are not listed), null with midiLanesUnavailable when the host cannot read them; send rows carry their send ref, value {value, display}, enabled, mode {value, options} (pre/post-fader tap), preFader (the effective tap) and effectTrack (a track ref). Fields may be null after target changes; inspect observationsComplete and sendObservationsComplete rather than treating partial observations as current. On a freshly created track the first read can show a send with value null beside display -Inf dB until the next read.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `tracks.set`
+
+*writes · host call · inspect with `tracks.get`*
+
+Set only the given fields of one track by its ref; omitted fields stay unchanged. Returns ref (the track after the write), outcome (the worst field's) and a per-field outcome with reason; a field already at the value is already_matched. volume and pan take the value tracks.get returned or {display}: the API has no dB setter, so the extension bisects the normalized value against the host's own displayed text and verifies the final display (displayWrite carries the probe count and the final observed display); several fader moves are written while it searches. An unreadable display restores the original value and reports not_applied (unknown when the restore is not confirmed). arm true on an audio, instrument or hybrid track whose input is none is refused no_input with nothing written (Bitwig will not arm it). expect compares bare current values first. Never retry unknown. Display text is only parsed: dB needs a dB unit and -inf means the bottom of the scale; pan needs %, a side letter or C/Center; an unparseable display is invalid_params (unsupported_unit) before any write, and an unreachable one (displayWrite failure display_not_reachable, display_unparseable, probe_not_observed or reason deadline) applies no other field of the call, at most 28 writes per field. A color reads back within one 8-bit step per channel, which still matches (the observed hex is returned). arm true is not_ready while the track input is not yet observed.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `name` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+| `volume` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Fader level: the normalized 0..1 value tracks.get returns, or {display: "-6 dB"} / {display: "-inf dB"}. |
+| `pan` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Pan: normalized 0..1 where 0.5 is centre (the host shows "0.00 %") and 0 is hard left ("-100 %"); or {display: "-25 %"}. |
+| `mute` | boolean |  |  |  |  |
+| `solo` | boolean |  |  |  |  |
+| `arm` | boolean |  |  |  | Record arm. Bitwig will not arm an audio or instrument track whose input is none (observed natively; hybrid tracks take the same check): arm true is then refused no_input before anything is written (set an input with tracks.routing.set). |
+| `color` | string |  |  | pattern `^#[0-9a-fA-F]{6}$` | Track color as #RRGGBB. |
+| `activated` | boolean |  |  |  | Track activated (false = deactivated, no processing). |
+| `monitorMode` | string |  |  | length ≥ 1, length ≤ 4096 | Input monitoring: one of the options tracks.get returns. |
+| `crossFadeMode` | string |  |  | length ≥ 1, length ≤ 4096 | Crossfader assignment: one of the options tracks.get returns. |
+| `expect` | [TrackExpect](#trackexpect) |  |  |  | Current bare values a write requires; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "mute": true}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "color": "#ff8800", "monitorMode": "ON"}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "volume": {"display": "-6 dB"}, "pan": 0.5}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "pan": {"display": "-25 %"}, "expect": {"pan": 0.5}}
+```
+
+### `tracks.sends.set`
+
+*writes · host call · inspect with `tracks.get`*
+
+Set one send, addressed by the send ref tracks.get returned (a send's name is compared, so a reordered send is stale). value is normalized 0..1 or {display: "-12 dB"}, verified by display readback; enabled switches the send; mode sets the pre/post-fader tap (one of the mode options tracks.get lists); a level write already turns a disabled send on (autoEnabled in the result). Written in order, each read back: level, then enabled, mode last. expect compares bare current values first. Inspect outcome and fields[].outcome/reason; never retry unknown. enabled true on a send that already shows on is already_matched, enabled false is always dispatched when a level is given; mode is matched ignoring case and reported as the listed id, and an unlisted mode is invalid_params before any write; a renamed track does not invalidate the send ref, a reordered send is stale/target_changed with current.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SendRef](#sendref) | yes |  |  |  |
+| `value` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Send level, normalized 0..1 or {display: "-12 dB"}. |
+| `enabled` | boolean |  |  |  | Turn the send on or off. A level write already turns it on (autoEnabled in the result). |
+| `mode` | string |  |  | length ≥ 1, length ≤ 4096 | Pre/post-fader tap: one of the mode options tracks.get returns for the send. |
+| `expect` | [SendExpect](#sendexpect) |  |  |  | Current bare values a write requires; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "send", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "A-Reverb"}, "value": 0.5}
+```
+
+```json
+{"target": {"kind": "send", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "A-Reverb"}, "value": {"display": "-12 dB"}, "enabled": true, "expect": {"value": 0.25}}
+```
+
+```json
+{"target": {"kind": "send", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "A-Reverb"}, "mode": "PRE"}
+```
+
+### `meters.get`
+
+*read-only · host call*
+
+Read VU meter peak and RMS (left/right, steps 0..127; the public API publishes no dB mapping) over windowMs for 1..1024 track refs. Meters only move while audio renders, so start playback first (transport.set playing=true; consider audio.route silent). Returns per track ref, peakMax, rmsMax, rmsMean (20 ms polls), callbacks, silent, targetUnchanged, plus playingAtStart/playingAtEnd. Observers are registered for every bank track at startup (a failed registration makes the method answer unsupported_scope). A steady meter fires no callback, so the standing level at window start counts. The default timeoutMs covers the longest window; an explicit timeoutMs below windowMs + 300 is invalid_params. Not LUFS: use audio.capture + audio.analyze mode=loudness for that.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `targets` | [TrackRef](#trackref)[] | yes |  | items ≥ 1, items ≤ 1024 |  |
+| `windowMs` | integer | yes |  | ≥ 50, ≤ 59700 |  |
+| `timeoutMs` | integer |  | `60000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"targets": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "windowMs": 1000}
+```
+
+### `tracks.select`
+
+*changes state, not content · host call · inspect with `tracks.get`*
+
+Select a track in the host UI by its ref. Where the host has a name table the project's native track selection is read after the command: applied (native_readback) once it holds only this track, already_matched with nothing sent when it already did, unknown/not_observed otherwise (inspect, never blindly retry); elsewhere outcome sent, not read back. Inspect possible automatic arming before dependent edits. Reads do not require selection. The selection is read from the native model, never from the cached selected of tracks.get (null after a project rebind); a failure after dispatch is unknown, never repeat blindly. While a launcher cursor operation (clips.insert/import, notes.* without the native note binding) runs it fails fast with busy.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `tracks.insert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.list`*
+
+Insert a top-level track: type and name, or file alone. file is an audio file dropped between the tracks as in Bitwig: an instrument track named after the file (its name without extension) with a Sampler holding it, verified by the new track's type, position and that name; it needs a main track to land next to. position is "start", "end" (default) or {before|after: trackRef} of a top-level track of the same list (main tracks for audio/instrument/file, effect tracks for effect; groups count, their children do not), or of a track inside a group, which inserts the audio/instrument/file track into that group beside the anchor (its result adds insertion.parent). In a project with groups, tracks.list tree.complete must be true. Returns ref of the new track. An unresolved insertion holds further inserts (reason unresolved); inspect actual state, never blindly retry or reset to bypass ambiguity. An anchor from the wrong list (for example an effect track for an audio insert) is kind_mismatch; an effect track in a group is unsupported_scope; refused unsupported_scope while tree.complete is false. insertion.parentScope is top_level_of_grouped_project, flat_project or inside_group (with parent). A track observed in another place than expected is never named and stays unknown. A group insert assumes the arranger starts at the root: a user who started inside a group ends at the root. A hold needs ack after inspecting tracks.list.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `type` | audio\|instrument\|effect |  |  |  | Required unless file is given. |
+| `name` | string |  |  | length ≥ 1, length ≤ 4096 | Required unless file is given. |
+| `file` | string |  |  | length ≥ 1, length ≤ 4096 | An absolute normalized path of an audio file, instead of type and name: Bitwig makes an instrument track named after the file with a Sampler holding it. |
+| `position` | start\|end \| [BeforeTrack](#beforetrack) \| [AfterTrack](#aftertrack) |  |  |  | "start", "end" (default) or {before: trackRef} / {after: trackRef}. A top-level anchor puts the track at top level, in the same list: a main track for audio, instrument and file, an effect track for effect. An anchor inside a group puts an audio, instrument or file track into that group, next to the anchor. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"type": "instrument", "name": "Agent Sketch"}
+```
+
+```json
+{"type": "audio", "name": "Bass", "position": {"after": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}}
+```
+
+```json
+{"type": "effect", "name": "Verb", "position": {"before": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}}
+```
+
+```json
+{"file": "/samples/Kick.wav", "position": {"after": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}}
+```
+
+### `tracks.group`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.list`*
+
+Put existing tracks into one new group track (the guide's select + Ctrl+G), without using the UI selection. targets must be adjacent tracks of one parent, in order (top level or the same group); effect and master tracks are refused. The new group is inserted where the first of them was, their order is kept, and the native operation selects the group. The targets must be adjacent siblings of one parent (moving tracks comes later). A named group is created and named inside one native transaction, so a single Undo (Group Tracks) restores the tree; after Redo the group comes back collapsed and its children are not listed until it is expanded (a bank limitation). Verified by one new group whose children are exactly targets, every other parent unchanged; returns ref of the group. Version-gated; needs recording/automation-write off, at most 1023 tracks in the window and every parent observed. Unknown outcomes hold tracks.insert/tracks.group until you inspect tracks.list and ack the hold id; never retry. Targets not adjacent siblings are invalid_params/unsupported_scope before dispatch; a second insertion or grouping in flight, or a running launcher cursor operation, is busy. The group is placed where the first target was and copies its color; with named, fields.name reads the name back. A group the tree cannot place leaves tree.complete false with group_parent_ambiguous, and tracks.group then offers alternatives (route the layers to a bus with tracks.routing.set). Not covered: moving tracks into an existing group, effect tracks as targets. Unknown reasons: not_observed, target_changed or side_effect; the hold is acked with ack.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `targets` | [TrackRef](#trackref)[] | yes |  | items ≥ 1, items ≤ 1024 | Tracks to put into one new group, all with the same parent (top level or one group); not effect or master tracks. |
+| `name` | string |  |  | length ≥ 1, length ≤ 4096 | Name of the new group; naming it is part of the same single Undo step. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"targets": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}], "name": "Drums"}
+```
+
+### `tracks.delete`
+
+*writes · host call · requires `projectReady`, `stopped` · inspect with `tracks.list`*
+
+Delete one audio/instrument/hybrid/effect or group track by its ref (Track.deleteObject; never master); the ref's name must still match. A group is deleted with every track inside it (tracks.list tree.complete must be true and the group and any group inside it expanded, so their tracks are listed; a collapsed one is not_ready: expand it in Bitwig first): the result lists them in deletedChildren. Needs observed stopped transport with recording/automation write off. Verified by exactly those tracks leaving the bank and the count dropping by their number (outcome applied); outcome unknown (not_observed) means inspect state and never retry. Only while the whole project fits the 1024-track bank window (offset 0, at most 1024 tracks incl. group children and effect tracks), else not_ready/not_applied. Destructive: removes the tracks' clips and devices; Bitwig's own Undo is the only recovery (one Undo restores them with the same UUIDs).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `tracks.duplicate`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.list`*
+
+Duplicate one audio/instrument/hybrid/effect track by its ref (Channel.duplicate: clips, devices and settings; never group or master). The copy lands right after the source in the same parent. Verified by exactly one new track of the same type directly after the source with the same parent and the same device count (deviceCount); returns ref of the copy (its name is Bitwig's). Needs recording/automation write off, at most 1023 tracks in the whole-project window and, in a grouped project, every parent observed. An unattributed copy holds tracks.insert/tracks.group/tracks.duplicate until you inspect tracks.list and ack the hold id; never retry. A group or master target is unsupported_scope. The result carries source and deviceCount (root devices, same as the source).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `tracks.convert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.get`*
+
+Convert one audio/instrument/hybrid track to another type (Bitwig's Convert to Hybrid/Audio/Instrument Track): to is hybrid, audio or instrument. The track keeps its UUID, so its ref stays valid (Bitwig may rename it, e.g. Inst 5 -> Hybrid 5). Hybrid keeps audio and note content. Bitwig refuses a conversion that would drop content: to audio needs no note clips, to instrument no audio clips (a hybrid track with both converts only to hybrid). The extension checks the track's clips first and returns not_applied (host_refused) with hasAudioClips, hasNoteClips and next, sending nothing. Bitwig's command acts on the selected track, so the extension selects the target natively, converts inside one transaction (one Undo step) and puts the user's track selection back; selectionRestored says whether that worked. Verified by the observed track type; a track already of that type is already_matched and nothing is sent. Version-gated native operation; needs recording/automation write off. No hold is placed (the type is read back directly): never retry unknown, read tracks.get. A group or master target is unsupported_scope. When selectionRestored is false the result adds selectionNote (the command selection remains; tell the user). The result carries type {before, after}. Hybrid always works as a target.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `to` | hybrid\|audio\|instrument | yes |  |  | The track type to convert to; a track that already has it is already_matched. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "to": "hybrid"}
+```
+
+### `tracks.ungroup`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.list`*
+
+Dissolve one group track by its ref (Bitwig's Ungroup): its direct children move up into the group's parent at the group's place, in order, and the group track itself (with its devices) is removed. Nested groups stay groups. One Undo step (an outer native transaction) restores the group. Bitwig's operation selects the last moved child, so the extension puts the user's track selection back; selectionRestored says whether that worked. Verified by the group leaving the bank and every former child now having the group's parent, every other parent unchanged; returns children (their refs) and parent. Needs recording/automation write off, the whole project in the track window, every parent observed (tracks.list tree.complete) and the group expanded (a collapsed group's tracks are not listed: not_ready, expand it in Bitwig first). Version-gated native operation. No hold is placed: never retry unknown, read tracks.list. parent is null for a group at top level. When selectionRestored is false the result adds selectionNote..
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Drums"}}
+```
+
+### `markers.list`
+
+*read-only · host call · rows under `markers`*
+
+List arranger cue markers sorted by beat: ref (kind marker: index, name, beat), name, beat in quarter-note beats; window of 1024 markers, observationsComplete says whether the list is whole. A marker has no stable id: its ref is its rank in the beat-sorted list plus its name and beat, so a marker that was moved, renamed or reordered makes the old ref stale. Read-only (guide 5.5.1 Cue Markers; time-signature change markers, 5.5.2, have no public API).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+### `markers.insert`
+
+*writes · host call · requires `stopped` · inspect with `markers.list`*
+
+Insert a cue marker at a beat. Needs a stopped transport and recording/automation off. Moves the playhead to beat, adds a marker there via the native add-at-playhead call (which adds nothing where a marker already sits), names it and puts the playhead back where it was. Refused if a marker already sits at that beat (target_exists). Writes need the whole marker list inside the window. A playhead never observed at beat adds nothing (unknown/not_observed); applied also needs the playhead observed back where it was. Verified by comparing the whole observed marker list with the expected one; the result carries the new marker's ref. An unobserved result is outcome unknown (reason not_observed) and blocks further marker writes (unresolved, status.holds) until you inspect markers.list and ack the hold.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number | yes |  | ≥ 0, ≤ 4194304 | Quarter-note beats from the project start. |
+| `name` | string |  |  | length ≥ 1, length ≤ 4096 | Marker name; omitted keeps the name the host assigns. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"beat": 16, "name": "Verse"}
+```
+
+### `markers.set`
+
+*writes · host call · requires `notRecording` · inspect with `markers.list`*
+
+Rename one cue marker: target is its ref from markers.list. A marker at that rank with another name or beat is stale/target_changed with the ref now there as current; no marker at that rank is stale/target_not_found. Writes need the whole marker list inside the window and recording/automation off. Verified by whole-list readback: outcome applied, already_matched when the name is unchanged, unknown (reason not_observed) otherwise; the result carries the marker's new ref.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [MarkerRef](#markerref) | yes |  |  | A ref from markers.list. |
+| `name` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "marker", "index": 1, "name": "Verse", "beat": 16}, "name": "Verse 1"}
+```
+
+### `markers.delete`
+
+*writes · host call · requires `notRecording` · inspect with `markers.list`*
+
+Delete one cue marker: target is its ref from markers.list, checked as for markers.set. Verified by whole-list readback: outcome applied, unknown (reason not_observed) otherwise; a lost marker cannot be undone through this API.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [MarkerRef](#markerref) | yes |  |  | A ref from markers.list. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "marker", "index": 1, "name": "Verse", "beat": 16}}
+```
+
+### `tracks.routing.get`
+
+*read-only · host call*
+
+Read one track's output chooser and, for audio/instrument/hybrid tracks, its input chooser (the guide's Track I/O Settings), by track ref. output.entry / input.entry are {kind, track?} with track a track ref, or {kind, id, name} for hardware (copy an entry verbatim into the write or into expect.output / expect.input; the display name is beside them): output none | track_audio_input | track_note_input (another track, group, effect track or master); input none | pre_fader | post_fader | track_notes (another track) | all_ins | computer_keyboard | onscreen_keyboard | hardware_audio_input (an audio input bus of the audio settings, id = its UUID) | hardware_note_input (a controller's note input, id = controllerUUID/instance/noteInputIndex); anything else (device outputs, master's own hardware output, a hardware input this version cannot name) reads as {kind other, name, nativeType} and cannot be set. input is null with inputUnavailableReason where the track type has no input chooser (group, effect, master). kinds lists what that chooser accepts; writable says whether this version can set it. includeChoices adds choices [{entry, name, accepted}] for every bank track and every hardware input (hardware rows are not cycle-checked: accepted true), unresolvedTracks, and hardwareInputs {audio, notes}: null when listed, else why not (only the named input busses of Settings > Audio are listed, a PipeWire or JACK feature, so device channel groups never are: audio_backend_has_no_named_busses on ALSA, no_named_input_busses_add_one_in_settings_audio when none is set up). nativeTrackKind/nativeRole are diagnostics. Master's output is read only (hardware); an input chooser exists only on audio/instrument/hybrid tracks, whose kinds follow the track kind (audio pre/post-fader, instrument note sources, hybrid both); input also carries nativeSourceGroups. choices lists none plus the entries of every track in the track window, rejected ones included with accepted false; hardwareInputs reasons also include this_input_takes_no_hardware_notes and native_unavailable: ...; tracks that do not resolve natively are listed in unresolvedTracks [{ref, type, reason, message}]; nativeRole is track, group or root_group. name is display only: entries match by kind and id (case-insensitive). Requestable output kinds: none, track_audio_input, track_note_input; input kinds: none, pre_fader, post_fader, track_notes, all_ins, computer_keyboard, onscreen_keyboard, plus the hardware ones; an entry of kind other (device outputs, host-application buses, master's hardware output) can only appear in expect, matched on its exact name and nativeType. Native read (version-gated; native_unavailable otherwise); no selection, no stopped transport needed. A track in an entry is a track ref with its public name, since native bus names are blank or generic ("Pre-Fader").
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `includeChoices` | boolean |  |  |  | Also list every settable entry with accepted (Bitwig's own cycle check), including the hardware audio input buses and controller note inputs. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "includeChoices": true}
+```
+
+### `tracks.routing.set`
+
+*writes · host call · requires `projectReady`, `stopped` · inspect with `tracks.routing.get`*
+
+Set a track's output and/or input chooser entry, optionally with expect (expect.output / expect.input: the entry object of output / input from a fresh tracks.routing.get, copied verbatim; mismatch: stale/target_changed with observed, nothing changed). Entries name tracks of the current window by track ref (entry.track), hardware inputs by the id from includeChoices (a hardware_audio_input on an audio or hybrid track, a hardware_note_input on an instrument or hybrid track; an id no longer listed is target_not_found). Refused before any write (not_applied): kind_mismatch (an audio track's input takes only pre_fader/post_fader and audio inputs, an instrument track's only note sources; Bitwig's setter does not check this itself), routing_cycle (Bitwig's own cycle check, a track routed to itself, or output and input naming the same track in one call), unsupported_scope (no input chooser, master output, no listable hardware input), outside_window (an entry's track is not in the track window). Every field is checked before the first write; an already-equal field is not rewritten. expect compares kind, the track id, or for kind other the exact name. Both fields change inside one project undo transaction; each is read back by native identity (a hardware input by its bus or controller identity): applied, already_matched, or unknown. Returns ref. Needs stopped transport with recording/automation-write off. Result per field fields.<field> {outcome, requested, previous, readback}, verification native_readback, nativeUndo, undoGroupingVerified, nativeVersion, nativeJarSha256; the setters silently ignore a cyclic or unchanged value, so a mismatch is unknown, never not_applied, with reason readback_mismatch. An unknown field or any post-dispatch failure holds routing and sidechain writes (routing.quarantine, refused unresolved) until you inspect with tracks.routing.get / devices.sidechain.get and ack routing.quarantine; reads stay available; never retry. Selecting an input does not arm the track or record.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `output` | [OutputEntry](#outputentry) |  |  |  |  |
+| `input` | [InputEntry](#inputentry) |  |  |  |  |
+| `expect` | [RoutingExpect](#routingexpect) |  |  |  | Keyed like the write: expect.output / expect.input is the entry object of output / input from a fresh tracks.routing.get, copied verbatim; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "output": {"kind": "track_audio_input", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}, "expect": {"output": {"kind": "none"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "input": {"kind": "post_fader", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}, "expect": {"input": {"kind": "none"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "output": {"kind": "none"}, "input": {"kind": "none"}, "expect": {"output": {"kind": "track_audio_input", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}, "input": {"kind": "post_fader", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "input": {"kind": "hardware_audio_input", "id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "name": "Stereo 1"}, "expect": {"input": {"kind": "none"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "input": {"kind": "hardware_note_input", "id": "a1b2c3d4-e5f6-4789-abcd-ef0123456789/0/0"}, "expect": {"input": {"kind": "all_ins"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "input": {"kind": "none"}, "expect": {"input": {"kind": "hardware_audio_input", "id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "name": "Stereo 1"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "input": {"kind": "all_ins"}, "expect": {"input": {"kind": "other", "name": "exact name from tracks.routing.get", "nativeType": "from-tracks.routing.get"}}}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "output": {"kind": "none"}, "expect": {"output": {"kind": "other", "name": "exact name from tracks.routing.get", "nativeType": "from-tracks.routing.get"}}}
+```
+
+### `devices.sidechain.get`
+
+*read-only · host call*
+
+Read the sidechain source choosers of one top-level device (a device ref from devices.list): the native device's own audio/note sidechain (Compressor+, Dynamics, Gate, Transient Control, ...; the plain Compressor has none, and an empty components list says so), its modulators' (Audio Sidechain, Note Sidechain, Audio Rate), its Grid Audio Sidechain modules and a plug-in's audio sidechain. components [{ref (the sidechain ref devices.sidechain.set takes), label, kind audio|note|plugin_audio|audio_in|other, host device|modulator|grid_module, kinds, writable, reason?, source (an entry), sourceName, choices?}]; source kinds as tracks.routing.get input, without the hardware kinds (a hardware source reads as an entry but cannot be set here). Nested devices inside chains/layers are not included. includeChoices adds choices [{entry, name, accepted}] for every bank track, accepted. At most 256 components. The sidechain ref is {kind:sidechain, device, index (a position in this read), id (componentId), modulatorId?, moduleId?}; components also carry nativeSourceGroups. Native read (version-gated); no selection.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) | yes |  |  |  |
+| `includeChoices` | boolean |  |  |  | Also list every v1 source with accepted (Bitwig's own cycle check) per writable component. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Compressor+"}}
+```
+
+### `devices.sidechain.set`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.sidechain.get`*
+
+Set one sidechain component's source, addressed by the sidechain ref devices.sidechain.get returned (its index, componentId and owning modulator or Grid module are compared, so a shifted component is stale), optionally with expect.source (its source entry from a fresh get). The component's kinds are what it accepts, e.g. an audio sidechain pre_fader/post_fader of a track, a note sidechain track_notes; anything else is kind_mismatch (Bitwig's setter does not check it); audio-in and unknown components are unsupported_scope. A shifted component is stale/target_changed with current. One undo transaction 'Change Sidechain Source'. Returns ref. Same refusals, undo transaction, identity readback and unknown hold as tracks.routing.set; recording and automation write must be off, the transport may play (pending native verification).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SidechainRef](#sidechainref) | yes |  |  |  |
+| `source` | [SourceEntry](#sourceentry) | yes |  |  |  |
+| `expect` | [SidechainExpect](#sidechainexpect) |  |  |  | The component's source from a fresh devices.sidechain.get; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "sidechain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Compressor+"}, "index": 0, "id": "from-devices.sidechain.get"}, "source": {"kind": "none"}, "expect": {"source": {"kind": "pre_fader", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}}}
+```
+
+```json
+{"target": {"kind": "sidechain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Compressor+"}, "index": 0, "id": "from-devices.sidechain.get"}, "source": {"kind": "pre_fader", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}, "expect": {"source": {"kind": "none"}}}
+```
+
+```json
+{"target": {"kind": "sidechain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Compressor+"}, "index": 0, "id": "from-devices.sidechain.get"}, "source": {"kind": "none"}, "expect": {"source": {"kind": "hardware_audio_input", "id": "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0", "name": "Stereo 1"}}}
+```
+
+```json
+{"target": {"kind": "sidechain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Compressor+"}, "index": 1, "id": "from-devices.sidechain.get", "modulatorId": "abcdef01-2345-6789-abcd-0123456789ab"}, "source": {"kind": "track_notes", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}}, "expect": {"source": {"kind": "other", "name": "exact name from devices.sidechain.get", "nativeType": "from-devices.sidechain.get"}}}
+```
+
+### `transport.get`
+
+*read-only · host call*
+
+Read observed projectName, playing, tempo, position, metronome and loop settings. Recording/automation fields are arrangerRecordEnabled (Global Record), arrangerOverdubEnabled, clipLauncherOverdubEnabled, arrangerAutomationWriteEnabled, clipLauncherAutomationWriteEnabled and automationWriteMode {value, options: latch, touch, write}; clipLauncherAutomationWriteEnabled is read only and has no effect in Bitwig 6 (one automation write button; transport.set takes arrangerAutomationWriteEnabled); a write that needs recording off (help shows Requires: notRecording or stopped) needs the two record/automation-write booleans explicitly false, not missing/null. armedTracks lists the armed tracks of the track window (track refs, read only; Global Record records into each of them, and tracks.set arm=false disarms one). One response covers project-label and playback-safety preflight; the name is not full-path identity or an atomic lock. metronomeVolume is {value 0..1, display}; preRoll, defaultLaunchQuantization and recordQuantizationGrid are {value, options} with the host's own option list (value null until observed; a stored value outside the host's option list is read as the listed id, and one with no listed id is flagged in observedOutsideOptions). punchInEnabled and punchOutEnabled are booleans. groove is the project's global groove (Play menu): enabled (boolean) and shuffleAmount, shuffleRate, accentAmount, accentRate, accentPhase, each {value 0..1, display}; the rates are discrete (observed on 6.1.10: shuffleRate 0 = 1/8, 1 = 1/16; accentRate 0 = 1/4, 0.5 = 1/8, 1 = 1/16) and accentPhase 0..1 shows -50 %..+50 %. A field the host has not reported reads null. A Groove parameter still at 0 gets no value callback from the host, only its display one, so its value is read from the host when its display is first reported.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+### `transport.set`
+
+*writes · host call · inspect with `transport.get`*
+
+Change only supplied transport fields; e.g. tempo=120 playing=false. Supported tempo range 20..666 BPM is a toolkit bound. Beat positions are nonnegative; loop.length is positive and the loop end finite. An explicit playing=false is observed before other supplied fields are dispatched; this is not an atomic transaction. Inspect the outcome and per-field outcome/reason; stop on unknown. Playback can produce audio. The recording fields (arrangerRecordEnabled, the two overdubs, arrangerAutomationWriteEnabled, automationWriteMode) can be changed while recording or automation write is on, so recording can always be turned off, and playing=false always stops; every other field, playing=true included, is refused (unsafe_state) while recording or automation write is on, and modes are never silently disabled. playing is written before the recording fields, so playing=true with arrangerRecordEnabled=true in one call explicitly starts recording into armed tracks, as does arrangerRecordEnabled=true while playing. An armed track records what it plays and an empty clip wherever it plays nothing (also during a launcher performance), so a call that leaves the transport playing with Global Record on lists the armed tracks in armedTracks with a warning; nothing is disarmed (tracks.set arm=false does that). Recording state Bitwig changes along with a requested field (Global Record also switches arrangerAutomationWriteEnabled) is reported in observedSideEffects {field: {before, after}}. timeSignature (e.g. '7/8', numerator 1..32, denominator 1/2/4/8/16/32) is read back like the other fields; time-signature change markers are not in the public API. metronomeVolume takes the value transport.get returned (0..1, not dB); {display} is refused as invalid_params/unsupported_unit until the host's metronome display is measured. punchInEnabled, punchOutEnabled, preRoll, defaultLaunchQuantization (project default clip launch quantization) and recordQuantizationGrid take the same per-field readback; the three enums take the bare option value from transport.get (the host's own list, refused as invalid_params/not_applied otherwise, before anything is written, except the value the host currently reports; writing back a value flagged in observedOutsideOptions is already_matched) and punch/pre-roll/quantization edits are blocked while recording or automation write is on, like the other settings. automationWriteMode takes an option of transport.get automationWriteMode the same way. groove takes enabled and the normalized values transport.get groove returned (shuffleRate 0 or 1, accentRate 0, 0.5 or 1: the host's only steps; other values are refused before anything is written); each field is read back like the others (api_readback) and reported under fields.groove. clipLauncherAutomationWriteEnabled is not accepted (invalid_params).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `playing` | boolean |  |  |  |  |
+| `tempo` | number |  |  | ≥ 20, ≤ 666 |  |
+| `position` | number |  |  | ≥ 0 |  |
+| `metronome` | boolean |  |  |  |  |
+| `loopEnabled` | boolean |  |  |  |  |
+| `loop` | [TransportLoop](#transportloop) |  |  |  | Arranger loop in beats; supply only the fields that change. |
+| `timeSignature` | string |  |  |  | numerator/denominator, e.g. 7/8: numerator 1..32, denominator 1, 2, 4, 8, 16 or 32. |
+| `metronomeVolume` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Metronome volume: the normalized value 0..1 that transport.get returned, or {display}. |
+| `punchInEnabled` | boolean |  |  |  | Arranger punch-in on/off. |
+| `punchOutEnabled` | boolean |  |  |  | Arranger punch-out on/off. |
+| `preRoll` | string |  |  | length ≥ 1, length ≤ 4096 | Pre-roll length: the value or an option of transport.get preRoll (the host's own list). |
+| `defaultLaunchQuantization` | string |  |  | length ≥ 1, length ≤ 4096 | Project default clip launch quantization: an option of transport.get defaultLaunchQuantization. |
+| `recordQuantizationGrid` | string |  |  | length ≥ 1, length ≤ 4096 | Grid for quantizing recorded notes: an option of transport.get recordQuantizationGrid. |
+| `arrangerRecordEnabled` | boolean |  |  |  | Global Record (the arranger record button). Turned on while playing (or with playing=true in the same call) it records into armed tracks. |
+| `arrangerOverdubEnabled` | boolean |  |  |  | Arranger overdub on/off. |
+| `clipLauncherOverdubEnabled` | boolean |  |  |  | Clip launcher overdub on/off. |
+| `arrangerAutomationWriteEnabled` | boolean |  |  |  | Automation write (the arranger write button) on/off. |
+| `automationWriteMode` | string |  |  | length ≥ 1, length ≤ 4096 | Automation write mode: an option of transport.get automationWriteMode (latch, touch, write). |
+| `groove` | [TransportGroove](#transportgroove) |  |  |  | The project's global groove (Play menu); supply only the fields that change. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"tempo": 120.0, "playing": false}
+```
+
+```json
+{"preRoll": "one_bar", "punchInEnabled": true, "metronomeVolume": 0.5}
+```
+
+```json
+{"loopEnabled": true, "loop": {"start": 0, "length": 16}}
+```
+
+```json
+{"arrangerRecordEnabled": false, "arrangerAutomationWriteEnabled": false}
+```
+
+```json
+{"automationWriteMode": "latch", "clipLauncherOverdubEnabled": true}
+```
+
+```json
+{"groove": {"enabled": true, "shuffleAmount": 0.6, "accentRate": 0.5}}
+```
+
+### `devices.list`
+
+*read-only · host call · rows under `devices`*
+
+List the devices of a track (root chain, up to 16 observed) or of one chain (all of its devices, read natively), without changing selection. Each row has the device ref that every device method takes back, plus name and type; window says how many there are. Also returns parent and scope (top_level for a track, chain for a chain); a chain lists all its devices (up to 256 rows). presetNames needs the native binding (native_unavailable without it). A device ref inside a chain works like a root device ref in every device method (parameters.list/set, devices.get/set/select/insert/delete/move). A track outside the window is rejected.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) \| [ChainRef](#chainref) | yes |  |  | The track whose root devices, or the chain whose devices, to list. |
+| `presetNames` | boolean |  |  |  | Add presetName to each row: the preset the device was loaded from, null when none. Read natively (Bitwig versions in status supportedBitwig), one read per device in one pass on the document thread; the root rows then wait for that pass. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `devices.get`
+
+*read-only · host call*
+
+Read one device without selecting it: ref, name, type, enabled and whether it has Remote Controls. target is a device ref from devices.list (a root device or a device inside a chain).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}}
+```
+
+### `chains.list`
+
+*read-only · host call · rows under `chains`*
+
+List every chain of a device that has them (Instrument Layer, FX Layer, the Selectors, Drum Machine pads that have a chain, even an empty one; also a layer device inside a chain): each row has the chain ref, its name, its device count and its mixer strip: volume and pan {value 0..1, display}, mute, solo and, on a Selector's chains, active. A Drum Machine pad's chain also has pad, the pad's MIDI pitch (36 is C1). Chains are read natively on each request, so a device inside a chain stays addressable after inserts, deletes and moves. A chain ref follows its layer's UUID, so it survives reordering and renaming but not a Bitwig restart: Bitwig assigns new layer UUIDs then (an old ref is target_not_found), so re-read chains.list. Loading a preset onto the device keeps the UUIDs, so an older ref then names the new content. List a chain's devices with devices.list {target: chain}. FX slots are unsupported. Returns parent, scope one_chain_hop, a window and rows {ref, name, channelIndex, pad?, readiness, deviceCount, window, volume, pan, mute, solo, active?} (up to 256 chains); volume and pan are null when the chain has no mixer; active is present only on a Selector's chains and is true on the one it plays; pad is found natively by pad pitch, the lookup chains.insert uses. A pad without a chain is not listed; an empty pad chain made by chains.insert is, with deviceCount 0. The strip fields use newer bindings: a host without them still lists chains, without strip fields and with stripsUnavailable saying why. Each request walks the native document (host_mismatch or native_unavailable otherwise) from the verified root device; the chain name is compared only when the chain itself is the target; a device without layers, chains or drum pads (including the single-chain Chain container) is unsupported_scope. A chain ref from another session is stale/target_not_found (next chains.list).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A device that has chains (Instrument Layer, FX Layer, FX Selector). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}}
+```
+
+### `chains.set`
+
+*writes · host call · inspect with `chains.list`*
+
+Set only the given fields of one chain by its chains.list ref: volume and pan (the 0..1 value chains.list returned, or {display}: found by bisection on the host's own text while the transport is stopped, several fader moves), mute, solo (this chain only), active true (make it its Selector's active chain). Solo is not an Undo step in Bitwig: reverse it with solo false. All fields are read, compared, written and read back in one native pass. Returns ref, the worst field outcome and a per-field outcome. expect compares bare current values first. A chain without a mixer, or active on a chain whose device is not a Selector, is unsupported_scope, and a parameter Bitwig will not let be written now is invalid_target, both before anything is written (first {display} probe included). Per-field result {requested, observed?, outcome, reason?, verification? native_readback}; a field already at its value is already_matched and not written; a field that reads back differently is unknown/readback_mismatch, and a solo write that changes another chain's solo too reads back as unknown. expect mismatch is target_changed with the differing values, nothing written. A display bisection is reported in displayWrite; an unreachable display puts the fields solved before it back and reports not_applied (unknown when the restore is not confirmed). Undo: volume, pan and mute written together are one step, a {display} volume with all its probes is one step, active is one step. Never retry unknown.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ChainRef](#chainref) | yes |  |  | The chain ref chains.list returned. |
+| `volume` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Chain fader: the normalized 0..1 value chains.list returned, or {display: "-6 dB"}. |
+| `pan` | number \| [Display](#display) |  |  | ≥ 0, ≤ 1 | Chain pan: normalized 0..1 where 0.5 is centre, or {display: "-25 %"}. |
+| `mute` | boolean |  |  |  |  |
+| `solo` | boolean |  |  |  | Solo this chain alone; the other chains keep their solo state. |
+| `active` | boolean |  |  | = true | Make this the active chain of its Selector. |
+| `expect` | [ChainExpect](#chainexpect) |  |  |  | Current bare values a write requires; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "chain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "Pad"}, "volume": {"display": "-6 dB"}, "pan": 0.4}
+```
+
+```json
+{"target": {"kind": "chain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "Pad"}, "mute": true, "expect": {"mute": false}}
+```
+
+```json
+{"target": {"kind": "chain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "Pad"}, "active": true}
+```
+
+### `chains.insert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `chains.list`*
+
+Add one empty chain (any other device is unsupported_scope; pad is refused on anything but a Drum Machine): to is an Instrument Layer, FX Layer or Selector (the chain is appended, named by Bitwig) or a Drum Machine with pad, the MIDI pitch of the pad to give a chain (a pad that has one is already_matched with its ref). Bitwig's own Add Nested Device Chain or Create empty chain operation, one Undo step; verified by the device's chains before and after. Returns the new chain's ref (put devices in it with devices.insert {to: ref}, chains.set), parent, pad (Drum Machine), beforeCount and afterCount, verification native_readback (exactly one new chain, the others unchanged and in order); otherwise unknown with not_observed (no change in time) or readback_mismatch (the chains changed another way) and ref null: read chains.list before another edit. An already_matched pad takes no Undo step. Never retry unknown: read chains.list. insert {kind, id|path} fills the new chain in the same call: devices.insert {to: the new chain, insert} runs right after it (an audio file gives the pad a Sampler holding it), a second Undo step; entries has one step each (chain, fill); the outcome is the worse entry and the top-level ref is the chain's (once filled, as read with the device, since Bitwig renames the chain after the file); the new device is in the fill entry. For an already_matched pad the fill entry is not_applied/target_exists. A chain that already existed (already_matched) is not filled: put devices into it with devices.insert {to: ref}. Once the chain applied the result keeps its ref and, if the fill did not apply, next: finish with devices.insert on that ref, never repeat chains.insert (an unknown fill: inspect with devices.list first).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `to` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | Instrument Layer, FX Layer, an Instrument or FX Selector, or a Drum Machine. |
+| `pad` | integer |  |  | ≥ 0, ≤ 127 | Drum Machine only (required there): the MIDI pitch of the pad, 36 is C1. |
+| `insert` | [Insert](#insert) |  |  |  | Fills the new chain: the insert object of a presets.search or devices.catalog row, or {kind: file, path} of an audio file (a drum pad's sample). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}}
+```
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Drum Machine"}, "pad": 36}
+```
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Drum Machine"}, "pad": 38, "insert": {"kind": "file", "path": "/samples/Snare.wav"}}
+```
+
+### `devices.set`
+
+*writes · host call · inspect with `devices.get`*
+
+Enable or bypass one device: target is a device ref, enabled true or false. Result outcome applied or already_matched with the device ref. The device name is read-only in the public API.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `enabled` | boolean | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "enabled": false}
+```
+
+### `devices.select`
+
+*changes state, not content · host call · inspect with `devices.get`*
+
+Select this device (a root device or one inside a chain) in the host UI; unlike reads, this intentionally changes selection. Where the host has a name table it is selected natively on its track's device selection, as Bitwig's own selectInEditor does, and read back: applied (native_readback) once the selection holds the device, already_matched with nothing sent when it already did, unknown/not_observed otherwise (inspect, never retry blindly). Without one, a root device is selected through the API: outcome sent, not read back. The selection is read from the native model, never from the cached selected flag; a failure after dispatch is unknown. While a launcher cursor operation (clips.insert/import, notes.* without the native note binding) runs it fails fast with busy.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}}
+```
+
+### `devices.catalog`
+
+*read-only · host call · rows under `devices`*
+
+List installed Bitwig factory device files (about 150: name, category, description; insert {kind: file, path} from the host's installationRoot, texts from Bitwig's own resources) and the VST2, VST3 and CLAP plug-ins of Bitwig's last scan (name, vendor, category, format; insert {kind: vst2|vst3|clap, id}), read from Bitwig's plug-in caches in its user settings directory on every call. query (substring of name, vendor or category) and category (exact) narrow the list. Pass a row's insert to devices.insert unchanged. A plug-in file whose scan failed is listed with scanError and path and has no insert. The list is Bitwig's last scan, not a rescan; a cache that cannot be read is named in pluginCacheUnreadable. kind=bitwig UUIDs are not discoverable here (bitwigIdAvailable=false). A listed row is not proof it loads or sounds. Only the Linux x64 cache layout is read: on Apple Silicon only CLAP rows appear (the arm64 VST caches are not read) and the Windows dpi-aware caches are not read; a cache file whose header version differs from the number in its name is not read, and one that does not read to its end adds no rows (named in pluginCacheUnreadable). When the connected version has no measured table parameters is absent and parametersUnavailable says so. parameters true adds parameters, the names parameters.list gives the device once inserted (the names devices.insert {params} takes), to each factory row whose names were measured on the connected Bitwig version (measured with the toolkit's own insert and parameters.list on that version; a row without parameters has no measured names, and plug-in rows never have them).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `query` | string |  |  | length ≥ 1, length ≤ 4096 | Case-insensitive substring of a device's or plug-in's name, vendor or category. |
+| `category` | string |  |  | length ≥ 1, length ≤ 4096 | Only rows of this category (case-insensitive, exact), e.g. Drum or Synth. |
+| `parameters` | boolean |  |  |  | Add parameters, the parameter names of each factory device whose names were measured on the connected Bitwig version, so devices.insert {params} and parameters.set can use them before anything is inserted. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"query": "delay"}
+```
+
+```json
+{"category": "Drum"}
+```
+
+```json
+{"query": "tool", "parameters": true}
+```
+
+### `devices.insert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.list`*
+
+Insert a native device, plug-in or preset into a track's device chain or into one chain of a layer device. to is the track ref or chain ref; position is start, end (default), {before: deviceRef} or {after: deviceRef} of a device in it (indexes are not accepted). insert is {kind, id|path}, the insert object of a presets.search or devices.catalog row passed unchanged: kind=bitwig requires a canonical UUID id; vst2 a signed int32 decimal id; vst3 32 hex digits; clap printable ASCII; kind=file an absolute normalized path instead of id (a .bwdevice, a .bwpreset, or an audio file: Bitwig loads it into a new Sampler, as when a sample is dropped on the chain, and may rename an empty or auto-named track or chain after the file). The result has the new device's ref (inserted) and verification api_readback (the count grew by one, the devices before the point are unchanged and those after it shifted) or, in a chain inside a device, native_readback (the new device object is at the point and everything else kept its order). It does not prove the requested native UUID: inspect requestedIdentifierVerified. A position anchor in another parent is invalid_params. In a chain inside a device an id or path the host does not know is invalid_target before anything is sent. With params, a name that a measured factory .bwdevice (devices.catalog parameters) does not have is refused before the insert: invalid_params/unknown_name with the names it has; for any other device the names resolve after the insert, and one no parameter answers to leaves the device inserted with its ref and a next (the top-level outcome is then the worst entry, not_applied). The result adds parent and inserted (that slot name and type, null if not identified; ref absent then). A root chain longer than 16 devices is outside_window. params {name: value} sets initial values on the new device in the same call (parameters.list names, parameters.set values); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set on that ref, never repeat the insert. Insertion can load plug-ins or produce audio; observe before retrying.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `to` | [TrackRef](#trackref) \| [ChainRef](#chainref) | yes |  |  | The track or chain to insert into. |
+| `position` | start\|end \| [BeforeDevice](#beforedevice) \| [AfterDevice](#afterdevice) |  |  |  | "start", "end" (default) or {before: deviceRef} / {after: deviceRef} of a device in the destination. |
+| `insert` | [Insert](#insert) | yes |  |  | The insert object of a presets.search or devices.catalog row, unchanged. |
+| `params` | object |  |  |  | Initial values by parameter name or ref id (as parameters.list names them, or the id of its ref; devices.catalog {parameters: true} lists a factory device's names before inserting): the bare normalized 0..1 value or {display: "800 Hz"}, set with parameters.set right after the insert. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"to": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "insert": {"kind": "clap", "id": "org.example.synth"}}
+```
+
+```json
+{"to": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "position": {"after": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "EQ-5"}}, "insert": {"kind": "file", "path": "/presets/Warm Pad.bwpreset"}}
+```
+
+```json
+{"to": {"kind": "chain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "Pad"}, "position": "start", "insert": {"kind": "clap", "id": "org.example.effect"}}
+```
+
+```json
+{"to": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "insert": {"kind": "file", "path": "/devices/Filter.bwdevice"}, "params": {"Frequency": {"display": "800 Hz"}, "Resonance": 0.3}}
+```
+
+### `devices.delete`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.list`*
+
+Delete one device (Device.deleteObject): target is a device ref from devices.list. Needs no recording or automation write. Returns the deleted device, the chain before and after, and verification api_readback (the count dropped by one and the devices after it shifted) or native_readback inside a device; an unknown outcome (not_observed, readback_mismatch) means read devices.list before another edit. One Undo step; never retry. In a track chain the complete 16-device window is needed (a longer chain is outside_window); a chain inside a device has no window limit. The result reports deleted, beforeCount, afterCount, before and after.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}}
+```
+
+### `devices.move`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.list`*
+
+Move one device within its chain: target is a device ref, position start|end|{before: deviceRef}|{after: deviceRef} (required); to, when given, is the device's own track or chain ref (moving to another parent is not supported yet). A device already at that position is already_matched. Verified by the arrangement of the whole chain: observed names/types in a track's chain, where devices with identical name and type cannot prove a move (outcome unknown, readback_mismatch); device objects in a chain inside a device. Same safety and no-retry rules as devices.delete. Another to is unsupported_scope. The result reports moved {deviceIndex, name, type, toIndex} and the moved device new ref, with verification api_readback or native_readback; a move among identical devices dispatches once and is unknown with a hint. A longer root chain than 16 devices is outside_window.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `to` | [TrackRef](#trackref) \| [ChainRef](#chainref) |  |  |  | The device's own track or chain; omitted keeps it there. |
+| `position` | start\|end \| [BeforeDevice](#beforedevice) \| [AfterDevice](#afterdevice) | yes |  |  | "start", "end" or {before: deviceRef} / {after: deviceRef} of a device in the destination. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 3, "name": "Comp"}, "position": "start"}
+```
+
+### `devices.duplicate`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.list`*
+
+Copy one device (its settings, preset and inner chains) right after itself, or with to and position into another track or chain, Bitwig's own copy (Copy and Paste of the device, one Undo step): target is a device ref from devices.list, a root device or a device inside a chain. to is a track ref or a chain ref (chains.list); position is start, end, {before: deviceRef} or {after: deviceRef} of a device there (omitted: right after the source in its own chain, else the end). A root device copied onto a track's chain is verified by the observed chain (api_readback): the count grew by one, the devices before the point are unchanged, a device with the source's name and type is at the point and the rest shifted; it needs the destination's whole chain inside the 16-device window. A copy into a chain, or of a device inside a chain, is done and verified natively (native_readback): one new device object at the point and every other device of that chain in its order. A device inside a chain cannot yet be copied onto a track's own chain (unsupported_scope). Returns ref of the copy, source, inserted, before and after. Needs recording/automation write off. Never retry unknown: read devices.list. The copy needs a free slot; a device of another name and type at the point is not taken for the copy (unknown/not_observed). The result is as devices.insert plus source.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `to` | [TrackRef](#trackref) \| [ChainRef](#chainref) |  |  |  | Where the copy goes: a track or a chain ref; omitted keeps it in the device's own track or chain. |
+| `position` | start\|end \| [BeforeDevice](#beforedevice) \| [AfterDevice](#afterdevice) |  |  |  | "start", "end" or {before: deviceRef} / {after: deviceRef} of a device in the destination; omitted is right after the device in its own chain, else the end. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}}
+```
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "to": {"kind": "chain", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Instrument Layer"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "Pad"}, "position": "start"}
+```
+
+### `devices.replace`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `devices.list`*
+
+Replace one device in place with a preset, device or plug-in (Bitwig's own replace, Device.replaceDeviceInsertionPoint). The target is a device ref from devices.list, a root device or a device inside a chain; insert {kind, id|path} is the insert object of a presets.search or devices.catalog row (a .bwpreset loads that preset in the device's place; an audio file loads a fresh Sampler holding it, which is how a Sampler gets another sample: its settings are reset). On a track's chain it is verified by the observed chain (api_readback): the count is unchanged, every other device is unchanged and the device at the target's index shows the request: another type, other Remote Controls page names, or another name (for a .bwpreset or .bwdevice, the file's name without extension, which Bitwig shows for a loaded preset); a replacement that changes none of these is not observable (outcome unknown, not_observed: check the sound or devices.list, never retry). There a Sampler replaced by an audio file stays a Sampler with the same pages, and the API does not expose the loaded sample, so that case is always unknown (not_observed): confirm by ear or audio.capture. Inside a chain the replacement is done and verified natively (native_readback): a new device object stands at the target's index and every other device of the chain is unchanged (which also covers a Sampler replaced by an audio file), or, for a preset of the device itself, which Bitwig loads into the same device, the device's preset name becomes the file's name. Returns ref of the new device, replaced (what was there) and requestedIdentifierVerified false. Needs recording/automation write off and, on a track's chain, the whole chain inside the 16-device window. One Undo step. Loading can start plug-ins or change the sound. A preset of the device itself loads into the same device object, proven by the device preset name changing to the file name without extension, so loading the preset the device already shows is unknown/not_observed. The result is as devices.insert plus replaced.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `insert` | [Insert](#insert) | yes |  |  | What to load in the device's place: the insert object of a presets.search or devices.catalog row, unchanged. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "insert": {"kind": "file", "path": "/presets/Warm Pad.bwpreset"}}
+```
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "EQ-5"}, "insert": {"kind": "clap", "id": "org.example.eq"}}
+```
+
+### `devices.remote.get`
+
+*read-only · host call*
+
+Read one device's Remote Controls: the page list (remotePage refs) and the controls of one page, each with the parameter ref, name and bare value. page is the page index; omitted reads the extension's own current page, not the GUI's; a page past the page count is target_not_found. Pass a control's ref to parameters.set; a control remapped to another name is stale. target may be a track's Track Controls ({kind device, track, role controls}; master: project): its own pages only (not its modulators' pages), or a device inside a chain: read natively, page default 0, each control with the parameter it maps (a ref when it is the device's own or a window root device's parameter); their controls cannot be written by ref (write the parameter one maps). A control whose parameter is outside the window (another track, a device inside a chain) maps to {location: external}.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  |  |
+| `page` | integer |  |  | ≥ 0, ≤ 4095 | Remote Controls page index; default the extension's current page. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "page": 0}
+```
+
+### `parameters.list`
+
+*read-only · host call · rows under `parameters`*
+
+List the direct parameters of one device (a root device or a device inside a chain) without changing selection: each row has the parameter ref, its name and value {value, display?} (value is normalized 0..1, display is the host's own text when it is observed) and, for an option parameter, options: its labels in the host's order, the texts {display} takes (read natively: without native access a built-in device's rows have none and optionsNote says so; a plug-in's parameter has them only where the host lists them). target is a device ref from devices.list. Returns parent and scope host_exposed_direct_parameters; value.value is null when unobserved and value.display is present only when the host reported it while the list was built (observed through one display observer per device, stopped when the request ends). No list is needed before a write: a parameter ref is located by its id in the observed id set and its owning device compared by position and name. A plug-in's values are read natively, so listing a plug-in needs a name table for the host (Linux Bitwig versions in status supportedBitwig; elsewhere native_unavailable).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "EQ+"}}
+```
+
+### `parameters.set`
+
+*writes · host call · inspect with `parameters.list`*
+
+Set one parameter: target is a parameter ref from parameters.list, devices.remote.get or modulators.list/get; value is the bare value the read returned (an on/off parameter reads 0 or 1 and takes 0, 1, true or false: true/false is written natively only, and any other parameter refuses it), or for a device parameter {display: "800 Hz"} (a number in the unit the parameter shows, a plain number where it shows one such as "-4.00", a numbered step such as "2 oct", or a ratio "1:6"/"6:1", both meaning 6; found by bisection on its own text and only while the transport is stopped; an option parameter of a built-in device takes the label it shows, such as "Low-cut 4ᴾ" (also ignoring case, spacing and compatibility forms: "low-cut 4P"), written once, also while playing; other text is unsupported_unit, write its value), or for a modulator control {display} (float) or {label} (enum). expect {value} compares the current value first (stale if it differs). A device parameter, a plug-in's too, is written and read back natively where the host has a name table (Linux Bitwig versions in status supportedBitwig); elsewhere a root built-in device's parameter is written through the API (api_readback) and a plug-in's or chain device's is native_unavailable; the result's observed {value, display} is what the parameter holds and shows after the write. A Remote Control is written on its own page without touching the GUI page. Grid parameters take grid.apply and track volume/pan tracks.set. Normalized values use resolution 16384 (rounded to 16383 intervals). Outcome already_matched when the value was already within one host step (nothing dispatched); applied when the native value read back in the same pass matches (a Remote Control or a root device without native access: when a later callback from the same proxy matches); else unknown with readback_mismatch or not_observed; a stale cache or another device's callback is never evidence. A device, id set or Remote Controls state that changes after dispatch is unknown/target_changed. Observation is bounded to about 750 ms. Result {outcome, ref, fields.value {requested, observed?, outcome, reason?}} plus displayWrite for a display write (probes, observedDisplay, normalized, restored). A display the parameter cannot show to that precision is not_applied with displayWrite.failure display_not_reachable and the original value put back; unsupported_unit is invalid_params before anything is written and its message carries the current value and display; a display write to a Remote Control is invalid_params. A bare value written to a stepped built-in parameter that is not one of its steps reads back as the step and is unknown/readback_mismatch (observed shows the step): write its display instead. A stepped plug-in parameter keeps the in-between value written while the plug-in shows the step it maps to. A plug-in's display text follows a write only later (the API pushes no new text for a native write): display is the text reported when the parameter is observed afresh after the write (bounded to about 300 ms), absent when none came, and observed.displayStale true means it may still be the text before the write; in a display solve such a probe narrows the search but is never the match. A Remote Control whose cached value is not fresh is read from the native model first: when the mapped parameter already holds the value the result is already_matched/native_readback and nothing is sent. Through the API path (api_readback) a stepped parameter's step is not followed, so its display write may end not_applied with probe_not_observed. Never retry an unknown outcome.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [DeviceParameterRef](#deviceparameterref) \| [RemoteParameterRef](#remoteparameterref) \| [ModulatorParameterRef](#modulatorparameterref) | yes |  |  |  |
+| `value` | boolean \| integer \| number \| [Display](#display) \| [Label](#label) | yes |  |  |  |
+| `expect` | [ParameterExpect](#parameterexpect) |  |  |  | Compares the current value first; a different one writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "EQ+"}, "id": "CONTENTS/GAIN", "name": "Gain"}, "value": 0.5}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "EQ+"}, "id": "CONTENTS/GAIN", "name": "Gain"}, "value": {"display": "800 Hz"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "EQ+"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}, "id": "POLARITY"}, "value": {"label": "Bipolar"}, "expect": {"value": 0}}
+```
+
+### `presets.search`
+
+*read-only · client-side, no host call · rows under `presets`*
+
+Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words); encrypted package presets carry metadataReadable false, and device/category then match folder and package names. Name hits rank first.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `query` | string |  |  | length ≥ 1, length ≤ 4096 | Words that must all occur in the preset name, folders, package, creator or readable metadata; case, spaces and punctuation ignored. |
+| `deviceName` | string |  |  | length ≥ 1, length ≤ 4096 | Device name (readable metadata) or a folder named for it, e.g. Polymer, Poly Grid, Convolution. |
+| `deviceType` | instrument\|audio-effect\|note-effect |  |  |  | Only presets whose readable metadata gives this type; encrypted package presets have none. |
+| `category` | string |  |  | length ≥ 1, length ≤ 4096 | Preset/device category from readable metadata, or a folder name (e.g. Synth Bass, Drums). |
+| `limit` | integer |  | `25` | ≥ 1, ≤ 1000 |  |
+| `offset` | integer |  | `0` | ≥ 0, ≤ 1000000 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"query": "warm pad", "deviceName": "Polymer", "limit": 10}
+```
+
+### `presets.save`
+
+*writes · host call · requires `notRecording` · inspect with `status`*
+
+Save a device's current state as a new .bwpreset file through the calls Bitwig's own Save Preset dialog makes (version-gated), changing no setting and not the project: Grid, built-in and plug-in devices, at the root or inside a chain. The preset's name is the file's name; creator, category, tags and description are written into its plain header, which presets.search reads. External samples are embedded, as the dialog does by default: the referenced samples are copied into the preset, so it can be as large as they are, and a large save may still be running at the deadline (an unknown result: inspect the file, never retry). Refused right before the job starts (an error, nothing written): an existing path (target_exists), a nearest existing folder that is not writable (invalid_target); missing folders are created. Bitwig's writer overwrites, so a file created at that path in the milliseconds before it writes is replaced. applied {file, bytes, name, ref, verification file_readback} once Bitwig's save job ended and the file's header parses to its end and holds the metadata written; load it with devices.insert {kind: file, path}. Ended without a file: unknown, reason job_failed (Bitwig shows an error dialog: ask the user to press OK, then inspect the folder). Not ended in time (deadline), or a header that does not read back (readback_mismatch): unknown; inspect the file, never retry. tags without a word are invalid; an empty creator becomes Bitwig own user name. Packaged samples are not embedded. A preset saved outside the user library (<user library>/Presets/<device name>/) is found by presets.search only with BITWIG_PRESET_ROOTS.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `path` | string | yes |  | length ≤ 4096 | The new .bwpreset file; its name is the preset's name. Absolute; no ~ expansion; refused if it exists; missing folders are created. To make it a library preset, put it in <a presets.search user root>/Presets/<device name>/, where Bitwig's own Save Preset puts it. |
+| `creator` | string |  |  | length ≥ 1, length ≤ 4096 | Creator; by default the one the device's preset already names, else Bitwig's own user name, as the Save Preset dialog fills in. |
+| `category` | string |  |  | length ≥ 1, length ≤ 4096 | Preset category, e.g. Pad or Bass; by default the one the device's preset already names. |
+| `tags` | string |  |  | length ≥ 1, length ≤ 4096 | Tags as words separated by spaces, e.g. 'dark warm'; saved as the dialog saves them: lower case, sorted, each once. By default the device's preset's tags. |
+| `description` | string |  |  | length ≥ 1, length ≤ 4096 | Free text; by default the device's preset's description. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "path": "/home/me/Bitwig Studio/Library/Presets/Polymer/Night Pad.bwpreset", "category": "Pad", "tags": "dark warm"}
+```
+
+### `devices.sampler.get`
+
+*read-only · host call · rows under `slices`*
+
+Read what a Sampler plays, natively and without selecting anything (Bitwig 6.1.4/6.1.7/6.1.10). kind is sliced, multisample, sample or empty. sliced: slicing {mode (divisions, beats, onsets, pitch or manual), divisions, beat (the Beats length: 1/1 .. 1/32T), onsetSensitivity, pitchSensitivity, start, end (the sliced range of the sample)}, rootKey, keyTracking, sliceTrigger (key_chromatic, key_white, key_black, select or velocity: what picks the slice) and slices [{index, start, end, manual}], all times in seconds from the start of the sample; manual is a slice made or moved by hand. multisample: zones [{index, lowKey, highKey, lowVelocity, highVelocity, sample}]. sample: sample. A sample is {name, rootKey, keyTracking, start, end} (the played region, seconds). keyTracking is Bitwig's Keytrack toggle: true, the key and a note's transpose expression pitch the sample from its root key; false, every note plays it at its own pitch. A slice picked by key always plays at its own pitch. A device that is not a Sampler is invalid_target. Pass the slices' starts as expect to the slice edits.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler: a device ref from devices.list, at the root or inside a chain. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}}
+```
+
+### `devices.sampler.slices.insert`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Insert a manual slice into a sliced Sampler at start (seconds). Bitwig starts the new slice 0.00005 s before start; the slice before it now ends there. It must start inside the slicing range where no slice starts (else invalid_params); a slice that already starts at start is already_matched. Bitwig's own slice operation, in any slicing mode, one Undo step; the slicing mode does not change. expect.starts must equal the slices' starts as devices.sampler.get returns them (else error stale/target_changed with observed.starts, nothing written). Verified by the slices read back natively (native_readback); the result has ref and slices. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. index must name one of the slices; per-slice settings cannot be written.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a sliced sample. |
+| `expect` | [SlicesExpect](#slicesexpect) | yes |  |  | The slices this edit applies to; a mismatch writes nothing. |
+| `start` | number | yes |  | ≥ 0 | Seconds from the start of the sample, inside the slicing range. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "start": 0.25, "expect": {"starts": [0.0, 0.5, 1.0]}}
+```
+
+### `devices.sampler.slices.move`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Move the start of slice index of a sliced Sampler to start (seconds), past its neighbours too: the slice becomes manual, the slice before it now ends there, and the slices are renumbered in start order. Inside the slicing range where no other slice starts (else invalid_params); a slice already there is already_matched. Bitwig's own slice operation, in any slicing mode, one Undo step; the slicing mode does not change. expect.starts must equal the slices' starts as devices.sampler.get returns them (else error stale/target_changed with observed.starts, nothing written). Verified by the slices read back natively (native_readback); the result has ref and slices. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. index must name one of the slices; per-slice settings cannot be written.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a sliced sample. |
+| `expect` | [SlicesExpect](#slicesexpect) | yes |  |  | The slices this edit applies to; a mismatch writes nothing. |
+| `index` | integer | yes |  | ≥ 0, < 4096 | The slice's index in devices.sampler.get's slices. |
+| `start` | number | yes |  | ≥ 0 | Seconds from the start of the sample, inside the slicing range. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "index": 1, "start": 0.75, "expect": {"starts": [0.0, 0.5, 1.0]}}
+```
+
+### `devices.sampler.slices.delete`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Delete slice index of a sliced Sampler, manual or computed: the slice before it now ends where it ended. Bitwig's own slice operation, in any slicing mode, one Undo step; the slicing mode does not change. expect.starts must equal the slices' starts as devices.sampler.get returns them (else error stale/target_changed with observed.starts, nothing written). Verified by the slices read back natively (native_readback); the result has ref and slices. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. index must name one of the slices; per-slice settings cannot be written.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a sliced sample. |
+| `expect` | [SlicesExpect](#slicesexpect) | yes |  |  | The slices this edit applies to; a mismatch writes nothing. |
+| `index` | integer | yes |  | ≥ 0, < 4096 | The slice's index in devices.sampler.get's slices. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "index": 1, "expect": {"starts": [0.0, 0.5, 1.0]}}
+```
+
+### `devices.sampler.slicing.set`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Set a sliced Sampler's slicing mode and that mode's setting, as its Slicing panel does. A Sampler playing a single sample (a dropped or loaded file) first becomes a sliced Sampler, as Bitwig's Insert sliced Sampler (a Ctrl-drop of the sample) makes it, played one-shot, in the same Undo step. Modes: divisions cuts the sliced range into divisions equal slices (1..64), beats at every beat (1/1 .. 1/32, T for triplets) on the sample's own detected tempo, onsets at transients (sensitivity 0..1: lower drops weaker onsets, 1 uses all), pitch at pitch changes (sensitivity 0..1: lower makes fewer slices), manual keeps only the slices made by hand. A setting left out keeps the mode's current one. Changing the mode or its setting recomputes the computed slices (deleted ones come back); manual slices stay. Settings already as asked are already_matched. One Undo step; verified by the slicing settings read back natively (native_readback); the result has ref, slicing, slices as read right after and settled: false while an onsets, beats or pitch slicing reads no computed slice, as when Bitwig is still analysing a newly loaded file (its slices appear seconds later: read devices.sampler.get again) or the setting finds none. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. A setting of another mode is invalid_params; a Sampler playing a multisample or nothing is invalid_target.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a sliced sample or a single sample. |
+| `mode` | divisions\|beats\|onsets\|pitch\|manual | yes |  |  | The slicing mode, as the Sampler's Slicing menu names it. |
+| `divisions` | integer |  |  | ≥ 1, ≤ 64 | With mode divisions: the number of equal slices. |
+| `beat` | 1/1\|1/2\|1/4\|1/4T\|1/8\|1/8T\|1/16\|1/16T\|1/32\|1/32T |  |  |  | With mode beats: the length of each slice (T: triplet). |
+| `sensitivity` | number |  |  | ≥ 0, ≤ 1 | With mode onsets or pitch: 0..1, higher keeps more slices (onsets: 1 uses every onset). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "mode": "onsets", "sensitivity": 0.6}
+```
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "mode": "beats", "beat": "1/8"}
+```
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "mode": "divisions", "divisions": 16}
+```
+
+### `devices.sampler.load`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Load an audio file into an existing Sampler in place of what it plays (a sample, slices or a multisample), as Bitwig's Load Sample does: the Sampler then plays the whole file as one sample (named as the file, with its extension); its other settings stay. keyTracking (default true) is the new sample's key tracking. With key tracking the root key is the note the file name ends in, in Bitwig's names (C3 = 60: chop_Bb4.wav gets 82, tone_C5.wav 84), else C3 (60); Bitwig does not detect the pitch. Without key tracking it is C3 (60). Read resource.sample.rootKey, and change it with devices.sampler.set. A missing file is invalid_target, nothing written. One Undo step; verified by the Sampler read back natively playing a single sample (native_readback); the result has ref and resource (devices.sampler.get's reading). Otherwise unknown/readback_mismatch: inspect with devices.sampler.get, never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler: a device ref from devices.list, at the root or inside a chain. |
+| `file` | string | yes |  | length ≥ 6, length ≤ 4096 | Absolute path of an audio file (.wav, .aif, .aiff, .flac, .mp3, .ogg). |
+| `keyTracking` | boolean |  |  |  | true (default): the sample follows the keys from its root key, the note a file name ends in (chop_Bb4.wav: 82, C3 = 60) or else C3 (60); false: every key plays it at its own pitch, root key C3 (60). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "file": "/home/user/Samples/vocal.wav"}
+```
+
+### `devices.sampler.set`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Set the root key and key tracking (Bitwig's Keytrack toggle) of the single or sliced sample a Sampler plays, and a sliced sample's sliceTrigger, as its inspector does. Key tracking on: the key, from rootKey, and a note's transpose expression pitch the sample; off: every note plays it at its own pitch. A slice picked by key (sliceTrigger key_chromatic, Bitwig's default, key_white or key_black) always plays at its own pitch: Bitwig ignores its key and transpose for pitch. With sliceTrigger velocity (the velocity picks the slice) or select (the Select parameter does) and keyTracking true, the key and transpose pitch the slice (6.1.10 render: +12 transpose an octave up). A multisample's root keys and key tracking are its zones' (devices.sampler.zones.set): invalid_target, as is a Sampler that plays nothing, or sliceTrigger on a single sample. Fields left out stay; already as asked is already_matched. One Undo step; verified by native readback (native_readback); the result has ref and resource (devices.sampler.get's reading). A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a single sample or a sliced sample. |
+| `keyTracking` | boolean |  |  |  | Bitwig's Keytrack toggle. true: the key (from rootKey) and a note's transpose expression pitch the sample; false: every note plays it at its own pitch. A slice picked by key never follows its key or transpose. |
+| `rootKey` | integer |  |  | ≥ 0, ≤ 127 | The key that plays the sample at its own pitch when it key-tracks. |
+| `sliceTrigger` | key_chromatic\|key_white\|key_black\|select\|velocity |  |  |  | Sliced sample only: what picks the slice. key_chromatic (default), key_white, key_black: the key, from the First Slice Note up; select: the Select parameter at note-on; velocity: the note's velocity. With select or velocity the key and transpose then pitch the slice when keyTracking is true. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "sliceTrigger": "velocity", "keyTracking": true}
+```
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "rootKey": 82}
+```
+
+### `devices.sampler.zones.set`
+
+*writes · host call · requires `notRecording` · inspect with `devices.sampler.get`*
+
+Edit one zone of a multisample Sampler: its key range (lowKey..highKey), velocity range (lowVelocity..highVelocity), its sample's root key, key tracking and played region (start..end, seconds of the file). Zones made by clips.slice to:multisample do not key-track: the zone plays at its own pitch, ignoring the note's transpose expression, until keyTracking is true (then from rootKey). Fields left out stay. expect is the zone as devices.sampler.get returned it (lowKey, highKey, lowVelocity, highVelocity and sample rootKey, start, end; keyTracking is compared when given) and the zone count; a mismatch is error stale/target_changed with observed {count, zone}, nothing written. A range that would end before it starts is invalid_params. A zone already as asked is already_matched. One Undo step; verified by the zone read back natively (native_readback); the result has ref and zone. A read back that differs is unknown/readback_mismatch: inspect with devices.sampler.get, never retry. A range is widened before it is narrowed, so it never passes through a low end above its high end. Zones cannot be added or removed, and their gain, loop, crossfade, group and select-range settings are not written.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | A Sampler playing a multisample. |
+| `index` | integer | yes |  | ≥ 0 | The zone's index in devices.sampler.get's zones. |
+| `expect` | [ZoneExpect](#zoneexpect) | yes |  |  | The zone as devices.sampler.get returned it, and the zone count; a mismatch writes nothing. |
+| `lowKey` | integer |  |  | ≥ 0, ≤ 127 | Lowest key the zone plays. |
+| `highKey` | integer |  |  | ≥ 0, ≤ 127 | Highest key the zone plays. |
+| `lowVelocity` | integer |  |  | ≥ 0, ≤ 127 | Lowest velocity the zone plays. |
+| `highVelocity` | integer |  |  | ≥ 0, ≤ 127 | Highest velocity the zone plays. |
+| `rootKey` | integer |  |  | ≥ 0, ≤ 127 | The key that plays the sample at its own pitch. |
+| `keyTracking` | boolean |  |  |  | true: the zone's sample follows the keys from its root key; false: every key plays it at its own pitch. |
+| `start` | number |  |  | ≥ 0 | Where the zone's sample starts playing, seconds from the file's start. |
+| `end` | number |  |  | ≥ 0 | Where the zone's sample stops playing, seconds from the file's start. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Sampler"}, "index": 0, "lowKey": 48, "highKey": 59, "rootKey": 53, "expect": {"count": 2, "lowKey": 0, "highKey": 59, "lowVelocity": 0, "highVelocity": 127, "rootKey": 60, "start": 0.0, "end": 1.5}}
+```
+
+### `devices.remote.define`
+
+*writes · host call · requires `notRecording` · inspect with `devices.remote.get`*
+
+Set one named user Remote Controls page on a device, a root device or one inside a chain (e.g. a Macros page of a synth's own parameters, or of Value modules on a Grid device): the page of that name is changed to these slots, or created when there is none. slots: up to 8 entries, slot k = entry k, each {parameter: a parameter ref of the target device (parameters.list) or, on a root Grid device, of one of its Grid modules (grid.export refs, scalar parameters only), label?: knob label} or null for an empty slot. A label left out is Bitwig's default for a new mapping and keeps an existing label. Slots left out are cleared. Defining a page that already holds exactly these slots is already_matched; changing a slot is applied. Pages go in the device's preset-page list, the one the UI's Add New Page uses (stored with the device and its preset; device pages cannot hold Grid module parameters); a same-named device, module or plugin page is target_exists. target may be a track's Track Controls ({kind device, track, role controls}; on the master track a project page): its slots take any parameter Bitwig's own page accepts there (a device parameter on the track or a track's volume/pan; one it refuses on a new page leaves the page created empty: unknown, with the page's ref), and the ref's index counts the Track Controls' own pages only. Each native step (create page, name, map/clear slot) is its own undo step, ungrouped; the result carries the page's ref and reads back every slot. Needs recording and automation write off (a playing transport is fine) and a licensed device. Inspect an unknown outcome with devices.remote.get; never retry it. Version-gated (status detail full, grid.remotePages). Only scalar parameters (float, integer, enum, boolean) map, others are unsupported_scope; a ref of another device or owner kind is unsupported_scope, a ref whose name differs is target_changed before any write, a missing parameter target_not_found, a Grid module ref on a device without a Grid kind_mismatch (inside a chain only the device own parameters work), the same parameter in two slots invalid_params, several same-named preset pages ambiguous_name, an unlicensed device unsafe_state. A changed label alone remaps the slot. The result carries ref, page {name, kind, visible, pageIndex}, created, slots and operations; pages may lag the write (read devices.remote.get). After the first dispatch any failure is unknown; devices.remote.delete removes a page left empty.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  | The device (a device ref from devices.list: a root device or a device inside a chain), or a track's Track Controls for a track (master: project) Remote Controls page. |
+| `name` | string | yes |  | length ≥ 1, length ≤ 256 | Page name shown in the device's Remote Controls page list; kept verbatim. The page of that name is changed, or created when there is none. |
+| `slots` | [RemoteSlot](#remoteslot) \| null[] | yes |  | items ≥ 1, items ≤ 8 | Slot k is entry k (0..7): {parameter, label?} or null for an empty slot; later slots are left empty. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "name": "Macros", "slots": [{"parameter": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "M"}, "id": "VALUE"}}, null]}
+```
+
+### `devices.remote.delete`
+
+*writes · host call · requires `notRecording` · inspect with `devices.remote.get`*
+
+Delete one preset Remote Controls page by its ref (one devices.remote.define made, or one added by hand with Add New Page). Device, module and plugin pages are refused (unsupported_scope); a page that is gone is target_not_found, another page at that index target_changed. One native undo step; the result verifies the page is gone and lists the remaining page names. Same safety and version gate as devices.remote.define. The result verifies the page is no longer listed (outcome applied).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [RemotePageRef](#remotepageref) | yes |  |  | The preset Remote Controls page to delete: its ref from devices.remote.define or devices.remote.get. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "remotePage", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "index": 1, "name": "Macros"}}
+```
+
+### `grid.describe`
+
+*read-only · client-side, no host call*
+
+Bitwig's own built-in documentation for Grid modules, read offline from the local Bitwig install (client-side; no host call, nothing bundled). Read it before using an unfamiliar module: description, keywords, category, per-port and per-parameter notes (best-effort match to the module catalog ports/parameters) and rawEntries (every resource entry for the module id). type=<display name or typeId> returns one module; query=<keywords> returns ranked matches (limit 1..50, default 10). lang en|de|es|fr|ja|ko|zh. installationRoot overrides $BITWIG_INSTALLATION_ROOT, the install of $BITWIG_API_JAR, then /opt/bitwig-studio. Also merges the bundled schema: footprint {width,height}, per-parameter kind/unit/minimum/maximum/default/options and rawScale (how raw maps to the display; status verified|measured|unverified). Query matches carry category and match category names (query=filter lists the Filter modules). Covers the module set of the bundled schema for the connected host (offline: the newest supported); unmapped modules say so. type returns {name, typeId, resourceId, description, keywords, category, categoryDescription, ports[{key, name, direction, description?}], parameters[{id, name, description?}], rawEntries, revisions?}. Module names map to resource ids by normalized name; port and parameter notes are matched best-effort by key or name, so a missing description does not mean the item is undocumented: check rawEntries. A module with no resource entry has resourceId null; a missing resources folder fails invalid_params naming installationRoot. Keys missing in lang fall back to English.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `type` | string |  |  | length ≥ 1, length ≤ 128 | Module display name (e.g. 'Select In') or typeId; exactly one of type or query. |
+| `query` | string |  |  | length ≥ 1, length ≤ 256 | Keywords ranked against module names, descriptions and keywords. |
+| `lang` | en\|de\|es\|fr\|ja\|ko\|zh |  |  |  | Documentation language (default en). |
+| `limit` | integer |  |  | ≥ 1, ≤ 50 | Maximum query matches (default 10). |
+| `installationRoot` | string |  |  | length ≥ 1, length ≤ 4096 | Bitwig install directory containing resources/localization; default $BITWIG_INSTALLATION_ROOT, the install of $BITWIG_API_JAR, then /opt/bitwig-studio. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"type": "Select In"}
+```
+
+```json
+{"query": "random trigger", "lang": "en"}
+```
+
+### `grid.apply`
+
+*writes · client-side, no host call*
+
+Declarative, re-appliable patch for ONE Grid device, composed client-side from the grid.* methods (not a host method). Spec: target (a device ref from devices.list), modules=[{name, type|typeId, x, y, params?}], connections=[{from:'module name.OUT', to:'module name.IN'}] (split on the last '.'), optional namespace, prune, dryRun. Identity is the unique non-empty customName: existing modules are reused (type must match), missing ones inserted by typeId (batches of 16), renamed, then moved to x/y after all inserts. params: raw value, {display:'1.2 kHz'} or {label:'16th'} (enum); equal values are skipped. Wrong cables are set (one source per input); unlisted inputs are left alone. prune=true disconnects them and deletes modules whose customName starts with namespace but are absent from the spec; unnamed and out-of-namespace modules are never deleted. Prune never cuts inputs of declared modules outside the namespace unless allowOutsideDisconnect=true (warnings name both ends). external=['X: sum',...] lists live modules the cables may reference without declaring them (must exist; never moved, retyped or pruned); grid.export produces a spec of an existing patch (the same refs replay after an extension restart), unnamed modules match by their generated name '_<type>_<x>_<y>'. modules:[] with prune+namespace empties the namespace. pruneAll=true (no namespace) manages the whole device instead: deletes every undeclared module (unnamed too; external excepted), replaces retyped names and disconnects undeclared inputs, deletes first, all listed in the dryRun plan and warnings; use dryRun first (mutually exclusive with namespace and allowOutsideDisconnect; implies prune and replace). Use ONE spec per Grid device, sections as namespaces inside it: two specs sharing a namespace with prune delete each other's modules. String params (Comment TEXT) are written too. replace=true (spec or per module) swaps an existing same-name module of another type in place (Bitwig's Replace Module: cords on port keys both types have stay; others are dryRun plan.droppedConnections). A Sampler entry may carry sample:{file} (.multisample/.sfz; plain audio is refused), a Wavetable wavetable:{file} (.wt): loaded on insert, or reloaded with replace:true (the same module, parameters back to the loaded defaults, then the spec's params and cords written again); the file is not read back, so grid.export does not show it and a re-apply leaves existing content alone (a warning says so) unless replace:true. Replace steps report connectionsKept, connectionsDropped and sameModule, a file with fileContentReadBack:false; a replace and the rename after it are two Undo steps; dropped cords on ports the new type lacks are also a warning. Use a delimited namespace like 'H: ' (prefix match). Reusable blocks: blocks={name:{params?:{p:default}, modules, connections?}} + instances=[{block, prefix?, dx?, dy?, args?}] expand before validation (names prefix+local, positions +dx/dy, whole-value '${p}' in params filled from args/defaults, numbers stay numbers; no nesting; cables to/from instances use expanded names; result maps instances to module names). {display:'3 ms'}/'0.5 s' also works for the listed time parameters (AD/ADSR/AR/Pluck envelopes, Logic Delay, Gate Length, Lag, ...; converted to raw client-side), others need raw. Also converted client-side per grid.describe parameters[].rawScale: '-12 st' (Transpose, oscillator PITCH/PITCH_MOD), '-6 dB'/'50 %' (Amplify, Mixer LEVEL), Hz/kHz (filter CUTOFF; Clock; LFO/S&H LFO RATE with TIMEBASE Hertz/Kilohertz set in the same module), % (Chance, SVF RESONANCE, Mod Delay FEEDBACK), ms (All-pass Delay); works for zero defaults and range-checks. Result notes carry measured behaviour for the types used, and warnings also flag a raw oscillator DETUNE write below 0.5 in magnitude (raw = cbrt(Hz), so raw 0.25 is about 0.02 Hz; {display:'1.5 Hz'} converts and does not warn). Order: validate, prune deletes, moves (collision-free), inserts by typeId (each batch renamed immediately, so a partial batch never leaves unnamed modules; after an unknown outcome they are listed in unnamedModules), re-read and move what reflow displaced, parameters (batches of 64, compare-and-set from a fresh read), connections (batches of 32). The whole spec is validated first (types, ports, parameter ids, did-you-mean) and a failure writes nothing; offline against the bundled schema of the connected host, else against the live module catalog. Stops at the first error or non-success outcome, never retries; returns outcome (worst of what it did; already_matched when nothing needed writing), applied, alreadyMatched, steps, moduleIds, params ({'module name.PARAMETER': the display the host read back after the write}, so a display write such as '800 Hz' is checked in the same call), plus reason, failure {phase, method, response} (method is an agent-callable method, or the step name when an internal building block failed) and notReached when stopped (an unknown outcome is inspected with grid.export, a held topology change released with ack <id>). dryRun carries no outcome: dryRun:true, planned counts and plan (moves of inserted modules are decided after insertion); it also reads the target and fails closed on a null customName. Partial mode: a module entry without type or typeId is {name, params} only and sets those params on the live module of that name (the same value forms; x, y and replace are refused, and so are prune, pruneAll and replace anywhere in the spec); it never inserts, moves or retypes: use it for one change such as {name:'F: lp', params:{CUTOFF:{display:'800 Hz'}}}. Params may be step arrays {steps:[...]} (Steps/Pitches/Gates/Probabilities/Accents; Pitches in Grid pitch units: 0 = MIDI 60, 1 semitone = 1/120, 1 octave = 0.1) and top-level voicing:{voices,voiceStacking,monoMode,...} converges a Poly Grid's voicing (only differing fields written; a Note/FX Grid is invalid_params before any write). Step arrays hold 1..256 entries within -128..128 (checked offline); arrayLength is checked against the live row, equal prefixes are skipped and entries beyond the list stay unchanged. String params hold at most 1024 UTF-16 units. Warnings flag known traps (ignored phase cable with DEVICE_PHASE on, filter KEYTRACK in a Poly Grid, unconnected or dead-end modules, PITCH_MOD 0); a real build returns diagnosticsMarker: pass it as diagnostics.get sinceMarker to see rejections after the build (grid_rejected bursts DURING the build are expected). dryRun returns the plan only (read-only, dryRun:true) plus wouldFail: what a real apply would certainly be refused for ({reason, message}: transport state (unsafe_state: recording, automation write, or playing when the spec inserts, deletes, renames, moves or rewires), unreachable target (then plan is empty)); display writes the host converts itself are warnings. A dry run is optional for an ordinary apply (a bad spec writes nothing) and worth it before prune, pruneAll or replace. After a failure fix the cause and re-apply. Transport: recording and automation write must be off for every apply. A spec that inserts, deletes, renames, moves or rewires needs a stopped transport; one that only changes parameter values, step arrays, voicing or partial entries runs while playing. Needs a complete bounded graph of at most 4096 modules and a device ref target from devices.list. Never retry an unknown outcome: inspect with grid.export. A native setter/callback failure, or an insertion whose later graph check disagreed, holds topology edits on that one device only (other devices and project.save keep working): its writes are refused unresolved until you inspect with grid.export and ack its id grid:<device> (status holds list it; ack re-checks the graph first); no Bitwig restart.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | The Grid device: a device ref from devices.list. |
+| `modules` | [GridApplyModule](#gridapplymodule)[] |  |  | items ≤ 1024 | Declared modules; [] only with prune=true and a namespace (empties the namespace), or with instances. |
+| `blocks` | object |  |  |  | Reusable sub-patches: {name: {params?, modules, connections?}}; expanded by instances before validation. |
+| `instances` | [GridApplyInstance](#gridapplyinstance)[] |  |  | items ≤ 1024 | Copies of blocks: {block, prefix?, dx?, dy?, args?}. Module names become prefix+local name, positions shift by dx/dy; cables from/to an instance use the expanded names. |
+| `connections` | [GridApplyConnection](#gridapplyconnection)[] |  |  | items ≤ 4096 | Cables between declared modules; one source per target input. |
+| `namespace` | string |  |  | length ≥ 1, length ≤ 1024 | customName prefix (e.g. 'H: ') that prune may delete from. |
+| `prune` | boolean |  |  |  | Also disconnect unlisted inputs of declared modules inside the namespace and delete namespace modules absent from the spec. Inputs of declared modules outside the namespace are kept (warning names both ends) unless allowOutsideDisconnect. |
+| `pruneAll` | boolean |  |  |  | Opt in to managing the WHOLE device (mutually exclusive with namespace): delete every module the spec does not declare (unnamed ones too; `external` excepted), replace same-named modules of another type (as replace:true), and disconnect every undeclared input. Deletes run first; all of it is listed in the dryRun plan and warnings. Use dryRun first. |
+| `allowOutsideDisconnect` | boolean |  |  |  | With prune and a namespace: also disconnect unlisted inputs of declared modules outside the namespace (listed by name in warnings and the dryRun plan). |
+| `external` | string[] |  |  | items ≤ 1024, each length ≥ 1, each length ≤ 1024 | Names of live modules this spec only wires to or from (e.g. 'X: sum'); they must exist, are used in connections like declared modules, and their type, position and params are never touched; never pruned. |
+| `dryRun` | boolean |  |  |  | Return the plan without writing anything. |
+| `replace` | boolean |  |  |  | Default for every module: replace an existing same-named module of another type instead of refusing. |
+| `voicing` | [GridVoicingFields](#gridvoicingfields) |  |  |  | Poly Grid device voicing to converge to (voices, voiceStacking, monoMode, ...); only differing fields are written; refused before any write on Note/FX Grid. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "modules": [{"name": "B: osc", "type": "Union", "x": 0, "y": 0}, {"name": "B: lp", "type": "SVF", "x": 4, "y": 0, "params": {"TYPE": {"label": "Low-pass"}, "KEYTRACK": 0, "CUTOFF": {"display": "800 Hz"}, "RESONANCE": {"display": "20 %"}}}, {"name": "B: env", "type": "ADSR", "x": 8, "y": 0, "params": {"RELEASE": {"display": "150 ms"}}}, {"name": "B: out", "type": "Audio Out", "x": 12, "y": 0}], "connections": [{"from": "B: osc.OUT", "to": "B: lp.IN"}, {"from": "B: lp.OUT", "to": "B: env.IN"}, {"from": "B: env.OUT", "to": "B: out.IN"}], "pruneAll": true}
+```
+
+### `grid.probe`
+
+*writes · client-side, no host call*
+
+Listen to one Grid output port (client-side, Linux/PipeWire; composed from the Grid reads, audio.capture and audio.analyze, with temporary cable edits). Snapshots the cables into every Audio Out of the device, rewires the probe port '<module name>.<OUT port>' to one existing Audio Out (the one already wired, else the first; the others are disconnected; no module is created), records seconds (0.2..1800) from the start of the arrangement, restores every cable by compare-and-set (an input someone else changed meanwhile is left alone) and returns audio.analyze of mode probe|mono_pitch|onsets|level|bands (bands = band balance + spectral peaks with note names: use it for steady/noisy sources mono_pitch cannot pitch). outPath (+overwrite) keeps the recorded WAV, otherwise it is deleted. Needs audio.route silent unless allowAudible, recording and automation write off (a playing transport is stopped; it stays stopped). A restore that cannot finish returns outcome unknown (reason job_failed) with left (inputs still changed, with their original source) or, when the graph could not be read, originally plus restoreError: reconnect them first (grid.apply). A capture or analysis error is returned after the restore. Never retried. Returns outcome applied with port, audioOut, cablesChanged, restored:true, capture, analysis and transportStopped. Read the Grid first (grid.export) for names.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | The Grid device: a device ref from devices.list. |
+| `port` | string | yes |  | length ≥ 3, length ≤ 1024 | '<module name>.<OUT port key>' of a module in this device, e.g. 'H: lead.OUT'; the name is the customName (or generated name) from grid.export. |
+| `seconds` | number | yes |  | ≥ 0.2, ≤ 1800 | Recording length. |
+| `mode` | probe\|mono_pitch\|onsets\|level\|bands | yes |  |  | audio.analyze mode run on the recording. bands = band balance plus spectral peaks (Hz, note name, cents) for steady or noisy sources that mono_pitch cannot pitch. |
+| `allowAudible` | boolean |  |  |  | Record without audio.route silent (the probed signal is audible). |
+| `outPath` | string |  |  | length ≥ 1, length ≤ 4096 | Keep the recorded WAV here (absolute .wav path); otherwise it is deleted after analysis. |
+| `overwrite` | boolean |  |  |  | With outPath: replace an existing file; refused by default. |
+| `key` | string |  |  |  | bands: e.g. 'F:aeolian', adds in-key chroma share. |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | mono_pitch: adds 16th-grid positions. |
+| `skipSeconds` | number |  |  | ≥ 0, ≤ 3600 | Ignore audio before this time. |
+| `method` | flux\|envelope |  |  |  | onsets/mono_pitch onset detector (default flux). |
+| `threshold` | number |  |  | ≥ 0.01, ≤ 0.9 | onsets/mono_pitch sensitivity. |
+| `windowSeconds` | number |  |  | ≥ 0.01, ≤ 60 | level: window length; bands: window length (default 8). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "port": "H: osc.OUT", "seconds": 4, "mode": "mono_pitch"}
+```
+
+### `grid.export`
+
+*read-only · client-side, no host call*
+
+Read ONE Grid device (all pages) as a grid.apply spec plus what a spec cannot carry (client-side, read-only; it writes no file: pipe the result or keep structuredContent). Use it to work on an existing patch: edit the spec, apply it back; the spec holds only names, so a saved export replays after an extension restart. Result: spec (modules by customName, type, x, y, params with raw values, enum as {label}, string and step arrays included; cables as 'name.PORT' pairs; voicing on Poly Grid), refs ({module name: gridModule ref}, for parameter refs in automation, modulation and devices.remote.define), sizes ({module name: [width, height]}, measured by the host in Grid cells), unnamed (modules without a unique customName carry the generated name '_<type>_<x>_<y>', which grid.apply matches) and warnings. includeParams: changed (default; differs from the bundled schema's defaults) | all | none. namespace exports only that prefix; cables to/from other modules turn into `external` names. Applying the export to the same device is already_matched. Pages internally (params in pages of 64); fails with not_ready rather than return part of a device. Also returns moduleCount, connectionCount and includeParams; no outcome (nothing is written). A module without a unique customName cannot be matched by name: rename modules sharing a customName first. With namespace the spec carries only that prefix, namespace, and external (the outside modules the kept cables reference).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | The Grid device: a device ref from devices.list. |
+| `namespace` | string |  |  | length ≥ 1, length ≤ 1024 | Export only modules whose customName starts with this; cables to/from other modules become `external` names. |
+| `includeParams` | changed\|all\|none |  |  |  | changed (default): params differing from the bundled schema's defaults; all; none. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "includeParams": "changed"}
+```
+
+### `grid.render`
+
+*writes · client-side, no host call*
+
+Draw ONE Grid device's layout to an image file, composed client-side from the Grid reads (not a host method; read-only toward Bitwig, writes only outPath). Use it to see what you built when the Grid editor is not visible. target (device ref) plus outPath (absolute; refused if it exists unless overwrite=true), fileType svg (default) or png (rsvg-convert, else magick, else error), optional namespace (customName prefix to highlight, others dimmed), showConnections (default true), scale 0.25..4. Modules are coloured by category, Label modules are section headers, Comment modules show their text, cables run from output to input side. Returns outcome applied with verification file_readback (the file read back; unknown/readback_mismatch otherwise), outPath, bytes, imageSize and a layout summary: moduleCount, connectionCount, boundingBox (cells), categories, overlaps (pairs of modules sharing cells, capped at 50, with overlapCount), unconnected modules (capped; Label and Comment excluded), sections inferred from 'P: ' name prefixes with bounding boxes, density (occupied cells / bbox cells). Reads all pages (structure only; parameters only for Comment TEXT); fails with not_ready rather than draw part of a device.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  | The Grid device: a device ref from devices.list. |
+| `outPath` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute normalized path of the image to write; refused if it exists unless overwrite=true. |
+| `fileType` | svg\|png |  |  |  | svg (default) or png (needs rsvg-convert or magick on PATH). |
+| `overwrite` | boolean |  |  |  | Replace an existing file at outPath. |
+| `namespace` | string |  |  | length ≥ 1, length ≤ 1024 | customName prefix to highlight; other modules are dimmed. |
+| `showConnections` | boolean |  |  |  | Draw cables (default true). |
+| `scale` | number |  |  | ≥ 0.25, ≤ 4 | Image scale factor (default 1). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "G"}, "index": 0, "name": "Grid"}, "outPath": "/tmp/grid.svg"}
+```
+
+### `modulators.list`
+
+*read-only · host call · rows under `modulators`*
+
+Read the modulators of one root device (the Modulators section of a device) in a single call, without selection: per modulator its ref, typeId, name, x/y, parameters (parameter ref and value {value, display, kind, minimum, maximum, options?}; a Steps modulator's step array is one parameter, ref id such as DATA, with value {kind: steps, values: every step, arrayLength, minimum, maximum}, written with modulators.steps.set), read-only string-panel rows, and outputs with their mappings (target parameter ref, amount in the target's own value units, modulationRange: the target's whole span in those units, depth: amount / modulationRange, transfer, enabled). offset 0..100000 and limit 1..128 (default 64) page the modulators. complete=false lists unsupported controls; sidechains lists the ids of a modulator's sidechain source choosers (Note Sidechain's SOURCE, Audio Sidechain's SIDECHAIN): devices.sidechain.get lists each with the sidechain ref (modulatorId) devices.sidechain.set takes, track_notes for a Note Sidechain; contentsAvailable=false means the modulator was never opened; a mapping target outside the device is {location, path, parameterId}. Discover target with devices.list, or pass a track's Track Controls for the modulators of its track header (the master track's are the project's).  Also returns parent, count, window {offset, limit, total, returned} and nativeMutation false; complete is false for a partial page, unmaterialized contents or unsupported controls (listed in unsupported). A Steps modulator Step Count control (STEPS, 16 by default) is a separate integer parameter and does not cut values; its trigger controls (CLEAR_TRIGGER, RANDOM_TRIGGER, NUDGE_LEFT, NUDGE_RIGHT) stay in unsupported. A mapping target for another control of the device or of something else is {location: device or external, path, parameterId}. Controls are written with parameters.set (owner kind modulator). Work limits: 4096 primary members, 256 direct children per modulator, 256 mappings per output, 1024 UTF-16 units per native text; overflow is out_of_bounds, never clipped. Secondary and nested modulators are not covered. A track's Track Controls ref is the controls of tracks.get; the master track's are the project's.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  | The root device whose modulators to read, or a track's Track Controls. |
+| `offset` | integer |  | `0` | ≥ 0, ≤ 100000 |  |
+| `limit` | integer |  | `64` | ≥ 1, ≤ 128 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "offset": 0, "limit": 64}
+```
+
+### `modulators.describe`
+
+*read-only · client-side, no host call*
+
+Bitwig's own in-app help for device modulators, read offline from the local install (client-side; no host call). With type, one modulator: description, category, keywords, per-control help (docKey, title, description) and the shared help; without it, every type with name, category and one-line description (query ranks them by name, category, keywords and description, e.g. 'random', 'envelope'). Live kinds, ranges and values are not in these files: read them with modulators.list after inserting. Per-control documentedValues are marked unverified.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `type` | string |  |  | length ≥ 1, length ≤ 128 | Modulator type name, e.g. 'Beat LFO': its help with per-control texts. Omitted lists every type. |
+| `query` | string |  |  | length ≥ 1, length ≤ 256 | Keywords ranked against names, categories, descriptions and keywords, instead of type. |
+| `lang` | en\|de\|es\|fr\|ja\|ko\|zh |  |  |  | Documentation language (default en). |
+| `installationRoot` | string |  |  | length ≥ 1, length ≤ 4096 | Bitwig install directory; default $BITWIG_INSTALLATION_ROOT, the install of $BITWIG_API_JAR, then /opt/bitwig-studio. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"type": "Beat LFO"}
+```
+
+```json
+{"query": "envelope follower"}
+```
+
+```json
+{}
+```
+
+### `modulators.get`
+
+*read-only · host call*
+
+Read one modulator, in the same row shape as modulators.list: target is a modulator ref from modulators.list or modulators.insert.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ModulatorRef](#modulatorref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}}
+```
+
+### `modulators.insert`
+
+*writes · host call · requires `stopped` · inspect with `modulators.list`*
+
+Add one device modulator to the device `to`, or to a track's Track Controls (a track modulator; on the master track a project modulator) (typeName from modulators.describe, e.g. Random, Steps, Beat LFO, ADSR) after the existing ones, via Bitwig's own modulator-browser insertion. Returns the new row with its ref after verifying membership and type. Inserting a type the device already has renames the existing one (LFO becomes LFO 1): refs read before are target_changed, so read modulators.list again. Verified by membership equal to the previous list plus exactly one modulator of the type. params {name or id: value} sets its controls and map [{target, amount or depth, ...}] maps it in the same call (modulators.get names, parameters.set values, modulators.map fields); entries has one step each, and once the insert applied the result keeps its ref and, if a later step failed, next: finish with parameters.set / modulators.map on that ref, never repeat the insert. Needs a stopped, nonrecording, nonautomation transport. Never retry an unknown outcome: read modulators.list.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `to` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  | The root device, or a track's Track Controls, to add a modulator to; it is appended after the others. |
+| `typeName` | string |  |  | length ≥ 1, length ≤ 128 | Modulator type name from modulators.describe, e.g. 'Random' or 'Beat LFO'; exactly one of typeName or typeId. |
+| `typeId` | string |  |  |  | Native modulator type UUID (the typeId of a modulators.list row); exactly one of typeName or typeId. |
+| `params` | object |  |  |  | Initial control values by name or id (as modulators.get names them, or its ref id such as ATTACK): the raw value, {display} or {label}, set with parameters.set right after the insert. |
+| `map` | [InitialMapping](#initialmapping)[] |  |  | items ≥ 1, items ≤ 64 | Mappings from the new modulator, made after params. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "typeName": "Random"}
+```
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "typeId": "bf29a7b0-91dc-4851-8a94-c63f358f3cda"}
+```
+
+```json
+{"to": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "typeName": "LFO", "params": {"Rate": -0.60206}, "map": [{"target": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef02-2345-6789-abcd-0123456789ab", "name": "AD"}, "id": "DECAY"}, "depth": 0.3}]}
+```
+
+### `modulators.delete`
+
+*writes · host call · requires `stopped` · inspect with `modulators.list`*
+
+Delete one device modulator (and its mappings) with Bitwig's native undoable delete: target is a modulator ref. Membership is verified afterwards. Stopped transport required; never retry an unknown outcome. Verified by membership equal to the previous list minus the deleted one.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ModulatorRef](#modulatorref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}}
+```
+
+### `modulators.steps.set`
+
+*writes · host call · inspect with `modulators.get`*
+
+Write a Steps modulator's step values: target is the parameter ref of the step array from modulators.list/get (the parameters entry whose value.kind is steps, id such as DATA), values the steps from step 0 (1..256 numbers within -1..1, the Steps sliders' range, as value.minimum/maximum report; outside it nothing is written; 32-bit floats, nothing clamped; steps beyond the list stay; longer than value.arrayLength is out_of_bounds). expect {values} compares the live steps over its own length first (stale: target_changed, observed {value} the whole array). The whole array is replaced in one native operation and read back exactly: applied (previousValues), already_matched, or unknown when it does not read back; never retry an unknown outcome. Needs recording and automation write off (a playing transport is fine).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ModulatorParameterRef](#modulatorparameterref) | yes |  |  | The step array's parameter ref: the ref of a modulators.list parameters entry whose value.kind is steps. |
+| `values` | number[] | yes |  | items ≥ 1, items ≤ 256, each ≥ -1.0, each ≤ 1.0 | The steps to write from step 0, 1..256 numbers within -1..1, the Steps sliders' range (outside it is out_of_bounds, nothing written); steps beyond the list stay, a list longer than arrayLength is out_of_bounds. |
+| `expect` | [StepsExpect](#stepsexpect) |  |  |  | The live steps from step 0 over its own length, as modulators.list reads them; a different one writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef03-2345-6789-abcd-0123456789ab", "name": "Random"}, "id": "DATA"}, "values": [0.5, -0.5, 0.25, 0], "expect": {"values": [0, 0, 0, 0]}}
+```
+
+### `modulators.map`
+
+*writes · host call · requires `stopped` · inspect with `modulators.get`*
+
+Set a modulation mapping from a modulator output to a control, whether or not one exists: source is a modulator ref, target a parameter ref of the device itself, a Grid module or another modulator of it (from parameters.list, grid.export refs or modulators.list), one of its Remote Controls (devices.remote.get; the parameter the control drives is mapped, which may belong to a device inside it, such as Polymer's filter), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach (else unsupported_scope), amount in the target's own value units (not normalized: measured on Polysynth Pitch on 6.1.4 and 6.1.7, 0.5 is half a semitone), at most the target's modulationRange (not clamped), or instead depth -1..1, a fraction of the target's whole span (0.25 is a quarter of the control's range in any units; written as depth x modulationRange). An omitted transfer or enabled keeps an existing mapping's value (a new mapping gets linear, enabled). outputId may be omitted for single-output modulators. expect {amount} compares the current mapping first. From a Track Controls modulator target may be any device parameter, a track's volume or pan, or a control of another of its modulators, as far as Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project; else unsupported_scope); Grid module controls and other devices' modulators are not such targets yet. Uses Bitwig's undoable modulation add; verified by exact mapping readback. Stopped transport required; never retry an unknown outcome. Exactly one of amount or depth (else invalid_params); an amount beyond modulationRange is invalid_params, and a target whose range is not a positive finite span refuses depth. Polarity is not a mapping property but a modulator parameter (an LFO bipolar switch). A pair Bitwig refuses (a modulator modulating itself) is unsupported_scope. For a Remote Controls target the page shown name is compared (another name is target_changed, an empty slot target_not_found). A missing modulator, output or control is stale/target_not_found; a changed name or amount is target_changed with current. Results carry ref (the target), previousMapping and mapping. Unmaterialized contents are native_unavailable.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `amount` | number |  |  |  | Modulation depth in the target's own value units, not normalized (measured audibly on Polysynth Pitch on Bitwig 6.1.4 and 6.1.7: semitones, so 12 is an octave); negative inverts. Up to the target's modulationRange (its whole span in those units, read back on each mapping); beyond it rejects, nothing is clamped. Exactly one of amount or depth. |
+| `depth` | number |  |  | ≥ -1, ≤ 1 | Modulation depth as a fraction of the target's whole span (its modulationRange), -1..1: 0.5 sweeps half of the control's range whatever its units, so 0.25 on a filter cutoff is a quarter of its range; negative inverts. The extension writes depth x modulationRange as the amount; the mapping reads back both. Exactly one of amount or depth. |
+| `source` | [ModulatorRef](#modulatorref) | yes |  |  | The modulator whose output is mapped. |
+| `outputId` | string |  |  | length ≤ 1024 | Source output id from modulators.list; may be omitted when the modulator has exactly one output. |
+| `target` | [GridParameterRef](#gridparameterref) \| [ModulatorParameterRef](#modulatorparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [RemoteParameterRef](#remoteparameterref) \| [MixerParameterRef](#mixerparameterref) | yes |  |  | A parameter ref: of the device itself (parameters.list), of its Grid modules (grid.export) or modulators (modulators.list), one of its Remote Controls (devices.remote.get: the parameter the control drives, also one of a device inside it, such as Polymer's filter cutoff), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach. From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project). |
+| `expect` | [MappingExpect](#mappingexpect) |  |  |  | Compares the current mapping amount first; a different one writes nothing. |
+| `transfer` | linear\|rectify_pos\|rectify_neg\|abs_linear\|inv_abs_linear\|cubic\|inv_cubic |  |  |  | linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear. |
+| `enabled` | boolean |  |  |  | Omitted keeps an existing mapping's state; a new mapping is enabled. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"source": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}, "target": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef02-2345-6789-abcd-0123456789ab", "name": "AD"}, "id": "DECAY"}, "amount": 0.5}
+```
+
+```json
+{"source": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}, "target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "CONTENTS/PID1a", "name": "Cutoff"}, "depth": 0.25}
+```
+
+```json
+{"source": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}, "outputId": "from-modulators.list", "target": {"kind": "parameter", "owner": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef03-2345-6789-abcd-0123456789ab", "name": "Random"}, "id": "from-modulators.list"}, "amount": -0.25, "transfer": "cubic", "expect": {"amount": 0.5}}
+```
+
+### `modulators.unmap`
+
+*writes · host call · requires `stopped` · inspect with `modulators.get`*
+
+Remove one modulation mapping (Bitwig's undoable Clear modulation): source is a modulator ref, target the mapped parameter ref. expect {amount} compares the current mapping first. Verified by readback. Stopped transport required. A mapping that is not there is already_matched. A stale or changed source or amount is reported as for modulators.map.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | [ModulatorRef](#modulatorref) | yes |  |  | The modulator whose output is mapped. |
+| `outputId` | string |  |  | length ≤ 1024 | Source output id from modulators.list; may be omitted when the modulator has exactly one output. |
+| `target` | [GridParameterRef](#gridparameterref) \| [ModulatorParameterRef](#modulatorparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [RemoteParameterRef](#remoteparameterref) \| [MixerParameterRef](#mixerparameterref) | yes |  |  | A parameter ref: of the device itself (parameters.list), of its Grid modules (grid.export) or modulators (modulators.list), one of its Remote Controls (devices.remote.get: the parameter the control drives, also one of a device inside it, such as Polymer's filter cutoff), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach. From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project). |
+| `expect` | [MappingExpect](#mappingexpect) |  |  |  | Compares the current mapping amount first; a different one writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"source": {"kind": "modulator", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "LFO"}, "target": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef02-2345-6789-abcd-0123456789ab", "name": "AD"}, "id": "DECAY"}, "expect": {"amount": 0.5}}
+```
+
+### `launcher.list`
+
+*read-only · host call · rows under `slots`*
+
+List the launcher slots of one track across every scene: rows {ref (slot), clip (clip ref, only when occupied), hasContent, playing, queued, recording, recordingQueued, selected}. selected marks the slot of the UI cursor clip (null if not yet observed); notes.* calls move that selection. Scenes are read in windows of 16; if the deadline passes first the result has complete=false and next={sceneOffset}: call again with it. Does not select or move the cursor.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `sceneOffset` | integer |  |  | ≥ 0, ≤ 2147483647 | First scene to read, from a previous result's next; scenes are read 16 at a time. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `launcher.stop`
+
+*changes state, not content · host call · inspect with `launcher.list`*
+
+Stop launcher playback on one track, or with target "all" on every track (Bitwig's Stop Playback of All Tracks); does not delete clips or stop the transport. A stopped track renders silent until launcher.returnToArrangement. Bitwig queues a stop first; the call waits for it. Every track observed stopped: outcome applied; still queued when the observation window ends: outcome sent, observe again before dependent edits. "all" reads back the tracks of the track window (tracks[], complete=false when the project has more, then at most sent). No stop or queue observed: outcome unknown (reason not_observed); never blindly retry. With at it stops exactly on that beat (see at). Each track result carries ref and playbackState: stopped (stopped from the launcher, renders silent), queued (queued for stop), launcher (a slot of the observed scene window plays or is queued), arranger, or not_observed before the track's observers reported. The track window includes effect tracks and Master.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) \| string | yes |  | = "all" | A track ref from tracks.list, or "all" for every track of the project. |
+| `at` | number |  |  | ≥ 0 | Beat (quarter notes) at which it takes effect. The call sends it half a step of the project's default launch quantization (transport.get defaultLaunchQuantization; use 1 or 1/2 bar) before at, launching with that quantization, so Bitwig starts or stops it exactly at at. applied only when it is seen queued, then in effect within half a step after at; sent when never seen queued; else unknown (readback_mismatch: it may have landed a step late), as when the transport stops (unsafe_state) or the position jumps back (out_of_bounds) after the send. Needs the transport playing, a quantization other than none, at on its grid (steps of bars of the current time signature from beat 0), inside the arranger loop when it is on, at least a quarter step ahead, and the wait inside timeoutMs; else nothing is sent. Calls with at in a batch are a performance plan; launch several clips on one beat with a scene. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+```json
+{"target": "all"}
+```
+
+```json
+{"target": "all", "at": 128}
+```
+
+### `launcher.returnToArrangement`
+
+*changes state, not content · host call · inspect with `launcher.list`*
+
+Return one track, or with target "all" every track, from the launcher to Arranger playback (Bitwig's Switch Playback to Arranger; immediate, no launch quantization): playing launcher clips stop and a track stopped from the launcher follows the arranger again, so export.audio renders the arranger. outcome applied when every track reads back playbackState arranger (not stopped, no launcher clip playing or queued); complete=false (launcher clips beyond the observed scene or track window) gives at most sent. Not observed: unknown (not_observed); never retry. complete=false also when a launcher clip could play in a scene outside the observed scene window. The result is as launcher.stop, plus complete for a single track.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) \| string | yes |  | = "all" | A track ref from tracks.list, or "all" for every track of the project. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": "all"}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `clips.get`
+
+*read-only · host call*
+
+Read exact launcher clip timing and Next Action settings of one clip: loop {length}, play and loop starts, nextAction fields, in the shape clips.set writes. Source-bound native model access; no cursor selection. launchQuantization, launchMode and useLoopStartAsQuantizationReference are not read back here (they need the clip selected): the per-field outcomes of clips.set are their evidence. Launcher timing (playStart, playStop, loop start) and loopEnabled are read-only: only the loop length is written (clips.set). Arranger clips are read with arranger.list. Requires the inspected Bitwig 6.1.4 JAR. Readback is not playback or persistence proof.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}}
+```
+
+### `clips.insert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `launcher.list`*
+
+Create a named MIDI clip in an EMPTY launcher slot (to: a slot ref from launcher.list, scene included; loop {length} sets loop length and playback stop) or on an instrument track's arranger timeline (to {track, start}, length; refused on overlap, never overwrites). Optional notes are written in the same call and must fit the length. A note is {beat, pitch, velocity 1..127, duration, channel (omitted = 0)}, the record notes.get reads, plus operators (chance, velocitySpread, releaseVelocity, repeat, recurrence, occurrence, muted) and note expressions (timbre, pressure, pan, gain, transpose; native path only), listed only when on or not default. Beats and durations are compared as Bitwig stores them (1/1048576 beat). No two notes on one channel, pitch and beat; no overlap on one channel and pitch. Every broken rule is refused at once, each with its index and a fix, and nothing is written. An expression is the value at the note's start: a write sets the point at time 0 and leaves later points, and a note that notes.set changes is written as a new note, so a multi-point expression curve drawn on it keeps only its start value (unchanged notes keep theirs). Without the native note binding an expression field is not_applied/native_unavailable before anything is selected. Launcher: the note result is noteWrite, in notes.set's shape. With the native note binding (a host status lists in supportedBitwig) the write is one Undo step (undo=one_step) and is read back natively without selecting anything (exact=true, verification=native_readback). Without it the public API writes note by note: onsets and range bounds on the 1/128-beat grid, a range inside the loop (not "all"), one onset per cell, one Undo step each (undo=per_note; more when operators are set), a write whose read the deadline cannot cover (about 0.25 s per beat) is unknown/deadline with nothing written (raise timeoutMs, up to 60000), the clip selected and read back through its note grid (exact=false, verification=api_readback). Returns the new clip's ref. A launcher create is applied only when the requested name, loop length and playback stop (set to loop.length) read back; it configures no Next Action. Without the native binding a create that is not observed writes no notes (noteWrite not_attempted) and one not read back is unknown (noteWrite not_read_back). An arranger create needs a stopped transport and a settled project and is one Undo step with its notes, read back natively (one new clip at the start, length and name; every note with its operators and expressions); an unknown one refuses further arranger writes until you inspect arranger.list and ack. An unobserved create is outcome unknown (reason not_observed): inspect, then ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `to` | [SlotRef](#slotref) \| [ArrangerDestination](#arrangerdestination) | yes |  |  |  |
+| `name` | string | yes |  | length ≥ 1, length ≤ 128 |  |
+| `loop` | [InsertLoop](#insertloop) |  |  |  | Launcher slot only: the loop length. |
+| `length` | number |  |  | ≥ 0.0078125, ≤ 65536 | Arranger position only: the clip length. |
+| `notes` | [ClipNote](#clipnote)[] |  |  | items ≥ 1 | The new clip's notes, in the record notes.get reads; they must fit the length. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "loop": {"length": 4}, "name": "Sketch"}
+```
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "loop": {"length": 4}, "name": "Sketch", "notes": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]}
+```
+
+```json
+{"to": {"track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "start": 16}, "length": 16, "name": "Verse"}
+```
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "loop": {"length": 1}, "name": "Hats", "notes": [{"beat": 0.5, "pitch": 42, "velocity": 80, "duration": 0.25, "chance": 0.7, "repeat": {"count": 2, "curve": 0, "velocityEnd": -0.3, "velocityCurve": 0}, "recurrence": {"length": 4, "mask": [false, false, false, true]}}]}
+```
+
+### `clips.import`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `launcher.list`*
+
+Import a local audio or clip file into an EMPTY launcher slot (to: a slot ref). Occupied slots reject; no overwrite option. path must be absolute and normalized, without URI, shell/path expansion or control characters. The host checks file existence/readability and refuses a .mid/.midi file (unsupported_scope): Bitwig's own MIDI import adds a track per MIDI track and asks about tempo in a modal dialog. Outcome applied reports only an observed slot content transition, not file identity or decoded audio verification; Bitwig reads the whole file first, so a long file needs a longer timeoutMs (the transition is awaited until the deadline). An unobserved insertion is outcome unknown and holds the slot until you inspect it and ack the hold; never retry it. Bitwig stretches an audio file as its Dashboard Stretch behavior says (Sync to Project by default: a 13.3 s crash came in as 14 beats, stretched from the tempo Bitwig detected) unless stretch picks sync, neutral or raw, as a drop with a modifier does. Where the native readback binds, the result's audio {events: [{stretchMode, beats, seconds, tempo}]} reads what the new clip's audio events became: tempo is the event's own tempo (null for a warped event, which has beat markers); beats over seconds shows the stretch. A stretch the host cannot drop natively is native_unavailable, nothing sent. to {track, start} puts the file on that track's arranger timeline at start (beats): the API has no arranger insertion point, so it is imported into the track's first empty launcher slot, copied to the timeline with clips.copy (any overlap is refused) and deleted from the slot with clips.delete; entries has one step each (three Undo steps). An arranger clip covering start on the track's main lane (arranger.list; an error there fails the call, nothing written) is refused (overlap) before anything is written; a copy refused otherwise still deletes the slot clip, so nothing is left. Otherwise the first step that does not succeed stops the rest and next names a launcher clip left behind. Needs an empty slot on the track (else limit_reached: add a scene) and what clips.copy needs: a stopped transport, recording/automation-write off and a settled project. Returns ref and clip of the arranger clip and file {name, seconds}: the name a clip made from the file gets and the audio's length (null for MIDI, or without the optional audio extra), to compare with the clip. Bitwig may rename the track after the file once the call returns, so track refs in the result can carry the old name: a later write with it is target_changed with current; re-read with tracks.list. stretch goes to the slot import, and audio is that import's readback. A .mid/.midi file is read client-side (Standard MIDI File, any type) and one of its tracks is written as notes: track names the file's track by index (needed when several hold notes; the refusal lists tracks {index, name, notes}). to a slot or {track, start}: clips.insert makes a new clip named after the MIDI track (else the file), in whole bars of the file's first time signature; to a clip ref (launcher or arranger): notes.set replaces that clip's notes (range all). Note rules: a note runs to its note-off; of notes starting together on one channel and pitch the longest stays (dropped counts the rest and zero-length notes), an earlier overlapping note ends where the next starts (shortened). Only notes are imported: controllers, pitch bend and program changes are not. tempo=true then sets the project tempo and time signature to the file's first (transport.set; later tempo changes are listed in file.tempos, not written). No other track, scene or setting changes and no dialog opens. Result: ref, file {name, track {index, name, notes, dropped, shortened}, meter, tempos} and entries (clip or notes, then tempo); an unknown step is held as its own call holds it, never retried.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `to` | [SlotRef](#slotref) \| [ArrangerDestination](#arrangerdestination) \| [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | An empty launcher slot (slot ref), {track, start}: the arranger timeline of that track at start (beats), or (MIDI file only) a clip ref: that clip's notes become the file's. |
+| `path` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `stretch` | sync\|neutral\|raw |  |  |  | Audio only: how Bitwig stretches the file, as a drop with a modifier picks it. sync: Sync to Project, stretched to the project tempo from the tempo Bitwig detects in the file; neutral: Original speed [neutral], stretching on at the file's own speed; raw: Original speed [Raw], never changes speed. Omitted: the Dashboard's Audio Import Stretch behavior (Sync to Project unless changed). |
+| `track` | integer |  |  | ≥ 0 | MIDI file only: the index of the file's track to import (required when several have notes). |
+| `tempo` | boolean |  |  |  | MIDI file only: true also sets the project tempo and time signature to the file's first ones. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "path": "/absolute/path/audio.wav"}
+```
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "path": "/absolute/path/crash.wav", "stretch": "raw"}
+```
+
+```json
+{"to": {"track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "start": 8}, "path": "/absolute/path/audio.wav"}
+```
+
+```json
+{"to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "path": "/absolute/path/song.mid", "track": 1, "tempo": true}
+```
+
+### `clips.set`
+
+*writes · host call · inspect with `clips.get`*
+
+Set the supplied fields of ONE existing clip; each fields entry has its own outcome and expect compares bare current values first (stale/target_changed with observed). Launcher clip: name, color (#rrggbb; Bitwig may store it one 8-bit step off per channel, which is applied and reports the stored color; a larger snap is unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields (nextAction: any of Bitwig's 21 Next Action functions, e.g. play_next, play_random, return_to_arrangement, round_robin_in_block; nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay (the Next Action Time when not linked to the loop); native, no selection), launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; options lists the host's own values) and shuffle, accent (the clip's groove: select the clip); clips.get does not report the launch and groove fields, the per-field outcomes are the evidence. Release actions and the ALT launch settings are not available. nextActionLoopCount counts loop passes while linked to the loop; Next Action times are beats. Only fields that differ from the readback are written (else already_matched); a launch field is applied only when its value callback fired and read back, else unknown (not_observed/readback_mismatch). A field the clip kind does not take is invalid_params/unsupported_scope. Arranger clip: name, length (the start stays; overlap is refused), muted (the whole clip is silent while true, notes untouched; one native Undo step, read back from the clip), and loop {start, length}, loopEnabled (arranger.list reads them), shuffle and accent (read back from the cursor clip) through the arranger cursor clip (play start and stop are not written: Bitwig's cursor-clip setters do not set them in clip time): the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip selection is set back: selectionSideEffect restored or replaced, then the play position the selection moves: positionSideEffect restored or moved. Arranger writes need a stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack. Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Result: outcome (the worst of the fields), fields {requested, observed?, outcome, reason?} per field, options (when launch fields ran) and the clip's new ref; an arranger clip is located on its lane by start and name (no clip starting there: stale/target_not_found; another name: target_changed with current), and renaming an alias renames the shared content. Never retry unknown.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  |  |
+| `name` | string |  |  | length ≥ 1, length ≤ 128 |  |
+| `color` | string |  |  | pattern `^#[0-9a-fA-F]{6}$` | "#rrggbb"; Bitwig may store it one step off per channel (applied, the stored color is reported) or snap it further (unknown/readback_mismatch). |
+| `length` | number |  |  | ≥ 0.0078125, ≤ 65536 | Arranger clip only: the timeline length; the start stays. |
+| `loop` | [SetLoop](#setloop) |  |  |  | Launcher clip: {length}. Arranger clip: {start?, length?}. |
+| `loopEnabled` | boolean |  |  |  | Arranger clip only: loop on or off. |
+| `muted` | boolean |  |  |  | Arranger clip only: mute or unmute the whole clip, as Bitwig's Mute does; arranger.list reads it. |
+| `shuffle` | boolean |  |  |  | The clip follows the project groove's shuffle. Selects the clip. |
+| `accent` | number |  |  | ≥ 0, ≤ 1 | The clip's accent amount, normalized 0..1 as the API reports it (a new clip reads 0.5). Selects the clip. |
+| `nextAction` | stop\|return_to_arrangement\|return_to_previous_clip\|play_next\|play_previous\|play_first\|play_last\|play_random\|play_other\|round_robin\|play_first_in_block\|play_last_in_block\|play_random_in_block\|play_other_in_block\|round_robin_in_block\|play_first_in_previous_block\|play_random_in_previous_block\|play_first_in_next_block\|play_random_in_next_block\|play_first_in_other_block\|play_random_in_other_block |  |  |  | Bitwig's Next Action function: stop, return_to_arrangement, return_to_previous_clip (Return to Last Clip), play_next/previous/first/last/random/other, round_robin, and the clip block ones (play_first/last/random/other_in_block, round_robin_in_block, play_first/random_in_previous/next/other_block). |
+| `nextActionEnabled` | boolean |  |  |  |  |
+| `nextActionLinkToLoop` | boolean |  |  |  |  |
+| `nextActionLoopCount` | integer |  |  | ≥ 1, ≤ 64 |  |
+| `nextActionDelay` | number |  |  | ≥ 0, ≤ 4194304 |  |
+| `launchQuantization` | string |  |  | length ≥ 1, length ≤ 4096 | One of the host's own options, listed in the result's options.launchQuantization. Selects the clip. |
+| `launchMode` | string |  |  | length ≥ 1, length ≤ 4096 | One of the host's own options, listed in the result's options.launchMode. Selects the clip. |
+| `useLoopStartAsQuantizationReference` | boolean |  |  |  | Quantize the launch to the clip's loop start. Selects the clip. |
+| `expect` | [ClipExpect](#clipexpect) |  |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "name": "Verse", "loop": {"length": 8}, "color": "#ff8800"}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "nextAction": "play_next", "nextActionEnabled": true, "nextActionLinkToLoop": true, "nextActionLoopCount": 1, "nextActionDelay": 0}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "launchQuantization": "1/4", "useLoopStartAsQuantizationReference": true}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "length": 8}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "muted": true}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "shuffle": true, "accent": 0.7}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "loopEnabled": true, "loop": {"start": 0, "length": 4}}
+```
+
+### `clips.delete`
+
+*writes · host call · requires `stopped` · inspect with `launcher.list`*
+
+Delete one clip (launcher or arranger). Needs a stopped transport, recording/automation-write off and the clip idle (else unsafe_state); an arranger delete also needs a settled project; the result has no ref. Verified by the slot being empty (launcher) or the clip absent from the lane (arranger). An arranger delete also deletes the clip's automation clips, in the same Undo step. A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. An unobserved delete is outcome unknown and holds that slot until you inspect it and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}}
+```
+
+### `clips.copy`
+
+*writes · host call · requires `notRecording` · inspect with `launcher.list`*
+
+Copy an occupied launcher clip (from) to another empty slot of the same track (to: a slot ref) or onto the same track's arranger timeline (to {track, start}; Bitwig's copy of launcher clips, any overlap is refused). Slot to slot works only within 16 scenes of the source (else unsupported_scope: copy via an empty slot within 16 scenes, or notes.get + clips.insert {notes} for MIDI clips); a taken target slot is target_exists. A copy onto the arranger is a unique copy, not an alias, as long as the clip's arrangement length. Returns the new clip's ref; nameChanged {from, to} is reported if the host renames a slot copy. Needs a stopped transport, recording/automation-write off; arranger writes also need a settled project. An unobserved copy is outcome unknown and holds that slot; never retry. An arranger clip (from: lane ref) copies onto any audio/instrument/hybrid track's timeline at to.start (a note clip needs an instrument or hybrid track, an audio clip an audio or hybrid track; any overlap is `overlap`, a wrong track kind unsupported_scope, both before anything changes), in one Undo step. Verified by native readback: one new clip at to.start with the source's length and name, and pattern identity: a copy gets its own pattern (editing it leaves the source alone); alias:true shares the source's pattern (aliasOf in the result; pattern {clips} counts the clips using the copy's pattern) and works on the source clip's own track only (another to.track is unsupported_scope before anything changes: Bitwig does not share a pattern across tracks). On its own track the copy takes the clip's automation clips along in the same Undo step (a copy of each, its own pattern, or an alias with alias:true; one that would land on another automation clip is refused as overlap before anything changes); a copy onto another track gets none and the source keeps them ({from, copied: false}). A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. An arranger clip copies into an empty slot of its own track (to: a slot ref; another track is unsupported_scope, a taken slot target_exists, a scene the project does not have target_not_found, all before anything changes), in one Undo step, without the clipboard and selecting nothing: Bitwig's copy of arranger clips into the launcher, read back natively (the slot holds a clip of the source's name, kind and length; the copy's loop is on). An unknown copy into a slot holds that slot until you inspect launcher.list and ack the hold. A scene (from: scene ref) copies onto the arranger (to {start}): each of its clips on an audio/instrument/hybrid track lands at start on its own track's timeline, each as long as the scene's longest clip (Bitwig's rule; any overlap over that length on any track is `overlap`; an empty scene is target_not_found), one Undo step, read back natively per track (clips[] per track {ref, clip}); a held slot is unresolved; launcher automation clips under them come along as arranger automation clips on their lanes (automation.points.get lists them). A part of the arranger (from {range: {tracks, start, end}}) copies into one scene (to: scene ref): each listed track's clips in the range become one launcher clip as long as the range (several clips make one, named ""), a track with nothing in range gets none (clips[] per track {track, ref, clip}, ref/clip null for it) ; a clip crossing start or end is invalid_params (clips.split it first); every listed track's slot in that scene must be empty (target_exists), at least one track must have a clip in range and the scene must exist (else target_not_found), or nothing is written; one Undo step, read back natively; an unknown outcome holds those slots. No scene is ever added. Arranger writes select nothing (selectionSideEffect none), need a stopped transport and a settled project, and an unknown outcome refuses further arranger writes until you inspect arranger.list and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `from` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) \| [SceneRef](#sceneref) \| [ArrangerRange](#arrangerrange) | yes |  |  | A launcher clip (slot ref), an arranger clip (lane ref), a scene (scene ref: its clips onto the arranger) or {range: {tracks, start, end}} (that part of the arranger into one scene). |
+| `to` | [SlotRef](#slotref) \| [ArrangerDestination](#arrangerdestination) \| [SceneRef](#sceneref) \| [TimelineStart](#timelinestart) | yes |  |  | A slot ref or {track, start} for a clip; {start} for a scene; a scene ref for a range. |
+| `alias` | boolean |  |  |  | Arranger clip onto its own track's timeline only: true makes the copy an alias (same pattern; editing one edits both). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"from": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}}
+```
+
+```json
+{"from": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "to": {"track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "start": 0}}
+```
+
+```json
+{"from": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": {"track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "start": 80}, "alias": true}
+```
+
+```json
+{"from": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}}
+```
+
+```json
+{"from": {"kind": "scene", "index": 33, "name": "Drop"}, "to": {"start": 64}}
+```
+
+```json
+{"from": {"range": {"tracks": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 64, "end": 72}}, "to": {"kind": "scene", "index": 33, "name": "Drop"}}
+```
+
+### `clips.move`
+
+*writes · host call · requires `stopped` · inspect with `arranger.list`*
+
+Move one arranger clip to to.start, on its own track or on to.track; the length is kept and an overlap with another clip is `overlap`; touching ends are allowed. Same track: one native undoable edit verified by native readback; already_matched when it is already there. Another track (a note clip needs an instrument or hybrid track, an audio clip an audio or hybrid track): in one Undo step the clip appears on to.track at to.start with its content (not the source's pattern, so an alias is not known to stay an alias) and leaves its own track, read back natively; the result's ref is the new one and previous the clip's record before the move ({ref, start, length, end, name, kind, ...}, as for a same-track move); the old ref is then target_not_found. On its own track the move takes the clip's automation clips along in the same Undo step (one that would land on another automation clip is refused as overlap before anything changes); a clip that has automation clips is not moved onto another track (unsupported_scope, nothing changes). A clip's automation clips (the arranger automation clips inside its span on every automation lane that follows on the arranger: Global Automation Behavior Follow and the lane's When parent is edited, as Bitwig's own editing decides) go along: the result's automationClips lists each one read back (place and points), {from, to} where it landed or {from, deleted: true}, and those crossing the clip's edges, which stay, as {from, crossing: true}; [] when none follow. Arranger writes select nothing (selectionSideEffect none), need a stopped transport and a settled project, and an unknown outcome refuses further arranger writes until you inspect arranger.list and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  |  |
+| `to` | [ArrangerMove](#arrangermove) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": {"start": 32}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": {"track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "start": 64}}
+```
+
+### `clips.launch`
+
+*writes · host call · requires `engine` · inspect with `clips.get`*
+
+Launch an existing launcher clip. Can start playback and produce audio. With Global Record on (transport.set arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied means the clip was observed playing, not that audio is heard. Queued playback returns outcome sent; observe launcher.list before dependent edits. Needs an active engine; allowed while recording. With at it starts exactly on that beat (see at), read back there. Missing queue/playback observation returns outcome unknown (reason not_observed): stop the writer, never blindly retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `at` | number |  |  | ≥ 0 | Beat (quarter notes) at which it takes effect. The call sends it half a step of the project's default launch quantization (transport.get defaultLaunchQuantization; use 1 or 1/2 bar) before at, launching with that quantization, so Bitwig starts or stops it exactly at at. applied only when it is seen queued, then in effect within half a step after at; sent when never seen queued; else unknown (readback_mismatch: it may have landed a step late), as when the transport stops (unsafe_state) or the position jumps back (out_of_bounds) after the send. Needs the transport playing, a quantization other than none, at on its grid (steps of bars of the current time signature from beat 0), inside the arranger loop when it is on, at least a quarter step ahead, and the wait inside timeoutMs; else nothing is sent. Calls with at in a batch are a performance plan; launch several clips on one beat with a scene. |
+| `target` | [LauncherClipRef](#launcherclipref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "at": 32}
+```
+
+### `clips.record`
+
+*writes · host call · requires `engine` · inspect with `launcher.list`*
+
+Start recording into one launcher slot (Bitwig's slot record button), by slot ref from launcher.list. The track must be observed armed (tracks.set arm=true), else unsafe_state with nothing sent; the slot may be empty or hold a clip (Bitwig records over it or overdubs as its own settings say). It never starts the transport: with the transport stopped the recording stays queued (sent) until transport.set playing=true starts it; launcher.stop {target: the track} cancels a queued recording. What arrives is whatever the track's input (tracks.routing.get) carries; nothing checks that sound or notes arrive. End it with launcher.stop {target: the track} or transport.set playing=false. Needs an active engine. Result: ref (the slot ref), recordingState and slot; a queued recording shows recordingQueued:true in launcher.list. Outcome applied: the slot was observed recording; sent: recording is queued (launch quantization, or a stopped transport); unknown: neither was observed, never retry blindly. Allowed while recording or automation write is on.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SlotRef](#slotref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "slot", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "scene": {"kind": "scene", "index": 33, "name": "Drop"}}}
+```
+
+### `clips.transpose`
+
+*writes · host call · inspect with `clips.get`*
+
+Transpose every note of every channel of one launcher clip by semitones (-48..48, nonzero; no observed loop note may leave MIDI 0..127). Selects the clip in the host UI. Reads the whole loop in one 1/32-1/16 window, so needs a loop <=32 beats with notes (else unverifiable_clip/no_notes, nothing changed). Verified by every onset cell of every channel having moved with velocity and duration kept. Never retried: an unobserved outcome is unknown and holds that slot until you inspect it and ack the hold. Arranger clip: every note of every channel moves, verified by native readback (each note moved by semitones, nothing else changed; compared {notesBefore, notesAfter}); needs notes in the clip; the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip selection is set back: selectionSideEffect restored or replaced, then the play position the selection moves: positionSideEffect restored or moved. Arranger writes need a stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
+| `semitones` | integer | yes |  | ≥ -48, ≤ 48 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "semitones": -2}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "semitones": 12}
+```
+
+### `clips.quantize`
+
+*writes · host call · inspect with `clips.get`*
+
+Quantize the notes of every channel of one launcher clip: amount >0..1 morphs note starts between original (0) and the host's own quantize grid (1), a Bitwig setting not settable here. Selects the clip. Same loop limits as clips.transpose. Verified by unchanged onset count, pitches and loop length with at least one cell moved (sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, no hold). Below amount 1 an unobserved outcome holds the slot; never retry. Arranger clip: verified by native readback (same notes by channel, pitch, velocity and duration, at least one start moved); amount 1 with nothing moved is unknown/not_observed without a hold (compared {notesBefore, notesAfter}); the clip is selected alone in the arranger (read back natively) and Bitwig's arranger cursor clip must be observed on it before anything is sent (else not_applied/not_ready); afterwards the previous arranger clip selection is set back: selectionSideEffect restored or replaced, then the play position the selection moves: positionSideEffect restored or moved. Arranger writes need a stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack. Arranger audio clip: Bitwig's Quantize Audio without its dialog, in one Undo step: beat markers on the clip's transients move toward grid (default 1/16) by amount, detected with sensitivity (default 1); the other Quantize Audio settings are Bitwig's defaults. The project's Quantize Audio settings are used for the call and put back right after it, also when the call fails (settingsSideEffect restored, changed with settingsChanged naming the properties, or unknown). Selects nothing and leaves the arranger selection as it is. Verified by the clip's beat markers read back natively once Bitwig has computed them (compared: markersBefore, markersAfter); nothing changed is unknown/not_observed without a hold at any amount (probably already quantized to this grid); markers Bitwig has not finished by the deadline hold arranger writes. grid and sensitivity take an audio clip (a note clip is unsupported_scope); launcher audio clips are not supported.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
+| `amount` | number | yes |  | > 0, ≤ 1 |  |
+| `grid` | 1/2\|1/4\|1/8\|1/16\|1/32 |  |  |  | Arranger audio clips: the grid transients move toward; default Bitwig's own (1/16). |
+| `sensitivity` | number |  |  | ≥ 0, ≤ 1 | Arranger audio clips: 0..1, higher finds more transients; default Bitwig's own (1). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "amount": 0.5}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "amount": 1}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "amount": 1, "grid": "1/8", "sensitivity": 0.5}
+```
+
+### `clips.transform`
+
+*writes · host call · inspect with `clips.get`*
+
+Apply op to each clip of targets in order (1..1024 clips, all launcher or all arranger). doubleContent doubles the loop and repeats the content (launcher clips; selects the clip; verified by the loop length doubled and the first half unchanged). The other ops are Bitwig commands: note clips take reverse, reversePattern, legato, quantizeToKey, makeUnique, mergeDuplicatePatterns; audio clips take reverse, makeUnique, mergeDuplicatePatterns, normalize, autoFade, resetFades. Verified by the clip's notes changed (native readback, compared counts) for note-clip reverse, reversePattern, legato and quantizeToKey; audio-clip reverse by every audio event's sample start and end read back swapped (compared {events}); normalize by the audio events' gain read back changed (gainDb {before, after}: every gain point of every event; 0 dB is unity), and when it reads back unchanged (already normalized, or Bitwig did not run it: nothing else tells them apart) the entry is sent; launcher makeUnique by the clip's pattern read back as its own (pattern {clips: 1}), already_matched with nothing selected or sent when it is not shared. autoFade, resetFades and mergeDuplicatePatterns are sent (not read back). reverse and normalize on an audio clip without audio events are not_applied/unsupported_scope with nothing sent; reverse on an arranger note clip without notes is not_applied/no_notes. A clip of a kind the op does not take is not_applied/unsupported_scope. Arranger clips take legato, quantizeToKey (as Bitwig commands), and makeUnique and reverse as native calls on the clip, nothing selected or focused, one Undo step each: makeUnique is verified by the clip's pattern changing and no longer being shared (pattern {clips} in the result; a clip whose pattern is not shared is already_matched); reverse takes note and audio clips, mirrors only the clip's content (not automation over it) and is verified by the notes reading back mirrored in the clip's loop or play range, or every audio event's sample range swapped. Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back before anything is selected: a launcher that is not shown (or a dialog holding focus) is not_applied/not_ready with nothing selected or sent; show the Clip Launcher in the Arrange view. Then the clip is selected and the command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip selection is replaced by the cursor clip alone. Bitwig versions status lists in supportedBitwig only. Each command is one Bitwig Undo step. An arranger note clip target runs the same way under arranger focus (arranger audio clips are refused: Bitwig ran the command on the previously selected clip): focus moves to the arranger timeline (focusSideEffect restored or arranger), the clip is selected alone in the arranger's clip selection and read back, and the previous arranger clip selection is set back afterwards (selectionSideEffect restored or replaced), then the play position the selection moves (positionSideEffect restored or moved). While the arranger holds a time selection, only the first arranger command is taken; the next is not_applied/not_ready until a clip click clears it. Arranger writes need a stopped transport and a settled project. setProjectTempo takes one audio clip, launcher or arranger, and sets the project tempo to the clip's tempo (Bitwig's Set Project Tempo, the clip's own BPM, which Set Event Tempo does not change), without a selection or focus; one Undo step, verified by the transport tempo reading back (api_readback, tempo {from, to}); a clip without a tempo of its own (copied from an arranger range) is not_applied/unsupported_scope; already_matched only when the project already has exactly that tempo, stopped and without tempo automation; unobserved, it is unknown with nothing held: inspect transport.get, never retry. Set Project Tempo temporarily overrides tempo automation, as in Bitwig (the result's note says so). Every target is checked before any is written; one stale target refuses the whole batch (entries). Then it writes in order and stops at the first entry that is not applied, already_matched or sent (later entries not_applied, not_reached); a batch whose deadline passes between entries returns the entries done so far and the rest not_reached. Result {outcome, entries:[...]}, one entry per target with op, ref and, for Bitwig commands, actions (the action ids invoked). An unobserved verified op is unknown and holds the slot; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `targets` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref)[] | yes |  | items ≥ 1, items ≤ 1024 |  |
+| `op` | doubleContent\|setProjectTempo\|reverse\|reversePattern\|legato\|quantizeToKey\|makeUnique\|mergeDuplicatePatterns\|normalize\|autoFade\|resetFades | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}], "op": "doubleContent"}
+```
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}], "op": "reverse"}
+```
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}], "op": "legato"}
+```
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}], "op": "makeUnique"}
+```
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}], "op": "setProjectTempo"}
+```
+
+### `clips.duplicate`
+
+*writes · host call · inspect with `launcher.list`*
+
+Duplicate one launcher clip in place with Bitwig's Duplicate (alias:true: Duplicate as Alias); Bitwig puts the copy in a slot below. Verified by a clip of the same name appearing in an empty slot of the track's 16-scene window (created lists the new refs) and by its pattern, read back natively: an alias uses the source clip's pattern (aliasOf names the source), a plain copy a pattern of its own; pattern {clips} counts the clips that use the copy's pattern. A copy whose pattern is not as asked is unknown/readback_mismatch. Bitwig does nothing when the slot below is occupied, so that is refused (target_exists), as is a clip in the window's last row (outside_window). Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back before anything is selected: a launcher that is not shown (or a dialog holding focus) is not_applied/not_ready with nothing selected or sent; show the Clip Launcher in the Arrange view. Then the clip is selected and the command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip selection is replaced by the cursor clip alone. Bitwig versions status lists in supportedBitwig only. Each command is one Bitwig Undo step. An unobserved duplicate is unknown and holds the slot; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) | yes |  |  |  |
+| `alias` | boolean |  |  |  | true: the copy is an alias of the clip (Bitwig's Duplicate as Alias). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "alias": true}
+```
+
+### `clips.slice`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `tracks.list`*
+
+Slice one audio clip into a new instrument track, as Bitwig's Slice to Drum Machine / Slice to Multisample do without their dialog. to:drumMachine makes a Drum Machine with a pad (Slice N, holding a Sampler) per slice; to:multisample a Sampler holding the slices; both add a note clip, one note per slice from C1 (36) in slice order, that replays the clip: in the clip's scene for a launcher clip, at the clip's start for an arranger clip. The track is added after the last main track. No selection, focus or dialog settings are used; the slices cut the clip's audio as recorded (Bitwig's slice-unwarped mode) on its beats. Verified by the new track, named by its id, and its note clip read back natively: track and clip are their refs (the note clip has an empty name), slices the note clip's note count. One Bitwig Undo step. Arranger clips need a stopped transport. Refused before anything is sent: the project not ready, recording or automation write on, a full track window (outside_window). Bitwig versions in status supportedBitwig only. to:slicedSampler makes the track with a Sampler holding the clip's audio, sliced as Bitwig's Slice to sliced Sampler slices it (Divisions 8, keys from C1) or in the Sampler slicing mode asked for: by onset is its Onsets mode (sensitivity), by bar or 1/2 .. 1/32 its Beats mode at that length (bar: a whole note) on the sample's own detected tempo, divisions its Divisions mode (1..64 equal slices); no maxSlices. With it comes the note clip, one note per slice on its key at the slice's start, at velocity 127, without Bitwig's bounce; device is the Sampler's ref, slicing its slicing settings (as devices.sampler.get reads them) and slices its slice count, read back with the note clip's notes; applied only when the slicing reads back as asked and the note clip holds that many notes, else unknown/readback_mismatch with the slot held (inspect devices.sampler.get and notes.get). It makes two Undo steps: the track with its sliced Sampler, then the note clip, planned once the slice count stands still (Bitwig analyses a fresh file for a few seconds); slices that do not settle by the deadline leave the track without a note clip, unknown/not_observed. Slices on keys above 127 (from the 93rd) get no note; slices counts the notes. Change the slicing later with devices.sampler.slicing.set. It takes a clip with one audio event (several are refused, unsupported_scope); in a warped event each slice's note starts where its beat markers put that second of the audio, and the Sampler plays the slice at the sample's own speed. drumMachine, multisample and slicedSampler are track factories: while one or another track creation runs, tracks.insert, tracks.group, tracks.duplicate and these slices are refused (busy); while one is unattributed, refused (unresolved). An unobserved one is unknown and holds the slot (arranger: arranger writes) and the track factories: inspect tracks.list; never retry. to:inPlace (arranger clips only) is Bitwig's Slice in Place without its dialog, an arranger write and not a track factory: the clip is cut into clips on its own lane, by onset or on the arranger's grid lines (a cut falls on the line, not a step from the clip's start), with no slice limit; no new track and no dialog settings. A note grid with no line strictly inside the clip is refused (invalid_params) before anything is sent. Verified by reading the lane back: the clips that now cover the clip's span end to end, as clips ({ref, start, length} in time order) and slices (their count). Onset slices can be very short, such as a sliver of a few thousandths of a beat when the first transient lies just after the clip's start: check each length. One Bitwig Undo step. Nothing cut (no onset found, or no bar line inside) is unknown/not_observed without a hold and adds no Undo step. Bitwig empties the arranger clip selection as it slices; the user's selection and play position are put back afterwards (selectionSideEffect, positionSideEffect). An unread slice in place is unknown and holds arranger writes: inspect arranger.list (the method's inspect field names tracks.list, which cannot vary by to).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | An audio clip: launcher (slot ref) or arranger (lane ref); inPlace: arranger. |
+| `to` | drumMachine\|multisample\|slicedSampler\|inPlace | yes |  |  |  |
+| `by` | onset\|bar\|1/2\|1/4\|1/8\|1/16\|1/32 |  |  |  | Cut at transients (onset) or on a grid (bar, 1/2 .. 1/32); drumMachine/multisample/inPlace default 1/8. slicedSampler: the Sampler's Onsets mode, or Beats of that length (bar: a whole note) on the sample's own detected tempo; default Divisions 8. |
+| `sensitivity` | number |  |  | ≥ 0, ≤ 1 | With by onset: 0..1, higher finds more transients; default 1. |
+| `maxSlices` | integer |  |  | ≥ 1, ≤ 128 | drumMachine/multisample: keep the first slices only; default 128. |
+| `divisions` | integer |  |  | ≥ 1, ≤ 64 | slicedSampler only: the Sampler's Divisions mode, this many equal slices. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "to": "drumMachine"}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": "drumMachine", "by": "onset", "sensitivity": 0.5}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "to": "multisample", "by": "1/4", "maxSlices": 4}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "to": "slicedSampler"}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "to": "inPlace", "by": "1/4"}
+```
+
+### `clips.stretch`
+
+*writes · host call · inspect with `clips.get`*
+
+Set one audio clip's tempo. A tempo in BPM is Bitwig's Set Event Tempo on a launcher or arranger clip, without the dialog, a selection or focus: every audio event of the clip plays at that fixed tempo; keepEnd true (the default, as in Bitwig) keeps each event's audio end, so its length in beats changes, false keeps its length as far as its audio reaches. One Undo step; verified by native readback of each event's tempo (eventTempo before and after; float, within 0.01): a warped event (beat markers, as an imported or bounced clip has) has no one tempo before (null) and must play at the fixed tempo after; eventLength gives each event's length in beats before and after. A clip that is not audio or has no audio events is not_applied/unsupported_scope; a launcher clip is held and arranger writes are refused while an unobserved result is unknown; never retry. On arranger clips it needs a stopped transport. detected (Bitwig's Detect Event Tempo) and project (Set Event to current Project Tempo) are launcher clip commands with outcome sent: nothing to read back; listen or capture to check. Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back before anything is selected: a launcher that is not shown (or a dialog holding focus) is not_applied/not_ready with nothing selected or sent; show the Clip Launcher in the Arrange view. Then the clip is selected and the command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip selection is replaced by the cursor clip alone. Bitwig versions status lists in supportedBitwig only. Each command is one Bitwig Undo step.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | An audio clip; tempo detected or project: launcher (slot ref), a BPM: launcher or arranger. |
+| `tempo` | detected\|project \| number | yes |  | ≥ 20, ≤ 9999 | detected, project, or a fixed tempo in BPM (20..9999). |
+| `keepEnd` | boolean |  |  |  | With a BPM: true (Bitwig's default) keeps each event's audio end, so its length in beats changes; false keeps its length in beats as far as its audio reaches. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "tempo": 140}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "tempo": 90, "keepEnd": false}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "tempo": "detected"}
+```
+
+### `clips.fades.set`
+
+*writes · host call · requires `stopped` · inspect with `clips.get`*
+
+Set one arranger audio clip's clip-level fade in and fade out, as the arranger clip Inspector's Fade section does (https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips#fade_section), without a selection or focus: length in beats (0: no fade), shape (slope or sCurve) and level (the linear gain at the fade's midpoint; the Inspector shows it in dB). Omitted fields are kept. Fade in plus fade out may not exceed the clip's length, kept fades included (Bitwig would shorten them): out_of_bounds, nothing sent. An imported clip starts with no fade, sCurve and level 1; lengths are compared on Bitwig's 1/1048576-beat grid. One Undo step; verified by native readback of both fades, fades:{before, after}, and clipLength; fades already as requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ArrangerClipRef](#arrangerclipref) | yes |  |  | An arranger audio clip (lane ref). |
+| `in` | [Fade](#fade) |  |  |  | The fade in; omitted fields are kept. |
+| `out` | [Fade](#fade) |  |  |  | The fade out; omitted fields are kept. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "in": {"length": 0.25}, "out": {"length": 1, "shape": "sCurve"}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "out": {"length": 0}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "in": {"level": 0.5}}
+```
+
+### `clips.consolidate`
+
+*writes · host call · requires `stopped` · inspect with `arranger.list`*
+
+Consolidate arranger clips of one track into one clip, Bitwig's Consolidate (User Guide, Clip Functions: 'merges all selected clips (on a track by track basis) into single, contiguous clips'; Ctrl+J), without a selection or focus: the new clip spans the first target's start to the last target's end and holds their notes or audio as they play; gaps stay silent, and any other clip inside that span is consolidated into it too (listed in replaced). The new clip has no name. One Undo step. Verified by reading the lane back: exactly one new clip over that span and every target gone; clip (and ref) is the new clip {ref, start, length}, replaced the clips it took the place of. Bitwig selects the new clip; the user's arranger clip selection and the play position are put back afterwards (selectionSideEffect, positionSideEffect). Note and audio clips. Like Bitwig's own Consolidate (User Guide, Operator Functions) it prints note operators into fixed notes: a clip with a fixed Seed (a recorded one) has its Chance and Spread printed, Recurrence and Occurrence results are flattened, Repeats are kept; for note clips baked lists the operator keys (chance, velocitySpread, recurrence, occurrence, ...) the replaced notes carried and no note of the new clip does, with a warning when it is not empty (notes.set the source notes back to keep them). baked is a lower bound: an operator some notes of the new clip keep is not listed even when other notes lost it; compare notes.get of the new clip with the source notes to see each note. A result that does not read back is unknown and holds arranger writes: inspect arranger.list and ack, never retry. Needs a stopped transport.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `targets` | [ArrangerClipRef](#arrangerclipref)[] | yes |  | items ≥ 2, items ≤ 1024 | Distinct arranger clips (lane refs) of one track. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"targets": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 72, "name": "Hook"}]}
+```
+
+### `clips.pitch`
+
+*writes · host call · inspect with `clips.get`*
+
+Shift the pitch of one audio clip, launcher or arranger, by semitones plus cents (relative, not idempotent): every point of every audio event's Pitch expression moves by the shift, as Bitwig's Transpose functions move it (User Guide, Audio Event Functions), here also by cents; an event without a Pitch point gets one at 0 first. No selection or focus; one Undo step. Verified by native readback of every point (events: per event its stretchMode, audible and pitch {before, after} in semitones). Bitwig keeps pitch within -96..96 semitones: a shift that would take a point outside is out_of_bounds, nothing sent. Pitch is heard only in stretch modes that play it: raw and repitch store it but do not play it (User Guide, Inspecting Audio Clips): such an event has audible false and the result's note says so; the result's shift is the applied shift. A clip that is not audio or has no audio events is not_applied/unsupported_scope. A shift that does not read back, or a failure after some events were shifted (they stay shifted until Undo), is unknown and holds the launcher slot or arranger writes; inspect and ack, never retry. Note clips: clips.transpose.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | An audio clip: launcher (slot ref) or arranger (lane ref). |
+| `semitones` | integer |  |  | ≥ -48, ≤ 48 | Whole semitones to add. |
+| `cents` | integer |  |  | ≥ -99, ≤ 99 | Cents to add, with semitones or alone. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "semitones": -12}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "semitones": 3, "cents": -20}
+```
+
+### `clips.gain`
+
+*writes · host call · inspect with `clips.get`*
+
+Change one audio clip's gain by deltaDb (whole dB, nonzero, relative, not idempotent), launcher or arranger. Verified by native readback of every audio event's gain curve: each point moved by deltaDb, Bitwig's clip gain clamped at +18.06 dB (gainDb {before, after}: every point of every event, 0 dB is unity). A gain that reads back otherwise is unknown/readback_mismatch, one that does not change unknown/not_observed; both hold the slot (arranger: arranger writes). A gain the clamp or silence leaves as it is is already_matched with nothing selected or sent; a clip without audio events is not_applied/unsupported_scope. An arranger clip gets the gain change Bitwig's Gain commands make on each event, by the whole deltaDb in one Undo step, with no selection or focus. A launcher clip is composed of Bitwig's Gain +6dB/+1dB (or -6dB/-1dB) commands, listed in actions. Bitwig's own command runs on the clip it selects. Keyboard focus is moved to the Clip Launcher and read back before anything is selected: a launcher that is not shown (or a dialog holding focus) is not_applied/not_ready with nothing selected or sent; show the Clip Launcher in the Arrange view. Then the clip is selected and the command sent; afterwards the previous focus and launcher cursor clip are put back: focusSideEffect restored or launcher, selectionSideEffect restored or replaced, about the launcher cursor clip only: a previous multi-clip selection is replaced by the cursor clip alone. Bitwig versions status lists in supportedBitwig only. Each command is one Bitwig Undo step.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
+| `deltaDb` | integer | yes |  | ≥ -24, ≤ 24 | Whole dB, nonzero; relative to the current gain. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "deltaDb": 6}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "deltaDb": 12}
+```
+
+### `clips.split`
+
+*writes · host call · requires `stopped` · inspect with `arranger.list`*
+
+Split one arranger clip at each beat of at (arranger time, increasing, each strictly inside the clip): Bitwig's Split on the arranger time selection, set to each point on the clip's lane in turn; no focus moves. All cuts are one Undo step (not verified as one: undoGroupingVerified false). A point outside the clip or not increasing is invalid_params with nothing sent. Verified by native readback: the lane holds one more clip per point, starting at each point, and created lists the refs of the clips from the first point on (the clip keeps its ref). The arranger time selection and clip selection are set back afterwards (selectionSideEffect restored or replaced), then the play position the split moves (positionSideEffect restored or moved). Needs a stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [ArrangerClipRef](#arrangerclipref) | yes |  |  |  |
+| `at` | number[] | yes |  | items ≥ 1, items ≤ 1024, each ≥ 0, each ≤ 4194304 | Arranger beats, increasing, each strictly inside the clip. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "at": [68]}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "at": [72, 80]}
+```
+
+### `notes.get`
+
+*changes state, not content · host call · rows under `notes` · views `format=grid` · inspect with `clips.get`*
+
+Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact and notes. exact=true: read natively (Bitwig versions in status supportedBitwig), no selection, onsets exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable). 
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
+| `range` | [NoteRange](#noterange) \| string |  |  |  | Limits the notes returned; default the whole clip. "all" (the whole clip, outside the loop too) or {start, end, pitches?}: notes whose onset lies in [start, end) and whose pitch lies in pitches [low, high] (default all). |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "range": {"start": 0, "end": 4, "pitches": [36, 42]}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}}
+```
+
+### `notes.set`
+
+*writes · host call · inspect with `clips.get`*
+
+Write the notes of one clip. Without range: each listed note is written in place (identity: channel, pitch, beat; inserted when absent, given fields updated when present) and nothing is removed. With range ("all" or {start, end, pitches?}): the notes whose onset lies in it become exactly the listed ones (notes:[] clears it); every listed note must lie in it. The recipe for removing or moving notes: notes.get the range, edit the list, notes.set the same range. null turns an operator off (an expression back to neutral). An omitted operator or expression keeps the note's value without range; with range a listed note is the whole note (unnamed operators off, expressions neutral; omitted velocity and duration still kept; so writing back what notes.get read restores the range, but a list read with a field projection resets what it dropped). A new note needs velocity and duration; a listed note may not overlap a note left in place, and every written note must end within the clip loop. update (with range, no notes) instead patches the notes already in the range: {velocity, velocityScale, velocityAdd, pitchShift, operators and expressions as a note record}; summary.matched counts them. Native path only (else native_unavailable); a pitchShift beyond 0..127, onto a note outside the range or into overlap with a note that stays, or two range notes landing on one channel, pitch and beat, is invalid_params and refuses the whole update; a range matching nothing, or an update that changes nothing, is already_matched. A write changes the clip's stored notes, so every loop or alias clip sharing that content changes with it. A note is {beat, pitch, velocity 1..127, duration, channel (omitted = 0)}, the record notes.get reads, plus operators (chance, velocitySpread, releaseVelocity, repeat, recurrence, occurrence, muted) and note expressions (timbre, pressure, pan, gain, transpose; native path only), listed only when on or not default. Beats and durations are compared as Bitwig stores them (1/1048576 beat). No two notes on one channel, pitch and beat; no overlap on one channel and pitch. Every broken rule is refused at once, each with its index and a fix, and nothing is written. An expression is the value at the note's start: a write sets the point at time 0 and leaves later points, and a note that notes.set changes is written as a new note, so a multi-point expression curve drawn on it keeps only its start value (unchanged notes keep theirs). Without the native note binding an expression field is not_applied/native_unavailable before anything is selected. With the native note binding (a host status lists in supportedBitwig) the write is one Undo step (undo=one_step) and is read back natively without selecting anything (exact=true, verification=native_readback). Without it the public API writes note by note: onsets and range bounds on the 1/128-beat grid, a range inside the loop (not "all"), one onset per cell, one Undo step each (undo=per_note; more when operators are set), a write whose read the deadline cannot cover (about 0.25 s per beat) is unknown/deadline with nothing written (raise timeoutMs, up to 60000), the clip selected and read back through its note grid (exact=false, verification=api_readback). Result: outcome (already_matched when nothing differs, so a replay converges), summary {inserted, updated, removed, unchanged; unchanged counts listed notes that already matched}, undo (none when nothing differs), exact, count (notes in the clip after the write, native). A native readback that differs from the plan is unknown/readback_mismatch with mismatch {missing, unexpected} (at most 16 notes each). Never retry unknown: notes.get first. Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable). An arranger write needs a stopped transport and a settled project; an unknown one refuses further arranger writes until you inspect arranger.list and ack.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
+| `notes` | [NotePatch](#notepatch)[] |  |  |  | Without range: written in place (inserted or updated), nothing removed. With range: the notes of the range become exactly these. |
+| `range` | [NoteRange](#noterange) \| string |  |  |  | "all" (the whole clip, outside the loop too) or {start, end, pitches?}: notes whose onset lies in [start, end) and whose pitch lies in pitches [low, high] (default all). |
+| `update` | [NoteUpdate](#noteupdate) |  |  |  | Needs range, no notes. Applies these fields to every existing note of the range in one write; the range's other notes and the matched notes' other fields stay. Result summary.matched counts them. |
+| `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "notes": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "range": {"start": 0, "end": 4, "pitches": [42, 42]}, "notes": [{"beat": 0, "pitch": 42, "velocity": 90, "duration": 1}]}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "range": "all", "notes": []}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "range": "all", "notes": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}, "range": {"start": 8, "end": 16}, "update": {"velocityScale": 0.7, "pitchShift": -12}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "notes": [{"beat": 0.5, "pitch": 42, "chance": 0.7, "velocitySpread": 0.2}, {"beat": 3.5, "pitch": 38, "repeat": {"count": 3}, "recurrence": {"length": 4, "mask": [false, false, false, true]}}]}
+```
+
+### `scenes.list`
+
+*read-only · host call · rows under `scenes`*
+
+List every scene of the launcher: rows {ref, clipCount (occupied slots on the observed tracks)}. An unnamed scene has name null in its ref, so it has no rename protection: name scenes you address repeatedly. Scenes are read in windows; if the deadline passes first the result has complete=false and next={sceneOffset}: call again with it. Does not select or move the cursor. Every scene tool addresses a scene by its ref {kind scene, index, name}: the name is compared on every call, so a rename since the read is stale/target_changed with current. Bitwig labels an unnamed scene by position, which shifts on insert or delete, so verification then relies on the count and on named neighbours. A write facing a scene window another operation holds is pending/busy with nothing changed.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sceneOffset` | integer |  |  | ≥ 0, ≤ 2147483647 | First scene to read, from a previous result's next; scenes are read 16 at a time. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+### `scenes.insert`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `scenes.list`*
+
+Append empty scene(s) at the END of the scene list (count 1..128, default 1), so existing clip slots never move (unlike actions.invoke "Create Scene", which inserts after the selection). Returns ref of the first new scene and refs of all of them; placement is per API documentation, only the count is read back. Unobserved count is outcome unknown: inspect scenes.list, never blindly repeat. Appending can move the UI clip/scene selection: re-read context.get afterwards.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `count` | integer |  |  | ≥ 1, ≤ 128 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+```json
+{"count": 40}
+```
+
+### `scenes.set`
+
+*writes · host call · inspect with `scenes.list`*
+
+Rename one scene. Verified by the name observer after the write: outcome applied, already_matched when unchanged; the result's ref carries the new name. An unobserved write is outcome unknown (reason not_observed): re-read scenes.list, never blindly repeat.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SceneRef](#sceneref) | yes |  |  |  |
+| `name` | string | yes |  | length ≥ 1, length ≤ 128 |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "scene", "index": 33, "name": "Drop"}, "name": "Intro"}
+```
+
+### `scenes.launch`
+
+*writes · host call · requires `engine` · inspect with `scenes.list`*
+
+Launch one scene (every clip in its row). Playback can produce audio: needs the audio engine active. With Global Record on (transport.set arrangerRecordEnabled) the launch is recorded into the arranger. Outcome applied when every occupied slot of the scene is observed playing; sent when the clips are only queued or the scene has no clips (nothing to observe); unknown (reason not_observed) when neither playing nor queued was observed. Quantization applies as in the GUI; with at it starts exactly on that beat (see at), read back there.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `at` | number |  |  | ≥ 0 | Beat (quarter notes) at which it takes effect. The call sends it half a step of the project's default launch quantization (transport.get defaultLaunchQuantization; use 1 or 1/2 bar) before at, launching with that quantization, so Bitwig starts or stops it exactly at at. applied only when it is seen queued, then in effect within half a step after at; sent when never seen queued; else unknown (readback_mismatch: it may have landed a step late), as when the transport stops (unsafe_state) or the position jumps back (out_of_bounds) after the send. Needs the transport playing, a quantization other than none, at on its grid (steps of bars of the current time signature from beat 0), inside the arranger loop when it is on, at least a quarter step ahead, and the wait inside timeoutMs; else nothing is sent. Calls with at in a batch are a performance plan; launch several clips on one beat with a scene. |
+| `target` | [SceneRef](#sceneref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"target": {"kind": "scene", "index": 33, "name": "Drop"}}
+```
+
+```json
+{"target": {"kind": "scene", "index": 33, "name": "Drop"}, "at": 64}
+```
+
+### `scenes.duplicate`
+
+*writes · host call · requires `projectReady`, `notRecording` · inspect with `scenes.list`*
+
+Duplicate one scene with its clips; the copy goes directly after the source (Bitwig's Duplicate) and its ref is returned. Verified by the scene count and the neighbouring names inside the scene window: outcome applied; otherwise unknown (reason not_observed): inspect scenes.list, never blindly repeat. Needs a settled project and no pending launcher operation (busy/unresolved while a launcher cursor operation is pending or a launcher mutation is unresolved, because it shifts the slot rows holds are keyed on: inspect and ack the hold). The result carries sceneCountBefore.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SceneRef](#sceneref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "scene", "index": 33, "name": "Drop"}}
+```
+
+### `scenes.delete`
+
+*writes · host call · requires `projectReady`, `stopped` · inspect with `scenes.list`*
+
+Delete one scene AND the clips in its row (Bitwig's Delete; clipsDeleted in the result says how many). Needs a stopped transport, recording/automation off, none of the scene's clips playing, queued or recording (else unsafe_state), and at least two scenes (else limit_reached); busy/unresolved while a launcher cursor operation is pending or a launcher mutation is unresolved. Later scenes shift up, so refs of them change. Verified by the count and the remaining names inside the scene window: outcome applied; otherwise unknown (reason not_observed): inspect scenes.list, never blindly repeat.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [SceneRef](#sceneref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "scene", "index": 33, "name": "Drop"}}
+```
+
+### `arranger.selection.get`
+
+*read-only · host call*
+
+Read the arranger clip selection and time selection, including what the user selected with the mouse: clips (each as arranger.list reads it, with its ref) and time ({tracks, start, end}, or null when no lane has one; lanesElsewhere counts time-selected lanes that are not main clip lanes, such as automation or take lanes); selectedElsewhere counts selected clips outside the main lanes. Read natively. This is the arranger editor's model selection over the main clip lanes of the window's audio/instrument/hybrid tracks. Bitwig's selection-based commands (menu functions, shortcuts, actions.invoke) run on the selection of the panel that has keyboard focus and do not use it, and the Inspector need not show it (6.1.10 native probe). Selection is not part of the project or its Undo history. The launcher is not covered: its public API selects one slot at a time and its selection is not read.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+### `arranger.selection.set`
+
+*changes state, not content · host call · inspect with `arranger.selection.get`*
+
+Set the arranger clip selection (clips, replacing it; the time selection is emptied first, because Bitwig does not take a clip selection under a time selection) or the time selection (time {tracks, start, end}; Bitwig then empties the clip selection), then read both back as arranger.selection.get does: applied when the set selection reads back, else unknown/readback_mismatch with nothing held; inspect with arranger.selection.get. Do not combine it with a selection-based Bitwig command or actions.invoke: they act on the focused panel's selection, not this one. To edit clips use the selection-free methods (clips.transform, clips.pitch, clips.consolidate, clips.split, ...), which take refs. This is the arranger editor's model selection over the main clip lanes of the window's audio/instrument/hybrid tracks. Bitwig's selection-based commands (menu functions, shortcuts, actions.invoke) run on the selection of the panel that has keyboard focus and do not use it, and the Inspector need not show it (6.1.10 native probe). Selection is not part of the project or its Undo history. The launcher is not covered: its public API selects one slot at a time and its selection is not read.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `clips` | [ArrangerClipRef](#arrangerclipref)[] |  |  | items ≤ 1024 | Arranger clips (lane refs) to select, replacing the clip selection; [] clears it. The time selection is emptied first. |
+| `time` | [SelectionRange](#selectionrange) |  |  |  | A time selection over these tracks' lanes, [start, end). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"clips": [{"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}]}
+```
+
+```json
+{"time": {"tracks": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 16, "end": 32}}
+```
+
+### `arranger.list`
+
+*read-only · host call · rows under `clips` · views `format=timeline`*
+
+Read the arranger clips on the main clip lane of one track (target) or, without target, of every audio/instrument/hybrid track in the track window, in track order and by start within a track: rows {ref, start, length, end, bar, name, kind (instrument|audio|other), muted, loopEnabled, loop {start, length}, playStart, playStop}; the track is ref.track and ref is {kind: clip, track, lane: main, start, name}. The result also has count, markers [{ref, name, beat}] and markersComplete (the markers.list rows and its observationsComplete), tempo (bpm), timeSignature and window (the track window). Beats are quarter notes from the arrangement start; bar is 1 + start / bar length (fractional off the bar line; a bar is numerator * 4 / denominator beats), following the time signature changes on the transport's time signature lane (automation.points.get, owner {kind: transport}, id timeSignature) and else the current time signature (barSource says which: timeSignatureLane, currentTimeSignature, or currentTimeSignatureLaneUnread when the lane could not be read; a change off a bar line counts the bar before it fractionally); bar, tempo and timeSignature are null until observed. Automation clips and take/comp lanes are not listed. Native read (inspected Bitwig 6.1.4 JAR); no selection, no stopped transport needed. format=timeline returns a read-only tracks x bars text view with a clip legend in beats; it is never input.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) |  |  |  | One track; omitted reads every audio/instrument/hybrid track in the window. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{}
+```
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `arranger.time`
+
+*writes · host call · requires `stopped` · inspect with `arranger.list`*
+
+Bitwig's arranger Time menu on a beat range of some tracks' main clip lanes: insertSilence (Insert Silence), remove (Remove Time) or duplicate (Duplicate Time). Only the listed tracks change; a clip that crosses range.start (or range.end, for remove and duplicate) is refused before anything changes (clips.split it first) as invalid_params; a track that is not audio, instrument or hybrid is unsupported_scope. insertSilence moves clips from start on later by end - start; remove deletes the clips inside [start, end) and moves later ones earlier; duplicate copies them to end (not as aliases) and moves later ones later; markers, tempo and unlisted tracks stay. The arranger time selection is set to the range and tracks, the command runs as Bitwig's own model call (no focus, one Undo step; a time selection that does not read back is not_applied/not_ready), then the previous time selection and clip selection are set back (selectionSideEffect restored or replaced; a selected clip the command deleted is left out), then the play position the command moves (to range.start for insertSilence, range.end for duplicate; positionSideEffect restored or moved). Verified by native readback of every listed track's clips against the expected starts, lengths and names, else unknown/readback_mismatch with arranger writes held; the result lists tracks [{track, clips}] with refs after the command. Cut and paste time use the clipboard and are not offered. Needs a stopped transport and a settled project; an unknown outcome refuses further arranger writes until you inspect arranger.list and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `range` | [TimeRange](#timerange) | yes |  |  |  |
+| `op` | insertSilence\|remove\|duplicate | yes |  |  | insertSilence: clips from start on move later by the range length; remove: clips inside the range are deleted and later ones move earlier; duplicate: clips inside the range are copied to end and later ones move later. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"range": {"tracks": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 16, "end": 32}, "op": "insertSilence"}
+```
+
+```json
+{"range": {"tracks": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 16, "end": 32}, "op": "duplicate"}
+```
+
+### `automation.lanes.list`
+
+*read-only · host call · rows under `lanes`*
+
+List the arranger automation lanes of one track (target a track ref; a group track's lanes live on its own channel), in Bitwig's order, so you find which parameters carry automation without reading every parameter. Returns ref and lanes [{target (the parameter ref automation.points.get takes unchanged: the track's volume or pan, a send's level, a MIDI lane, or a direct parameter of a root device on the track, or null), name (Bitwig's parameter name when readable, else null), count (points on the lane's arranger timeline), pointsHash (as automation.points.get returns it; null with pointsHashReason for a boolean lane or one over the read bound), automationClips (the number of arranger automation clips on the lane), reason (only when target is null)}] and verification native_readback. A lane whose pointsHash is null has a boolean parameter or more points than automation.points.get reads (65536); it is still listed and mapped. Also unmapped (target null with a reason): a track control other than volume, pan, a send level or a MIDI lane. Without the native binding the call fails native_unavailable, never an empty list. A lane whose parameter this version does not map (a device inside a chain, a Remote Controls page, a modulator or a Grid module) is listed with target null and a reason, never dropped; sends outside the observed send window and devices outside the observed device window are not mapped either. Native read (version-gated); no selection.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackRef](#trackref) | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}}
+```
+
+### `automation.points.get`
+
+*read-only · host call*
+
+Read the automation points of one parameter. target is a parameter ref as read: a track's volume or pan (tracks.get; any track, a group track's too, whose lanes live on its own channel), a send's level ({kind: parameter, owner: a send ref from tracks.get, id: level}), a MIDI lane of a track (tracks.get midiLanes, or written as id midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure), a direct parameter of a device on the track or inside one of its chains (parameters.list), a float Grid module parameter (an owner gridModule ref as grid.export read it, id the parameter key), or a transport lane: owner {kind: transport}, id tempo, timeSignature, rootKey or scale (the project's own lanes); Remote Control and modulator refs are unsupported_scope. Without scope the arranger lane is read, with automationClips [{start, length, playStart, loopEnabled, loop {start, length}}] listing the arranger automation clips on it (Bitwig plays a clip instead of the lane over its range); scope {clip} reads a note or audio clip's own automation (clip automation, which moves with the clip and is copied with it between launcher and arranger): with a launcher clip ref from launcher.list the launcher automation clip under it (beats from the clip start), with an arranger clip ref from arranger.list the arranger automation clip at exactly its place (content beats, as for automationClip; a shorter automation clip inside it is reached with automationClip); the clip's track must be the parameter's; scope {automationClip: {start, length}} reads that arranger automation clip (beats are its content beats: a point at beat b plays at start + b - playStart while its loop is off; points outside its played content never play); transport lanes take no scope. Returns ref, lane {exists (the lane, or with scope the automation clip), count, pointsHash} for the whole lane (pass pointsHash as expect to automation.points.set) and points [{beat, value (normalized 0..1), display (the parameter's own text for value, e.g. "128 bpm", "7/8", "D", "Minor"), interpolation linear|hold, curve -1..1, spread 0..1 (normalized like value: the range in which Bitwig lets the point land anew on each pass, the Inspector's Spread; 0 none)}] in lane order (a step is several points at one beat) inside the optional range, as many as the message allows (pointsInRange counts them; truncated says more exist); lane.pointsHash is a SHA-256 over every point's beat, value, interpolation, curve and, only when not 0, spread (an empty or missing lane hashes to e3b0c442…b855); a step is several points at one beat, the last carrying the shape of the segment that follows; curve is the bend of the segment to the next point. A lane holds at most 65536 readable points. Beats are quarter notes. Time signature and option lanes (rootKey, scale, device list parameters) are stepped: their points always hold with curve 0. Boolean parameters are unsupported_scope. A MIDI lane's value is the message value: CC n/127 (display 0.0..127.0), pitch bend 0.5 centre (display -100 %..100 %); reading a missing MIDI lane never creates it (lane.exists false). Native read (version-gated); no selection.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackParameterRef](#trackparameterref) \| [GridParameterRef](#gridparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [TransportParameterRef](#transportparameterref) \| [SendParameterRef](#sendparameterref) | yes |  |  |  |
+| `scope` | [AutomationScope](#automationscope) |  |  |  | Omitted: the arranger lane. {clip}: that note or audio clip's own automation clip (launcher: under it; arranger: at its place). {automationClip: {start, length}}: that arranger automation clip on the lane. |
+| `range` | [AutomationRange](#automationrange) |  |  |  | Only list points with start <= beat <= end; lane.count and lane.pointsHash still cover the whole lane. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "F: lp"}, "id": "CUTOFF"}, "range": {"start": 0, "end": 16}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "midi/1/cc/74"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "transport"}, "id": "timeSignature"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 0, "name": null}}, "name": "Bass"}}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "scope": {"automationClip": {"start": 32, "length": 16}}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "midi/1/cc/74"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 16, "name": "Bass"}}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "send", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "FX 1"}, "id": "level"}}
+```
+
+### `automation.points.set`
+
+*writes · host call · requires `stopped` · inspect with `automation.points.get`*
+
+Write the automation points of one parameter (target and scope as automation.points.get). points [{beat, value, interpolation linear|hold, curve -1..1, spread 0..1}] have non-decreasing beats (a step is points at one beat in order, the last carrying the outgoing segment shape); value is the normalized 0..1 value a read returned or {display: "800 Hz"}, which Bitwig's own text parser reads on that parameter, a bare number in the unit it shows (text it cannot read, or a number in another unit than the parameter shows, is unsupported_unit; past either end of its range is out_of_bounds; nothing is written). Points are identified by beat and order at that beat: omitted interpolation/curve/spread: without range a listed point keeps the value of the point in the same place (a new point: linear, 0, 0); with range they are linear, 0 and 0. Without range only the listed points are written and nothing is removed (at a beat holding several points list all of them, else an invalid_target error); range {start, end} makes the points with start <= beat <= end exactly the listed ones (they must lie inside it); range "all" does that for the whole lane; of two adjacent range writes the later owns the boundary beat. Points read by automation.points.get can be written back as {beat, value, interpolation, curve, spread}: the same request again is already_matched. expect.pointsHash, when given, must equal a fresh automation.points.get (else stale/target_changed with observed, nothing changed). Creates the lane when missing, a MIDI lane together with its MIDI parameter in the same Undo step ({display} values need the lane to exist: create it with normalized values first); with scope the automation clip must already exist (else target_not_found with next automation.clips.insert; a point write never creates it). Without scope a write never reaches behind an arranger automation clip, where Bitwig plays the clip instead of the lane: a range reaching into one, or a listed point strictly inside one, is refused as overlap (nothing written); write into the clip with scope automationClip. MIDI lanes send their messages into the track's device chain: plug-ins and MIDI-reading modulators follow them, Bitwig's own instruments ignore pitch bend from a lane. On a stepped lane (timeSignature, option lanes) points hold with curve 0 and no spread (linear, a curve or a spread is invalid_params), timeSignature takes {display: "7/8"} (also "3+3+2/8") or the value a read returned (any other normalized value is invalid_params), and an option lane takes the option label as {display: "D"} or {display: "Minor"} (a bare string is invalid_params) or a normalized value, which snaps to the nearest option; tempo takes {display: "128 bpm"} and stores only linear points with curve 0 and no spread (Bitwig turns hold, a curve or a spread into them there, so they are unsupported_scope; write a step as two points at one beat). An empty points list with a range clears it, leaving only Bitwig's own base point at beat 0, which counts as cleared. shift {range {start, end}, offset, scale} replaces points and range: the existing points with start <= beat <= end move to displayed number * scale + offset, the number the parameter displays in its base unit (dB, Hz, s, %), rounded to the display's digits first, written as text and read by Bitwig's own parser, so each moved point lands at the display's resolution (0.1 dB, 1 Hz) and offset 0 with scale 1 re-quantizes rather than doing nothing; values are clamped to the parameter's range (summary.clamped counts the clamped values written, edge points included; a point at -inf stays); only plain numbers in dB, %, Hz, s, st, ct, oct, bpm or degrees shift, any other display (a side such as 40 L, a name, a ratio) or text the parser does not read back is unsupported_scope; the lane outside the range is unchanged: points at both edges hold the value the lane had there (an edge inside a hold or straight segment is split exactly, one inside a curved segment is invalid_params: move it onto a point), so the range starts and ends with a step. A range with no points inside is target_not_found (shift moves points, it does not draw) and a stepped lane unsupported_scope; shift obeys expect and the arranger-clip overlap rule like a range write. Returns summary {inserted, updated, removed, unchanged}. Written beats and range bounds snap to a 2^-20 beat grid and values to a 1e-9 grid (two beats that snap together form a step); points are compared on these grids, so a read written back with range "all", or any request sent twice, is already_matched. A point updated by value alone keeps a spread set in Bitwig. A shift is relative: sending it twice moves twice, so guard it with expect. Boolean parameters are unsupported_scope. On a group track scope {clip} fails closed before anything is written: a clip ref on the group track is unsupported_scope, a clip on another track invalid_target, an empty group slot target_not_found; a launcher clip on another track than the parameter's is invalid_target. Result also carries previous {count, pointsHash}, laneCreated, verification native_readback, nativeUndo:true, undoGroupingVerified:false. One native undoable edit, verified by reading the whole lane back (a mismatch is unknown, readback_mismatch); untouched points stay the same native objects. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackParameterRef](#trackparameterref) \| [GridParameterRef](#gridparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [TransportParameterRef](#transportparameterref) \| [SendParameterRef](#sendparameterref) | yes |  |  |  |
+| `scope` | [AutomationScope](#automationscope) |  |  |  | Omitted: the arranger lane. {clip}: that note or audio clip's own automation clip (launcher: under it; arranger: at its place). {automationClip: {start, length}}: that arranger automation clip on the lane. |
+| `points` | [AutomationPoint](#automationpoint)[] |  |  | items ≤ 65536 | Points to write, beats non-decreasing (points at one beat, such as a step, in order), inside range if given. Points are identified by beat and order at that beat; a listed point updates the one in the same place. Required unless shift is given. |
+| `shift` | [AutomationShift](#automationshift) |  |  |  | Instead of points and range: offset and/or scale the existing points of one beat range in the parameter's display unit, e.g. {range: {start: 32, end: 48}, offset: -3} lowers a volume lane by 3 dB there. |
+| `range` | [AutomationRange](#automationrange) \| string |  |  | = "all" | Without range only the listed points are written and nothing is removed. {start, end}: the points with start <= beat <= end become exactly the listed ones. "all": the whole lane does. |
+| `expect` | [PointsExpect](#pointsexpect) |  |  |  | The lane's current pointsHash; a mismatch writes nothing. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "pan"}, "points": [{"beat": 0, "value": 0.5, "interpolation": "hold"}], "range": "all"}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "points": [{"beat": 8, "value": 0.7}, {"beat": 12, "value": 0.4}]}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "shift": {"range": {"start": 32, "end": 48}, "offset": -3}, "expect": {"pointsHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}, "shift": {"range": {"start": 0, "end": 16}, "scale": 0.5}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "points": [{"beat": 0, "value": 0.2, "interpolation": "linear"}, {"beat": 16, "value": 0.8, "interpolation": "linear"}], "range": {"start": 0, "end": 16}, "expect": {"pointsHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "gridModule", "device": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "Poly Grid"}, "id": "abcdef01-2345-6789-abcd-0123456789ab", "name": "F: lp"}, "id": "CUTOFF"}, "points": [{"beat": 32, "value": 0.1, "interpolation": "linear"}, {"beat": 48, "value": 0.9, "interpolation": "hold"}], "range": {"start": 32, "end": 64}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "midi/1/pitchBend"}, "points": [{"beat": 0, "value": 0.5, "interpolation": "hold"}, {"beat": 4, "value": 0.75}], "range": "all"}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}, "points": [{"beat": 32, "value": {"display": "420 Hz"}}, {"beat": 60, "value": {"display": "420 Hz"}, "curve": 0.6}, {"beat": 64, "value": {"display": "6.80 kHz"}, "interpolation": "hold"}], "range": {"start": 32, "end": 64}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "transport"}, "id": "tempo"}, "points": [{"beat": 0, "value": {"display": "120 bpm"}}, {"beat": 64, "value": {"display": "128 bpm"}}]}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "transport"}, "id": "timeSignature"}, "points": [{"beat": 32, "value": {"display": "7/8"}}]}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 0, "name": null}}, "name": "Bass"}}, "points": [{"beat": 0, "value": 0.2}, {"beat": 4, "value": 0.8}], "range": "all"}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "scope": {"automationClip": {"start": 32, "length": 16}}, "points": [{"beat": 0, "value": 0.3}, {"beat": 16, "value": 0.9}], "range": "all"}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "send", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 0, "name": "FX 1"}, "id": "level"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 16, "name": "Bass"}}, "points": [{"beat": 0, "value": 0.0}, {"beat": 4, "value": {"display": "-6.0 dB"}}], "range": "all"}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "midi/1/pitchBend"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 16, "name": "Bass"}}, "points": [{"beat": 0, "value": 0.5}, {"beat": 2, "value": 1}], "range": "all"}
+```
+
+### `automation.clips.insert`
+
+*writes · host call · requires `stopped` · inspect with `automation.points.get`*
+
+Create an automation clip of one parameter, so automation.points.set with that scope can write into it (target as automation.points.get; transport lanes have none). scope {clip} with a launcher clip: the launcher automation clip under it (the clip's track must be the parameter's), Bitwig's own Create Automation Clip: it follows its parent clip, taking its loop and play range, and starts with one linear point at beat 0 holding the parameter's current value (write range "all" to replace it); when the slot already holds one nothing is written (already_matched). scope {automationClip: {start, length}}: an arranger automation clip there, Bitwig's own Insert Clip on the lane: the lane's automation over that range is copied into the clip (the lane points inside it and the values at its edges; a flat or empty lane gives one hold point with the value there), and Bitwig removes the lane points inside it and adds lane points at its edges, so the lane outside plays as before; the clip's content starts at the bar line at or before start (playStart is the rest, loop off); a clip already at exactly that place is already_matched, one overlapping another automation clip is refused as overlap (nothing written). scope {clip} with an arranger clip ref: the same at exactly that clip's place, the automation clip that follows the clip (the clip's track must be the parameter's). The parameter's arranger lane is created first when missing (a MIDI lane together with its parameter), in the same Undo step. Changes no selection (selectionSideEffect none). One Undo removes the clip together with a lane it created. A clip ref on a group track is unsupported_scope (a group holds no clip). applied once the automation clip reads back, else unknown/readback_mismatch. Returns ref, scope, lane {exists, count, pointsHash} and points of the automation clip, automationClips (on the arranger), laneCreated, nativeUndo, undoGroupingVerified:false. Needs stopped transport with recording/automation-write off. An unknown outcome refuses further automation writes until you inspect automation.points.get and ack the hold; never retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `target` | [TrackParameterRef](#trackparameterref) \| [GridParameterRef](#gridparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [TransportParameterRef](#transportparameterref) \| [SendParameterRef](#sendparameterref) | yes |  |  |  |
+| `scope` | [AutomationScope](#automationscope) | yes |  |  | {clip}: create that note or audio clip's own automation clip (launcher: under it; arranger: at its place). {automationClip: {start, length}}: create an arranger automation clip there. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "device", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "index": 1, "name": "Filter"}, "id": "CONTENTS/PID1a", "name": "Frequency"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 0, "name": null}}, "name": "Bass"}}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "midi/1/cc/74"}, "scope": {"clip": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 16, "name": "Bass"}}}
+```
+
+```json
+{"target": {"kind": "parameter", "owner": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "id": "volume"}, "scope": {"automationClip": {"start": 32, "length": 16}}}
+```
+
+### `export.audio`
+
+*writes · host call · requires `stopped` · inspect with `jobs.get`*
+
+Renders each track as it is set to play over a beat range: the Arranger timeline only while the track follows the arranger. A track playing a launcher clip overrides the arranger and renders that clip instead; a track stopped from the launcher renders silent whatever the arranger holds; a launcher clip not playing is never in the file unless clips.copy put it on the arranger (to {track, start}). Per requested track whose render would differ from the arranger in range or be silent the result carries a warning naming the state and the fix, and next: launcher.returnToArrangement target=all (playback state is never changed for you), plus clips.copy where the arranger is empty in range; the files are still written. Writes the master and/or tracks to audio files without the Export Audio dialog, through the job the dialog starts (version-gated). One file per source and file type in directory: <baseName>.<fileType>, or <baseName>-01, -02, ... in sources order for several; a fileType list renders every type in one pass. Refused before dispatch (an error, nothing changed): an existing file unless overwrite (target_exists), a missing directory (invalid_target), a remote-session project (unsupported_scope), playing transport/recording/automation write, a render already running (busy), Bitwig's own refusals (host_refused: engine not connected, no project directory, recording), missing files/plugins (needs_confirmation: Bitwig would ask in a dialog). outcome applied only after the job's completion latch and every file read back: new or changed, nonempty, and for wav/flac a valid header with the requested bit depth and sample rate and at least one frame; for mp3/ogg/opus the container and codec signature (an MPEG frame header, after any ID3 tag; Ogg with a Vorbis or Opus header), not decoded. On success the result is {outcome applied, fileType (echoed as sent: a string for one type, an array for a list), files [{source ("master" or the track ref), file, bytes, written, fileType, encoding?, channels?, sampleRate?, bitDepth?, frames?, durationSeconds?, codec? (mp3/ogg/opus), valid}], mayOpenFileManager, warnings?, next?}; files are source-major; groups render their own master channel. Compressed files are identified (not_mp3, not_ogg, codec_mismatch on a bad signature), not decoded: no bit depth, sample rate or frame count, and silence is not detected (audio.analyze reads WAV: export a WAV alongside to check the level). Completed but not verified: job_failed (an error if nothing was written, else outcome unknown). On success Bitwig may open the folder in the file manager (mayOpenFileManager). A requested track that has launcher clips but no arranger clip overlapping the range (a group: on none of its tracks) adds a warnings entry to the result (that file would be silent). The call waits up to 180000 ms by default, timeoutMs up to 600000 (a full song takes about a minute); a longer render returns {job:{id, method, state:running, progress}, next} (still running: not an error and not unknown): follow it with jobs.get, which waits and then returns this call's own result; further renders and audio.capture are busy until it completes or you ack its job hold after inspecting. Never resend it; unknown is only a result that cannot be observed. A playing transport is refused rather than stopped. Not covered: compressed-format quality settings, realtime rendering, custom taps, loop/selection-derived ranges, launcher-clip bounce.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 | Range start in quarter-note beats from the project start. |
+| `end` | number | yes |  | ≥ 0, ≤ 4259840 | Range end, after start and at most 65536 beats later. |
+| `sources` | [TrackRef](#trackref) \| string[] | yes |  | items ≥ 1, items ≤ 1024, each = "master" | "master" and/or track refs from tracks.list (audio, instrument, effect or group tracks); one file each, in this order. |
+| `directory` | string | yes |  | length ≤ 4096 | Existing absolute folder for the files. No ~ expansion. |
+| `baseName` | string | yes |  | length ≥ 1, length ≤ 128 | File name without extension: <baseName>.<fileType> for one source, <baseName>-01, -02, ... for several. |
+| `fileType` | wav\|flac\|mp3\|ogg\|opus \| wav\|flac\|mp3\|ogg\|opus[] | yes |  | items ≥ 1 | wav, flac, mp3, ogg (Vorbis) or opus, or a list of distinct types rendered in one pass: one file per source and type. |
+| `bitDepth` | 16\|24\|32 |  |  |  | Default 24; 32 = 32-bit float (wav only). Applies to wav/flac; mp3/ogg/opus use Bitwig's high quality setting. |
+| `sampleRate` | 44100\|48000 |  |  |  | Omitted: the current engine rate. |
+| `tap` | post_fader\|pre_fader |  |  |  | Default post_fader. |
+| `dither` | boolean |  |  |  |  |
+| `overwrite` | boolean |  |  |  | Allow replacing existing files with the same names. |
+| `timeoutMs` | integer |  | `180000` | ≥ 100, ≤ 600000 |  |
+
+```json
+{"sources": ["master"], "directory": "/home/me/Music/Exports", "baseName": "Agent Sketch", "start": 0, "end": 64, "fileType": "wav", "bitDepth": 24}
+```
+
+```json
+{"sources": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "directory": "/home/me/Music/Stems", "baseName": "Stem", "start": 0, "end": 64, "fileType": "flac", "tap": "pre_fader", "overwrite": true}
+```
+
+```json
+{"sources": ["master"], "directory": "/home/me/Music/Exports", "baseName": "Agent Sketch", "start": 0, "end": 64, "fileType": ["wav", "mp3"]}
+```
+
+### `tracks.bounce`
+
+*writes · host call · requires `stopped` · inspect with `jobs.get`*
+
+Bounce a beat range of audio, instrument or group tracks (version-gated; no dialog). inPlace true (default, Bitwig's Bounce in Place): each track's main arranger lane gets one audio clip over [start, end) replacing what was there; an instrument track becomes Hybrid (tracks[].trackTypeBefore/trackTypeAfter, warning), which Undo reverts and deleting the clip does not. A group track (Bitwig 6's group Bounce in Place) gets the audio of its output on its own lane, as Bitwig names it (<group> Master-bounce-1); its tracks keep their clips, which the group clip plays over; arranger.list does not read group lanes. inPlace false (the Bounce dialog with In-Place off, on fresh options: the dialog's remembered settings are untouched): each track is left unchanged and a new audio track right after it (after a group's own tracks), named ^<track name> (^<group> Master for a group), gets one audio clip over the range (tracks[].newTrack); with post_fader its fader is set to 0 dB; it needs the new tracks inside the track window (outside_window). Default-named tracks below a new track are renumbered by Bitwig: re-read tracks.list. Either way one undoable action; the audio lives in the project's managed audio folder. Same refusals as export.audio before dispatch. outcome applied only after the job's completion latch and arranger readback of every track: in place, exactly one new audio clip at the range and nothing else overlapping it; to a new track, the track's lane unchanged and the new track holding exactly one audio clip at the range (the clip is in tracks[].clip, its ref in tracks[].clipRef, the track in tracks[].track). Result {outcome applied, tracks [{track, newTrack? (inPlace false), clip, clipRef, clipsBefore, clipsAfter, trackTypeBefore, trackTypeAfter, warning?}], nativeUndo:true}; warning is set when the observed public type changed, and the type can lag the job by a flush: re-read tracks.get. The new track takes the source's color. Completed with nothing changed: job_failed (an error, nothing changed); any other readback difference: outcome unknown, reason readback_mismatch, and further bounces are refused (unresolved) until you inspect arranger.list and ack the hold; only a job's first verification can hold, later jobs.get reads just report. A bounce that completed after its request returned must be verified with jobs.get before the next render. Not covered: bounce options other than the tap (bit depth, dither, real time), launcher-clip bounce, loop/selection ranges, normalization. The call waits up to 180000 ms by default, timeoutMs up to 600000 (a full song takes about a minute); a longer job returns {job:{id, method, state:running, progress}, next} (still running: not an error and not unknown): follow it with jobs.get, which waits, verifies it and returns this call's own result. Never resend it; unknown is only a result that cannot be observed; undo with the Undo action.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 | Range start in quarter-note beats from the project start. |
+| `end` | number | yes |  | ≥ 0, ≤ 4259840 | Range end, after start and at most 65536 beats later. |
+| `targets` | [TrackRef](#trackref)[] | yes |  | items ≥ 1, items ≤ 1024 | Audio, instrument or group track refs from tracks.list to bounce: in place each one's main arranger lane gets the audio, otherwise a new track right after each one (after a group's tracks). |
+| `tap` | pre_fx\|pre_fader\|post_fader | yes |  |  |  |
+| `inPlace` | boolean |  | `true` |  | true: the bounced audio replaces the range in the track's own lane. false: it goes onto a new audio track inserted right after the track, which is left unchanged. |
+| `timeoutMs` | integer |  | `180000` | ≥ 100, ≤ 600000 |  |
+
+```json
+{"targets": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 0, "end": 16, "tap": "post_fader", "inPlace": true}
+```
+
+```json
+{"targets": [{"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}], "start": 0, "end": 16, "tap": "post_fader", "inPlace": false}
+```
+
+### `audio.route`
+
+*writes · client-side, no host call*
+
+Linux/PipeWire only (else unsupported_platform); client-side, no host call. mode=silent moves Bitwig Studio's out1/out2 links to a 'bwtest' null sink (created if absent), remembering the previous targets in a state file; restore re-links exactly those and drops the bwtest links; status lists current links and whether output is silent. Idempotent: silent/restore read the links back and return outcome applied (already_matched when no link changed) with verification system_readback, status carries none; a pw-link that fails, or links that do not read back as requested, return outcome unknown (inspect with mode=status). Only the links of Bitwig Studio:out1/out2 are touched, never other applications; the previous targets are kept in $XDG_CACHE_HOME/bitwig-agent/audio-route.json (default ~/.cache) until restore deletes it. not_ready when no output link exists. Result: links[{from, to}], silent. Needs pw-link and pactl (else unsupported_platform); each subprocess has a 5 s timeout, and a pw-link that fails or times out after links may have changed is outcome unknown (job_failed or deadline). Restore when done, or Bitwig stays silent.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `mode` | silent\|restore\|status | yes |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"mode": "silent"}
+```
+
+### `audio.capture`
+
+*writes · client-side, no host call*
+
+Linux/PipeWire only; client-side. Records Bitwig's output into an absolute .wav (existing file refused unless overwrite=true). Records Bitwig's own output ports (out1/out2) through a dedicated pw-record node linked by pw-link; only links the capture created are removed afterwards, the user's links and other applications' audio are never involved. Needs audio.route silent (else not_isolated) unless allowAudible=true, which only waives that requirement (the signal stays audible). fromStart (default true): stop transport, seek to 0, start recording, play, stop after seconds; false leaves the transport alone. Isolation: playing launcher clips are read first (context.get) and the result carries otherTracksPlaying, the names of every track with a playing launcher clip, plus a warning when it is not empty, since those clips may be in the recording; with soloTrack a successful capture always returns [] (other playing tracks are refused with their names in the not_isolated details, or stopped by stopOthers). soloTrack=<track ref> really solos that track: the solo states of all tracks are read (tracks.list + tracks.get), solo is set on the target and cleared on other soloed tracks (tracks.set), and every changed state is restored afterwards, also on failure; the result carries soloed, unsoloed, previousSolo and restored (restoreFailed if a restore write failed). It refuses (not_isolated, nothing recorded) while other tracks have playing launcher clips; stopOthers=true (with soloTrack) first stops those clips (stoppedTracks lists them). The recording is a dedicated pw-record node (48 kHz stereo s32, no autoconnect) linked from Bitwig Studio:out1/out2 (not_ready when those ports are missing); a track with a muted or elsewhere-routed clip is still listed in otherTracksPlaying, and arranger clips are not listed. soloTrack: not_ready when a track's solo state cannot be read, target_not_found for an unknown track; the host has no exclusive-solo write, so other solos are cleared one by one. Returns outcome (applied; unknown with a reason when a transport stop or solo restore could not be confirmed), path, durationSeconds, peak, peakDb, rms, rmsDb, clipping (peak >= 0.999), silent, source {ports, node}, and transportStopped: true when fromStart played the project for the recording and stopped it afterwards (the levels are then the project playing from beat 0). Grid writes need a stopped transport; this leaves it stopped.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `seconds` | number | yes |  | ≥ 0.5, ≤ 1800 |  |
+| `outPath` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `overwrite` | boolean |  |  |  | Replace an existing file; refused by default. |
+| `fromStart` | boolean |  |  |  | Default true: stop transport, seek to 0, record, start transport, stop after seconds. false records without touching the transport. |
+| `allowAudible` | boolean |  |  |  | Do not require audio.route silent (the signal stays audible). Capture always records Bitwig's own out1/out2, never the default output monitor, so other applications are not in the file. |
+| `soloTrack` | [TrackRef](#trackref) |  |  |  | Really solo this track (a track ref; it is written, so its name must still match) for the recording: its solo is set and every other soloed track cleared, then every changed solo is restored afterwards (also on failure); the result reports soloed/unsoloed/restored. Refuses (not_isolated) while other tracks have playing launcher clips unless stopOthers. |
+| `stopOthers` | boolean |  |  |  | Stop the launcher clips of every other playing track (launcher.stop) before recording; the result lists them. Without soloTrack, nothing is spared: use it with soloTrack. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"seconds": 8, "outPath": "/tmp/bitwig-capture.wav"}
+```
+
+### `audio.analyze`
+
+*read-only · client-side, no host call*
+
+Offline analysis of one absolute .wav or .flac (the mid signal (L+R)/2 unless channel=left|right|side; 8/16/24/32-bit PCM, float, RF64 or FLAC; no Bitwig needed; needs the optional audio extra, pip install 'bitwig-agent[audio]', else unsupported_platform). mode=level: peak/rms/silenceRatio per window (windowBeats with bpm aligns windows to beats; reference=<other .wav> adds per-window deltaDb and a summary, for A/B such as ducking); onsets: onset times and intervals (method=flux default: spectral flux, handles overlapping long decays; method=envelope: old 5 ms envelope threshold); mono_pitch: per-onset MIDI pitch for monophonic material plus summary (pitch classes, intervals, stepwiseRatio, leaps, range) and 16th-grid positions when bpm is given; probe: signed 10 ms means, for reading a logic/CV signal routed straight to Audio Out as a scope. mode=loudness (all channels): ITU-R BS.1770-4 integrated LUFS (K-weighting, 400 ms blocks, -70 LUFS and -10 LU gates), momentary/short-term maxima, EBU 3342 loudness range, sample peak and a 4x-oversampled true-peak estimate (dBTP); `limits` in the result lists the approximations; at most 1800 s per call; bars=true with bpm adds per-bar integrated LUFS. bands: per windowSeconds (default 8) band energy relative to the window total in dB (sub <60, low 60-250, mid 250-2k, high 2-8k, air >8k Hz), spectral centroid and RMS, plus stereoCorrelation (L/R over the analyzed span); optional key 'F:aeolian' (ionian/dorian/phrygian/lydian/mixolydian/aeolian/locrian/harmonic_minor) adds in-key chroma share per window and overall and top pitch classes (drums pollute chroma; empty when no pitched energy lies in 50-1500 Hz), optional spectrogramPath writes a log-frequency PNG. Windows sample up to 16 frames each. mode=stereo (needs two channels): over the span, L/R correlation, sideFraction (side power / (mid + side)), sideToMidDb and the BS.1770 mono-fold loss monoFoldLu (integrated LU of the mid signal on both channels minus that of L and R; negative = the fold loses level), and the same correlation and side figures per band (bands=[[loHz,hiHz],...], default 0-120, 120-500, 500-2000, 2000-6000, 6000-16000 Hz). mode=pump (needs bpm; offsetBeats places beat 0): per band, the 5 ms RMS envelope in a window of stepBeats (default 1) from every beat of that grid: medianDipDb below the pre-beat level (lowest within dipWindowMs, default 120, of the beat; with dipDbP25/dipDbP75), medianDipMs, medianRecoveryMs (from the dip until within recoveryDb, default 1, of the pre-beat level), recoveredFraction, and envelopeDb, the averaged beat envelope in dB re pre-beat level at envelopeTimesMs; the same bands as stereo. mode=dynamics (all channels, or the one channel named): crestFactorDb (sample peak over RMS), BS.1770 integratedLufs, shortTermMaxLufs and the true-peak estimate, plrLu (true peak minus integrated loudness), psrLu (true peak minus the highest short-term loudness), nearPeakRatio (share of samples within nearPeakDb, default 1, of the peak) and, with bpm, downbeatPunchMedianDb/P25/P75 (peak in the 30 ms after each downbeat of beatsPerBar, default 4, over the RMS 60-10 ms before it). mode=spectrum (all spans and sections; the analyzed channel): ltasDb (1/3-octave levels in dB re total power, 25-16000 Hz, at ltasCentersHz), tiltDbPerOctave (slope of the levels over log2 frequency), and for the high band hfBand (default 4-12 kHz) the 10 ms RMS envelope's hfP50Db, hfP99Db, hfP99MinusP50Db (how far the loudest moments stand above the typical level), hfSpikes (peaks at least spikeDb, default 8, above the local half-second median), hfSpikesPerMinute and spikes[{t, excessDb, beat, bar}] (the maxSpikes strongest, default 10; beat and bar with bpm); a high band with no signal (digital silence) reports those figures as null with a silenceNote. mode=hits (needs hits=[{beat|seconds, key?, velocity?}], the note starts of one stem from project data; beats need bpm or tempoChanges=[[beat,bpm],...]): each hit's time is refined to the audio's onset within refineMs (default 20; offsetMs reports the move), windowed to the next sounding hit, the decay to -decayDb (default 30) or maxWindowMs (default 500), and measured: peakDb, rmsDb, 1/3-octave spectrum, bandShares (bands), centroidHz, flatness, attackMs, decayMs and preDb/residueDb before the onset. A hit is clean when no other hit cut its window and its residueDb is at most -cleanMarginDb (default 20); hits with the same onset are coincident (not clean, not attributed) and hits outside the file carry a reason; pads[] (one per key) hold the median features of clean hits (confidence high) or, with none, the spectrum of the hit minus the one before it (confidence low, levels withheld). A hit that does not rise presenceDb (default 6) is detected:false (a chance<1 note that did not play). hits[] holds maxHits rows (default 100, from hitOffset; 0 for none) while hitCount, detectedCount, cleanCount and pads always cover every hit; truncated counts the rows beyond the page and nextHitOffset, present then, is the next page's hitOffset. tempoChanges replaces bpm for beats, bars, downbeats, spectrum bar numbers and pump (pump needs a span inside one tempo); it is refused for mono_pitch and windowBeats. bands also takes bands=[[loHz,hiHz],...] to replace the five default band edges. skipSeconds drops warm-up. Any mode takes a span (startBeat/endBeat with bpm and offsetBeats, or startSeconds/endSeconds) or sections=[{name,startBeat,endBeat}] for one result per section. Details. File: a file with NaN or infinite samples is invalid_params; a WAV header left unfinalized by parec/pw-record (data size 0) is read to the end of the file; times are seconds from file start. Every result carries provenance {metric, inputs, method} and units for its main fields, and a value that cannot be measured is null with the reason in a note or reason field (never -inf, inf or NaN; digital silence returns the section with null levels and a silenceNote). Spans: startSeconds/endSeconds are added next to the bounds as given (rounded to 1 ms); a span past either end of the file is clamped (startClamped/endClamped true, a start before the file such as a lead-in beat is clamped, not refused); a span outside the file or empty is invalid_params; a span replaces skipSeconds, and onsets/mono_pitch still see the audio before the span start. sections (1..128) return sections[{name, bounds, startSeconds, endSeconds, ...mode fields}] with fields identical in every section (limits, channelWeights, channelLayout, note, bandEdgesHz, params, thirdOctaveCentersHz) stated once at the top; sections refuse spectrogramPath. Result details. level: peak, rms, silenceRatio, windows[{t, peak, rms, rmsDb}]; windows start at the nearest sample to each exact multiple of the window length, so a long file stays on the beat grid; reference adds per window referenceRmsDb and deltaDb (null when either side is silent or the reference is shorter) and summary {meanDeltaDb, minDeltaDb, maxDeltaDb} (null when no window has a delta). onsets: silent:true below about -40 dBFS. mono_pitch: onsets plus the dominant spectral peak 10 ms later as fractional MIDI (4096-point FFT: monophonic, fundamental-dominant material only), summary {pitchClasses, range, intervals, stepwiseRatio, repeatRatio, leaps, leapRecoveryRatio, tuneError}, and with bpm grid {positions16, offsetSeconds, onBeatRatio}. probe: signed 10 ms means, at most 2000 (page with skipSeconds). bands: windows[{t, rms, centroidHz, bandsDb}] with each of sub|low|mid|high|air (edges 60/250/2000/8000 Hz) or the custom bands named lo-hi and listed in bandEdgesHz, null when empty; key chroma folds FFT bins at 50-1500 Hz after a low-pass and decimation to about 4 kHz and is empty (inKeyShare null) when that power is 60 dB or more below the window total; spectrogramPath writes a 256-row, 30 Hz to 16 kHz, 80 dB-range PNG of at most 800 columns and returns spectrogram {path, width, height, ...}. loudness: integratedLufs (null when no block passes the gate), momentaryMaxLufs, shortTermMaxLufs (3 s; null under 3 s), loudnessRangeLu (EBU 3342, null under 3 s), samplePeakDbfs, truePeakDbtp, perChannelTruePeakDbtp, gating {blocks, absoluteGated, relativeGated, relativeThresholdLufs}, channelWeights, channelLayout (400 ms blocks at 75% overlap; six channels as 5.1 in WAV order with 1.41 for surrounds and LFE excluded; channel=left|right|mid|side reads one signal as mono); limits[] states the approximations (other sample rates use a bilinear transform of the 48 kHz prototype; mono reads about 3 LU below two speakers; true peak is a 4x polyphase estimate, not a certified meter, wideband content near Nyquist up to about 1 dB low); it measures the file, not Bitwig's meters. stereo: sideFraction is 0 for identical channels, 1 for opposite, 0.5 for independent equal noise; monoFoldLu is null when either loudness is; per-band filters are zero-phase Butterworth (order 4 per edge) started ten periods before the span; a band starting at 0 Hz is a low-pass, an upper edge above 99% of Nyquist is cut there (clamped:true), a band starting above it is listed in skippedBands; a span at the file start under 256 samples is refused; 1..16 bands. hits: 1..4000 hits, times refined by a 2 ms RMS envelope (1 ms hop) to the first sample at 10% of the largest rise; a hit sounds (detected) when the peak of its first 30 ms is at least presenceDb over the 15 ms before it and above -80 dBFS, an undetected hit is not measured and does not end another's window; windows end as next, decay, max or file (endedBy); per-hit row: t, key, velocity, offsetMs, detected, clean, windowMs, endedBy, preDb, residueDb and, when the window is at least 5 ms, peakDb, rmsDb, attackMs, decayMs (null unless endedBy is decay), centroidHz, flatness (0 tone, near 1 noise), bandShares (default bands as stereo), thirdOctaveDb at thirdOctaveCentersHz; pads[] (one per key, null key allowed) carry hit, detected and clean counts and features with method clean/confidence high, or difference (Welch PSD of the hit minus the pre-hit, spectral features only, confidence low, levelsWithheld true), or method null; a section measures the hits that start in it on the whole file, so a window may run past the section end. pump: the bands are zero-phase order-4 band-passes started at least 30 ms before the span; windows begin on every beat that is a multiple of stepBeats (anchored at beat 0, not the span start) and need a whole window and a pre-beat span inside the audio; a beat whose pre-beat level is under -80 dBFS is not measured; recovery is absent for a beat that does not recover inside the window; when the median dip is shallower than recoveryDb, medianDipMs and medianRecoveryMs are null with a reason; beats is 0 when none was measurable; the result echoes stepBeats, recoveryDb, windowMs, dipWindowMs, referenceLevel and envelopeTimesMs (every 10 ms, or wider so at most 200 points cover the window). dynamics: crestFactorDb is 3.01 dB for a sine, peakDbfs and rmsDbfs are returned, nearPeakRatio echoes nearPeakDb; downbeats are counted only with 60 ms of audio before and 30 ms inside the span (a downbeat after silence is not counted) and reported as downbeats and beatsPerBar; the BS.1770 figures need a span of 0.4 s to 1800 s (shortTermMaxLufs and psrLu 3 s), else they are null with loudnessNote; channel names one signal measured as mono, analyzedChannel is all without it. spectrum: ltasDb is Welch's periodogram (8192-point Hann) in ISO 1/3-octave bands from 25 Hz to under Nyquist relative to their total power, null for silence; tiltDbPerOctave is the slope over log2 centre frequency (white noise +3.0, pink 0; null under three bands); hfBand is clamped under Nyquist, echoed as hfBandHz, with hfNote when the span or sample rate is too small; spikes are envelope peaks at least spikeDb above the median of the half second around them and at least 50 ms apart; a span under 1024 samples is invalid_params. stereo needs two channels (else invalid_params), refuses channel and reports analyzedChannel all. No threshold depends on genre: the defaults are measurement limits, each overridable.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sections` | [AnalysisSection](#analysissection)[] |  |  | items ≥ 1, items ≤ 128 | Analyze each [{name, startBeat\|startSeconds, endBeat\|endSeconds}] separately; the result lists sections[] with name, the requested bounds, startSeconds/endSeconds analyzed, startClamped/endClamped where the file clamped it, and the fields of one result. |
+| `startBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze from this beat (see offsetBeats). |
+| `endBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze up to this beat. |
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze from this time (seconds from the start). |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze up to this time; an end past the input is clamped to it (endClamped). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in before beat 0). Shifts every beat given or reported. |
+| `path` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `mode` | level\|onsets\|mono_pitch\|probe\|loudness\|bands\|stereo\|pump\|dynamics\|spectrum\|hits | yes |  |  |  |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | mono_pitch: adds 16th-grid positions; tempo for windowBeats, startBeat/endBeat and sections in beats. |
+| `tempoChanges` | array<number>[] |  |  | items ≥ 1, items ≤ 256, each items ≥ 2, each items ≤ 2 | Tempo map [[beat, bpm], ...] in beat order (each tempo holds until the next) in place of bpm, for beats in sections, spans and hits across tempo changes; offsetBeats is the beat at second 0. |
+| `hits` | [AnalysisHit](#analysishit)[] |  |  | items ≥ 1, items ≤ 4000 | hits (required): the note starts of one stem [{beat\|seconds, key?, velocity?}]; muted notes and notes of other tracks must be left out. A hit with chance below 1 counts only where the audio shows it. |
+| `refineMs` | number |  |  | ≥ 0, ≤ 100 | hits: each note time is moved to the onset the audio shows within this many ms (default 20); the move is offsetMs. |
+| `maxWindowMs` | number |  |  | ≥ 10, ≤ 5000 | hits: a hit's window ends at the next present hit, at the decay to -decayDb or after this many ms (default 500). |
+| `decayDb` | number |  |  | ≥ 6, ≤ 80 | hits: the window ends when the 2 ms RMS envelope falls this far below its peak (default 30). |
+| `cleanMarginDb` | number |  |  | ≥ 3, ≤ 80 | hits: a hit is clean when its window was not cut by the next hit and the RMS 15 ms before it is at least this far below its peak (default 20). |
+| `presenceDb` | number |  |  | ≥ 1, ≤ 40 | hits: a hit sounds when its envelope in the first 30 ms rises this far over the RMS before it (default 6). |
+| `maxHits` | integer |  |  | ≥ 0, ≤ 4000 | hits: how many hit rows to return per result (default 100; 0 returns pads and counts only); pads, hitCount, detectedCount and cleanCount always cover every hit. |
+| `hitOffset` | integer |  |  | ≥ 0, ≤ 4000 | hits: hit rows to skip, a previous nextHitOffset. |
+| `skipSeconds` | number |  |  | ≥ 0, ≤ 3600 | Ignore audio before this time; reported times stay relative to the file start. |
+| `method` | flux\|envelope |  |  |  | onsets/mono_pitch: flux (default) = spectral flux, counts overlapping notes with long decays; envelope = rising crossings of a 5 ms peak envelope. |
+| `threshold` | number |  |  | ≥ 0.01, ≤ 0.9 | onsets/mono_pitch: flux: how far a flux peak must stand above its neighbourhood, as a fraction of the strongest peak; envelope: fraction of the peak envelope that counts as an onset (default 0.15). |
+| `windowSeconds` | number |  |  | ≥ 0.01, ≤ 60 | level: window length (default 0.5); bands: window length (default 8). |
+| `windowBeats` | number |  |  | ≥ 0.0625, ≤ 64 | level/bands: window length in beats at bpm (required) instead of windowSeconds; each window gets beat (offsetBeats at file start, default 0). |
+| `reference` | string |  |  | length ≥ 1, length ≤ 4096 | level: absolute .wav/.flac to compare against (same span, channel and windows); each window gets rmsDb, referenceRmsDb and deltaDb, plus summary{meanDeltaDb,minDeltaDb,maxDeltaDb}. |
+| `key` | string |  |  |  | bands: e.g. 'F:aeolian'; adds per-window and overall in-key chroma share (50-1500 Hz peaks folded to pitch classes) and top pitch classes. Drums and noise pollute chroma. |
+| `spectrogramPath` | string |  |  | length ≥ 1, length ≤ 4096 | bands: absolute .png path to write a log-frequency spectrogram to (an existing file is replaced). |
+| `bars` | boolean |  |  | = true | loudness: adds bars[{bar, startBeat, endBeat, integratedLufs}] for every full bar inside the span (bar 1 starts at beat 0; needs bpm or tempoChanges). |
+| `beatsPerBar` | number |  |  | ≥ 1, ≤ 32 | bars, dynamics, spectrum: beats per bar (default 4); dynamics reads the downbeats, the beats that are multiples of it; spectrum numbers its spikes' bars with it (needs bpm or tempoChanges). |
+| `nearPeakDb` | number |  |  | ≥ 0.1, ≤ 12 | dynamics: nearPeakRatio counts the samples within this many dB of the peak (default 1). |
+| `hfBand` | number[] |  |  | items ≥ 2, items ≤ 2, each ≥ 0, each ≤ 96000 | spectrum: [loHz, hiHz] of the high band whose envelope p50/p99 and spikes are measured (default [4000, 12000]). |
+| `spikeDb` | number |  |  | ≥ 1, ≤ 40 | spectrum: a high-band spike stands this many dB above the median of the half second around it (default 8). |
+| `maxSpikes` | integer |  |  | ≥ 0, ≤ 200 | spectrum: how many of the strongest spikes to list (default 10); hfSpikes counts all. |
+| `channel` | mid\|left\|right\|side |  |  |  | Signal analyzed: mid (L+R)/2 (default), left, right or side (L-R)/2; a mono file's one channel is left and right. loudness: default every channel with BS.1770 weights; a channel is measured as mono. |
+| `bands` | array<number>[] |  |  | items ≥ 1, items ≤ 16, each items ≥ 2, each items ≤ 2, each each ≥ 0, each each ≤ 96000 | stereo, pump, bands: [[loHz, hiHz], ...] bands (stereo and pump default [[0,120],[120,500],[500,2000],[2000,6000],[6000,16000]]; bands default sub <60, low 60-250, mid 250-2000, high 2000-8000, air above 8000, named by those edges when set); a band starting at 0 is a low-pass, an upper edge is capped just under Nyquist, a band starting above it is listed in skippedBands. |
+| `stepBeats` | number |  |  | ≥ 0.25, ≤ 16 | pump: beats between the analysis windows, each starting on a multiple of it (default 1; needs bpm or tempoChanges, and a span or section inside one tempo). |
+| `recoveryDb` | number |  |  | ≥ 0.1, ≤ 12 | pump: the dip has recovered when the band's envelope is within this many dB of its pre-beat level (default 1). |
+| `dipWindowMs` | number |  |  | ≥ 5, ≤ 4000 | pump: the dip is the lowest envelope within this many ms of the beat (default 120, at most half of the stepBeats window). |
+| `referenceLevel` | pre\|settled |  |  |  | pump: the level dips and recovery are measured against: pre (default) = median envelope 30-10 ms before the beat; settled = 90th percentile over the second half of the window (the level the band reaches again when the beat is long enough, for pumps still recovering at the next beat). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"path": "/tmp/bitwig-capture.wav", "mode": "level"}
+```
+
+```json
+{"path": "/tmp/ducked.wav", "mode": "level", "bpm": 128, "windowBeats": 1, "reference": "/tmp/dry.wav"}
+```
+
+### `audio.compare`
+
+*read-only · client-side, no host call*
+
+Read-only and offline (no Bitwig; the optional audio extra): measure a, and b, with audio.analyze (modes, default loudness; the same span, sections and channel) and compare. Against ranges (reference .json of version 1, and/or inline targets {mode.field: {min, max}}; level picks the reference level; spectrum and hits take bpm or tempoChanges and hits as audio.analyze does, beatsPerBar (default 4) sets the meter for dynamics' downbeat punch and spectrum's spike bars, and the tempo is never estimated): every range of a measured mode is checked, per section; a field outside min..max is a finding in song.diff's shape (id, node, section, kind different, value, range{lo,hi,median,source}, verdict low|high, deviation{units,amount,rangeWidths}, refs{file}, suggestion null), and a field that could not be measured (null, not finite, absent) is a finding of kind unknown, so pass is never true past one. Findings are ranked by range widths outside, at most limit; summary counts in/low/high/unknown, unranged lists measured fields without a range, unmeasuredRanges lists reference ranges of modes not measured. List fields are compared by name: stereo and pump bands as mode.bands[0-120].field, spectrum bands by centre as spectrum.ltasDb[1000], hit pads by key as hits.pads[36].features.peakDb. Against a previous run (a baseline, b the change): deltas{section,field,before,after,noise,verdict} with verdict closed, improved, worsened or moved, and quiet counting the unchanged (no move past the field's resolution), within_noise (moved no more than the noise) and unknown_noise (no repeat) fields; noise = the larger of twice |a - repeat| and the field's resolution, and needs repeat, a second render of a. pass is true when no field is outside its range or unknown and no delta worsened. Ranges are data: genre profiles are files, never defaults. Write a reference file with audio.exportReference. Needs at least one of b, reference or targets; a target must name a measured mode. Reference ranges are {min, max, median, n, p10?, p90?} under levels (mix, group:drums, cat:kick, ...); the importer takes any summary of {min, max, median, n} objects, and inline targets replace the reference's ranges of the same fields. Every field not in range is a finding; rangeWidths is the distance outside over max - min (null for a zero-width range) and findings are ranked by it, unknown last. Only fields a metric declares in its resolution are compared: call and file fields (sampleRate, durationSeconds, span, band edges, stepBeats, beatsPerBar), grid or gate counts (downbeats, loudness.gating.*), time-keyed lists (windows, bars, curves), per-hit rows and spikes are not; bands mode is not offered. A delta verdict is unchanged (no move past the resolution), unknown_noise (no repeat), within_noise, then closed (back inside the range), improved or worsened (nearer or farther) or moved (no range, or inside it); a finding outside the range also carries delta. beatsPerBar (1..32) goes only to the modes that read it. pump, beats in a span or section, hits in beats and a range of a grid-dependent field (dynamics.downbeatPunch*) are invalid_params without bpm or tempoChanges (not both).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sections` | [AnalysisSection](#analysissection)[] |  |  | items ≥ 1, items ≤ 128 | Compare each [{name, startBeat\|startSeconds, endBeat\|endSeconds}] separately; findings name their section. |
+| `startBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze from this beat (see offsetBeats). |
+| `endBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze up to this beat. |
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze from this time (seconds from the start). |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze up to this time; an end past the input is clamped to it (endClamped). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in before beat 0). Shifts every beat given or reported. |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | The tempo of the render, for beats in spans and sections, pump, and dynamics' downbeat punch; it is never estimated from the audio. |
+| `tempoChanges` | array<number>[] |  |  | items ≥ 1, items ≤ 256, each items ≥ 2, each items ≤ 2 | Tempo map [[beat, bpm], ...] in beat order in place of bpm, as audio.analyze takes it. |
+| `beatsPerBar` | number |  |  | ≥ 1, ≤ 32 | Beats per bar of the render's meter (default 4), for the downbeats of dynamics' punch and the bars of spectrum's spikes; needs bpm or tempoChanges, and a mode of loudness, dynamics or spectrum. |
+| `channel` | mid\|left\|right\|side |  |  |  | Signal analyzed, as audio.analyze. |
+| `hits` | [AnalysisHit](#analysishit)[] |  |  | items ≥ 1, items ≤ 4000 | mode hits (required with it, refused without): the note starts of one stem [{beat\|seconds, key?, velocity?}], as audio.analyze takes them; the same hits are measured in every render. |
+| `a` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac: the render measured first (the baseline when b is given). |
+| `b` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac of the changed render; its values are compared with a's and with the ranges. |
+| `repeat` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac of a second render of a's state (A/A): the larger of twice the difference per field and 0 is the noise a delta must exceed; without it a delta is unknown_noise. |
+| `modes` | loudness\|stereo\|pump\|dynamics\|level\|spectrum\|hits[] |  |  | items ≥ 1, items ≤ 7 | audio.analyze modes measured (default loudness); fields are named mode.field. |
+| `reference` | string |  |  | length ≥ 1, length ≤ 4096 | Absolute .json reference (version 1: levels{level{field{min,max,median,n,p10?,p90?}}}, source) holding the ranges. |
+| `level` | string |  |  | length ≥ 1, length ≤ 128 | The reference level to use and the node findings name (default mix). |
+| `targets` | object |  |  |  | Inline {mode.field: {min, max}} ranges for the level; they replace the reference's ranges of those fields. |
+| `limit` | integer |  |  | ≥ 1, ≤ 200 | Findings returned, ranked (default 10); truncated counts the rest. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"a": "/tmp/v1.wav", "reference": "/tmp/ref.json", "modes": ["loudness", "dynamics"]}
+```
+
+```json
+{"a": "/tmp/v1.wav", "b": "/tmp/v2.wav", "repeat": "/tmp/v1-again.wav"}
+```
+
+```json
+{"a": "/tmp/mix.wav", "targets": {"loudness.integratedLufs": {"min": -12, "max": -8}}}
+```
+
+### `audio.exportReference`
+
+*writes · client-side, no host call*
+
+Offline (no Bitwig; the optional audio extra): measure each of paths with audio.analyze (modes, default loudness; whole span or one start*/end* span, never sections) and write a version 1 reference .json: per mode.field one range {min, max, median, n, p10?, p90?} over the files that measured it, under level (default mix), source kind runs. outPath must not exist unless overwrite. Returns {outcome: applied, verification: file_readback, path, level, files, fields} (the file is read back as audio.compare reads it); median and inclusive p10/p90 come from the files that measured the field. Use the file as audio.compare reference.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `sections` | [AnalysisSection](#analysissection)[] |  |  | items ≥ 1, items ≤ 128 | Named sections [{name, startBeat\|startSeconds, endBeat\|endSeconds}]; a section past either end of the input is clamped to it (startClamped/endClamped), one outside it is refused. |
+| `startBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze from this beat (see offsetBeats). |
+| `endBeat` | number |  |  | ≥ -65536, ≤ 65536 | Analyze up to this beat. |
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze from this time (seconds from the start). |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Analyze up to this time; an end past the input is clamped to it (endClamped). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in before beat 0). Shifts every beat given or reported. |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | The tempo of the render, for beats in spans and sections, pump, and dynamics' downbeat punch; it is never estimated from the audio. |
+| `tempoChanges` | array<number>[] |  |  | items ≥ 1, items ≤ 256, each items ≥ 2, each items ≤ 2 | Tempo map [[beat, bpm], ...] in beat order in place of bpm, as audio.analyze takes it. |
+| `beatsPerBar` | number |  |  | ≥ 1, ≤ 32 | Beats per bar of the render's meter (default 4), for the downbeats of dynamics' punch and the bars of spectrum's spikes; needs bpm or tempoChanges, and a mode of loudness, dynamics or spectrum. |
+| `channel` | mid\|left\|right\|side |  |  |  | Signal analyzed, as audio.analyze. |
+| `hits` | [AnalysisHit](#analysishit)[] |  |  | items ≥ 1, items ≤ 4000 | mode hits (required with it, refused without): the note starts of one stem [{beat\|seconds, key?, velocity?}], as audio.analyze takes them; the same hits are measured in every render. |
+| `paths` | string[] | yes |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 4096 | Absolute .wav/.flac renders the ranges are built from (the reference tracks, or finished runs). |
+| `outPath` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .json path of the reference to write (refused if it exists unless overwrite). |
+| `overwrite` | boolean |  |  | = true | Replace an existing outPath. |
+| `modes` | loudness\|stereo\|pump\|dynamics\|level\|spectrum\|hits[] |  |  | items ≥ 1, items ≤ 7 | audio.analyze modes measured (default loudness); ranges are named mode.field. |
+| `level` | string |  |  | length ≥ 1, length ≤ 128 | The reference level the ranges are stored under (default mix). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"paths": ["/tmp/ref1.wav", "/tmp/ref2.wav"], "outPath": "/tmp/ref.json", "modes": ["loudness"]}
+```
+
+### `actions.list`
+
+*read-only · host call · rows under `actions`*
+
+List native host Action IDs, names and categories (catalog is several hundred rows: filter with query/category). A page holds limit rows (default 100) from offset; total counts every match, complete is true only when one page from offset 0 held them all, rows are {actionId, name, category {id, name} | null} from Application.getActions() (the host's current IDs and localized names, not guessed command names), and nextOffset, present while more follow, is the offset of the next page. Availability does not prove completion in the current UI context.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `query` | string |  |  | length ≥ 1, length ≤ 4096 | Case-insensitive substring of actionId or name. |
+| `category` | string |  |  | length ≥ 1, length ≤ 4096 | Exact category id or name, case-insensitive. |
+| `limit` | integer |  | `100` | ≥ 1, ≤ 1000 |  |
+| `offset` | integer |  | `0` | ≥ 0, ≤ 100000 | Matching actions to skip: a previous nextOffset. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"query": "scene", "limit": 20}
+```
+
+### `actions.invoke`
+
+*writes · host call · inspect with `context.get`*
+
+Invoke one exact ID from actions.list in the current host/UI context. May edit the project or open a dialog. Quit closes every open tab and only the current tab is observable, so it always needs discardUnsavedChanges=true; Close needs the current tab observed saved (projectModified=false) or discardUnsavedChanges=true. Consent comes from the user only. New/Open open another tab and are not guarded. An absent ID is unknown_name; Quit without consent is unsaved_changes. Returns {outcome sent, actionId} only, never completion (a dispatched save/export Action is not proof of a written file; actions may depend on selection/focus or open dialogs); no retries, polling or GUI fallback; inspect state before another write and do not blindly retry.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `actionId` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `discardUnsavedChanges` | boolean |  |  |  | Only with explicit user consent: allow Quit/Close/New/Open when the project is not observed saved. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"actionId": "from-actions.list"}
+```
+
+### `dialog.answer`
+
+*changes state, not content · host call · inspect with `status`*
+
+Answer the modal dialog Bitwig shows (status.dialog {title, message, buttons}; while one is open status says projectReady=false, projectReadyReason modal_dialog, and project writes are refused dialog_open, the message naming the dialog). Presses button through Bitwig's own dialog actions; pass expect {title} to answer only the dialog you read. What a button does is the dialog's, so ask the user unless the answer is part of their request. Refused (nothing pressed): no dialog open (target_not_found), a button the dialog does not show (invalid_params), another title (target_changed). outcome applied once that dialog is observed closed (verification native_readback); dialog then names one that opened next. Not observed closed: outcome unknown, held until ack after you inspect status (reason not_observed, with the dialog hold); never answer again blindly. The result also carries answered (the dialog pressed).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `button` | yes\|no\|ok\|cancel | yes |  |  | The button to press, one of status.dialog.buttons. |
+| `expect` | [DialogExpect](#dialogexpect) |  |  |  |  |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"button": "no", "expect": {"title": "Import Tempo Automation"}}
+```
+
+### `batch`
+
+*writes · client-side, no host call*
+
+Run several writes in order as one call: calls=[{method, params}]. Every call is validated first; if any is refused nothing runs and the error's entries has one row per call (the refusal, or not_applied/not_reached). Then they run in order, continue past applied, already_matched and sent, and stop at the first error or other outcome. The result has exactly one entry per call, in order: each call's own result, an error as not_applied with its reason and error, and not_applied/not_reached for every call after the stop. outcome is the worst entry and verification follows the leaf rule (repeated only when every applied entry names the same one); a stop carries reason and next (resend only the calls not done; never an unknown one); when the stopping entry has its own next (a composed call whose first step already applied), the batch next quotes it instead of telling you to resend. Reads, ack and batch cannot be batched. Later calls cannot use refs an earlier call returns: send those in a second batch.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `calls` | [BatchCall](#batchcall)[] | yes |  | items ≥ 1, items ≤ 1024 | The calls, run in this order. Each is a write; never batch, a read or ack. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"calls": [{"method": "tracks.set", "params": {"target": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "mute": true}}, {"method": "transport.set", "params": {"tempo": 120.0}}]}
+```
+
+### Shared types
+
+#### `AfterDevice`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `after` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+
+#### `AfterTrack`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `after` | [TrackRef](#trackref) | yes |  |  |  |
+
+#### `AnalysisHit`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number |  |  | ≥ -65536, ≤ 65536 | Note start in beats (needs bpm or tempoChanges; offsetBeats applies). |
+| `seconds` | number |  |  | ≥ 0, ≤ 3600 | Note start in seconds from the file start. |
+| `key` | integer |  |  | ≥ 0, ≤ 127 | Pad or note key; hits of one key form one pad. |
+| `velocity` | integer |  |  | ≥ 1, ≤ 127 | Echoed in the hit row. |
+
+#### `AnalysisSection`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `name` | string | yes |  | length ≥ 1, length ≤ 64 |  |
+| `startBeat` | number |  |  | ≥ -65536, ≤ 65536 |  |
+| `endBeat` | number |  |  | ≥ -65536, ≤ 65536 |  |
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 |  |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 |  |
+
+#### `ArrangerClipRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "clip" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `lane` | string | yes |  | = "main" |  |
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `ArrangerDestination`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+
+#### `ArrangerMove`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+| `track` | [TrackRef](#trackref) |  |  |  | Another track to move the clip to; omitted keeps its own track. |
+
+#### `ArrangerRange`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `range` | [TimeRange](#timerange) | yes |  |  |  |
+
+#### `AutomationClipPlace`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 | Beat (quarter note) where the clip starts on the arrangement. |
+| `length` | number | yes |  | ≥ 9.5367431640625e-07, ≤ 4194304 | Its length in beats. |
+
+#### `AutomationPoint`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number | yes |  | ≥ 0, ≤ 4194304 | Position in beats (quarter notes): from the arrangement start; with a launcher scope.clip from the clip start; with scope.automationClip or an arranger scope.clip in the automation clip's content beats (it plays at start + beat - playStart). |
+| `value` | number \| [Display](#display) | yes |  | ≥ 0, ≤ 1 | The normalized 0..1 value a read returned, or {display: "800 Hz"} in the form the parameter displays (a bare number reads in the unit it shows). |
+| `interpolation` | linear\|hold |  |  |  | Omitted: linear for a new point and with range; without range an updated point keeps its interpolation. |
+| `curve` | number |  |  | ≥ -1.0, ≤ 1.0 | Bend of the segment from this point to the next, -1..1 (0 straight). Omitted: 0 for a new point and with range; without range an updated point keeps its curve. |
+| `spread` | number |  |  | ≥ 0, ≤ 1 | Range, normalized like value, in which the point lands anew on each pass (Bitwig's Spread); 0 none. Continuous lanes only. Omitted: 0 for a new point and with range; without range an updated point keeps its spread. |
+
+#### `AutomationRange`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+| `end` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+
+#### `AutomationScope`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `clip` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) |  |  |  | A note or audio clip on the target's track, as launcher.list or arranger.list read it: its own automation clip on the target's lane (a launcher clip's in the automation slot under it, an arranger clip's at exactly its place). |
+| `automationClip` | [AutomationClipPlace](#automationclipplace) |  |  |  | An arranger automation clip on the target's lane by its place, as automationClips of an arranger read lists it. |
+
+#### `AutomationShift`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `range` | [AutomationRange](#automationrange) | yes |  |  | Beats [start, end] to move, start < end. The lane outside it is unchanged: points at both edges keep its values there, so the range starts and ends with a step. |
+| `offset` | number |  | `0` |  | Added to each displayed number in its base unit (dB, Hz, s, %; the number of automation.points.get display, kHz counts as 1000 Hz): -3 on a volume lane lowers it by 3 dB. Default 0. |
+| `scale` | number |  | `1` |  | Multiplies the displayed number before offset is added (0.5 halves -12 dB to -6 dB). Default 1. |
+
+#### `BarSpan`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `from` | integer | yes |  | ≥ -65536, ≤ 65536 | The first song bar. |
+| `to` | integer | yes |  | ≥ -65536, ≤ 65536 | The last song bar. |
+
+#### `BatchCall`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `method` | string | yes |  | length ≥ 1, length ≤ 4096 | A write method, e.g. tracks.set. |
+| `params` | object |  |  |  | That method's arguments; omit for none. MCP takes no timeoutMs here. |
+
+#### `BeforeDevice`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `before` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+
+#### `BeforeTrack`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `before` | [TrackRef](#trackref) | yes |  |  |  |
+
+#### `ChainDeviceRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "device" |  |
+| `chain` | [ChainRef](#chainref) | yes |  |  |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 15 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `ChainExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `volume` | number |  |  | ≥ 0, ≤ 1 |  |
+| `pan` | number |  |  | ≥ 0, ≤ 1 |  |
+| `mute` | boolean |  |  |  |  |
+| `solo` | boolean |  |  |  |  |
+| `active` | boolean |  |  |  |  |
+
+#### `ChainRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "chain" |  |
+| `device` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `id` | string | yes |  |  |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `ClipExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `name` | string |  |  |  |  |
+| `length` | number |  |  |  |  |
+| `loop` | [LoopExpect](#loopexpect) |  |  |  |  |
+| `nextAction` | stop\|return_to_arrangement\|return_to_previous_clip\|play_next\|play_previous\|play_first\|play_last\|play_random\|play_other\|round_robin\|play_first_in_block\|play_last_in_block\|play_random_in_block\|play_other_in_block\|round_robin_in_block\|play_first_in_previous_block\|play_random_in_previous_block\|play_first_in_next_block\|play_random_in_next_block\|play_first_in_other_block\|play_random_in_other_block |  |  |  |  |
+| `nextActionEnabled` | boolean |  |  |  |  |
+| `nextActionLinkToLoop` | boolean |  |  |  |  |
+| `nextActionLoopCount` | integer |  |  |  |  |
+| `nextActionDelay` | number |  |  |  |  |
+
+#### `ClipNote`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number | yes |  | ≥ 0, ≤ 4194304 | Onset in beats from the clip start. |
+| `pitch` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `velocity` | integer | yes |  | ≥ 1, ≤ 127 | MIDI velocity 1..127. |
+| `duration` | number | yes |  | ≥ 9.5367431640625e-07, ≤ 4096 |  |
+| `channel` | integer |  |  | ≥ 0, ≤ 15 | MIDI channel 0..15; omitted means 0. |
+| `chance` | number \| null |  |  | ≥ 0, ≤ 1 | Chance 0..1 that the note plays (Bitwig rolls it per loop pass); 1 or null: off. |
+| `velocitySpread` | number \| null |  |  | ≥ 0, ≤ 1 | Random velocity range 0..1 around velocity; null: 0. |
+| `releaseVelocity` | integer \| null |  |  | ≥ 0, ≤ 127 | Note-off velocity 0..127; null: 100. |
+| `repeat` | [Repeat](#repeat) \| null |  |  |  | Repeats {count, curve, velocityEnd, velocityCurve}; null: off. |
+| `recurrence` | [Recurrence](#recurrence) \| null |  |  |  | Recurrence {length 1..8, mask}; null: off. |
+| `occurrence` | always\|first\|not_first\|prev\|not_prev\|prev_channel\|not_prev_channel\|prev_key\|not_prev_key\|fill\|not_fill \| null |  |  |  | Play condition: always, first, not_first, prev, not_prev, prev_channel, not_prev_channel, prev_key, not_prev_key, fill, not_fill; null: off. |
+| `muted` | boolean \| null |  |  |  | A muted note does not play; null: false. |
+| `timbre` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `pressure` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1; native only; null: 0. |
+| `pan` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `gain` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1 (0.5 = 0 dB); native only; null: 0.5. |
+| `transpose` | number \| null |  |  | ≥ -96, ≤ 96 | Expression at the note start in semitones -96..96; native only; null: 0. Heard only where the instrument pitches the note: a Sampler sample or zone with keyTracking off, or a slice picked by key, ignores it (devices.sampler.set, devices.sampler.zones.set). |
+
+#### `CollectArgs`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `external` | boolean |  |  |  | Copy samples from outside any project folder or installed package. |
+| `packaged` | boolean |  |  |  | Copy samples that belong to an installed package (Bitwig's sound content). |
+
+#### `DeviceParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `name` | string |  |  | length ≤ 4096 |  |
+
+#### `DialogExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `title` | string | yes |  | length ≥ 1, length ≤ 4096 | The title status.dialog showed: another dialog is refused (target_changed). |
+
+#### `Display`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `display` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+
+#### `ExpectedInputEntry`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) |  |  |  | A track ref in the current 1024-track window (tracks.list), a group included. |
+| `name` | string |  |  | length ≤ 4096 | Exact (possibly empty) name of a kind other entry from the get (compared), or a hardware entry's display name (not compared). |
+| `nativeType` | string |  |  | length ≥ 1, length ≤ 4096 | nativeType of a kind other entry from the get; optional, only with kind other. |
+| `id` | string |  |  | length ≥ 1, length ≤ 256 | The stable id of a hardware entry from tracks.routing.get includeChoices: an audio input bus UUID, or controllerUUID/instance/noteInputIndex for a controller's note input; only with a hardware kind. |
+| `kind` | none\|pre_fader\|post_fader\|track_notes\|all_ins\|computer_keyboard\|onscreen_keyboard\|hardware_audio_input\|hardware_note_input\|other | yes |  |  |  |
+
+#### `ExpectedOutputEntry`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) |  |  |  | A track ref in the current 1024-track window (tracks.list), a group included. |
+| `name` | string |  |  | length ≤ 4096 | Exact (possibly empty) name of a kind other entry from the get (compared), or a hardware entry's display name (not compared). |
+| `nativeType` | string |  |  | length ≥ 1, length ≤ 4096 | nativeType of a kind other entry from the get; optional, only with kind other. |
+| `kind` | none\|track_audio_input\|track_note_input\|other | yes |  |  |  |
+
+#### `Fade`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `length` | number |  |  | ≥ 0, ≤ 65536 | Length in beats; 0 is no fade. Fade in plus fade out fit the clip. |
+| `shape` | slope\|sCurve |  |  |  | The curve: slope (linear) or sCurve. |
+| `level` | number |  |  | ≥ 0, ≤ 4 | The linear gain at the fade's midpoint: 1 (the default) is the Inspector's 0.0 dB, 0.5 is -6 dB, 2 is +6 dB, 0 is -inf dB. |
+
+#### `GridApplyBlock`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `params` | object |  |  |  | Parameter name -> default (a list for step arrays); params values of the form '${name}' (whole value) take it, or the instance's args value. |
+| `modules` | [GridApplyModule](#gridapplymodule)[] | yes |  | items ≥ 1, items ≤ 1024 | Modules with local names and positions relative to the instance (no nesting). |
+| `connections` | [GridApplyConnection](#gridapplyconnection)[] |  |  | items ≤ 4096 | Cables between the block's own modules, by local names. |
+
+#### `GridApplyConnection`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `from` | string | yes |  | length ≥ 3, length ≤ 2048 | Source output 'module name.PORT_KEY' (split on the last '.'). |
+| `to` | string | yes |  | length ≥ 3, length ≤ 2048 | Target input 'module name.PORT_KEY'. |
+
+#### `GridApplyDisplay`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `display` | string | yes |  | length ≥ 1, length ≤ 64 | Text with explicit unit, e.g. '1.2 kHz'; float parameters only. |
+
+#### `GridApplyFile`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `file` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute path of the file to load. |
+
+#### `GridApplyInstance`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `block` | string | yes |  | length ≥ 1, length ≤ 1024 | Key of a block in blocks. |
+| `prefix` | string |  |  | length ≤ 1024 | Prepended to every local module name (e.g. 'D1: '); instances need distinct prefixes. |
+| `dx` | integer |  |  | ≥ -2147483648, ≤ 2147483647 | Offset added to every module x (default 0). |
+| `dy` | integer |  |  | ≥ -2147483648, ≤ 2147483647 | Offset added to every module y (default 0). |
+| `args` | object |  |  |  | Values for the block's params. |
+
+#### `GridApplyLabel`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `label` | string | yes |  | length ≥ 1, length ≤ 1024 | Enum option label, e.g. '16th'. |
+
+#### `GridApplyModule`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `name` | string | yes |  | length ≥ 1, length ≤ 1024 | Identity: the module's customName, unique and non-empty within the device. |
+| `type` | string |  |  | length ≥ 1, length ≤ 128 | Catalog module name (e.g. 'Multiply'); exactly one of type or typeId. |
+| `typeId` | string |  |  |  | Canonical MODULE type UUID discovered with grid.describe, not a module instanceId or file path; the host verifies catalog membership. |
+| `x` | integer |  |  | ≥ -2147483648, ≤ 2147483647 | Required with type or typeId; a partial entry has none. |
+| `y` | integer |  |  | ≥ -2147483648, ≤ 2147483647 | Required with type or typeId; a partial entry has none. |
+| `params` | object |  |  |  | parameterId -> raw value, {display:'1.2 kHz'}, {label:'16th'}, {steps:[1,0,0.5]} (step arrays: first entries written, rest unchanged) or a string (string panels, e.g. Comment TEXT; at most 1024 UTF-16 units, multi-line ok). |
+| `replace` | boolean |  |  |  | If a module with this name exists with another type, replace it in place with this type (Bitwig's Replace Module: position and the cords of shared port keys are kept); with sample or wavetable, also reload a module of the same type from the file (default: refuse another type, keep the content of the same type). |
+| `sample` | [GridApplyFile](#gridapplyfile) |  |  |  | type Sampler only: {file} of a .multisample or .sfz file the Sampler is loaded from when it is inserted, or replaced (replace:true); plain audio files are refused, the Grid loader does not take them. A .sfz's sample= paths resolve relative to the .sfz's folder (an absolute one is appended to it), as in Bitwig. Not read back: grid.export does not show it and a re-apply keeps an existing module's sample unless replace is true. |
+| `wavetable` | [GridApplyFile](#gridapplyfile) |  |  |  | type Wavetable only: {file} of a .wt wavetable, loaded like sample. |
+
+#### `GridApplySteps`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `steps` | number[] \| string | yes |  | pattern `^\$\{[A-Za-z0-9_]+\}$` | Step-array parameter (Steps/Pitches/Gates/Probabilities/Accents): entries from step 0, 1..256 finite numbers within -128..128, at most the live arrayLength; or a whole-value '${name}' block placeholder for such a list. |
+
+#### `GridModuleRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "gridModule" |  |
+| `device` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `id` | string | yes |  |  |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `GridParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [GridModuleRef](#gridmoduleref) | yes |  |  |  |
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 | The parameter key: a key of the module's params in the grid.export spec (includeParams 'all' lists every one), or of grid.describe. |
+| `name` | string |  |  | length ≤ 4096 |  |
+
+#### `GridVoicingFields`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `voices` | integer |  |  | ≥ 1, ≤ 64 | Voice count 1..64. |
+| `voiceStacking` | integer |  |  | ≥ 1, ≤ 16 | Voice stacking 1..16. |
+| `monoMode` | true_mono\|digi_mono |  |  |  | Stored mono mode: true_mono, or digi_mono (alternating voices). It is what plays when voices is 1. |
+| `retriggerMode` | never\|on_note_on\|always |  |  |  | Retrigger: never, on_note_on or always. |
+| `notePriority` | last\|high\|low |  |  |  | Note priority: last, high or low. |
+| `legatoGlide` | boolean |  |  |  | Legato glide. |
+| `stealSameKey` | boolean |  |  |  | Steal voices on the same key. |
+| `allowOverlappingNotes` | boolean |  |  |  | Allow overlapping notes. |
+
+#### `InitialMapping`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `amount` | number |  |  |  | Modulation depth in the target's own value units, not normalized (measured audibly on Polysynth Pitch on Bitwig 6.1.4 and 6.1.7: semitones, so 12 is an octave); negative inverts. Up to the target's modulationRange (its whole span in those units, read back on each mapping); beyond it rejects, nothing is clamped. Exactly one of amount or depth. |
+| `depth` | number |  |  | ≥ -1, ≤ 1 | Modulation depth as a fraction of the target's whole span (its modulationRange), -1..1: 0.5 sweeps half of the control's range whatever its units, so 0.25 on a filter cutoff is a quarter of its range; negative inverts. The extension writes depth x modulationRange as the amount; the mapping reads back both. Exactly one of amount or depth. |
+| `target` | [GridParameterRef](#gridparameterref) \| [ModulatorParameterRef](#modulatorparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [RemoteParameterRef](#remoteparameterref) \| [MixerParameterRef](#mixerparameterref) | yes |  |  | A parameter ref: of the device itself (parameters.list), of its Grid modules (grid.export) or modulators (modulators.list), one of its Remote Controls (devices.remote.get: the parameter the control drives, also one of a device inside it, such as Polymer's filter cutoff), or a parameter of another device, a root device or one inside a chain (parameters.list), as far as Bitwig lets the modulator reach. From a Track Controls modulator: a device parameter, a track's volume or pan (tracks.get) or another of its modulators' controls, anywhere Bitwig lets that modulator reach (its track and the tracks inside it; the master track's: the whole project). |
+| `outputId` | string |  |  | length ≤ 1024 | Source output id from modulators.list; may be omitted when the modulator has exactly one output. |
+| `transfer` | linear\|rectify_pos\|rectify_neg\|abs_linear\|inv_abs_linear\|cubic\|inv_cubic |  |  |  | linear, rectify_pos/rectify_neg (keep one half), abs_linear, inv_abs_linear, cubic, inv_cubic. Omitted keeps an existing mapping's transfer; a new mapping gets linear. |
+| `enabled` | boolean |  |  |  | Omitted keeps an existing mapping's state; a new mapping is enabled. |
+
+#### `InputEntry`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) |  |  |  | A track ref in the current 1024-track window (tracks.list), a group included. |
+| `id` | string |  |  | length ≥ 1, length ≤ 256 | The stable id of a hardware entry from tracks.routing.get includeChoices: an audio input bus UUID, or controllerUUID/instance/noteInputIndex for a controller's note input; only with a hardware kind. |
+| `name` | string |  |  | length ≤ 4096 | Display name of a hardware entry as the get reported it (informational, not compared). |
+| `kind` | none\|pre_fader\|post_fader\|track_notes\|all_ins\|computer_keyboard\|onscreen_keyboard\|hardware_audio_input\|hardware_note_input | yes |  |  | none; pre_fader/post_fader (audio) or track_notes of another track; all_ins, computer_keyboard, onscreen_keyboard (notes); hardware_audio_input (an audio input bus) or hardware_note_input (a controller's note input) by id. |
+
+#### `Insert`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | bitwig\|vst2\|vst3\|clap\|file | yes |  |  |  |
+| `id` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+| `path` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+
+#### `InsertLoop`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `length` | integer | yes |  | ≥ 1, ≤ 4096 | Loop length and playback stop of the new clip. |
+
+#### `Intent`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `intent` | integer | yes |  | = 1 | The schema version. |
+| `timeline` | [IntentTimeline](#intenttimeline) \| null |  |  |  |  |
+| `song` | [IntentSong](#intentsong) \| null |  |  |  |  |
+| `sections` | [IntentSection](#intentsection)[] |  |  | items ≤ 4096 | Level 0. |
+| `tracks` | object |  |  |  | Level 0, by track name. |
+| `bars` | object |  |  |  | Level 1, by bar or range. |
+| `notes` | object |  |  |  | Level 2, by track name ("*": every track). |
+| `mix` | object |  |  |  | Level 3, by track name. |
+| `energy` | [IntentEnergy](#intentenergy)[] |  |  | items ≤ 4096 | Needs a render: relative loudness between sections. |
+| `tolerance` | [IntentTolerance](#intenttolerance) \| null |  |  |  | Defaults for this document; the code holds none. |
+| `truncated` | [IntentTruncated](#intenttruncated) \| null |  |  |  | A partial lock: the export was cut at a bar line, so the bars in nextBars are not expected (absent means no expectation; the diff ignores this field). Export again with bars/maxNotes to lock them. |
+
+#### `IntentAutomation`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `parameter` | [IntentParameter](#intentparameter) | yes |  |  |  |
+| `bars` | string | yes |  | pattern `^-?\d{1,5}(-\d{1,5})?$` |  |
+| `direction` | rise\|fall\|flat \| null |  |  |  | The lane's value at the end of the bars against its value at their start, within tolerance.parameter. |
+| `range` | number[] \| null |  |  | items ≥ 2, items ≤ 2 | Normalized [low, high]: the lane's lowest and highest value there. |
+
+#### `IntentBar`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `layers` | string[] |  |  | items ≤ 4096, each length ≥ 1, each length ≤ 256 | The complete set of tracks that sound in these bars. |
+| `chord` | string \| null |  |  | length ≥ 1, length ≤ 64 | A chord symbol ("F", "Dm7", "Bb/D"): its tones against the bar's chord. |
+
+#### `IntentDevice`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `name` | string | yes |  | length ≥ 1, length ≤ 256 |  |
+
+#### `IntentEnergy`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `section` | string | yes |  | length ≥ 1, length ≤ 256 |  |
+| `vsSection` | string | yes |  | length ≥ 1, length ≤ 256 |  |
+| `deltaLu` | number[] | yes |  | items ≥ 2, items ≤ 2 | [low, high] loudness difference in LU. |
+
+#### `IntentMix`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `devices` | [IntentDevice](#intentdevice)[] |  |  | items ≤ 4096 | An ordered subsequence of the chain. |
+| `automation` | [IntentAutomation](#intentautomation)[] |  |  | items ≤ 4096 |  |
+| `sidechain` | [IntentSidechain](#intentsidechain) \| null |  |  |  |  |
+
+#### `IntentNote`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number | yes |  | ≥ 0, ≤ 65536 | From the bar start, 0-based. |
+| `pitch` | integer \| string | yes |  | ≥ 0, ≤ 127, pattern `^[A-G](#\|b)?-?\d$` | MIDI number, or a scientific name where 60 is C4 (Bitwig's UI shows 60 as C3). |
+| `duration` | number | yes |  | > 0, ≤ 65536 | Beats. |
+| `velocity` | integer \| null |  |  | ≥ 0, ≤ 127 | Checked only when given. |
+| `channel` | integer \| null |  |  | ≥ 0, ≤ 15 | Default: any. |
+
+#### `IntentNotes`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `exact` | object |  |  |  | Per bar, the complete note list of that track in that bar. |
+| `rules` | object |  |  |  | Per bar or range: constraints. |
+
+#### `IntentParameter`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `device` | string \| integer | yes |  |  | A device by name or chain position. |
+| `name` | string \| null |  |  | length ≤ 256 | The parameter name. |
+| `id` | string \| null |  |  | length ≤ 256 | The parameter id. |
+
+#### `IntentRule`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `scale` | string \| null |  |  | pattern `^[A-G](#\|b)?:[a-z_]+$` | Every pitch class in the mode. |
+| `range` | integer[] \| null |  |  | items ≥ 2, items ≤ 2 | [lowest, highest] MIDI pitch. |
+| `onsetsPerBar` | integer[] \| null |  |  | items ≥ 2, items ≤ 2 | [min, max] note onsets in each bar. |
+| `grid` | string \| null |  |  | pattern `^1/\d{1,3}$` | Every onset on this grid, such as "1/16". |
+| `operators` | string \| null |  |  | = "none" | none: no chance or velocitySpread on any note. |
+
+#### `IntentSection`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `name` | string | yes |  | length ≥ 1, length ≤ 256 | The cue marker name. |
+| `bars` | string | yes |  | pattern `^-?\d{1,5}(-\d{1,5})?$` | Song bars the section covers, "5-8" or "5". |
+
+#### `IntentSidechain`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `device` | string | yes |  | length ≥ 1, length ≤ 256 |  |
+| `from` | string | yes |  | length ≥ 1, length ≤ 256 | The source track. |
+
+#### `IntentSong`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `bpm` | number \| null |  |  | > 0, ≤ 999 | Tempo, compared within 0.01. |
+| `timeSignature` | string \| null |  |  | pattern `^\d{1,2}/\d{1,2}$` | Such as "4/4". |
+| `key` | string \| null |  |  | pattern `^[A-G](#\|b)?:[a-z_]+$` | The declared key, "F:ionian". |
+| `bars` | integer \| null |  |  | ≥ 0, ≤ 65536 | Song length in whole bars. |
+
+#### `IntentTimeline`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts (as song.view originBeat). |
+
+#### `IntentTolerance`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `onsetBeats` | number \| null |  |  | ≥ 0, ≤ 4 |  |
+| `durationBeats` | number \| null |  |  | ≥ 0, ≤ 16 |  |
+| `velocity` | integer \| null |  |  | ≥ 0, ≤ 127 |  |
+| `parameter` | number \| null |  |  | ≥ 0, ≤ 1 |  |
+
+#### `IntentTrack`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | string \| null |  |  | length ≥ 1, length ≤ 256 | Where the target comes from ("Aiobahn p50", "user"); the diff echoes it. |
+| `kind` | string \| null |  |  | length ≥ 1, length ≤ 32 | The track type as song.view shows it, any case (instrument, group, ...). |
+| `drums` | boolean \| null |  |  |  | Whether it is a drum machine track. |
+| `role` | string \| null |  |  | length ≤ 256 | A free label, never checked. |
+
+#### `IntentTruncated`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `shown` | integer | yes |  | ≥ 0 | Notes locked. |
+| `total` | integer | yes |  | ≥ 0 | Notes in the view's span. |
+| `nextBars` | string | yes |  | length ≤ 16 | The bars left out of notes.exact: no expectation there. |
+
+#### `Label`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `label` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+
+#### `LauncherClipRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "clip" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `slot` | [LauncherSlot](#launcherslot) | yes |  |  |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `LauncherSlot`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `scene` | [SceneRef](#sceneref) | yes |  |  |  |
+
+#### `LoopExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `length` | number | yes |  |  |  |
+
+#### `MappingExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `amount` | number | yes |  |  |  |
+
+#### `MarkerRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "marker" |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 2147483647 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+| `beat` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+
+#### `MixerParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [TrackRef](#trackref) | yes |  |  |  |
+| `id` | volume\|pan | yes |  |  |  |
+
+#### `ModulatorParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [ModulatorRef](#modulatorref) | yes |  |  |  |
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `name` | string |  |  | length ≤ 4096 |  |
+
+#### `ModulatorRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "modulator" |  |
+| `device` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  |  |
+| `id` | string | yes |  |  |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `NotePatch`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `beat` | number | yes |  | ≥ 0, ≤ 4194304 | Onset in beats from the clip start. |
+| `pitch` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `velocity` | integer |  |  | ≥ 1, ≤ 127 | Required for a new note; omitted keeps an existing note's velocity. |
+| `duration` | number |  |  | ≥ 9.5367431640625e-07, ≤ 4096 | Required for a new note; omitted keeps an existing note's duration. |
+| `channel` | integer |  |  | ≥ 0, ≤ 15 | MIDI channel 0..15; omitted means 0. |
+| `chance` | number \| null |  |  | ≥ 0, ≤ 1 | Chance 0..1 that the note plays (Bitwig rolls it per loop pass); 1 or null: off. |
+| `velocitySpread` | number \| null |  |  | ≥ 0, ≤ 1 | Random velocity range 0..1 around velocity; null: 0. |
+| `releaseVelocity` | integer \| null |  |  | ≥ 0, ≤ 127 | Note-off velocity 0..127; null: 100. |
+| `repeat` | [Repeat](#repeat) \| null |  |  |  | Repeats {count, curve, velocityEnd, velocityCurve}; null: off. |
+| `recurrence` | [Recurrence](#recurrence) \| null |  |  |  | Recurrence {length 1..8, mask}; null: off. |
+| `occurrence` | always\|first\|not_first\|prev\|not_prev\|prev_channel\|not_prev_channel\|prev_key\|not_prev_key\|fill\|not_fill \| null |  |  |  | Play condition: always, first, not_first, prev, not_prev, prev_channel, not_prev_channel, prev_key, not_prev_key, fill, not_fill; null: off. |
+| `muted` | boolean \| null |  |  |  | A muted note does not play; null: false. |
+| `timbre` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `pressure` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1; native only; null: 0. |
+| `pan` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `gain` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1 (0.5 = 0 dB); native only; null: 0.5. |
+| `transpose` | number \| null |  |  | ≥ -96, ≤ 96 | Expression at the note start in semitones -96..96; native only; null: 0. Heard only where the instrument pitches the note: a Sampler sample or zone with keyTracking off, or a slice picked by key, ignores it (devices.sampler.set, devices.sampler.zones.set). |
+
+#### `NoteRange`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 | Onset in beats from the clip start. |
+| `end` | number | yes |  | ≥ 9.5367431640625e-07, ≤ 4194304 |  |
+| `pitches` | integer[] |  |  | items ≥ 2, items ≤ 2, each ≥ 0, each ≤ 127 | [low, high], both included: only these pitches belong to the range. |
+
+#### `NoteUpdate`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `chance` | number \| null |  |  | ≥ 0, ≤ 1 | Chance 0..1 that the note plays (Bitwig rolls it per loop pass); 1 or null: off. |
+| `velocitySpread` | number \| null |  |  | ≥ 0, ≤ 1 | Random velocity range 0..1 around velocity; null: 0. |
+| `releaseVelocity` | integer \| null |  |  | ≥ 0, ≤ 127 | Note-off velocity 0..127; null: 100. |
+| `repeat` | [Repeat](#repeat) \| null |  |  |  | Repeats {count, curve, velocityEnd, velocityCurve}; null: off. |
+| `recurrence` | [Recurrence](#recurrence) \| null |  |  |  | Recurrence {length 1..8, mask}; null: off. |
+| `occurrence` | always\|first\|not_first\|prev\|not_prev\|prev_channel\|not_prev_channel\|prev_key\|not_prev_key\|fill\|not_fill \| null |  |  |  | Play condition: always, first, not_first, prev, not_prev, prev_channel, not_prev_channel, prev_key, not_prev_key, fill, not_fill; null: off. |
+| `muted` | boolean \| null |  |  |  | A muted note does not play; null: false. |
+| `timbre` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `pressure` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1; native only; null: 0. |
+| `pan` | number \| null |  |  | ≥ -1, ≤ 1 | Expression at the note start -1..1; native only; null: 0. |
+| `gain` | number \| null |  |  | ≥ 0, ≤ 1 | Expression at the note start 0..1 (0.5 = 0 dB); native only; null: 0.5. |
+| `transpose` | number \| null |  |  | ≥ -96, ≤ 96 | Expression at the note start in semitones -96..96; native only; null: 0. Heard only where the instrument pitches the note: a Sampler sample or zone with keyTracking off, or a slice picked by key, ignores it (devices.sampler.set, devices.sampler.zones.set). |
+| `velocity` | integer |  |  | ≥ 1, ≤ 127 | Set every matched note to this velocity (before velocityScale and velocityAdd). |
+| `velocityScale` | number |  |  | > 0, ≤ 16 | Multiply each matched note's velocity, after velocity (result rounded, kept within 1..127). |
+| `velocityAdd` | integer |  |  | ≥ -126, ≤ 126 | Add to each matched note's velocity, after velocityScale (result kept within 1..127). |
+| `pitchShift` | integer |  |  | ≥ -127, ≤ 127 | Transpose each matched note by this many semitones; the result must stay within 0..127. |
+
+#### `OutputEntry`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) |  |  |  | A track ref in the current 1024-track window (tracks.list), a group included. |
+| `kind` | none\|track_audio_input\|track_note_input | yes |  |  | none, or the audio/note input of another track (a group, an effect track or master by its track ref). |
+
+#### `ParameterExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `value` | boolean \| integer \| number | yes |  |  |  |
+
+#### `PointsExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `pointsHash` | string | yes |  | pattern `^[0-9a-f]{64}$` | lane.pointsHash from a fresh automation.points.get. |
+
+#### `Recurrence`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `length` | integer | yes |  | ≥ 1, ≤ 8 | Loop passes in the cycle, 1..8. |
+| `mask` | boolean[] | yes |  | items ≥ 1, items ≤ 8 | Per pass of the cycle, whether the note plays. |
+
+#### `RemotePageRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "remotePage" |  |
+| `device` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) \| [TrackControlsRef](#trackcontrolsref) | yes |  |  |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 2147483647 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `RemoteParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [RemotePageRef](#remotepageref) | yes |  |  |  |
+| `id` | string | yes |  | pattern `^(0\|1\|2\|3\|4\|5\|6\|7)$` |  |
+| `name` | string | yes |  | length ≤ 4096 | The control's name, always compared: a remapped control is a different target. |
+
+#### `RemoteSlot`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `parameter` | [GridParameterRef](#gridparameterref) \| [DeviceParameterRef](#deviceparameterref) \| [MixerParameterRef](#mixerparameterref) | yes |  |  | A parameter ref of the target device itself (parameters.list) or, on a Grid device, of one of its modules (grid.export refs[name] with the parameter id). |
+| `label` | string |  |  | length ≤ 256 | Knob label shown instead of the parameter's own name. Left out: Bitwig's default for a new mapping, an existing label is kept. |
+
+#### `Repeat`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `count` | integer |  |  | ≥ -127, ≤ 127 | Repeats: positive adds that many after the note (Bitwig shows count + 1); negative is Bitwig's rate-based repeat; 0 is off. |
+| `curve` | number |  |  | ≥ -1, ≤ 1 | Timing curve of the repeats -1..1. |
+| `velocityEnd` | number |  |  | ≥ -1, ≤ 1 | Velocity change toward the last repeat -1..1. |
+| `velocityCurve` | number |  |  | ≥ -1, ≤ 1 | Curve of that velocity change -1..1. |
+
+#### `RoutingExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `output` | [ExpectedOutputEntry](#expectedoutputentry) |  |  |  |  |
+| `input` | [ExpectedInputEntry](#expectedinputentry) |  |  |  |  |
+
+#### `SceneRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "scene" |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 2147483647 |  |
+| `name` | string \| null | yes |  | length ≤ 4096 | null for an unnamed scene, which then has no rename protection. |
+
+#### `SelectionRange`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `tracks` | [TrackRef](#trackref)[] | yes |  | items ≥ 1, items ≤ 1024 | Audio/instrument/hybrid tracks whose main clip lanes the time selection covers. |
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+| `end` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+
+#### `SendExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `value` | number |  |  | ≥ 0, ≤ 1 |  |
+| `enabled` | boolean |  |  |  |  |
+| `mode` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+
+#### `SendParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [SendRef](#sendref) | yes |  |  |  |
+| `id` | string | yes |  | = "level" | level: the send's level, as tracks.get reads it. |
+
+#### `SendRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "send" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 31 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `SetLoop`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number |  |  | ≥ 0, ≤ 4194304 | Arranger clip only: the loop start, in clip time. |
+| `length` | number |  |  | ≥ 0.0078125, ≤ 4096 | Loop length; on a launcher clip the play stop moves to the new loop end. |
+
+#### `SidechainExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `source` | [ExpectedInputEntry](#expectedinputentry) | yes |  |  |  |
+
+#### `SidechainRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "sidechain" |  |
+| `device` | [TrackDeviceRef](#trackdeviceref) \| [ChainDeviceRef](#chaindeviceref) | yes |  |  |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 2147483647 |  |
+| `id` | string | yes |  | length ≥ 1, length ≤ 4096 |  |
+| `modulatorId` | string |  |  |  |  |
+| `moduleId` | string |  |  |  |  |
+
+#### `SlicesExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `starts` | number[] | yes |  | items ≤ 4096 | The start of every slice, in order, exactly as a fresh devices.sampler.get returned them. |
+
+#### `SlotRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "slot" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `scene` | [SceneRef](#sceneref) | yes |  |  |  |
+
+#### `SourceEntry`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) |  |  |  | A track ref in the current 1024-track window (tracks.list), a group included. |
+| `kind` | none\|pre_fader\|post_fader\|track_notes\|all_ins\|computer_keyboard\|onscreen_keyboard | yes |  |  | none; pre_fader/post_fader (audio) or track_notes of another track; all_ins, computer_keyboard, onscreen_keyboard (notes). |
+
+#### `StepsExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `values` | number[] | yes |  | items ≥ 1, items ≤ 256, each ≥ -128.0, each ≤ 128.0 |  |
+
+#### `TimeRange`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `tracks` | [TrackRef](#trackref)[] | yes |  | items ≥ 1, items ≤ 1024 | Audio/instrument/hybrid tracks from tracks.list; only their main clip lanes change. |
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+| `end` | number | yes |  | ≥ 0, ≤ 4194304 |  |
+
+#### `TimelineStart`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number | yes |  | ≥ 0, ≤ 4194304 | Where each clip lands on its own track's arranger timeline (beats). |
+
+#### `TrackControlsRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "device" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `role` | string | yes |  | = "controls" |  |
+
+#### `TrackDeviceRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "device" |  |
+| `track` | [TrackRef](#trackref) | yes |  |  |  |
+| `index` | integer | yes |  | ≥ 0, ≤ 15 |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `TrackExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `name` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+| `volume` | number |  |  | ≥ 0, ≤ 1 |  |
+| `pan` | number |  |  | ≥ 0, ≤ 1 |  |
+| `mute` | boolean |  |  |  |  |
+| `solo` | boolean |  |  |  |  |
+| `arm` | boolean |  |  |  |  |
+| `color` | string |  |  | pattern `^#[0-9a-fA-F]{6}$` |  |
+| `activated` | boolean |  |  |  |  |
+| `monitorMode` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+| `crossFadeMode` | string |  |  | length ≥ 1, length ≤ 4096 |  |
+
+#### `TrackParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [TrackRef](#trackref) | yes |  |  |  |
+| `id` | volume\|pan \| string | yes |  |  | volume, pan, or a MIDI automation lane: midi/<channel 1-16>/cc/<0-119>, midi/<channel>/pitchBend or midi/<channel>/pressure. |
+
+#### `TrackRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "track" |  |
+| `id` | string | yes |  |  |  |
+| `name` | string | yes |  | length ≤ 4096 |  |
+
+#### `TransportGroove`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `enabled` | boolean |  |  |  | Groove on/off (Play menu: Enable Groove). |
+| `shuffleAmount` | number |  |  | ≥ 0, ≤ 1 | Shuffle amount: the normalized value transport.get returned. |
+| `shuffleRate` | 0.0\|1.0 |  |  |  | Shuffle rate: 0 (1/8) or 1 (1/16). |
+| `accentAmount` | number |  |  | ≥ 0, ≤ 1 | Accent amount: the normalized value transport.get returned. |
+| `accentRate` | 0.0\|0.5\|1.0 |  |  |  | Accent rate: 0 (1/4), 0.5 (1/8) or 1 (1/16). |
+| `accentPhase` | number |  |  | ≥ 0, ≤ 1 | Accent phase: the normalized value transport.get returned. |
+
+#### `TransportLoop`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `start` | number |  |  | ≥ 0 |  |
+| `length` | number |  |  | > 0 |  |
+
+#### `TransportParameterRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "parameter" |  |
+| `owner` | [TransportRef](#transportref) | yes |  |  |  |
+| `id` | tempo\|timeSignature\|rootKey\|scale | yes |  |  |  |
+
+#### `TransportRef`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `kind` | string | yes |  | = "transport" |  |
+
+#### `TreeOverride`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `track` | [TrackRef](#trackref) | yes |  |  | The track or group (a ref from tracks.list) the override is for. |
+| `role` | drums\|bass\|harmony\|lead\|vocals\|fx |  |  |  | The track's role, in place of its group's or its name's. |
+| `category` | kick\|snare_clap\|hats\|cymbals\|toms\|perc |  |  |  | A drum track's category, in place of its name's. |
+
+#### `ZoneExpect`
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `count` | integer | yes |  | ≥ 1 | The number of zones, as devices.sampler.get returned them. |
+| `lowKey` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `highKey` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `lowVelocity` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `highVelocity` | integer | yes |  | ≥ 0, ≤ 127 |  |
+| `rootKey` | integer | yes |  | ≥ 0, ≤ 127 | The zone's sample.rootKey. |
+| `keyTracking` | boolean |  |  |  | The zone's sample.keyTracking; left out, it is not compared. |
+| `start` | number | yes |  | ≥ 0 | The zone's sample.start. |
+| `end` | number | yes |  | ≥ 0 | The zone's sample.end. |
+
+<!-- END METHOD REFERENCE -->

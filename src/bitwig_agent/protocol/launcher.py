@@ -55,7 +55,7 @@ class LauncherStopArgs(ScheduledArgs, LauncherTrackArgs):
 
 LAUNCHER_LIST_DESCRIPTION = (
     "List the launcher slots of one track across every scene: rows {ref (slot), clip (clip ref, only when occupied), "
-    "hasContent, playing, queued, recording, selected}. selected marks the slot of the UI cursor clip (null if not yet "
+    "hasContent, playing, queued, recording, recordingQueued, selected}. selected marks the slot of the UI cursor clip (null if not yet "
     "observed); notes.* calls move that selection. Scenes are read in windows of "
     f"{SCENE_WINDOW}; if the deadline passes first the result has complete=false and next={{sceneOffset}}: call "
     "again with it. Does not select or move the cursor."
@@ -66,14 +66,19 @@ LAUNCHER_STOP_DESCRIPTION = (
     "Bitwig queues a stop first; the call waits for it. Every track observed stopped: outcome applied; still queued "
     'when the observation window ends: outcome sent, observe again before dependent edits. "all" reads back the tracks of the track window (tracks[], complete=false when the project '
     "has more, then at most sent). No stop or queue observed: outcome unknown (reason not_observed); never blindly retry. "
-    "With at it stops exactly on that beat (see at)."
+    "With at it stops exactly on that beat (see at). Each track result carries ref and playbackState: stopped (stopped "
+    "from the launcher, renders silent), queued (queued for stop), launcher (a slot of the observed scene window plays "
+    "or is queued), arranger, or not_observed before the track's observers reported. The track window includes "
+    "effect tracks and Master."
 )
 LAUNCHER_RETURN_DESCRIPTION = (
     'Return one track, or with target "all" every track, from the launcher to Arranger playback (Bitwig\'s Switch '
     "Playback to Arranger; immediate, no launch quantization): playing launcher clips stop and a track stopped from the "
     "launcher follows the arranger again, so export.audio renders the arranger. outcome applied when every track reads "
     "back playbackState arranger (not stopped, no launcher clip playing or queued); complete=false (launcher clips "
-    "beyond the observed scene or track window) gives at most sent. Not observed: unknown (not_observed); never retry."
+    "beyond the observed scene or track window) gives at most sent. Not observed: unknown (not_observed); never retry. "
+    "complete=false also when a launcher clip could play in a scene outside the observed scene window. The result is "
+    "as launcher.stop, plus complete for a single track."
 )
 
 

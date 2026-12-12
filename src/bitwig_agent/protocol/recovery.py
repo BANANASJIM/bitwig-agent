@@ -28,7 +28,8 @@ ACK_DESCRIPTION = (
     "hold). ack does not undo or repeat anything; it records that you looked. A Grid device hold (id grid:...) "
     "first re-reads the device graph and stays if it is inconsistent. In-flight holds (ackable=false) are refused "
     "as busy. A long job's hold becomes ackable once its request returned: ack then gives the job up so the domain "
-    "admits writes again (jobs.get keeps reporting it)."
+    "admits writes again while the native work may still finish (jobs.get keeps reporting it, acknowledged:true). "
+    'Result {outcome:"applied", id, released}; an unknown id is stale/unknown_hold. Holds live in the extension\'s memory: reloading it clears them without settling the pending native work.'
 )
 JOBS_GET_DESCRIPTION = (
     "Follow a long job (export.audio, tracks.bounce, project.saveAs) that outlived its wait: that call returned "
@@ -45,7 +46,7 @@ JOBS_GET_DESCRIPTION = (
     "session never issued or a replaced job (the extension restarted, or a later job took over) is also outcome "
     "unknown, reason not_observed, state unknown: inspect the files or arranger.list and status, never resend; a "
     "malformed id is target_not_found. A bounce whose first verification is unknown refuses further bounces until you inspect "
-    "arranger.list and ack the hold. Read-only."
+    "arranger.list and ack the hold. A bounce not yet decided after Bitwig finished it keeps answering running (phase verifying) until the arranger readback shows the clip or the apply grace passes. phase is dispatching, rendering, saving or verifying. A batch stops at a running handle. Read-only."
 )
 JOBS_GET_HOST_DESCRIPTION = (
     "State of the current long job, at once: {job:{id, method, state:running, progress}, next} while it runs, else the "
