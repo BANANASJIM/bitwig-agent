@@ -232,7 +232,7 @@ public final class TrackReshapeModule implements HostModule {
             boolean[] seen = {false};
             scheduler.conclude(
                     op,
-                    scheduler.observeUntil(op),
+                    scheduler.deadlineUntil(op),
                     () -> {
                         // Attributed once the ungrouped tree is seen on two polls in a row.
                         boolean now = ungrouped(before, group, children), stable = now && seen[0];

@@ -105,7 +105,8 @@ public final class TrackLifecycleModuleTest {
         assertEquals("api_readback", result.get("verification").getAsString());
         HostFixture silent = new HostFixture();
         TrackLifecycleModule other = lifecycle(silent);
-        HostOperation nothing = silent.submit(other, "tracks.delete", delete(HostFixture.B, "Track 1"));
+        HostOperation nothing =
+                silent.submit(other, "tracks.delete", delete(HostFixture.B, "Track 1"), silent.tasks.after(2000));
         silent.next();
         while (!nothing.result.isDone() && !silent.tasks.isEmpty()) silent.next();
         assertTrue(
@@ -117,8 +118,9 @@ public final class TrackLifecycleModuleTest {
     @Test
     void lateDeletionCanBeCheckedByIdWithoutRepeatingTheWrite() {
         HostFixture f = new HostFixture();
-        f.delete = slot -> f.tasks.schedule(() -> f.removeTrack(slot, 1), 1000);
-        JsonObject result = f.settle(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B));
+        f.delete = slot -> f.tasks.schedule(() -> f.removeTrack(slot, 1), 3000);
+        JsonObject result = settle(
+                f, f.submit(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B), f.tasks.after(2000)));
         assertEquals("unknown", result.get("outcome").getAsString());
         assertEquals("not_observed", result.get("reason").getAsString());
         assertEquals(2, result.get("trackCountAfter").getAsInt());
@@ -136,7 +138,8 @@ public final class TrackLifecycleModuleTest {
     void sameNameReplacementLeavesDeletionUnknownEvenThoughTheTargetIsGone() {
         HostFixture f = new HostFixture();
         f.delete = slot -> f.tracks[slot].child("channelId").emit(HostFixture.C);
-        JsonObject result = f.settle(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B));
+        JsonObject result = settle(
+                f, f.submit(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B), f.tasks.after(2000)));
         assertEquals("unknown", result.get("outcome").getAsString());
         assertEquals("not_observed", result.get("reason").getAsString());
         assertDeletedId(HostFixture.B, result);
@@ -332,6 +335,34 @@ public final class TrackLifecycleModuleTest {
     }
 
     private static final long MS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1);
+
+    @Test
+    void deleteObservedAfterOneObservationWindowIsApplied() {
+        HostFixture f = new HostFixture();
+        f.delete = slot -> f.tasks.schedule(() -> f.removeTrack(slot, 1), 1500);
+        HostOperation op =
+                f.submit(lifecycle(f), "tracks.delete", delete(HostFixture.B, "Track 1"), f.tasks.after(5000));
+        JsonObject result = settle(f, op);
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertEquals(2, result.get("trackCountBefore").getAsInt());
+        assertEquals(1, result.get("trackCountAfter").getAsInt());
+        assertTrue(f.tasks.now() >= 1500 * MS, "concluded only once the track left, after 750 ms");
+        assertEquals(1, f.tracks[1].actions, "deleted once");
+    }
+
+    @Test
+    void deleteNeverObservedStaysUnknownAfterPollingToTheDeadline() {
+        HostFixture f = new HostFixture();
+        HostOperation op =
+                f.submit(lifecycle(f), "tracks.delete", delete(HostFixture.B, "Track 1"), f.tasks.after(2000));
+        JsonObject result = settle(f, op);
+        assertEquals("unknown", result.get("outcome").getAsString(), result.toString());
+        assertEquals("not_observed", result.get("reason").getAsString());
+        assertEquals("Track 1", result.getAsJsonObject("deleted").get("name").getAsString());
+        assertEquals(HostFixture.B, result.getAsJsonObject("deleted").get("id").getAsString());
+        assertTrue(f.tasks.now() >= 1900 * MS, "polled until the deadline margin, not one 750 ms window");
+        assertEquals(1, f.tracks[1].actions, "deleted once");
+    }
 
     @Test
     void insertAttributesATrackThatAppearsAfterOneObservationWindow() {
@@ -639,7 +670,8 @@ public final class TrackLifecycleModuleTest {
         parent(partial, 0, ROOT);
         parent(partial, 1, HostFixture.A);
         partial.delete = slot -> partial.removeTrack(0, 1);
-        HostOperation childLeft = partial.submit(lifecycle(partial), "tracks.delete", delete(HostFixture.A, "Track 0"));
+        HostOperation childLeft = partial.submit(
+                lifecycle(partial), "tracks.delete", delete(HostFixture.A, "Track 0"), partial.tasks.after(2000));
         while (!childLeft.result.isDone()) partial.next();
         assertEquals(
                 "unknown",
