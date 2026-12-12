@@ -524,7 +524,7 @@ public final class TrackLifecycleModule implements HostModule {
     private void awaitDeletion(
             HostOperation op, Set<String> removed, JsonObject deleted, JsonArray children, Creation before) {
         // Ids only: a delete shifts every slot below, and each rebinds its metadata (type, index) a flush later.
-        scheduler.poll(op, scheduler.observeUntil(op), () -> deletedFrom(captureIds(), before, removed), gone -> {
+        scheduler.poll(op, scheduler.deadlineUntil(op), () -> deletedFrom(captureIds(), before, removed), gone -> {
             Creation after = captureIds();
             JsonObject result = Results.outcome(gone ? Outcome.APPLIED : Outcome.UNKNOWN, Verification.API_READBACK);
             if (!gone) result.addProperty("reason", Reason.NOT_OBSERVED.wire());
