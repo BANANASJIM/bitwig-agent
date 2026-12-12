@@ -10,6 +10,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from bitwig_agent.analysis_tree import pool
+from bitwig_agent.core import jobs
 from bitwig_agent.core.invoke import invoke
 from bitwig_agent.frontends.mcp import envelope_result
 from bitwig_agent.protocol import TOOLS
@@ -125,3 +126,15 @@ def in_process_pool(monkeypatch):
             yield key, fn(*args)
 
     monkeypatch.setattr(pool, "completed", completed)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+
+    async def sleep(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(jobs, "sleep", sleep)
+    monkeypatch.setattr(jobs, "clock", lambda: now[0])
+    return now
