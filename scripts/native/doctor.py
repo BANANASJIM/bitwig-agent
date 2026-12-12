@@ -50,6 +50,8 @@ def checks(config: Config) -> list[tuple[bool, str]]:
         rows.append((found is not None and found == expected, f"{host.name} jar {found} expected {expected}"))
         iso = config.iso(host)
         rows.append(((iso / "BitwigStudio/prefs").is_dir(), f"{host.name} isolated home {iso} (native-init)"))
+    if config.vulkan_icd:
+        rows.append((True, f"vulkan_icd {config.vulkan_icd} (VK_DRIVER_FILES and VK_ICD_FILENAMES of the host)"))
     rows.append(release_jars())
     rows.append((config.fixture.is_dir(), f"fixture {config.fixture} (native-init)"))
     rows.append((sandbox.INSTALL.is_dir(), f"install mount point {sandbox.INSTALL}"))

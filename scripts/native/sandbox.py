@@ -24,6 +24,7 @@ SESSION_ENV = (
     "XDG_RUNTIME_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
 )
+VULKAN_ICD_ENV = ("VK_DRIVER_FILES", "VK_ICD_FILENAMES")
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin"
 PIPEWIRE_PROPS = "{ jack.self-connect-mode=ignore-all jack.other-connect-mode=ignore node.autoconnect=false }"
 USER_DIRS = ("Projects", "Library")  # Bitwig's projects folder and user library inside ~/Bitwig Studio
@@ -96,11 +97,13 @@ def argv(table: list[Mount], project: Path) -> list[str]:
     return [*args, str(INSTALL / "bitwig-studio"), str(project)]
 
 
-def environment(base: Mapping[str, str], display: str, port: int) -> dict[str, str]:
+def environment(base: Mapping[str, str], display: str, port: int, vulkan_icd: Path | None = None) -> dict[str, str]:
     """A desktop session's environment from an allowlist: the caller's (pixi-activated) variables never reach Bitwig."""
     kept = {k: v for k, v in base.items() if k in SESSION_ENV or k.startswith("LC_")}
+    icd = {name: str(vulkan_icd) for name in VULKAN_ICD_ENV} if vulkan_icd else {}
     return {
         **kept,
+        **icd,
         "PATH": SYSTEM_PATH,
         "DISPLAY": display,
         "PIPEWIRE_PROPS": PIPEWIRE_PROPS,

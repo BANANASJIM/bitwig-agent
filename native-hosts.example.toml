@@ -10,6 +10,10 @@ port = 61174       # BITWIG_AGENT_PORT of the test instance; a desktop Bitwig ke
 # A disposable project directory (<name>/<name>.bwproject); native-init copies it to <state_root>/fixtures/<name>.
 fixture_seed = "~/bitwig-hosts/seed/BWA Test"
 
+# Optional: pin the Vulkan driver of the hosts the harness launches. The file must exist; it becomes VK_DRIVER_FILES and
+# VK_ICD_FILENAMES of the host process only. Absent leaves the driver choice to the loader.
+# vulkan_icd = "/usr/share/vulkan/icd.d/nvidia_icd.json"
+
 # One table per Bitwig version listed in src/bitwig_agent/shared/host.json. root is the install
 # directory; its bin/bitwig.jar must have the sha256 listed there. prefs_seed is a prefs directory
 # from your own installation whose audio system is JACK; native-init copies it into the isolated home,
