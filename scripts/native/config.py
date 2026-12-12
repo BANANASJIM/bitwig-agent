@@ -24,6 +24,7 @@ class Config:
     port: int
     fixture_seed: Path
     hosts: dict[str, Host]
+    vulkan_icd: Path | None = None
 
     def host(self, name: str) -> Host:
         if name not in self.hosts:
@@ -60,6 +61,9 @@ def parse(data: dict[str, Any], caller_display: str) -> Config:
     display = data["display"]
     if local_display(display) in {":0", local_display(caller_display)}:
         raise SystemExit(f"refusing display {display}: the test instance needs its own display, not :0 or yours")
+    icd = _path(data["vulkan_icd"]) if "vulkan_icd" in data else None
+    if icd is not None and not icd.is_file():
+        raise SystemExit(f"vulkan_icd {icd} is not a file: point it at a Vulkan ICD manifest such as nvidia_icd.json")
     return Config(
         state_root=_path(data["state_root"]),
         display=display,
@@ -68,6 +72,7 @@ def parse(data: dict[str, Any], caller_display: str) -> Config:
         hosts={
             name: Host(name, _path(host["root"]), _path(host["prefs_seed"])) for name, host in data["hosts"].items()
         },
+        vulkan_icd=icd,
     )
 
 

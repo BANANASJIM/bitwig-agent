@@ -295,7 +295,7 @@ def up(config: Config, name: str, extension: str, wait: float = 0) -> Path:
     try:
         argv = sandbox.argv(table, run / "project" / config.fixture.name / f"{config.fixture.name}.bwproject")
         (run / "bwrap-argv.txt").write_text(subprocess.list2cmdline(argv) + "\n", encoding="utf-8")
-        env = sandbox.environment(os.environ, config.display, config.port)
+        env = sandbox.environment(os.environ, config.display, config.port, config.vulkan_icd)
         session = spawn(argv, run / "bitwig.out", env=env, pass_fds=(fd, sandbox_fd))
     except BaseException:  # nothing runs: end the monitor so it releases the harness lock
         os.kill(monitor_pid, signal.SIGTERM)

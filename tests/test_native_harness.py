@@ -80,6 +80,17 @@ def test_parse_expands_home_and_derives_paths(monkeypatch):
         parsed.host("6.1.9")
 
 
+def test_vulkan_icd_is_optional_expanded_and_must_exist(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    icd = tmp_path / "icd.json"
+    icd.write_text("{}", encoding="utf-8")
+    data = {"state_root": "/s", "display": ":1", "port": 1, "fixture_seed": "/s/P", "hosts": {}}
+    assert config.parse(data, "").vulkan_icd is None
+    assert config.parse({**data, "vulkan_icd": "~/icd.json"}, "").vulkan_icd == icd
+    with pytest.raises(SystemExit, match=re.escape(f"vulkan_icd {tmp_path}/absent.json is not a file")):
+        config.parse({**data, "vulkan_icd": "~/absent.json"}, "")
+
+
 @pytest.mark.parametrize(
     ("display", "caller"),
     [
@@ -139,6 +150,25 @@ def test_example_config_parses():
 
 
 # sandbox
+
+
+def test_environment_pins_the_vulkan_driver_only_when_configured():
+    caller = {"VK_DRIVER_FILES": "/amd.json", "VK_ICD_FILENAMES": "/amd.json"}
+    assert not any(k.startswith("VK_") for k in sandbox.environment(caller, ":1", 1))
+    env = sandbox.environment(caller, ":1", 1, Path("/icd/nvidia_icd.json"))
+    assert env["VK_DRIVER_FILES"] == env["VK_ICD_FILENAMES"] == "/icd/nvidia_icd.json"
+
+
+def test_doctor_reports_the_configured_vulkan_icd(tmp_path, monkeypatch):
+    monkeypatch.setattr(doctor.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(doctor, "pixi_version", lambda: None)
+    monkeypatch.setattr(doctor.build, "host_jars", lambda release: {})
+    data = {"state_root": str(tmp_path), "display": ":9", "port": 1, "fixture_seed": "x", "hosts": {}}
+    assert not any("vulkan_icd" in text for _, text in doctor.checks(config.parse(data, "")))
+    icd = tmp_path / "icd.json"
+    icd.write_text("{}", encoding="utf-8")
+    rows = doctor.checks(config.parse({**data, "vulkan_icd": str(icd)}, ""))
+    assert (True, f"vulkan_icd {icd} (VK_DRIVER_FILES and VK_ICD_FILENAMES of the host)") in rows
 
 
 def test_mount_table_binds_the_isolated_home_over_the_passwd_home():
