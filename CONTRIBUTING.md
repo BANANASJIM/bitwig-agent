@@ -135,7 +135,7 @@ Use the [Agent Skills specification](https://agentskills.io/specification) and t
 pixi run validate-skills
 ```
 
-The validator is a development dependency, not a production DAW dependency. Format/frontmatter validation does **not** establish correct tool use, native behavior, compatibility, permissions or musical acceptance. Separately review the copied folder's local references and safety instructions: fresh schema/target discovery, explicit permission, unknown-stop discipline and no implicit GUI fallback.
+`pixi run test` also parses every `bitwig-agent ...` example in the Skill and the public docs with the CLI's own rules (`tests/test_skill_commands.py`), so an example must be a command the CLI accepts. The validator is a development dependency, not a production DAW dependency. Format/frontmatter validation does **not** establish correct tool use, native behavior, compatibility, permissions or musical acceptance. Separately review the copied folder's local references and safety instructions: fresh schema/target discovery, explicit permission, unknown-stop discipline and no implicit GUI fallback.
 
 ## Architecture
 

@@ -108,6 +108,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `audio.analyze` `level`/`bands` windows start at the nearest sample to each exact multiple of the window length, so beat-length windows no longer drift off the grid over a long file.
 - The capability map (`docs/capabilities.md`) states the shared words once in a legend and shows only what differs per row: `● 6.1.10 · 6.1.7 · 6.1.4` instead of "Verified on 6.1.10 Linux (also verified on ...)". Partial rows read `◑ versions — what is missing`. Several limitation texts lost internal names (`supportedBitwig`, `native_unavailable`, method names) for plain wording. Which tasks are verified, partial or missing does not change.
 - `clips.import` takes a `timeoutMs` up to 60000 ms, like the other calls that wait on Bitwig: Bitwig reads the whole file before the slot changes, and the 10000 ms ceiling was the generic one, too short for a long file. The steps an arranger or MIDI import runs (`launcher.list`, `clips.copy`, `clips.delete`, `clips.insert`, `notes.set`, `transport.set`) keep their own ceilings.
+- The Skill, USAGE.md and `docs/recipes.md` lead to `presets.audition` for presets and your own tracks (clip phrase, blind runs), to `project.read` `include: ["parameters"]` for a snapshot with every device's parameters and to `project.analyzeTree` row output; INSTALL.md names every tool that needs the `audio` extra; PROTOCOL.md's row output and the rows of a composed method cover methods that write.
 
 ### Fixed
 
