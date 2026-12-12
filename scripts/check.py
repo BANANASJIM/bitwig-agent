@@ -6,7 +6,8 @@ From an existing development environment:
   python scripts/check.py --layer coverage  # not default: repeats the offline and java test runs
   python scripts/check.py --layer extension  # BITWIG_API_JAR=/path/to/bitwig.jar selects the host jar
 
-Default layers: lint, offline Python, Java simulated-host, Java/MCP fixture. Missing
+Default layers: those the changed paths need (scripts/changes.py classifies the diff against origin/main and the
+working tree); --all runs lint, offline Python, Java simulated-host and Java/MCP fixture regardless. Missing
 requested prerequisites fail, never skip-to-green. No layer launches a native host.
 """
 
@@ -20,10 +21,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import changes
+
 ROOT = Path(__file__).resolve().parents[1]
-LAYERS = ("lint", "offline", "java", "fixture", "extension", "coverage")
+LAYERS = ("lint", "docs", "offline", "java", "fixture", "extension", "coverage")
 DESCRIPTIONS = {
     "lint": "Static gates: ruff, mypy, Java format, duplicate detection; no API jar or native host",
+    "docs": "Doc-example and generated-doc freshness tests only; what a docs-only change can break",
     "offline": "Python unit/adapter fixtures; no JVM or native host",
     "java": "Java transport and simulated-host tests; installed or pinned public API jar",
     "fixture": "Real MCP/Python/Java protocol + registry fixture; NOT native editing",
@@ -32,17 +38,31 @@ DESCRIPTIONS = {
 }
 
 
+def default_layers(everything: bool, base: str) -> set[str]:
+    if everything:
+        return {"lint", "offline", "java", "fixture"}
+    classes, layers = changes.select(changes.changed_since(base))
+    chosen = layers - {"package"}
+    print(
+        f"CHANGED [{', '.join(sorted(classes))}] -> {', '.join(layer for layer in LAYERS if layer in chosen)}",
+        flush=True,
+    )
+    return chosen
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
-        "--layer", choices=LAYERS, action="append", help="repeat to select; default lint, offline, java, fixture"
+        "--layer", choices=LAYERS, action="append", help="repeat to select; default follows the changed paths"
     )
+    parser.add_argument("--all", action="store_true", help="run every default layer regardless of what changed")
+    parser.add_argument("--base", default="origin/main", help="ref the change classification diffs against")
     parser.add_argument("--report", type=Path, help="write machine-readable layer outcomes here")
     args = parser.parse_args()
     child_env = dict(os.environ)
     if child_env.get("BITWIG_API_JAR"):
         child_env["BITWIG_API_JAR"] = str(Path(child_env["BITWIG_API_JAR"]).resolve())
-    selected = set(args.layer or ("lint", "offline", "java", "fixture"))
+    selected = set(args.layer or default_layers(args.all, args.base))
     outcomes = []
     for layer in LAYERS:
         if layer not in selected:
@@ -54,6 +74,7 @@ def main() -> int:
         result: dict[str, Any] = {"layer": layer, "scope": DESCRIPTIONS[layer]}
         commands = {
             "lint": [sys.executable, str(ROOT / "scripts/lint.py")],
+            "docs": [sys.executable, "-m", "pytest", "-q", *changes.DOC_TESTS],
             "offline": [sys.executable, "-m", "pytest", "-q"],
             "java": [sys.executable, str(ROOT / "scripts/test-java.py")],
             "fixture": [sys.executable, str(ROOT / "scripts/smoke-mcp-java.py")],
@@ -70,6 +91,7 @@ def main() -> int:
                 check=False,
                 timeout={
                     "lint": 600,
+                    "docs": 300,
                     "offline": 900,
                     "java": 900,
                     "fixture": 240,

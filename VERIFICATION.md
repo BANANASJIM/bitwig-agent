@@ -18,7 +18,7 @@ pixi run build
 pixi run python scripts/check.py --report build/checks.json
 ```
 
-`pixi run build` compiles against `/opt/bitwig-studio/bin/bitwig.jar` unless `BITWIG_API_JAR` names another; the Java and fixture layers use the checksum-pinned public extension API unless it is set. `pixi run check` runs the same default layers without a report. Building creates `build/BitwigAgent.bwextension`; it does not install or activate it. The default check runs the offline Python, simulated-host Java and MCP/Java fixture layers. It never starts or manipulates Bitwig; the extension layer is never implicit, request it with `--layer extension`. Missing prerequisites for a requested layer are failures, not a skipped success.
+`pixi run build` compiles against `/opt/bitwig-studio/bin/bitwig.jar` unless `BITWIG_API_JAR` names another; the Java and fixture layers use the checksum-pinned public extension API unless it is set. `pixi run check` without a report runs the layers the changed paths need (`scripts/changes.py`; any unclassified path or an unresolvable `origin/main` selects all of them), and `pixi run check --all` runs these default layers regardless. Building creates `build/BitwigAgent.bwextension`; it does not install or activate it. The default check runs the offline Python, simulated-host Java and MCP/Java fixture layers. It never starts or manipulates Bitwig; the extension layer is never implicit, request it with `--layer extension`. Missing prerequisites for a requested layer are failures, not a skipped success.
 
 Run layers individually when diagnosing a failure:
 

@@ -7,7 +7,8 @@ Bitwig Agent lets an MCP client or CLI inspect and edit a running Bitwig Studio 
 ```sh
 pixi install --locked
 pixi run fmt      # apply ruff and Java formatting
-pixi run check    # lint, host-free Python, Java and fixture layers; must exit 0
+pixi run check    # the layers the diff against origin/main needs; must exit 0
+pixi run check --all  # lint, host-free Python, Java and fixture layers; the pre-merge and release gate
 pixi run validate-skills
 ```
 
