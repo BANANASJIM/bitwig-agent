@@ -153,8 +153,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     private void gatherDisplays(
             HostOperation op, DeviceSources.Source device, ParameterSource source, RequestSnapshot snapshot) {
         String[] ids = source.parameterIds.toArray(new String[0]);
-        if (ids.length == 0 || source.displayOwner != null) {
+        if (ids.length == 0) {
             finish(op, device, listing(device, source, -1));
+            return;
+        }
+        if (source.displayOwner != null) {
+            scheduler.poll(op, scheduler.observeUntil(op), () -> source.displayOwner == null, free -> {
+                snapshot.require(op);
+                if (free) gatherDisplays(op, device, source, snapshot);
+                else {
+                    JsonObject listed = listing(device, source, -1);
+                    listed.addProperty("displayUnavailable", "claimed");
+                    finish(op, device, listed);
+                }
+            });
             return;
         }
         long mark = displaySequence;

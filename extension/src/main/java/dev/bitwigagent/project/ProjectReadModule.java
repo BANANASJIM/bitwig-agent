@@ -15,9 +15,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -172,7 +174,7 @@ public final class ProjectReadModule implements HostModule {
             for (JsonObject row : page) {
                 JsonObject ref = row.getAsJsonObject("ref");
                 if (include.contains("mixer")) read("tracks.get", target(ref), null, null);
-                if (include.contains("devices")) readDevices(row);
+                if (listsDevices()) readDevices(row);
             }
             for (JsonObject row : page) {
                 JsonObject ref = row.getAsJsonObject("ref");
@@ -188,13 +190,53 @@ public final class ProjectReadModule implements HostModule {
         private void readDevices(JsonObject row) {
             if (!devicesRead.add(row.getAsJsonObject("ref").get("id").getAsString())) return;
             read("devices.list", target(row.getAsJsonObject("ref")), null, listed -> {
-                if (!include.contains("devices")) return;
                 for (JsonElement device : listed.getAsJsonArray("devices")) {
                     JsonObject ref = device.getAsJsonObject().getAsJsonObject("ref");
-                    read("modulators.list", target(ref), null, null);
-                    read("devices.sidechain.get", target(ref), routing, null);
+                    if (include.contains("devices")) {
+                        read("modulators.list", target(ref), null, null);
+                        read("devices.sidechain.get", target(ref), routing, null);
+                    }
+                    if (include.contains("parameters")) read("parameters.list", target(ref), null, null);
                 }
             });
+        }
+
+        private boolean listsDevices() {
+            return include.contains("devices") || include.contains("parameters");
+        }
+
+        /** Marks each parameters.list row with whether its track's lane list names it; a track whose lanes are unread leaves the rows unmarked. */
+        private void markAutomated() {
+            if (!include.contains("automation")) return;
+            Map<String, Set<String>> lanes = new HashMap<>();
+            for (JsonElement e : entries) {
+                JsonObject entry = e.getAsJsonObject();
+                if (!entry.get("method").getAsString().equals("automation.lanes.list") || !entry.has("result"))
+                    continue;
+                Set<String> keys = new HashSet<>();
+                for (JsonElement lane : entry.getAsJsonObject("result").getAsJsonArray("lanes")) {
+                    JsonElement target = lane.getAsJsonObject().get("target");
+                    if (target != null && target.isJsonObject()) keys.add(parameterKey(target.getAsJsonObject()));
+                }
+                lanes.put(entry.getAsJsonObject("target").get("id").getAsString(), keys);
+            }
+            for (JsonElement e : entries) {
+                JsonObject entry = e.getAsJsonObject();
+                if (!entry.get("method").getAsString().equals("parameters.list") || !entry.has("result")) continue;
+                JsonObject device = entry.getAsJsonObject("target");
+                if (!device.has("track")) continue;
+                Set<String> keys =
+                        lanes.get(device.getAsJsonObject("track").get("id").getAsString());
+                if (keys == null) continue;
+                for (JsonElement row : entry.getAsJsonObject("result").getAsJsonArray("parameters")) {
+                    JsonObject parameter = row.getAsJsonObject();
+                    parameter.addProperty("automated", keys.contains(parameterKey(parameter.getAsJsonObject("ref"))));
+                }
+            }
+        }
+
+        private String parameterKey(JsonObject ref) {
+            return ref.get("owner") + "|" + ref.get("id").getAsString();
         }
 
         private void readLanePoints(JsonObject listed) {
@@ -342,6 +384,7 @@ public final class ProjectReadModule implements HostModule {
 
         private void finish() {
             if (pending > 0 || !planned || op.result.isDone()) return;
+            markAutomated();
             JsonObject out = new JsonObject();
             out.add("reads", entries);
             if (truncated != null) out.add("truncated", truncated);

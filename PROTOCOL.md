@@ -444,11 +444,11 @@ One read-only orientation call (does not select or move the cursor): projectName
 
 *read-only · host call · rows under `reads`*
 
-The reads a project acquisition makes, in one host job: tracks.list, arranger.list, notes.get of each arranger instrument clip (one native job), devices.list of each track with notes, and the transport tempo and timeSignature lanes (automation.points.get); with include also tracks.get, tracks.routing.get, devices.list, modulators.list, devices.sidechain.get, automation.lanes.list and automation.points.get. Returns reads [{method, target?, result | error}] where result is what that method returns for target and error is the error it would answer ({code, reason, message, next?}), a read not started before the deadline an error with reason deadline; a failing tracks.list or arranger.list ends the job with that entry; an unreadable element is an error entry, never omitted or empty. The per-track reads cover the page of limit track rows from offset; truncated {shown, total, nextOffset} is present when more rows follow (call again with offset = nextOffset); tracks.list and arranger.list repeat on every page, the transport tempo/timeSignature lanes are read on the first page, muted tracks' notes only with includeMuted. Reads of one native domain (arranger, routing, automation) run one after another, the others side by side, results in the order issued. Up to 60 s; the acquisition behind project.analyze, song.view and project.analyzeTree. Read-only; no selection.
+The reads a project acquisition makes, in one host job: tracks.list, arranger.list, notes.get of each arranger instrument clip (one native job), devices.list of each track with notes, and the transport tempo and timeSignature lanes (automation.points.get); with include also tracks.get, tracks.routing.get, devices.list, modulators.list, devices.sidechain.get, parameters.list, automation.lanes.list and automation.points.get. Returns reads [{method, target?, result | error}] where result is what that method returns for target and error is the error it would answer ({code, reason, message, next?}), a read not started before the deadline an error with reason deadline; a failing tracks.list or arranger.list ends the job with that entry; an unreadable element is an error entry, never omitted or empty. The per-track reads cover the page of limit track rows from offset; truncated {shown, total, nextOffset} is present when more rows follow (call again with offset = nextOffset); tracks.list and arranger.list repeat on every page, the transport tempo/timeSignature lanes are read on the first page, muted tracks' notes only with includeMuted. Reads of one native domain (arranger, routing, automation) run one after another, the others side by side, results in the order issued. Up to 60 s; the acquisition behind project.analyze, song.view and project.analyzeTree. Read-only; no selection.
 
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
-| `include` | mixer\|devices\|automation[] |  |  |  | Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, modulators.list, devices.sidechain.get), automation (automation.lanes.list, automation.points.get). |
+| `include` | mixer\|devices\|parameters\|automation[] |  |  |  | Reads beyond the arrangement: mixer (tracks.get), devices (tracks.routing.get, devices.list, modulators.list, devices.sidechain.get), parameters (devices.list and parameters.list of every device, so one page holds every device's parameters; with automation each row also carries automated, true when its track's lane list names the parameter, false when it does not, absent when that track's lanes could not be read), automation (automation.lanes.list, automation.points.get). |
 | `includeMuted` | boolean |  |  |  | Also read the notes of muted tracks (they are left out by default). |
 | `offset` | integer |  | `0` | ≥ 0, ≤ 1023 | First track row of this page. |
 | `limit` | integer |  | `50` | ≥ 1, ≤ 1024 | Track rows one page covers (the paging unit). |
@@ -459,7 +459,7 @@ The reads a project acquisition makes, in one host job: tracks.list, arranger.li
 ```
 
 ```json
-{"include": ["mixer", "devices", "automation"], "offset": 50}
+{"include": ["mixer", "devices", "parameters", "automation"], "offset": 50}
 ```
 
 ### `project.save`
