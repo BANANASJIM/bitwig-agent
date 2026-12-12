@@ -8,8 +8,13 @@ import statistics
 from collections.abc import Mapping
 from typing import Any
 
-from bitwig_agent.audio import pipewire
-from bitwig_agent.protocol.presets import ATTACK_WINDOW_SECONDS, ATTACK_WITHIN_DB, SCAN_MARGIN_DB, SCAN_SILENCE_DB
+from bitwig_agent.protocol.presets import (
+    ATTACK_WINDOW_SECONDS,
+    ATTACK_WITHIN_DB,
+    SCAN_MARGIN_DB,
+    SCAN_SILENCE_DB,
+    TAIL_WINDOW_SECONDS,
+)
 
 PHRASE, SCAN = "phrase", "scan"
 LOUDNESS, SCAN_LOUDNESS, NOTES, FLOOR, TAIL = "loudness", "loudness:scan", "level:notes", "level:floor", "level"
@@ -36,7 +41,7 @@ def requests(plan: Mapping[str, Any], tempo: Mapping[str, Any], file_end: float)
     if plan["floor"]:
         out[FLOOR] = span(tempo, *plan["floor"])
     if file_end > plan["end"]:
-        out[TAIL] = span(tempo, plan["end"], file_end)
+        out[TAIL] = {**span(tempo, plan["end"], file_end), "windowSeconds": TAIL_WINDOW_SECONDS}
     return out
 
 
@@ -62,11 +67,31 @@ def attack_ms(windows: list[dict[str, Any]]) -> float:
     return float(round((first["t"] - windows[0]["t"]) * 1000, 1))
 
 
+def noise_floor_db(found: Mapping[str, Any]) -> float:
+    """The level of the pre-roll, or SCAN_SILENCE_DB when it is quieter or was not measured."""
+    measured = found[FLOOR]["rmsDb"] if FLOOR in found else None
+    return SCAN_SILENCE_DB if measured is None else max(measured, SCAN_SILENCE_DB)
+
+
+def release(found: Mapping[str, Any]) -> dict[str, Any]:
+    """Where the sound after the last note falls to the noise floor plus SCAN_MARGIN_DB: the seconds it rings after the
+    tail began, the length of the file that keeps it, and whether it still rang at the end of the render."""
+    tail = found[TAIL]
+    windows = tail["windows"]
+    limit = noise_floor_db(found) + SCAN_MARGIN_DB
+    ringing = [w for w in windows if w["rmsDb"] is not None and w["rmsDb"] >= limit]
+    ends = windows[0]["t"] if not ringing else ringing[-1]["t"] + tail["windowSeconds"]
+    return {
+        "releaseSeconds": round(ends - windows[0]["t"], 2),
+        "fileSeconds": round(ends, 3),
+        "tailCut": bool(ringing) and ringing[-1] is windows[-1],
+    }
+
+
 def sounding(found: Mapping[str, Any]) -> dict[str, Any]:
     """Which sweep notes sound: a key sounds when its window's level is SCAN_MARGIN_DB above the noise floor, the level
     of the pre-roll or SCAN_SILENCE_DB, whichever is louder."""
-    measured = found[FLOOR]["rmsDb"] if FLOOR in found else None
-    floor_db = SCAN_SILENCE_DB if measured is None else max(measured, SCAN_SILENCE_DB)
+    floor_db = noise_floor_db(found)
     threshold = floor_db + SCAN_MARGIN_DB
     rows = {int(s["name"].removeprefix("key")): s for s in found[NOTES]["sections"]}
     keys = sorted(k for k, s in rows.items() if s["rmsDb"] is not None and s["rmsDb"] >= threshold)
@@ -98,19 +123,20 @@ def summarize(found: Mapping[str, Any]) -> dict[str, Any]:
         keys = row["soundingKeys"]
     row["silent"] = loud["integratedLufs"] is None and not keys
     if TAIL in found and found[TAIL]["windows"]:
-        row["tailCut"] = found[TAIL]["windows"][-1]["rms"] >= pipewire.load_analysis().QUIET_RMS
+        row.update(release(found))
     return row
 
 
-def warnings(row: Mapping[str, Any]) -> list[str]:
+def warnings(row: Mapping[str, Any], tail_beats: float) -> list[str]:
     """What a reader of the row should know about how it was measured."""
     out = []
-    if row.get("identity") == "mismatch":
-        out.append(f"The device reports preset {row['presetName']!r}, not the requested file.")
     if row["loudnessSource"] == SCAN and row["plan"]["phrase"]:
         out.append(
             "The phrase is silent on this instrument: loudness is measured over the sweep, silent keys gated out."
         )
     if row.get("tailCut"):
-        out.append("The render ended while the sound was still ringing: raise tailBeats.")
+        out.append(
+            f"The release outlasted the {tail_beats:g}-beat tail and the render ended while the sound was still "
+            f"ringing: raise tailBeats above {tail_beats:g}."
+        )
     return out

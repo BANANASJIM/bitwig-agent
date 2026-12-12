@@ -106,6 +106,7 @@ _REASONS_BY_CODE: dict[ErrorCode, tuple[str, ...]] = {
         "no_notes",
         "unverifiable_clip",
         "not_instrument",
+        "sends_not_supported",
         "nothing_to_render",
     ),
     ErrorCode.STALE: ("target_not_found", "target_changed", "unknown_hold"),

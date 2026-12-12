@@ -20,7 +20,7 @@ from bitwig_agent.protocol.clips import ClipNote
 from bitwig_agent.protocol.devices import DEVICE_REF_EXAMPLE, Insert
 from bitwig_agent.protocol.limits import PRESET_PAGE, RENDER_TIMEOUT_MS, TRACK_WINDOW
 from bitwig_agent.protocol.positions import TrackPosition
-from bitwig_agent.protocol.refs import DeviceRef
+from bitwig_agent.protocol.refs import ClipRef, DeviceRef, TrackRef
 
 
 class PresetSearchArgs(StatusArgs):
@@ -83,14 +83,22 @@ SCAN_MARGIN_DB = 6.0
 SCAN_SILENCE_DB = -90.0
 ATTACK_WITHIN_DB = 3.0
 ATTACK_WINDOW_SECONDS = 0.01
+TAIL_CEILING_BEATS = 32.0
+TAIL_WINDOW_SECONDS = 0.1
 AUDITION_PAGE = 25
-AUDITION_PAGING_FIELDS = PAGING_FIELDS - {"nodeLimit", "nodeOffset", "cacheDir"} | {"directory"}
+AUDITION_PAGING_FIELDS = PAGING_FIELDS - {"nodeLimit", "nodeOffset", "cacheDir"} | {"directory", "reveal"}
 Key = Annotated[int, Field(ge=0, le=127)]
 
 
 class AuditionItem(StrictModel):
     model_config = ConfigDict(extra="allow")
     insert: Insert = Field(description="The insert object of a presets.search or devices.catalog row, unchanged.")
+
+
+class AuditionTrackItem(StrictModel):
+    track: TrackRef = Field(
+        description="A track of the project (tracks.list ref): its copy, made by tracks.duplicate, plays the test material through the track's own device chain."
+    )
 
 
 class AuditionScan(StrictModel):
@@ -116,11 +124,11 @@ class AuditionScan(StrictModel):
 
 class PresetAuditionArgs(StrictModel):
     timeoutMs: int = long_timeout(RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS)
-    items: Annotated[list[AuditionItem], Field(min_length=1, max_length=TRACK_WINDOW)] = omitted(
-        description="Rows of presets.search or devices.catalog, unchanged (only insert is required; the row is echoed back in requested). Each gets its own temporary instrument track; an audio-effect or note-effect device is refused."
+    items: Annotated[list[AuditionItem | AuditionTrackItem], Field(min_length=1, max_length=TRACK_WINDOW)] = omitted(
+        description="Rows of presets.search or devices.catalog, unchanged (only insert is required; the row is echoed back in requested), or {track: trackRef}. A preset gets its own temporary instrument track; an audio-effect or note-effect device is refused. A track is auditioned as its copy (tracks.duplicate: devices and modulation kept), whose clips are deleted and, by default, whose automation is cleared so it plays at the original's current static values; a track with an active send is refused; the original is never written."
     )
-    phrase: Annotated[list[ClipNote], Field(min_length=1)] = omitted(
-        description="Notes (as clips.insert takes them, beats from the phrase start) played on every track after the pre-roll; loudness is measured over them."
+    phrase: Annotated[list[ClipNote], Field(min_length=1)] | ClipRef = omitted(
+        description="Notes (as clips.insert takes them, beats from the phrase start) played on every track after the pre-roll, or a note clip (launcher or arranger ref) whose notes, loop length, expressions and operators are played (read with notes.get); loudness is measured over them."
     )
     scan: AuditionScan | Literal[False] = omitted(
         description="Key sweep that finds which keys sound, one note per key after the phrase; a Drum Machine scans its own pads instead. false: no sweep. Default: every key 0..127."
@@ -129,8 +137,15 @@ class PresetAuditionArgs(StrictModel):
         description="Silent beats before the first note (default one bar)."
     )
     tailBeats: Annotated[float, Field(ge=0, le=256)] = omitted(
-        description="Beats rendered after the last note (default one bar); tailCut tells when a release was still sounding at the end."
+        description=f"Longest tail rendered after the last note (default {TAIL_CEILING_BEATS:g} beats); each stem is trimmed where its release falls to the noise floor, tailCut tells when a release outlasted this."
     )
+    automation: Literal["static", "keep"] = omitted(
+        description="Track items: static (default) clears the copy's arranger automation lanes so it plays at its current values; keep leaves them."
+    )
+    blind: bool = omitted(
+        description="Number the stems anonymously: files and rows carry a label and no name, preset or track until presets.audition run=<runId> reveal=true; key.json holds the mapping."
+    )
+    reveal: bool = omitted(description="With run of a blind audition: show which label is which item.")
     keep: bool = omitted(description="Keep the temporary tracks (default false: delete them after the render).")
     position: TrackPosition = omitted(description='Where the tracks go: "end" (default), "start" or an anchor.')
     match: bool = omitted(
@@ -153,6 +168,11 @@ class PresetAuditionArgs(StrictModel):
             if extra := self.model_fields_set - AUDITION_PAGING_FIELDS:
                 raise ValueError(f"run continues a stored run; {sorted(extra)} start a new audition")
             return self
+        if self.reveal is not None:
+            raise ValueError("reveal needs run")
+        tracks = [i.track.id.lower() for i in self.items or () if isinstance(i, AuditionTrackItem)]
+        if len(set(tracks)) != len(tracks):
+            raise ValueError("a track may be given once")
         if self.items is None:
             raise ValueError("items is required unless run is given")
         if self.phrase is None and self.scan is False:
@@ -163,10 +183,12 @@ class PresetAuditionArgs(StrictModel):
 
 
 PRESETS_AUDITION_DESCRIPTION = (
-    "Audition instrument presets in one call (client-side; needs the optional audio extra and the transport stopped): "
-    "puts each items row on its own temporary instrument track at the end of the OPEN project, plays the same phrase "
-    "and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit), deletes exactly "
-    "the tracks it inserted, and measures each stem with audio.analyze: loudness over the phrase (over the sweep when the phrase is silent, loudnessSource says which, with a warning), which keys sound "
+    "Audition instrument presets and your own tracks in one call (client-side; needs the optional audio extra and the transport stopped): "
+    "puts each preset row of items on its own temporary instrument track at the end of the OPEN project, and each {track: ref} item on a copy of that track (tracks.duplicate right after the original: its devices and modulation are kept, its arranger clips are deleted, its arranger automation lanes are cleared unless automation=keep, so it plays at the original's current static values; the original is never written, a group, effect or audio-only track is refused), plays the same phrase "
+    "(notes, or a note clip whose notes, expressions and operators are read with notes.get; an operator that rolls per play, such as chance, is re-rolled per track and warned) and a key sweep (scan) on every track, renders all stems in ONE export.audio job (FLAC 24-bit) with a tail of up to tailBeats (default "
+    + f"{TAIL_CEILING_BEATS:g}"
+    + " beats), deletes exactly "
+    "the tracks it inserted or copied, trims each stem where its release falls to the noise floor (releaseSeconds; tailCut only when a release outlasts the tail, the warning names the beats to raise tailBeats above), and measures each stem with audio.analyze: loudness over the phrase (over the sweep when the phrase is silent, loudnessSource says which, with a warning), which keys sound "
     "(a key sounds when the level of its note window, the note plus its release up to the next note, rises "
     + str(SCAN_MARGIN_DB)
     + " dB above the noise floor, the pre-roll's level but never below "
@@ -179,15 +201,15 @@ PRESETS_AUDITION_DESCRIPTION = (
     "result: requested, track, device, presetName and identity (confirmed when the preset the device reports equals the "
     "file name, mismatch when not, unknown when it could not be told; the device name is never evidence), file, silent, "
     "loudness, soundingKeys, keyLevelsDb, noiseFloorDb, range, scanSource (pads|range), scanVelocity, scanDuration, attackMs, tailCut, warnings, "
-    "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A row "
-    "whose device is not an instrument ends not_applied (not_instrument) and is not rendered. Nothing is scored or "
+    "and with match the equal-loudness copy (matchedFile, gainDb: only lowered, to the quietest sounding stem). A track row has the same shape with requested.track and no identity; its stem is the copy's own output with its test notes, played at the original's current static values (automation lanes cleared, row automation says which could not be) through its whole device chain, without master or group bus processing. A track with an active send is refused (not_applied, sends_not_supported, nothing written) because the audio its returns add is not auditioned yet. The row warns about automation lanes that could not be cleared, input or sidechain taken from another track (which plays in the render), a muted or soloed track and note effects before the instrument. A row "
+    "whose device is not an instrument ends not_applied (not_instrument) and is not rendered; a write Bitwig refuses ends only its row, one whose outcome was not observed stops the run. Nothing is scored or "
     "ranked: listen and choose. original {viewHashBefore, viewHashAfter, equal, trackIdsEqual} compares song.view's "
     "hash and the track ids before and after (the method writes only the refs it inserted and never saves; the project "
     "is marked modified and Undo keeps the steps). cleanup {deleted, unknown, leftovers}: a delete that ended unknown "
     "is never retried. Files and manifest.json live in the run folder. A render that outlives timeoutMs returns "
     "{job, runId, next} (a running job, exit code 4): call presets.audition run=<runId> to follow it, finish the "
     "cleanup and measure; a run interrupted before the render only cleans its tracks (reason interrupted) and "
-    "never re-inserts or renders again. --format=jsonl|csv|tsv [--fields=...] prints one row per item."
+    "never re-inserts or renders again. blind=true numbers the stems anonymously (files and rows carry label, no name, preset or track; key.json beside manifest.json holds the mapping, and run=<runId> reveal=true shows it): it is a presentation discipline, manifest.json still names everything. --format=jsonl|csv|tsv [--fields=...] prints one row per item."
 )
 
 

@@ -20,7 +20,7 @@ from bitwig_agent.analysis_tree.execute import Host, export_params, files_by_sou
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import jobs
 from bitwig_agent.errors import NOT_REACHED, BridgeError, HostChanged, bridge_error, not_applied, unknown_result
-from bitwig_agent.presets_audition import match, measure, plan, steps
+from bitwig_agent.presets_audition import blind, deliver, match, measure, phrase, plan, steps
 from bitwig_agent.presets_audition.manifest import DISPATCHING, DONE, EXPORTING, RENDERED, WRITING, Manifest, finished
 from bitwig_agent.protocol import invalid_params_message, validate_call
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
@@ -91,8 +91,9 @@ def refuse_unplayable(line: plan.Timeline) -> None:
 
 
 def shape(row: dict[str, Any]) -> dict[str, Any]:
-    """A row as the result shows it: the plan's sweep facts in place of the plan."""
-    out = {k: v for k, v in row.items() if k not in ("plan", "ready", "pending")}
+    """A row as the result shows it: the plan's sweep facts in place of the plan, the item's own notes ahead of the
+    measurement's warnings."""
+    out = {k: v for k, v in row.items() if k not in ("plan", "ready", "pending", "notes")}
     if row.get("plan"):
         sweep = row["plan"]
         out.update(
@@ -106,21 +107,44 @@ def shape(row: dict[str, Any]) -> dict[str, Any]:
                 if v is not None
             }
         )
+    if warnings := [*row.get("notes", ()), *row.get("warnings", ())]:
+        out["warnings"] = warnings
     return out
 
 
+def view(
+    manifest: Manifest, result: dict[str, Any], reveal: bool, page: tuple[int, int] | None, **extra: Any
+) -> dict[str, Any]:
+    """A stored result with its rows: in a blind run in label order and without what names an item, until revealed."""
+    blinded = manifest.data["blind"]
+    ordered = sorted(manifest.rows, key=lambda r: r["label"]) if blinded else manifest.rows
+    hidden = blinded and not reveal
+    rows = [blind.row_view(r) if hidden else shape(r) for r in ordered]
+    shown, cut = paging.page(rows, *(page or (0, len(rows) or 1)))
+    body = {**result, "items": shown, **({"truncated": cut} if cut else {}), **extra}
+    if not blinded:
+        return body
+    return blind.conceal(body, manifest) if hidden else {**body, "blind": True, "key": str(manifest.folder / blind.KEY)}
+
+
 def present(manifest: Manifest, args: dict[str, Any], stored: bool) -> dict[str, Any]:
-    shown, cut = paging.page([shape(r) for r in manifest.rows], args.get("offset", 0), args.get("limit", AUDITION_PAGE))
-    return {
-        **manifest.data["result"],
-        "items": shown,
-        **({"truncated": cut} if cut else {}),
+    return view(
+        manifest,
+        manifest.data["result"],
+        bool(args.get("reveal")),
+        (args.get("offset", 0), args.get("limit", AUDITION_PAGE)),
         **({"stored": True} if stored else {}),
-    }
+    )
 
 
 def ready(manifest: Manifest) -> list[dict[str, Any]]:
     return [r for r in manifest.rows if r.get("ready")]
+
+
+def exported(manifest: Manifest) -> list[dict[str, Any]]:
+    """The rows in the order their stems are exported: by label in a blind run, so the numbers of the files follow it."""
+    rows = ready(manifest)
+    return sorted(rows, key=lambda r: r["label"]) if manifest.data["blind"] else rows
 
 
 def settle_ready(manifest: Manifest, ended: dict[str, Any]) -> None:
@@ -145,30 +169,31 @@ def verdict(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def measured(manifest: Manifest, files: dict[str, str]) -> None:
-    """The measurements of every rendered stem, through the metric cache and the process pool, and the equal-loudness
-    copies."""
-    stems = {}
+    """The measurements of every rendered stem, through the metric cache and the process pool, the stems cut where
+    their release ended and the equal-loudness copies."""
+    stems, rendered = {}, {}
     for row in ready(manifest):
         if row["track"]["id"] not in files:
             row.pop("ready")
             row.update(not_applied("not_rendered", "The export reported no file for this stem.", step="export.audio"))
             continue
-        row["file"] = files[row["track"]["id"]]
-        stems[str(row["index"])] = (
-            Path(row["file"]),
-            measure.requests(row["plan"], manifest.data["tempo"], manifest.data["fileEnd"]),
-        )
+        key = str(row["index"])
+        rendered[key] = Path(files[row["track"]["id"]])
+        stems[key] = (rendered[key], measure.requests(row["plan"], manifest.data["tempo"], manifest.data["fileEnd"]))
     found, _ = await measure_stems(stems, manifest.folder.parent)
     by_index = {str(r["index"]): r for r in manifest.rows}
+    done = []
     for key, envelopes in found.items():
         row = by_index[key]
         row.pop("ready")
         row.update(measure.summarize(envelopes), outcome=Outcome.APPLIED.value)
-        if notes := measure.warnings(row):
+        if notes := measure.warnings(row, manifest.data["tailBeats"]):
             row["warnings"] = notes
         row["verification"] = Verification.FILE_READBACK.value
+        done.append(row)
+    deliver.write(done, rendered, manifest.folder, manifest.data["blind"])
     if manifest.data["match"]:
-        match.write_copies([r for r in manifest.rows if r.get("outcome") == Outcome.APPLIED])
+        match.write_copies(done)
 
 
 async def finish(host: Host, manifest: Manifest, started: float) -> None:
@@ -197,8 +222,11 @@ async def finish(host: Host, manifest: Manifest, started: float) -> None:
         **({"original": original} if original else {"kept": [r["track"] for r in manifest.rows if "track" in r]}),
         "cleanup": steps.cleanup_state(manifest),
         "cost": data["cost"],
+        **({"warnings": data["warnings"]} if data["warnings"] else {}),
     }
     manifest.save()
+    if data["blind"]:
+        blind.write_key(manifest)
 
 
 def accumulated(before: dict[str, Any] | None, host: Host, started: float) -> dict[str, Any]:
@@ -222,7 +250,7 @@ def conclude(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
         "tracks": [r["track"] for r in manifest.rows if "track" in r],
     }
     manifest.stage(DONE)
-    return {**manifest.data["result"], "items": [shape(r) for r in manifest.rows]}
+    return view(manifest, manifest.data["result"], False, None)
 
 
 def unrendered(result: dict[str, Any]) -> dict[str, Any]:
@@ -253,7 +281,7 @@ async def render_and_finish(
     data = manifest.data
     folder = manifest.folder / RENDER
     folder.mkdir(exist_ok=True)
-    params = export_params([r["track"] for r in ready(manifest)], folder, 0, data["fileEnd"], TAP)
+    params = export_params([r["track"] for r in exported(manifest)], folder, 0, data["fileEnd"], TAP)
     manifest.stage(DISPATCHING)
     host.manifest = manifest
     try:
@@ -290,7 +318,13 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     host = AuditionHost(client, timeout_ms)
     host.directory = args.get("directory")
     song, before = await baseline(host, timeout_ms)
-    line = plan.timeline(args, song.meter.beat_of(2) - song.meter.beat_of(1))
+    clip_phrase = isinstance(args.get("phrase"), dict)
+    phrase_notes, phrase_beats, phrase_warnings = (
+        await phrase.read_clip(host, args["phrase"]) if clip_phrase else ([], 0.0, [])
+    )
+    if clip_phrase:
+        args = {**args, "phrase": phrase_notes}
+    line = plan.timeline(args, song.meter.beat_of(2) - song.meter.beat_of(1), phrase_beats)
     refuse_unplayable(line)
     await pipewire.require_ready(host, timeout_ms, "audition")
     transport = await host.call("transport.get", {}, timeout_ms)
@@ -302,6 +336,8 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     project.mkdir(parents=True, exist_ok=True)
     run_id, folder = cache.new_run(project, cache.fingerprint(items, args.get("phrase"), args.get("scan"), before))
     host.run_id = run_id
+    blinded = bool(args.get("blind"))
+    numbers = blind.labels(run_id, len(items)) if blinded else []
     manifest = Manifest.create(
         folder,
         {
@@ -312,14 +348,27 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
             "tempo": tempo_args(song),
             "keep": bool(args.get("keep")),
             "match": args.get("match", True),
-            "items": [{"index": i, "requested": item, **NOT_REACHED} for i, item in enumerate(items)],
+            "blind": blinded,
+            "tailBeats": line.tail,
+            "warnings": phrase_warnings,
+            "items": [
+                {"index": i, "requested": item, **({"label": numbers[i]} if blinded else {}), **NOT_REACHED}
+                for i, item in enumerate(items)
+            ],
         },
     )
-    position = args.get("position", "end")
+    if blinded:
+        blind.write_key(manifest)
+    setup = steps.Setup(
+        line,
+        args.get("position", "end"),
+        args.get("automation", steps.STATIC),
+        {r["ref"]["id"].lower(): r for r in song.track_rows},
+    )
     stop: dict[str, Any] | None = None
     for i in range(len(items)):
         try:
-            await steps.build_item(host, manifest, i, line, position)
+            await steps.build_item(host, manifest, i, setup)
         except steps.Unfinished as unfinished_write:
             stop = unfinished_write.result
             row = manifest.rows[i]
@@ -327,7 +376,7 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
             row.setdefault("reason", "not_observed")
             if "track" not in row:
                 steps.cleanup_state(manifest)["leftovers"].append(
-                    {"item": i, "step": "tracks.insert", "reason": "not_observed", "next": "tracks.list"}
+                    {"item": i, "step": unfinished_write.method, "reason": "not_observed", "next": "tracks.list"}
                 )
             manifest.save()
             break
@@ -386,6 +435,8 @@ async def resume(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
             "invalid_params", f"No stored run {args['run']}; its folder was pruned or directory differs."
         )
     manifest = Manifest.load(found)
+    if args.get("reveal") and not manifest.data["blind"]:
+        raise bridge_error("invalid_params", "reveal applies to a blind audition; this run was not blind.")
     stage = manifest.data["stage"]
     if stage == DONE:
         return present(manifest, args, stored=True)

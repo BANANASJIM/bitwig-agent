@@ -4,22 +4,47 @@ devices.insert returns the device ref, devices.list reads each device's type and
 writes one file per source in order and reports each with its source ref, jobs.get follows a running job, and
 tracks.delete refuses a ref whose name no longer matches."""
 
+import asyncio
 import math
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pytest
 from audio_support import RATE
-from fakes import ProjectReads, RunningRender, project_read, track_ref
+from fakes import ARRANGER_FRAME, ProjectReads, RunningRender, project_read, track_ref
 
+from bitwig_agent.core.composed import HANDLERS
 from bitwig_agent.errors import bridge_error, unknown_result
+from bitwig_agent.protocol import validate_call
 
+PHRASE = [{"beat": 0, "pitch": 60, "velocity": 100, "duration": 3}]
+SWEEP = {"low": 36, "high": 47}
 SECONDS_PER_BEAT = 0.5
 EXISTING = [track_ref(f"00000000-0000-4000-8000-{i:012d}", name) for i, name in ((1, "Lead"), (2, "Bass"))]
 
 
 class Killed(BaseException):
     """The client process dying: nothing after the call it interrupts runs."""
+
+
+@dataclass
+class Original:
+    """A track of the project the audition may copy: what tracks.duplicate keeps and what it must clear."""
+
+    name: str
+    preset: "Preset"
+    type: str = "Instrument"
+    is_group: bool = False
+    clips: int = 2
+    lanes: tuple[dict, ...] = ()
+    sends: tuple[dict, ...] = ()
+    mute: bool = False
+    solo: bool = False
+    note_effects: tuple[str, ...] = ()
+    input_kind: str = "all_ins"
+    sidechain: str | None = None
+    refuses_duplicate: bool = False
 
 
 @dataclass
@@ -65,6 +90,20 @@ class AuditionHost(ProjectReads, RunningRender):
         self.counts: dict[str, int] = {}
         self.kill_before: tuple[str, int] | None = None
         self.kill_after: tuple[str, int] | None = None
+        self.originals: dict[str, Original] = {}
+        self.copies: dict[str, dict] = {}
+        self.unknown_duplicate = False
+        self.deleted_clips: list[dict] = []
+        self.cleared_lanes: list[dict] = []
+        self.clip_notes: dict[str, dict] = {}
+        self.refused_inserts: set[str] = set()
+
+    def add_original(self, original: Original):
+        self.next_id += 1
+        ref = track_ref(f"00000000-0000-4000-8000-{self.next_id:012d}", original.name)
+        self.tracks.append(ref)
+        self.originals[ref["id"]] = original
+        return ref
 
     def methods(self):
         return [m for m, _ in self.calls]
@@ -88,7 +127,98 @@ class AuditionHost(ProjectReads, RunningRender):
 
     def tracks_list(self, params):
         row = {"mute": False, "parent": None, "type": "Instrument"}
-        return {"window": {"complete": True}, "tracks": [{**row, "ref": r, "name": r["name"]} for r in self.tracks]}
+        return {
+            "window": {"complete": True},
+            "tracks": [{**row, **self.listed(r), "ref": r, "name": r["name"]} for r in self.tracks],
+        }
+
+    def listed(self, ref):
+        original = self.originals.get(ref["id"])
+        if original is None:
+            return {}
+        return {
+            "type": original.type,
+            "isGroup": original.is_group,
+            "mute": original.mute,
+            "solo": original.solo,
+            "sends": list(original.sends),
+        }
+
+    def tracks_duplicate(self, params):
+        source = params["target"]
+        original = self.originals[source["id"]]
+        if original.refuses_duplicate:
+            return {"outcome": "not_applied", "reason": "unsupported_scope", "message": "Cannot duplicate this track."}
+        if self.unknown_duplicate:
+            return unknown_result("not_observed", "No track was observed.")
+        self.next_id += 1
+        ref = track_ref(f"00000000-0000-4000-8000-{self.next_id:012d}", f"{source['name']} 2")
+        at = next(i for i, r in enumerate(self.tracks) if r["id"] == source["id"])
+        self.tracks.insert(at + 1, ref)
+        device = {"kind": "device", "track": ref, "index": 0, "name": original.preset.device}
+        self.devices[ref["id"]] = (device, original.preset)
+        self.copies[ref["id"]] = {
+            "original": original,
+            "clips": [
+                {"kind": "clip", "track": ref, "lane": "main", "start": 4.0 * i, "name": f"Clip {i}"}
+                for i in range(original.clips)
+            ],
+            "lanes": [{**lane, "owner": ref} for lane in original.lanes],
+        }
+        return {"outcome": "applied", "verification": "native_readback", "ref": ref, "source": source}
+
+    def tracks_get(self, params):
+        return {"ref": params["target"], "sends": list(self.originals[params["target"]["id"]].sends)}
+
+    def arranger_list(self, params):
+        target = params.get("target")
+        if target is None or target["id"] not in self.copies:
+            return {"clips": [], **ARRANGER_FRAME}
+        return {"clips": [{"ref": ref} for ref in self.copies[target["id"]]["clips"]], **ARRANGER_FRAME}
+
+    def clips_delete(self, params):
+        ref = params["target"]
+        self.deleted_clips.append(ref)
+        copy = self.copies.get(ref["track"]["id"])
+        if copy is not None:
+            copy["clips"] = [c for c in copy["clips"] if c["start"] != ref["start"]]
+        return {"outcome": "applied", "verification": "native_readback"}
+
+    def automation_lanes_list(self, params):
+        copy = self.copies[params["target"]["id"]]
+        return {
+            "lanes": [
+                {
+                    "target": None
+                    if lane.get("unmapped")
+                    else {"kind": "parameter", "owner": params["target"], "id": lane["name"]},
+                    "name": lane["name"],
+                    "count": lane["count"],
+                    "automationClips": lane.get("clips", 0),
+                }
+                for lane in copy["lanes"]
+            ]
+        }
+
+    def automation_points_set(self, params):
+        owner = params["target"]["owner"]
+        self.cleared_lanes.append(params["target"])
+        for lane in self.copies[owner["id"]]["lanes"]:
+            if lane["name"] == params["target"]["id"]:
+                lane["count"], lane["clips"] = 1, 0
+        return {"outcome": "applied", "verification": "native_readback"}
+
+    def tracks_routing_get(self, params):
+        original = self.copies[params["target"]["id"]]["original"]
+        return {"input": {"entry": {"kind": original.input_kind}, "name": "Other Track"}}
+
+    def devices_sidechain_get(self, params):
+        original = self.copies[params["target"]["track"]["id"]]["original"]
+        source = {"kind": original.sidechain or "none"}
+        return {"components": [{"label": "Sidechain", "source": source, "sourceName": "Kick"}]}
+
+    def notes_get(self, params):
+        return self.clip_notes[params["target"]["name"]]
 
     def tracks_insert(self, params):
         if self.unknown_insert == params["name"]:
@@ -100,6 +230,8 @@ class AuditionHost(ProjectReads, RunningRender):
 
     def devices_insert(self, params):
         preset = self.presets[params["insert"]["path"]]
+        if preset.stem in self.refused_inserts:
+            return {"outcome": "not_applied", "reason": "invalid_file", "message": "Bitwig cannot load this file."}
         track = params["to"]
         device = {"kind": "device", "track": track, "index": 0, "name": preset.device}
         self.devices[track["id"]] = (device, preset)
@@ -108,11 +240,37 @@ class AuditionHost(ProjectReads, RunningRender):
         return {"outcome": "applied", "verification": "native_readback", "ref": device}
 
     def devices_list(self, params):
+        copy = self.copies.get(params["target"]["id"])
+        if copy is not None:
+            return self.copied_devices(params, copy)
         device, preset = self.devices[params["target"]["id"]]
         row = {"ref": device, "name": preset.device, "type": preset.kind}
         return {
             "devices": [{**row, "presetName": preset.shows_as or preset.stem} if params.get("presetNames") else row]
         }
+
+    def copied_devices(self, params, copy):
+        track = params["target"]
+        original = copy["original"]
+        rows: list[dict] = []
+        for name in original.note_effects:
+            rows.append(
+                {
+                    "ref": {"kind": "device", "track": track, "index": len(rows), "name": name},
+                    "name": name,
+                    "type": "note-effect",
+                }
+            )
+        device, preset = self.devices[track["id"]]
+        rows.append(
+            {
+                "ref": {**device, "index": len(rows)},
+                "name": preset.device,
+                "type": preset.kind,
+                "presetName": preset.shows_as or preset.stem,
+            }
+        )
+        return {"devices": rows}
 
     def chains_list(self, params):
         _, preset = self.devices[params["target"]["track"]["id"]]
@@ -162,3 +320,44 @@ class AuditionHost(ProjectReads, RunningRender):
         self.exports.append(params)
         seconds = (params["end"] - params["start"]) * SECONDS_PER_BEAT
         return self.rendered(params, [self.stem(source["id"], seconds) for source in params["sources"]])
+
+
+def rows(items):
+    """Presets as search rows; a dict is an item as it is."""
+    return [i if isinstance(i, dict) else {"name": i.stem, "insert": file_insert(i.stem)} for i in items]
+
+
+def clean(result):
+    """Every row ends in one of the three outcomes, an applied one with its verification, and no internal state leaks."""
+    for row in result.get("items", ()):
+        assert row["outcome"] in ("applied", "not_applied", "unknown"), row
+        assert not {"pending", "ready"} & row.keys()
+        assert ("verification" in row) == (row["outcome"] == "applied")
+        if row["outcome"] != "applied":
+            assert "reason" in row
+    return result
+
+
+def run(tmp_path, host, items, timeout=5000, **args):
+    params, _ = validate_call(
+        "presets.audition",
+        {"items": rows(items), "directory": str(tmp_path / "cache"), "phrase": PHRASE, "scan": SWEEP, **args},
+    )
+    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
+
+
+def resume(tmp_path, host, run_id, timeout=5000, **args):
+    params, _ = validate_call("presets.audition", {"run": run_id, "directory": str(tmp_path / "cache"), **args})
+    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
+
+
+def host_for(tmp_path, presets):
+    return AuditionHost(tmp_path, presets)
+
+
+def killed(tmp_path, host, items=None, **args):
+    """Run an audition that the host kills, and return the id of the run it left."""
+    with pytest.raises(Killed):
+        run(tmp_path, host, list(items or [Preset("Warm A", db=-14.0)]), **args)
+    (folder,) = (tmp_path / "cache").glob("*/*")
+    return folder.name

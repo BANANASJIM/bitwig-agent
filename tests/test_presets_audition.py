@@ -5,7 +5,17 @@ from pathlib import Path
 
 import pytest
 import soundfile as sf
-from audition_support import EXISTING, AuditionHost, Killed, Preset, file_insert
+from audition_support import (
+    EXISTING,
+    SWEEP,
+    Preset,
+    file_insert,
+    host_for,
+    killed,
+    resume,
+    rows,
+    run,
+)
 
 from bitwig_agent.analysis_tree import cache
 from bitwig_agent.core import jobs
@@ -14,10 +24,8 @@ from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.presets_audition import execute, plan
 from bitwig_agent.presets_audition.manifest import Manifest
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.protocol.presets import SCAN_MARGIN_DB, SCAN_SILENCE_DB
+from bitwig_agent.protocol.presets import SCAN_MARGIN_DB, SCAN_SILENCE_DB, TAIL_CEILING_BEATS
 
-PHRASE = [{"beat": 0, "pitch": 60, "velocity": 100, "duration": 3}]
-SWEEP = {"low": 36, "high": 47}
 POLYMER_A = Preset("Warm A", db=-14.0)
 POLYMER_B = Preset("Warm B", db=-20.0)
 RHODES = Preset("Amped Rhodes", device="Sampler", db=-26.0)
@@ -28,38 +36,6 @@ EFFECT = Preset("Chorus", device="Chorus+", kind="audio-effect")
 
 
 pytestmark = pytest.mark.usefixtures("in_process_pool")
-
-
-def rows(presets):
-    return [{"name": p.stem, "insert": file_insert(p.stem)} for p in presets]
-
-
-def host_for(tmp_path, presets):
-    return AuditionHost(tmp_path, presets)
-
-
-def clean(result):
-    """Every row ends in one of the three outcomes, an applied one with its verification, and no internal state leaks."""
-    for row in result.get("items", ()):
-        assert row["outcome"] in ("applied", "not_applied", "unknown"), row
-        assert not {"pending", "ready"} & row.keys()
-        assert ("verification" in row) == (row["outcome"] == "applied")
-        if row["outcome"] != "applied":
-            assert "reason" in row
-    return result
-
-
-def run(tmp_path, host, items, timeout=5000, **args):
-    params, _ = validate_call(
-        "presets.audition",
-        {"items": rows(items), "directory": str(tmp_path / "cache"), "phrase": PHRASE, "scan": SWEEP, **args},
-    )
-    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
-
-
-def resume(tmp_path, host, run_id, timeout=5000, **args):
-    params, _ = validate_call("presets.audition", {"run": run_id, "directory": str(tmp_path / "cache"), **args})
-    return clean(asyncio.run(HANDLERS["presets.audition"](host, params, timeout)))
 
 
 def test_five_presets_one_job_each_file_belongs_to_its_track_and_the_original_is_untouched(tmp_path):
@@ -329,13 +305,6 @@ def test_a_followed_render_that_ends_without_files_deletes_the_tracks(tmp_path, 
     assert host.tracks == EXISTING
 
 
-def killed(tmp_path, host, items=(POLYMER_A,), **args):
-    with pytest.raises(Killed):
-        run(tmp_path, host, list(items), **args)
-    (folder,) = (tmp_path / "cache").glob("*/*")
-    return folder.name
-
-
 def test_a_run_killed_between_steps_deletes_only_its_tracks_and_never_writes_again(tmp_path):
     host = host_for(tmp_path, [POLYMER_A])
     host.kill_before = ("devices.list", 1)
@@ -540,7 +509,7 @@ def test_the_timeline_puts_the_phrase_after_the_pre_roll_and_the_sweep_after_the
     line = plan.timeline(
         {"phrase": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 5}], "scan": {"low": 60, "high": 62}}, 4.0
     )
-    assert (line.pre_roll, line.phrase_end, line.tail) == (4.0, 12.0, 4.0)
+    assert (line.pre_roll, line.phrase_end, line.tail) == (4.0, 12.0, TAIL_CEILING_BEATS)
     item = plan.item_plan(line, [])
     assert [(n["beat"], n["pitch"]) for n in item.notes] == [(4.0, 60), (12.0, 60), (13.0, 61), (14.0, 62)]
     assert (item.scan_span, item.end, item.clip_length) == ((12.0, 15.0), 15.0, 16.0)

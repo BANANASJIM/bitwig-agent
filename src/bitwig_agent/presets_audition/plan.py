@@ -13,11 +13,13 @@ from bitwig_agent.protocol.presets import (
     SCAN_LOW,
     SCAN_STEP,
     SCAN_VELOCITY,
+    TAIL_CEILING_BEATS,
     AuditionScan,
 )
 
 DRUM_MACHINE = "Drum Machine"
 INSTRUMENT = "instrument"
+NOTE_EFFECT = "note-effect"
 CLIP_NAME = "Audition"
 TRACK_NAME = "Audition"
 PADS, RANGE = "pads", "range"
@@ -67,17 +69,18 @@ class Timeline:
     tail: float
 
 
-def timeline(args: dict[str, Any], bar: float) -> Timeline:
+def timeline(args: dict[str, Any], bar: float, phrase_beats: float = 0.0) -> Timeline:
+    """phrase_beats: the loop length of a phrase that is a clip; a phrase of notes ends with its last note."""
     pre_roll = float(args.get("preRollBeats", bar))
     phrase = args.get("phrase", [])
-    length = math.ceil(max((n["beat"] + n["duration"] for n in phrase), default=0) / bar) * bar
+    length = math.ceil(max([phrase_beats, *(n["beat"] + n["duration"] for n in phrase)]) / bar) * bar
     return Timeline(
         bar=bar,
         pre_roll=pre_roll,
         phrase_notes=[{**n, "beat": n["beat"] + pre_roll} for n in phrase],
         phrase_end=pre_roll + length,
         scan=resolve_scan(args.get("scan")),
-        tail=float(args.get("tailBeats", bar)),
+        tail=float(args.get("tailBeats", TAIL_CEILING_BEATS)),
     )
 
 
@@ -95,20 +98,22 @@ class ItemPlan:
     scan_span: tuple[float, float] | None
     end: float
     clip_length: float
+    origin: float = 0.0
 
 
 def clip_request(track: dict[str, Any], item: ItemPlan) -> dict[str, Any]:
-    """The clips.insert arguments that put an item's notes on its track."""
+    """The clips.insert arguments that put an item's notes on its track, the clip starting at the item's origin."""
     return {
-        "to": {"track": track, "start": 0},
+        "to": {"track": track, "start": item.origin},
         "name": CLIP_NAME,
         "length": item.clip_length,
         "notes": item.notes,
     }
 
 
-def item_plan(line: Timeline, pads: list[int]) -> ItemPlan:
-    """The plan of a track whose Drum Machine has these pads (none: the key range is swept)."""
+def item_plan(line: Timeline, pads: list[int], origin: float = 0.0) -> ItemPlan:
+    """The plan of a track whose Drum Machine has these pads (none: the key range is swept). Notes are relative to the
+    clip, which starts at origin; every measured span is on the render's own beats."""
     scan = line.scan
     keys = pads or (scan.keys() if scan else [])
     scan_notes = (
@@ -131,15 +136,23 @@ def item_plan(line: Timeline, pads: list[int]) -> ItemPlan:
     phrase = (line.pre_roll, line.phrase_end) if has_phrase else None
     return ItemPlan(
         notes=[*line.phrase_notes, *scan_notes],
-        windows=[{"key": n["pitch"], "start": n["beat"], "end": n["beat"] + scan.stride} for n in scan_notes]
+        windows=[
+            {"key": n["pitch"], "start": origin + n["beat"], "end": origin + n["beat"] + scan.stride}
+            for n in scan_notes
+        ]
         if scan
         else [],
-        floor=(0.0, line.pre_roll) if line.pre_roll > 0 else None,
+        floor=(origin, origin + line.pre_roll) if line.pre_roll > 0 else None,
         source=(PADS if pads else RANGE) if scan_notes else None,
         scan_velocity=scan.velocity if scan and scan_notes else None,
         scan_duration=scan.duration if scan and scan_notes else None,
-        phrase=phrase,
-        scan_span=scan_span,
-        end=end,
+        phrase=shifted(phrase, origin),
+        scan_span=shifted(scan_span, origin),
+        end=origin + end,
         clip_length=max(math.ceil(end / line.bar) * line.bar, line.bar),
+        origin=origin,
     )
+
+
+def shifted(span: tuple[float, float] | None, origin: float) -> tuple[float, float] | None:
+    return None if span is None else (origin + span[0], origin + span[1])
