@@ -58,6 +58,11 @@ public final class TrackLifecycleModuleTest {
         return result.getAsJsonObject("ref").get("id").getAsString();
     }
 
+    private static void assertDeletedId(String expected, JsonObject result) {
+        assertEquals(
+                new JsonPrimitive(expected), result.getAsJsonObject("deleted").get("id"));
+    }
+
     @Test
     void deleteIsNameGuardedAndVerifiedByUuidAndCount() {
         HostFixture f = new HostFixture();
@@ -110,12 +115,39 @@ public final class TrackLifecycleModuleTest {
     }
 
     @Test
+    void lateDeletionCanBeCheckedByIdWithoutRepeatingTheWrite() {
+        HostFixture f = new HostFixture();
+        f.delete = slot -> f.tasks.schedule(() -> f.removeTrack(slot, 1), 1000);
+        JsonObject result = f.settle(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B));
+        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals("not_observed", result.get("reason").getAsString());
+        assertEquals(2, result.get("trackCountAfter").getAsInt());
+        assertDeletedId(HostFixture.B, result);
+
+        f.next();
+        TrackListModule list = new TrackListModule(f.services.window, f.services.trackRefs, mix(f));
+        JsonArray tracks = f.settle(list, "tracks.list", new JsonObject()).getAsJsonArray("tracks");
+        assertEquals(1, tracks.size());
+        assertEquals(HostFixture.A, id(tracks.get(0).getAsJsonObject()));
+        assertEquals(1, f.tracks[1].actions);
+    }
+
+    @Test
+    void sameNameReplacementLeavesDeletionUnknownEvenThoughTheTargetIsGone() {
+        HostFixture f = new HostFixture();
+        f.delete = slot -> f.tracks[slot].child("channelId").emit(HostFixture.C);
+        JsonObject result = f.settle(lifecycle(f), "tracks.delete", HostFixture.targeting(HostFixture.B));
+        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals("not_observed", result.get("reason").getAsString());
+        assertDeletedId(HostFixture.B, result);
+        assertEquals(1, f.tracks[1].actions);
+    }
+
+    @Test
     void deletingAMiddleTrackIsObservedWhileTheShiftedSlotsStillRebind() {
         HostFixture f = new HostFixture();
         f.addTrack(2, HostFixture.C, "Audio");
         TrackLifecycleModule module = lifecycle(f);
-        // The track below moves into the freed slot and Bitwig renames it (auto-named "Inst 5" becomes "Inst 4"); its
-        // slot has a new identity, so its type and index are unreadable until a later flush.
         f.delete = slot -> {
             f.tracks[1].child("channelId").emit(HostFixture.C);
             f.tracks[1].child("name").emit("Track 1");
@@ -125,9 +157,10 @@ public final class TrackLifecycleModuleTest {
         while (!op.result.isDone() && !f.tasks.isEmpty()) f.next();
         JsonObject result = op.result.join();
         assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        assertDeletedId(HostFixture.B, result);
+        assertEquals(1, f.tracks[1].actions);
         assertEquals(3, result.get("trackCountBefore").getAsInt());
         assertEquals(2, result.get("trackCountAfter").getAsInt());
-        // The wrong track gone is still not applied: the ids decide, never the names.
         HostFixture g = new HostFixture();
         g.addTrack(2, HostFixture.C, "Audio");
         g.delete = slot -> {
@@ -137,7 +170,10 @@ public final class TrackLifecycleModuleTest {
         HostOperation wrong =
                 g.submit(lifecycle(g), "tracks.delete", delete(HostFixture.B, "Track 1"), g.tasks.after(400));
         while (!wrong.result.isDone() && !g.tasks.isEmpty()) g.next();
-        assertEquals("unknown", wrong.result.join().get("outcome").getAsString());
+        JsonObject wrongResult = wrong.result.join();
+        assertEquals("unknown", wrongResult.get("outcome").getAsString());
+        assertDeletedId(HostFixture.B, wrongResult);
+        assertEquals(1, g.tracks[1].actions);
     }
 
     private static void verifyCreation(String type) {
@@ -585,6 +621,7 @@ public final class TrackLifecycleModuleTest {
         JsonObject result = op.result.join();
         assertEquals("applied", result.get("outcome").getAsString(), result.toString());
         assertEquals(1, f.tracks[0].actions, "only the group itself is deleted; its children go with it");
+        assertDeletedId(HostFixture.A, result);
         assertEquals(
                 HostFixture.B,
                 result.getAsJsonArray("deletedChildren")

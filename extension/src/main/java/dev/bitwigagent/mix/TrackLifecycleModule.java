@@ -474,10 +474,6 @@ public final class TrackLifecycleModule implements HostModule {
         return result;
     }
 
-    /**
-     * Delete one audio/instrument/hybrid/effect track, or a group with every track inside it, by Track.deleteObject
-     * (DeleteableObject), verified by the bank's UUID set and count.
-     */
     private void delete(HostOperation op, MixModule.Target target) {
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
         mix.guard(op, target);
@@ -517,6 +513,7 @@ public final class TrackLifecycleModule implements HostModule {
         mix.guard(op, target);
         op.markDispatched();
         JsonObject deleted = new JsonObject();
+        deleted.addProperty("id", target.id);
         deleted.addProperty("name", window.at(slot).name().get());
         deleted.addProperty("type", type.getAsString());
         deleted.add("index", index);
