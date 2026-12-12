@@ -147,26 +147,69 @@ def finish_hint(method: str, created: dict[str, Any], steps: list[Step], entries
     rest = [s for s, e in open_steps if e["outcome"] != Outcome.UNKNOWN]
     found = "its ref is in this result" if "ref" in created else f"it was not identified: find it with {read}"
     hint = f"{method} applied and {found}; do not repeat {method}."
+    undone = [e["step"] for e in entries if restored_value(e)]
+    if undone:
+        hint += f" Put back to their value before the write (a new object's own default): {', '.join(undone)}."
     for step in unknown:
         hint += f" {step.name} is unknown: inspect with {TOOLS[step.method].inspect} before any further write; never resend it."
     if not rest:
         return hint
     calls = " and ".join(dict.fromkeys(s.method for s in rest))  # in run order
-    return (
-        f"{hint} Not done: {', '.join(s.name for s in rest)}; finish with {calls} on the new object (refs from {read})."
+    refs = (
+        f"refs: parameters[].ref, or from {read}"
+        if any(s.name.startswith("params.") for s in rest)
+        else f"refs from {read}"
     )
+    return f"{hint} Not done: {', '.join(s.name for s in rest)}; finish with {calls} on the new object ({refs})."
 
 
-def report(method: str, created: dict[str, Any], steps: list[Step], entries: list[dict[str, Any]]) -> dict[str, Any]:
-    """Outcome the worst entry, verification by the leaf rule, the new ref, and the next that finishes the job."""
+def restored_value(entry: Mapping[str, Any]) -> bool:
+    """A display write that missed and was put back: the parameter holds its value from before the write."""
+    return bool(entry.get("displayWrite", {}).get("restored"))
+
+
+def parameter_outcome(step: str, entry: dict[str, Any], requested: Mapping[str, Any]) -> dict[str, Any]:
+    """One `params` key's outcome: what was asked, what the write showed, the value it ended on when that is known."""
+    name = step.removeprefix("params.")
+    field = entry.get("fields", {}).get("value", {})
+    item: dict[str, Any] = {"name": name, "outcome": entry["outcome"], "requested": requested[name]}
+    for key in ("ref", "verification", "reason"):
+        if key in entry:
+            item[key] = entry[key]
+    if "observed" in field:
+        item["observed"] = field["observed"]
+    written = Outcome(entry["outcome"])
+    if written in SUCCEEDED:
+        item["final"] = field.get("observed", item["requested"])
+    write = entry.get("displayWrite", {})
+    if "restored" in write:
+        item["restored"] = write["restored"]
+        if write["restored"] and "originalNormalized" in write:
+            item["final"] = {"value": write["originalNormalized"]}
+    return item
+
+
+def parameter_outcomes(entries: list[dict[str, Any]], requested: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [parameter_outcome(e["step"], e, requested) for e in entries if e["step"].startswith("params.")]
+
+
+def report(
+    method: str, created: dict[str, Any], steps: list[Step], entries: list[dict[str, Any]], requested: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Outcome the worst entry, verification by the leaf rule, whether the object exists, the new ref, each `params`
+    key's own outcome, and the next that finishes the job."""
     every = [{"step": CREATED_STEP.get(method, "insert"), **created}, *entries]
     outcome = worst(entry["outcome"] for entry in every)
     result: dict[str, Any] = {"outcome": outcome.value}
+    if Outcome(created["outcome"]) is Outcome.APPLIED:
+        result["created"] = True
     shared = shared_verification(every) if outcome is Outcome.APPLIED else None
     if shared is not None:
         result["verification"] = shared.value
     if "ref" in created:
         result["ref"] = created["ref"]
+    if parameters := parameter_outcomes(entries, requested):
+        result["parameters"] = parameters
     if outcome not in SUCCEEDED:
         failed = [e for e in every if Outcome(e["outcome"]) not in SUCCEEDED]
         result["reason"] = next((e for e in failed if e["reason"] != "not_reached"), failed[0])["reason"]
@@ -193,7 +236,7 @@ async def insert_then(
         )
     else:
         steps = refuse_all(extra, NOT_REACHED)
-    return report(method, created, steps, await execute(client, steps, timeout_ms))
+    return report(method, created, steps, await execute(client, steps, timeout_ms), extra.get("params", {}))
 
 
 async def refuse_unknown_names(client: Any, args: dict[str, Any], timeout_ms: int) -> None:
