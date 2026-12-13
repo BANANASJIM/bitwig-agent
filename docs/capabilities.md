@@ -126,7 +126,7 @@ Tasks marked † are less common and not counted above.
 | Set a launcher clip's loop timing and Next Action † | ● 6.1.10 | [`clips.get`](../PROTOCOL.md#clipsget), [`clips.set`](../PROTOCOL.md#clipsset) |
 | Set a launcher clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
 | Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#clipsduplicate) |
-| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ not yet — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.gain`](../PROTOCOL.md#clipsgain) |
+| Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ 6.1.10 — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.gain`](../PROTOCOL.md#clipsgain) |
 
 ## Mix view
 
@@ -211,7 +211,7 @@ Tasks marked † are less common and not counted above.
 | Edit note expressions in a launcher clip, by MIDI channel too | ● 6.1.10 | [`notes.get`](../PROTOCOL.md#notesget), [`notes.set`](../PROTOCOL.md#notesset) |
 | Transpose a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#clipstranspose) |
 | Quantize a launcher clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
-| Quantize notes to the key | ◑ not yet — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#clipstransform) |
+| Quantize notes to the key | ◑ 6.1.10 — The whole clip only, not a note selection. | [`clips.transform`](../PROTOCOL.md#clipstransform) |
 
 ## Note operators
 
