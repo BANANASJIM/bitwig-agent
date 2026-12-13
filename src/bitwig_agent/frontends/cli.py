@@ -305,8 +305,13 @@ def set_view(view: Shape, name: str, value: Any) -> Shape:
     return dataclasses.replace(view, fields=shaping.comma_fields(str(value)))
 
 
+def own_flags(method: str) -> list[str]:
+    """The shaping options a method offers: format when it has views, fields when it has records."""
+    return [*(["format"] if views.shapeable(method) else []), *(["fields"] if views.takes_fields(method) else [])]
+
+
 def unknown_flag(method: str, name: str) -> str:
-    extras = ["--timeoutMs", *(["--format", "--fields"] if views.shapeable(method) else [])]
+    extras = ["--timeoutMs", *([f"--{flag}" for flag in own_flags(method)])]
     close = difflib.get_close_matches(f"--{name}", extras, n=1, cutoff=0.6)
     hint = f" (did you mean {close[0]}?)" if close else ""
     return f"{views.unknown_field_message(method, name).rstrip('.')}. Also accepted: {', '.join(extras)}{hint}"
@@ -443,12 +448,11 @@ def parse_batch(text: str) -> list[tuple[int, str, dict[str, Any]]]:
             item = decode(line)
         except ValueError as exc:
             raise ValueError(f"line {number}: not strict JSON ({exc})") from exc
-        params = item.get("params", {}) if isinstance(item, dict) else None
-        if not isinstance(params, dict) or set(item) - {"method", "params"} or not isinstance(item.get("method"), str):
-            raise ValueError(
-                f'line {number}: expected {{"method":"a.b","params":{{...}}}} (params optional, an object)'
-            )
-        calls.append((number, item["method"], params))
+        try:
+            method, params = core_batch.parse_call(item)
+        except ValueError as exc:
+            raise ValueError(f"line {number}: {exc}") from exc
+        calls.append((number, method, params))
     if not calls:
         raise ValueError("batch: no calls on input")
     return calls

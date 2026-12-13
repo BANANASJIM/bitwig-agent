@@ -38,7 +38,7 @@ JOBS_GET_DESCRIPTION = (
     + str(RENDER_DEFAULT_TIMEOUT_MS)
     + ", up to "
     + str(RENDER_TIMEOUT_MS)
-    + ") and returns as soon as the job ends. Still running: the same handle again, job.progress {phase, elapsedMs}; "
+    + "; one read already in flight may finish after that) and returns as soon as the job ends. Still running: the same handle again, job.progress {phase, elapsedMs}; "
     "call jobs.get again. Ended: the original call's own result at the top level (outcome, verification, files or "
     "tracks, reason, message, next, elapsedMs...), verified now, with job {id, method, state, acknowledged?} attached, so its outcome and exit code "
     "mean what the original call's would have. state unknown (dispatched, but Bitwig showed no job) is outcome "

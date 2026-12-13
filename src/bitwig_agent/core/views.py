@@ -82,6 +82,11 @@ def shapeable(name: str) -> bool:
     return formats(name) != (JSON,)
 
 
+def takes_fields(name: str) -> bool:
+    """Whether a `fields` projection applies: only a method with a record list has records to project."""
+    return records(name) is not None
+
+
 def shaping_schema(name: str) -> dict[str, Any]:
     """The JSON schema properties of format and fields for a method that takes them; {} otherwise."""
     if not shapeable(name):
@@ -97,7 +102,7 @@ def shaping_schema(name: str) -> dict[str, Any]:
             "description": "json (default): the result object. " + ". ".join(described) + ".",
         }
     }
-    if key:
+    if takes_fields(name):
         properties["fields"] = {
             "type": "array",
             "items": {"type": "string", "minLength": 1},
