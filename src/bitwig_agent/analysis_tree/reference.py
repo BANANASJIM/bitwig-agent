@@ -11,7 +11,7 @@ import math
 import statistics
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -109,3 +109,16 @@ def from_targets(targets: Mapping[str, Mapping[str, float]], *, level: str) -> R
         name: Stat(min=t["min"], max=t["max"], median=(t["min"] + t["max"]) / 2, n=1) for name, t in targets.items()
     }
     return Reference(source=Source(kind="request", label="request"), levels={level: stats})
+
+
+def from_request(args: Mapping[str, Any], *, level: str) -> Reference | None:
+    """The `reference` file with the inline `targets` over it: a target replaces the file's range of the same field in
+    `level`. None when the request names neither. Raises OSError or ValueError for an unreadable or invalid reference."""
+    loaded = load(args["reference"]) if "reference" in args else None
+    if "targets" not in args:
+        return loaded
+    request = from_targets(args["targets"], level=level)
+    if loaded is None:
+        return request
+    loaded.levels.setdefault(level, {}).update(request.levels[level])
+    return loaded

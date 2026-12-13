@@ -12,13 +12,11 @@ Parameters without an entry are never converted.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-_TEXT = re.compile(r"([+-]?(?:\d+(?:\.(\d*))?|\.(\d+)))\s*([A-Za-z%]+)", re.ASCII)
-_JAVA_TRIM = "".join(map(chr, range(33)))
+from bitwig_agent.grid import quantity
 
 
 def _ident(n: float) -> float:
@@ -320,16 +318,9 @@ def is_client(type_name: str | None, pid: str, context: dict[str, Any] | None = 
 
 def parse(scale: Scale, text: str | None) -> tuple[float, float, float] | None:
     """(base value, base lower, base upper) for the display precision of `text`, or None when unparsable."""
-    if not isinstance(text, str):
+    if (q := quantity.parse(text)) is None or (fn := scale.suffixes.get(q.suffix)) is None:
         return None
-    m = _TEXT.fullmatch(text.replace("\u2212", "-").strip(_JAVA_TRIM))
-    if m is None:
-        return None
-    fn = scale.suffixes.get(m.group(4).lower())
-    if fn is None:
-        return None
-    fraction = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else ""
-    n, half = float(m.group(1)), 0.5 * 10 ** -len(fraction)
+    n, half = q.number, q.half_step
     lo, hi = sorted((fn(n - half), fn(n + half)))
     return fn(n), lo, hi
 
