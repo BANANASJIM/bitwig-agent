@@ -176,13 +176,7 @@ def tempo_args(song: Song) -> dict[str, Any]:
 def load_reference(args: dict[str, Any]) -> Reference | None:
     """The reference file, with the inline targets (ranges of the mix) over it."""
     try:
-        loaded = refs.load(args["reference"]) if "reference" in args else None
-        if "targets" in args:
-            request = refs.from_targets(args["targets"], level=plan.MIX)
-            if loaded is None:
-                return request
-            loaded.levels.setdefault(plan.MIX, {}).update(request.levels[plan.MIX])
-        return loaded
+        return refs.from_request(args, level=plan.MIX)
     except (OSError, ValueError) as exc:
         raise bridge_error("invalid_params", f"reference: {exc}") from exc
 
