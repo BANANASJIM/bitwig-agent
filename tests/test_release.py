@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import tarfile
+import tomllib
 import zipfile
 from pathlib import Path
 
@@ -497,7 +498,8 @@ def test_run_drops_the_environment_that_changes_the_builds(monkeypatch: pytest.M
 
 def test_recipe_edits_match_the_committed_recipe_and_reject_disagreement() -> None:
     recipe = Recipe.read(REPO_ROOT)
-    assert recipe.with_version(recipe.version) == recipe
+    same = recipe.with_version(recipe.version)  # a release resets pkgrel; a pkgrel bump on the same version is not one
+    assert (same.version, same.digests(), same.assets) == (recipe.version, recipe.digests(), recipe.assets)
     assert recipe.with_checksums(recipe.digests()) == recipe
     bumped = recipe.with_version("10.0.0")
     assert bumped.version == "10.0.0"
@@ -510,6 +512,24 @@ def test_recipe_edits_match_the_committed_recipe_and_reject_disagreement() -> No
         _ = Recipe(recipe.pkgbuild.replace("pkgver=", "pkgver=1"), recipe.srcinfo).version
     with pytest.raises(ReleaseError, match="disagree on sha256sums"):
         Recipe(recipe.pkgbuild, recipe.srcinfo.replace(recipe.checksums[0], "f" * 64)).digests()
+
+
+def test_recipe_resets_pkgrel_in_both_files() -> None:
+    srcinfo = "pkgbase = x\n\tpkgver = 0.6.0\n\tpkgrel = 3\n"
+    edited = Recipe("pkgver=0.6.0\npkgrel=3\n", srcinfo).with_version("0.7.0")
+    assert "\tpkgrel = 1\n" in edited.srcinfo
+    assert "pkgrel=1\n" in edited.pkgbuild
+
+
+def test_check_skips_the_tests_the_sdist_lacks() -> None:
+    skipped = ["tests/test_aur_workflow.py", "tests/test_release.py"]
+    recipe = Recipe.read(REPO_ROOT)
+    sdist = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"][
+        "targets"
+    ]["sdist"]
+    for path in skipped:
+        assert f"--ignore={path}" in recipe.pkgbuild
+        assert f"/{path}" in sdist["exclude"]
 
 
 def test_recipe_version_pattern_matches_whole_dotted_numbers() -> None:

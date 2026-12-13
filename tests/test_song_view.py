@@ -21,6 +21,7 @@ async def call(args, host=None):
     return await invoke("song.view", args, host or SongHost())  # type: ignore[arg-type]
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_song_map_reads_tempo_meter_keys_sections_and_every_track():
     _, out = run()
     song = out["song"]
@@ -50,6 +51,7 @@ def test_the_song_map_reads_tempo_meter_keys_sections_and_every_track():
     ]
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_bar_grid_merges_equal_neighbours_with_layers_clip_refs_chords_and_onsets():
     _, out = run()
     ranges = out["bars"]
@@ -124,6 +126,7 @@ def test_reads_are_counted_once_each():
     }
 
 
+@pytest.mark.usefixtures("music21")
 def test_an_unreadable_declared_key_is_unknown_not_empty():
     host = SongHost()
     host.fails["project.key.get"] = bridge_error("native_unavailable", "no name table", "update the extension")
@@ -168,6 +171,7 @@ def test_a_failing_backbone_read_is_the_error_it_answered_with_its_next(method):
     assert error.value.error["next"] == "update the extension"
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_cut_note_list_and_an_unreadable_lane_make_the_source_incomplete():
     host = SongHost()
     host.fails["automation.points.get"] = bridge_error("native_unavailable", "lane", "update the extension")
@@ -196,6 +200,7 @@ def test_chords_are_unknown_without_the_analysis_extra(monkeypatch):
         run()
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_custom_scale_has_no_spec_and_a_silent_song_has_no_estimated_key():
     host = SongHost()
     host.key = {"root": {"label": "D"}, "scale": {"label": None}, "scaleName": "custom [0, 2]"}
@@ -227,6 +232,7 @@ def test_a_call_goes_through_the_registry_and_the_text_view_is_read_only_and_sta
     assert errored.error["reason"] == "invalid_params"
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_text_view_is_a_stable_read_only_rendering_of_the_records():
     out = run()[1]
     text = render(out)
