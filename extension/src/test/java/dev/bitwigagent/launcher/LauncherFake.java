@@ -1114,10 +1114,6 @@ public final class LauncherFake {
             return dev.bitwigagent.host.TrackFactories.added(before, trackIds());
         }
 
-        public String lastMade() {
-            return made;
-        }
-
         /** The note clip of the track the slice made: one note per slice from pitch 36. */
         NativeNotes.Observed notes(String trackId, Runnable check) {
             check.run();
