@@ -28,12 +28,6 @@ public final class SafetyObservation {
                             + " transport.set " + OFF + ", then retry.");
     }
 
-    public void requireNotPlaying() {
-        if (playing == null)
-            throw Errors.notApplied(Reason.NOT_READY, "Transport playing state has not been observed.");
-        if (playing) throw Errors.notApplied(Reason.UNSAFE_STATE, "Transport is playing; stop it first.");
-    }
-
     public void requirePlaying() {
         if (playing == null)
             throw Errors.notApplied(Reason.NOT_READY, "Transport playing state has not been observed.");

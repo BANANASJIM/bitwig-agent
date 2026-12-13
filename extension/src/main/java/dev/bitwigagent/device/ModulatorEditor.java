@@ -29,7 +29,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     /** The Steps sliders are bipolar; the native array would also hold any other finite value the GUI cannot show. */
     static final float STEP_LIMIT = 1f;
 
-    public static final int MAX_MODULATORS = 64, MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = 1024;
+    public static final int MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = 1024;
     public static final List<String> TRANSFERS =
             List.of("linear", "rectify_pos", "rectify_neg", "abs_linear", "inv_abs_linear", "cubic", "inv_cubic");
 

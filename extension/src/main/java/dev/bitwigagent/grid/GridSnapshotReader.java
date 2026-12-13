@@ -548,21 +548,9 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
         unsupported.addAll(state.unsupported);
         return result;
     }
-    /** Module instance UUID and parameter id of a control inside a Grid module, or null when it is not in one. */
-    Object ownerModule(Object child) {
-        return a.read(Field.OWNER_MODULE, child);
-    }
 
     public String moduleId(Object module) {
         return uuid(a.read(Field.INSTANCE_ID, module));
-    }
-
-    String parameterId(Object child) {
-        return text(a.read(Field.PARAMETER_ID, child));
-    }
-
-    Object moduleGraph(Object module) {
-        return a.read(Field.MODULE_GRAPH, module);
     }
 
     JsonObject parameterResult(ParameterBinding binding, JsonObject value) {

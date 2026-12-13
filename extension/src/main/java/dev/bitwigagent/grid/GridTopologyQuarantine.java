@@ -141,18 +141,6 @@ public final class GridTopologyQuarantine {
         }
     }
 
-    String blockedReason(String device) {
-        try {
-            Properties p = properties();
-            synchronized (p) {
-                String pending = pendingReason(p), record = record(p, device);
-                return pending != null ? pending : record == null ? null : deviceBlocked(record);
-            }
-        } catch (RpcException error) {
-            return error.getMessage();
-        }
-    }
-
     /** Every quarantined device (origin, device, trackId and the recorded detail); empty if the marker is inaccessible. */
     public List<JsonObject> quarantinedDevices() {
         List<JsonObject> out = new ArrayList<>();
