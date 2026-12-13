@@ -197,6 +197,7 @@ def _fade(block: Block, frames: int) -> None:
 def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     source = load(args["path"])
     setting = monitor.resolve(args)
+    heard = source.channels
     if setting is not None:
         source = monitor.monitored(source, setting)
     tempo, meter = _tempo_and_meter(args)
@@ -214,6 +215,8 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     _fade(block, round(args.get("fadeMs", 0.0) / 1000 * rate))
     if setting is not None:
         block *= 10 ** (setting.gainDb / 20)
+    written = block.astype(np.float32)
+    peak = float(np.max(np.abs(written)))
     start, end = first / rate, last / rate
     name = f"{Path(args['path']).stem}-excerpt-{start:.3f}-{end:.3f}-{mode}.wav"
     path = _target(args["outPath"], name)
@@ -236,7 +239,20 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
         "sampleRate": rate,
         "frames": len(block),
         "durationSeconds": rounded(len(block) / rate),
-        **({} if setting is None else {"monitor": monitor.describe(setting) | {"silent": not block.any()}}),
+        **(
+            {}
+            if setting is None
+            else {
+                "monitor": monitor.describe(
+                    setting,
+                    len(heard),
+                    monitor.DUAL_MONO if setting.mono and mode == "stereo" else f"{block.shape[1]} channel(s)",
+                )
+                | {"silent": not written.any()},
+                "peakDbfs": loudness.db(peak),
+                "warnings": _peak_warnings(peak),
+            }
+        ),
     }
 
 
@@ -370,6 +386,12 @@ def _frames_of(source: Source, offset: int, edges: Sequence[int]) -> bool:
     return edges[0] + offset >= 0 and edges[-1] + offset <= source.frames
 
 
+def _peak_warnings(peak: float) -> list[str]:
+    if peak <= FULL_SCALE:
+        return []
+    return [f"The output peaks at {loudness.db(peak)} dBFS, above full scale: a fixed-point player will clip it."]
+
+
 def ab(args: Mapping[str, Any]) -> dict[str, Any]:
     a, b = load(args["a"]), load(args["b"])
     if (a.rate, len(a.channels)) != (b.rate, len(b.channels)):
@@ -426,11 +448,7 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         )
         position += hi - lo
     peak = float(np.max(np.abs(out)))
-    warnings = (
-        [f"The output peaks at {loudness.db(peak)} dBFS, above full scale: a fixed-point player will clip it."]
-        if peak > FULL_SCALE
-        else []
-    )
+    warnings = _peak_warnings(peak)
     manifest = {
         "path": str(path),
         "mode": mode,
@@ -451,7 +469,7 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         "channels": out.shape[1],
         "sampleRate": rate,
         "frames": len(out),
-        **({} if setting is None else {"monitor": monitor.describe(setting)}),
+        **({} if setting is None else {"monitor": monitor.describe(setting, len(a.channels), monitor.ONE_CHANNEL)}),
         "peakDbfs": loudness.db(peak),
         "warnings": warnings,
     }

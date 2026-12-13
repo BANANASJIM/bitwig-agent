@@ -3265,7 +3265,7 @@ Offline (no Bitwig; the optional audio extra): measure each of paths with audio.
 
 *writes · client-side, may call the host*
 
-Offline (no Bitwig; the optional audio extra): cut one span of an absolute .wav/.flac into a listenable 32-bit float WAV at outPath (an absolute .wav, or an existing directory that gets a derived name; an existing file is refused unless overwrite). The span is startSeconds/endSeconds or startBar/endBar (bar 1 at beat 0, endBar is where the span ends, so bars 5-8 are 5..9; bars need bpm or tempoChanges, beatsPerBar default 4, offsetBeats), clamped to the file (startClamped/endClamped). channel stereo (default), left, right, mid or side writes 2 or 1 channels; fadeMs adds a linear fade at both edges. The written file is read back before returning: the RIFF size, the data chunk size and the frame count must match what was cut, else the file is deleted and the call fails (job_failed) rather than returning a broken file. Returns outcome applied, verification file_readback, path, startSeconds/endSeconds (exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds. monitor (preset and/or highpassHz, lowpassHz, order, mono, gainDb) simulates a small speaker: mono fold, then the Butterworth filters, then gainDb; the result's monitor holds the effective numbers, simulated true and silent (nothing left after the filters).
+Offline (no Bitwig; the optional audio extra): cut one span of an absolute .wav/.flac into a listenable 32-bit float WAV at outPath (an absolute .wav, or an existing directory that gets a derived name; an existing file is refused unless overwrite). The span is startSeconds/endSeconds or startBar/endBar (bar 1 at beat 0, endBar is where the span ends, so bars 5-8 are 5..9; bars need bpm or tempoChanges, beatsPerBar default 4, offsetBeats), clamped to the file (startClamped/endClamped). channel stereo (default), left, right, mid or side writes 2 or 1 channels; fadeMs adds a linear fade at both edges. The written file is read back before returning: the RIFF size, the data chunk size and the frame count must match what was cut, else the file is deleted and the call fails (job_failed) rather than returning a broken file. Returns outcome applied, verification file_readback, path, startSeconds/endSeconds (exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds. monitor (preset and/or highpassHz, lowpassHz, order, mono, gainDb) simulates a small speaker: mono fold, then the Butterworth filters, then gainDb; the result's monitor holds the effective numbers, simulated true, the output layout and silent (every written float32 sample is exactly 0); peakDbfs and warnings report a peak above full scale (the gain is never changed). Cutoffs are each filter stage's -3 dB points; the slope is nominal and asymptotic; mono with channel=stereo writes 2 identical channels (use channel=mid for one).
 
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
@@ -4012,10 +4012,10 @@ Run several writes in order as one call: calls=[{method, params}]. Every call is
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
 | `preset` | phone\|laptop\|small_speaker |  |  |  | A device approximation (its numbers are echoed in the result): phone, laptop, small_speaker. |
-| `highpassHz` | number |  |  | > 0, < 24000 | High-pass cutoff in Hz (-3 dB point of the Butterworth filter). |
-| `lowpassHz` | number |  |  | > 0, < 24000 | Low-pass cutoff in Hz (-3 dB point of the Butterworth filter). |
-| `order` | integer |  |  | ≥ 1, ≤ 8 | Butterworth order of each filter, 6 dB per octave per order (default 2). |
-| `mono` | boolean |  |  |  | Fold to one channel, (L+R)/2, before the filters (false overrides a preset). |
+| `highpassHz` | number |  |  | > 0, < 24000 | High-pass cutoff in Hz (the filter stage's -3 dB point). |
+| `lowpassHz` | number |  |  | > 0, < 24000 | Low-pass cutoff in Hz (the filter stage's -3 dB point). |
+| `order` | integer |  |  | ≥ 1, ≤ 8 | Butterworth order of each filter (nominal asymptotic slope 6 dB per octave per order) (default 2). |
+| `mono` | boolean |  |  |  | Fold to one channel, the mean of all source channels ((L+R)/2 for stereo), before the filters (false overrides a preset). excerpt channel=stereo then writes it on 2 identical channels (3.01 LU louder than one channel; use channel=mid for one channel); ab writes one channel. |
 | `gainDb` | number |  |  | ≥ -60, ≤ 24 | Output gain in dB after filtering, applied to the whole output after any loudness match (default 0). |
 
 #### `NotePatch`

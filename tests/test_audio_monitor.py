@@ -106,7 +106,7 @@ def test_presets_echo_their_numbers(tmp_path, name):
     preset = PRESETS[name]
     assert shown["simulated"] is True
     assert {k: shown[k] for k in preset._fields} == preset._asdict()
-    assert shown["slopeDbPerOctave"] == 6 * preset.order
+    assert shown["nominalSlopeDbPerOctave"] == 6 * preset.order
 
 
 def test_explicit_fields_replace_the_preset(tmp_path):
@@ -173,3 +173,44 @@ def test_cutoff_above_nyquist_is_invalid_params(tmp_path):
     x = tone(SECONDS, -6)
     with pytest.raises(BridgeError, match="Nyquist"):
         cut(tmp_path, x, x, lowpassHz=23900)
+
+
+def test_silent_follows_the_written_float32_data(tmp_path):
+    """L = R for 0.5 s, then L = -R: a cut still holding the filter's tail is not silent, one far past it is."""
+    x = tone(2, -12, hz=997)
+    right = x.copy()
+    right[RATE // 2 :] *= -1
+    path = str(write(tmp_path / "in.wav", x, right))
+    shown = {}
+    for start in (0.52, 0.6):
+        result = call(
+            "audio.excerpt",
+            path=path,
+            startSeconds=start,
+            endSeconds=1.5,
+            outPath=str(tmp_path / f"s{start}.wav"),
+            monitor={"preset": "phone"},
+        )
+        shown[start] = (result["monitor"]["silent"], bool(sf.read(result["path"])[0].any()))
+    assert shown == {0.52: (False, True), 0.6: (True, False)}
+
+
+def test_excerpt_reports_a_peak_above_full_scale_without_changing_the_gain(tmp_path):
+    x = tone(SECONDS, -3, hz=1000)
+    path = str(write(tmp_path / "in.wav", x, x))
+    args = {"path": path, "startSeconds": 0, "endSeconds": 2, "outPath": str(tmp_path)}
+    quiet = call("audio.excerpt", **args, monitor={"mono": True}, overwrite=True)
+    loud = call("audio.excerpt", **args, monitor={"mono": True, "gainDb": 12}, overwrite=True)
+    assert quiet["warnings"] == []
+    assert loud["peakDbfs"] > 0
+    assert "above full scale" in loud["warnings"][0]
+
+
+def test_text_states_the_numbers_it_applies(tmp_path):
+    x = tone(SECONDS, -6)
+    with pytest.raises(BridgeError, match=r"sample rate 48000 Hz, Nyquist 24000 Hz"):
+        cut(tmp_path, x, x, lowpassHz=23900)
+    shown = cut(tmp_path, x, x, mono=True)[0]["monitor"]
+    assert "mean of the 2 source channels" in shown["operations"][0]
+    assert "channel=mid" in shown["outputLayout"]
+    assert shown["nominalSlopeDbPerOctave"] == 12

@@ -593,7 +593,7 @@ AUDIO_EXCERPT_DESCRIPTION = (
     "the RIFF size, the data chunk size and the frame count must match what was cut, else the file is deleted and the call fails "
     "(job_failed) rather than returning a broken file. Returns outcome applied, verification file_readback, path, startSeconds/endSeconds "
     "(exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds. "
-    "monitor (preset and/or highpassHz, lowpassHz, order, mono, gainDb) simulates a small speaker: mono fold, then the Butterworth filters, then gainDb; the result's monitor holds the effective numbers, simulated true and silent (nothing left after the filters)."
+    "monitor (preset and/or highpassHz, lowpassHz, order, mono, gainDb) simulates a small speaker: mono fold, then the Butterworth filters, then gainDb; the result's monitor holds the effective numbers, simulated true, the output layout and silent (every written float32 sample is exactly 0); peakDbfs and warnings report a peak above full scale (the gain is never changed). Cutoffs are each filter stage's -3 dB points; the slope is nominal and asymptotic; mono with channel=stereo writes 2 identical channels (use channel=mid for one)."
 )
 AUDIO_AB_DESCRIPTION = (
     "Offline (no Bitwig; the optional audio extra): one WAV that switches between two renders of the same music on bar boundaries, "

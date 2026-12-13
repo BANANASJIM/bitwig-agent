@@ -19,6 +19,11 @@ from bitwig_agent.protocol.monitor import DEFAULT_ORDER, PRESETS, Preset
 
 NYQUIST_MARGIN = 0.99
 NOTE = "Simulated condition: conclusions hold for this band and fold only, not for a real device."
+DUAL_MONO = (
+    "channel=stereo writes the folded signal on 2 identical channels, which measures 3.01 LU louder than one channel; "
+    "use channel=mid for a one-channel comparison"
+)
+ONE_CHANNEL = "one channel"
 
 
 def resolve(args: Mapping[str, Any]) -> Preset | None:
@@ -31,10 +36,13 @@ def resolve(args: Mapping[str, Any]) -> Preset | None:
 
 
 def check(monitor: Preset, rate: int) -> None:
+    limit = rate / 2 * NYQUIST_MARGIN
     for cutoff in (monitor.highpassHz, monitor.lowpassHz):
-        if cutoff is not None and cutoff >= rate / 2 * NYQUIST_MARGIN:
+        if cutoff is not None and cutoff >= limit:
             raise bridge_error(
-                "invalid_params", f"monitor cutoff {cutoff:g} Hz is not below the Nyquist limit of {rate} Hz"
+                "invalid_params",
+                f"monitor cutoff {cutoff:g} Hz must be below {limit:g} Hz "
+                f"(sample rate {rate} Hz, Nyquist {rate / 2:g} Hz, implementation limit {NYQUIST_MARGIN} x Nyquist)",
             )
     if monitor.highpassHz is not None and monitor.lowpassHz is not None and monitor.highpassHz >= monitor.lowpassHz:
         raise bridge_error("invalid_params", "monitor highpassHz must be below lowpassHz")
@@ -59,13 +67,20 @@ def monitored(source: Source, monitor: Preset) -> Source:
     return replace(source, channels=apply(source.channels, monitor, source.rate))
 
 
-def describe(monitor: Preset) -> dict[str, Any]:
-    """The effective numbers, as echoed in a result."""
+def describe(monitor: Preset, channels: int, layout: str) -> dict[str, Any]:
+    """The effective numbers, as echoed in a result: channels is how many source channels the fold averages."""
     return {
         "simulated": True,
         **monitor._asdict(),
-        "slopeDbPerOctave": 6 * monitor.order,
-        "filter": "Butterworth, causal; highpassHz and lowpassHz are the -3 dB points",
-        "operations": ["mono fold (L+R)/2 if mono", "filters", "loudness measurement and match (ab)", "gainDb"],
+        "nominalSlopeDbPerOctave": 6 * monitor.order,
+        "filter": "Butterworth, causal; highpassHz and lowpassHz are each filter stage's -3 dB point; "
+        "the slope is the nominal asymptotic one",
+        "operations": [
+            f"mono fold: mean of the {channels} source channels" if monitor.mono else "no mono fold",
+            "filters",
+            "loudness measurement and match (ab)",
+            "gainDb",
+        ],
+        "outputLayout": layout,
         "note": NOTE,
     }

@@ -23,7 +23,8 @@ class Preset(NamedTuple):
     gainDb: float
 
 
-# Approximations of typical consumer devices, not measurements of any one model; the effective numbers are echoed.
+# Band-limit test conditions loosely inspired by consumer devices, not measurements of any device; the effective
+# numbers are echoed in every result.
 PRESETS: dict[str, Preset] = {
     "phone": Preset(350, 8000, 2, True, 0.0),
     "laptop": Preset(180, 16000, 2, False, 0.0),
@@ -38,12 +39,14 @@ class MonitorArgs(StrictModel):
     preset: Literal[tuple(PRESETS)] = omitted(  # type: ignore[valid-type]
         description="A device approximation (its numbers are echoed in the result): " + ", ".join(PRESETS) + "."
     )
-    highpassHz: Hz = omitted(description="High-pass cutoff in Hz (-3 dB point of the Butterworth filter).")
-    lowpassHz: Hz = omitted(description="Low-pass cutoff in Hz (-3 dB point of the Butterworth filter).")
+    highpassHz: Hz = omitted(description="High-pass cutoff in Hz (the filter stage's -3 dB point).")
+    lowpassHz: Hz = omitted(description="Low-pass cutoff in Hz (the filter stage's -3 dB point).")
     order: Annotated[int, Field(ge=1, le=MAX_ORDER)] = omitted(
-        description=f"Butterworth order of each filter, 6 dB per octave per order (default {DEFAULT_ORDER})."
+        description=f"Butterworth order of each filter (nominal asymptotic slope 6 dB per octave per order) (default {DEFAULT_ORDER})."
     )
-    mono: bool = omitted(description="Fold to one channel, (L+R)/2, before the filters (false overrides a preset).")
+    mono: bool = omitted(
+        description="Fold to one channel, the mean of all source channels ((L+R)/2 for stereo), before the filters (false overrides a preset). excerpt channel=stereo then writes it on 2 identical channels (3.01 LU louder than one channel; use channel=mid for one channel); ab writes one channel."
+    )
     gainDb: Annotated[float, Field(ge=-60, le=24)] = omitted(
         description="Output gain in dB after filtering, applied to the whole output after any loudness match (default 0)."
     )
