@@ -52,6 +52,7 @@ def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer
         "project.analyze",
         "project.analyzeTree",
         "project.read",
+        "song.beatRelay",
         "song.diff",
         "song.view",
     ]

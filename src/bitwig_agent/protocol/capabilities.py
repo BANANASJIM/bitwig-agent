@@ -424,6 +424,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "project.read": NO_CAPABILITY,
     "song.view": NO_CAPABILITY,
     "song.diff": NO_CAPABILITY,
+    "song.beatRelay": NO_CAPABILITY,
     "project.analyzeTree": NO_CAPABILITY,
     "presets.audition": NO_CAPABILITY,
     "actions.list": ("concepts.actions",),

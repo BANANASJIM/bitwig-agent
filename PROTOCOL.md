@@ -384,7 +384,7 @@ Every method an agent can call, from the method table in `src/bitwig_agent/proto
 - **context**: [`context.get`](#contextget)
 - **project**: [`project.read`](#projectread), [`project.save`](#projectsave), [`project.saveAs`](#projectsaveas), [`project.open`](#projectopen), [`project.activateEngine`](#projectactivateengine), [`project.key.get`](#projectkeyget), [`project.key.set`](#projectkeyset), [`project.analyze`](#projectanalyze), [`project.analyzeTree`](#projectanalyzetree)
 - **export**: [`export.midi`](#exportmidi), [`export.audio`](#exportaudio)
-- **song**: [`song.view`](#songview), [`song.diff`](#songdiff)
+- **song**: [`song.view`](#songview), [`song.diff`](#songdiff), [`song.beatRelay`](#songbeatrelay)
 - **diagnostics**: [`diagnostics.get`](#diagnosticsget)
 - **ack**: [`ack`](#ack)
 - **jobs**: [`jobs.get`](#jobsget)
@@ -700,6 +700,41 @@ Compare an intent document (help song.intent) with the open project as song.view
 
 ```json
 {"intent": {"intent": 1, "timeline": {"originBeat": 4}, "song": {"bpm": 150, "timeSignature": "4/4", "key": "F:ionian", "bars": 8}, "sections": [{"name": "verse", "bars": "1-4"}, {"name": "pre", "bars": "5-8"}], "tracks": {"Lead": {"kind": "instrument"}, "Drums": {"kind": "instrument", "drums": true}}, "bars": {"5-8": {"layers": ["Drums", "Lead"]}, "1": {"chord": "F"}}, "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": 69, "duration": 1}]}, "rules": {"7-8": {"scale": "F:ionian", "range": [65, 84], "onsetsPerBar": [4, 8], "grid": "1/16"}}}}}, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]}
+```
+
+### `song.beatRelay`
+
+*read-only · client-side, may call the host*
+
+Who sounds on each beat, and where a steadily covered beat goes uncovered: the beat relay of the named beat tracks. Read only, over the notes song.view reads (or a saved project.read file); nothing is written or rendered. Every onset of a named track (a note start, softer than minVelocity left out) is placed on the grid; an onset farther than toleranceBeats from every grid position is off the grid (summary.offGrid) and not counted. Each position in the bar learns its usual coverage from the same position in the previous lookbackBars bars (from the first onset on): it is expected when at least steadyShare of those bars had an onset of any named track there. minRun consecutive expected positions, in time order, with no onset make a finding; the history is frozen while a run is open, so a long stop is one finding. The same rule runs for each track alone, so one track stopping while the others go on is found too. Runs that overlap in time are one finding. A finding is {id, from, to (bar:beat of the first and last missed position, beats counted from 1), startBeat, endBeat, stopped [{track, missed, steadiness (the share of the previous bars that covered those positions, mean)}], continued [{track, onsets}], sounding {before, during} (beat tracks), steadiness, score, context {everythingStopped (no named track sounds in the window), resumesAt (bar:beat of the first covered expected position afterwards, null when the window reaches the end), markers [{name, beat, relation: starts at | ends at | inside}] (cue markers at the window), otherTracksSounding (other tracks with a note starting in the window)}, audio {track: {onsets}} when stems are given}. Findings are ranked by score = steadiness x share of named tracks stopped x missed positions, highest first; the call does not decide whether a finding is a broken fill or a deliberate rest: the context is for the arranger. A track without any onset is listed under silentTracks. Muted tracks are not read (a named muted track is invalid_params).
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `tracks` | string[] | yes |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | The tracks that carry the beat (exact names; hats, kick, snare, perc, ...). |
+| `bars` | string \| [BarSpan](#barspan) |  |  |  | Song bars to report findings in: "33-48", "7" or {from, to}. Default: the whole song. Earlier bars still teach the usual pattern. |
+| `grid` | 1/4\|1/8\|1/16 |  |  |  | The grid an onset is placed on (default 1/16). |
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts (default 0, as song.view). |
+| `file` | string |  |  |  | A saved project.read result (one page or a list of pages, JSON) to read instead of the open project: no host is needed. |
+| `stems` | object |  |  |  | Per track, a stem WAV rendered from project beat 0: each finding then counts the onsets that audio.analyze mode onsets finds in the window for every stopped track that has one. |
+| `toleranceBeats` | number |  |  | ≥ 0, ≤ 1 | An onset farther than this from the nearest grid position is off the grid and not counted (default 0.125: swung sixteenths stay on the grid). |
+| `minVelocity` | integer |  |  | ≥ 1, ≤ 127 | Notes softer than this (ghost notes) do not count as sounding (default 1). |
+| `lookbackBars` | integer |  |  | ≥ 2, ≤ 64 | A position's usual coverage is its coverage in this many previous bars (default 4). |
+| `steadyShare` | number |  |  | > 0, ≤ 1 | A position is expected when at least this share of the previous bars covered it (default 0.75). |
+| `minRun` | integer |  |  | ≥ 1, ≤ 1024 | Consecutive expected positions without an onset that make a finding (default 2). |
+| `limit` | integer |  |  | ≥ 1, ≤ 1000 | Findings per page (default 20). |
+| `offset` | integer |  |  | ≥ 0, ≤ 1000000 | Findings to skip; the result's truncated.nextOffset. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"tracks": ["Hats", "Kick", "Snare"]}
+```
+
+```json
+{"tracks": ["Hats", "Kick", "Snare"], "bars": "9-16", "grid": "1/8", "minRun": 3}
+```
+
+```json
+{"tracks": ["Hats", "Kick"], "file": "/home/me/project-read.json"}
 ```
 
 ### `diagnostics.get`

@@ -6,7 +6,16 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
-from bitwig_agent.protocol.base import StatusArgs, StrictModel, ToolSpec, long_timeout, omitted
+from bitwig_agent.protocol.annotations import READ
+from bitwig_agent.protocol.audio import wav_path
+from bitwig_agent.protocol.base import (
+    StatusArgs,
+    StrictModel,
+    ToolSpec,
+    long_timeout,
+    omitted,
+    validate_local_path,
+)
 from bitwig_agent.protocol.sections import Beat
 
 MAX_NAMED_TRACKS = 64
@@ -409,4 +418,119 @@ SPECS["song.diff"] = ToolSpec(
         {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
     ),
     host=False,
+)
+
+
+# --- song.beatRelay ---
+
+DEFAULT_RELAY_FINDINGS = 20
+RELAY_GRID_STEPS = {"1/4": 1, "1/8": 2, "1/16": 4}  # grid steps per beat
+DEFAULT_RELAY_GRID = "1/16"
+DEFAULT_TOLERANCE_BEATS = 0.125
+DEFAULT_LOOKBACK_BARS = 4
+DEFAULT_STEADY_SHARE = 0.75
+DEFAULT_MIN_RUN = 2
+DEFAULT_MIN_VELOCITY = 1
+
+
+class SongBeatRelayArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
+    tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = Field(
+        description="The tracks that carry the beat (exact names; hats, kick, snare, perc, ...)."
+    )
+    bars: str | BarSpan = omitted(
+        description='Song bars to report findings in: "33-48", "7" or {from, to}. Default: the whole song. Earlier bars '
+        "still teach the usual pattern."
+    )
+    grid: Literal["1/4", "1/8", "1/16"] = omitted(
+        description=f"The grid an onset is placed on (default {DEFAULT_RELAY_GRID})."
+    )
+    originBeat: Beat = omitted(description="The project beat where song bar 1 starts (default 0, as song.view).")
+    file: str = omitted(
+        description="A saved project.read result (one page or a list of pages, JSON) to read instead of the open "
+        "project: no host is needed."
+    )
+    stems: dict[TrackName, str] = omitted(
+        description="Per track, a stem WAV rendered from project beat 0: each finding then counts the onsets that "
+        "audio.analyze mode onsets finds in the window for every stopped track that has one."
+    )
+    toleranceBeats: float = omitted(
+        ge=0,
+        le=1,
+        description=f"An onset farther than this from the nearest grid position is off the grid and not counted "
+        f"(default {DEFAULT_TOLERANCE_BEATS}: swung sixteenths stay on the grid).",
+    )
+    minVelocity: int = omitted(
+        ge=1,
+        le=127,
+        description=f"Notes softer than this (ghost notes) do not count as sounding (default {DEFAULT_MIN_VELOCITY}).",
+    )
+    lookbackBars: int = omitted(
+        ge=2,
+        le=64,
+        description=f"A position's usual coverage is its coverage in this many previous bars (default {DEFAULT_LOOKBACK_BARS}).",
+    )
+    steadyShare: float = omitted(
+        gt=0,
+        le=1,
+        description=f"A position is expected when at least this share of the previous bars covered it (default {DEFAULT_STEADY_SHARE}).",
+    )
+    minRun: int = omitted(
+        ge=1,
+        le=1024,
+        description=f"Consecutive expected positions without an onset that make a finding (default {DEFAULT_MIN_RUN}).",
+    )
+    limit: int = omitted(ge=1, le=1000, description=f"Findings per page (default {DEFAULT_RELAY_FINDINGS}).")
+    offset: int = omitted(ge=0, le=1000000, description="Findings to skip; the result's truncated.nextOffset.")
+
+    @field_validator("bars")
+    @classmethod
+    def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
+        return check_bars(value)
+
+    @field_validator("file")
+    @classmethod
+    def validate_file(cls, value: str) -> str:
+        validate_local_path(value)
+        return value
+
+    @field_validator("stems")
+    @classmethod
+    def validate_stems(cls, value: dict[str, str]) -> dict[str, str]:
+        for path in value.values():
+            wav_path(path)
+        return value
+
+
+SONG_BEAT_RELAY_DESCRIPTION = (
+    "Who sounds on each beat, and where a steadily covered beat goes uncovered: the beat relay of the named beat tracks. "
+    "Read only, over the notes song.view reads (or a saved project.read file); nothing is written or rendered. "
+    "Every onset of a named track (a note start, softer than minVelocity left out) is placed on the grid; an onset farther than "
+    "toleranceBeats from every grid position is off the grid (summary.offGrid) and not counted. Each position in the bar "
+    "learns its usual coverage from the same position in the previous lookbackBars bars (from the first onset on): "
+    "it is expected when at least steadyShare of those bars had an onset of any named track there. minRun consecutive "
+    "expected positions, in time order, with no onset make a finding; the history is frozen while a run is open, so a "
+    "long stop is one finding. The same rule runs for each track alone, so one track stopping while the others go on is "
+    "found too. Runs that overlap in time are one finding. A finding is {id, from, to (bar:beat of the first and last "
+    "missed position, beats counted from 1), startBeat, endBeat, stopped [{track, missed, steadiness (the share of the "
+    "previous bars that covered those positions, mean)}], continued [{track, onsets}], sounding {before, during} (beat tracks), steadiness, "
+    "score, context {everythingStopped (no named track sounds in the window), resumesAt (bar:beat of the first covered "
+    "expected position afterwards, null when the window reaches the end), markers [{name, beat, relation: starts at | ends at | inside}] "
+    "(cue markers at the window), otherTracksSounding (other tracks with a note starting in the window)}, audio {track: "
+    "{onsets}} when stems are given}. Findings are ranked by score = steadiness x share of named tracks stopped x missed positions, "
+    "highest first; the call does not decide whether a finding is a broken fill or a deliberate rest: the context is for the "
+    "arranger. A track without any onset is listed under silentTracks. Muted tracks are not read (a named muted track is invalid_params)."
+)
+
+SPECS["song.beatRelay"] = ToolSpec(
+    SongBeatRelayArgs,
+    SONG_BEAT_RELAY_DESCRIPTION,
+    True,
+    examples=(
+        {"tracks": ["Hats", "Kick", "Snare"]},
+        {"tracks": ["Hats", "Kick", "Snare"], "bars": "9-16", "grid": "1/8", "minRun": 3},
+        {"tracks": ["Hats", "Kick"], "file": "/home/me/project-read.json"},
+    ),
+    host=False,
+    annotations=READ,
 )
