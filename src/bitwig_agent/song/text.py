@@ -9,6 +9,7 @@ from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name
 from bitwig_agent.core import text_cells as cells
+from bitwig_agent.song.constants import DEFAULT_VELOCITY
 from bitwig_agent.song.mix import source_name
 
 GUIDANCE = (
@@ -106,8 +107,7 @@ def unknown_line(entry: dict[str, Any]) -> str:
     return text + (f"; next: {entry['next']}" if "next" in entry else "")
 
 
-DEFAULT_VELOCITY = 100
-NOTES_HEADER = "pitch@beat:duration, beat 1-based in the bar, 60 = C4 (Bitwig's own UI shows it as C3), !velocity unless 100, ?chance, ~spread"
+NOTES_HEADER = f"pitch@beat:duration, beat 1-based in the bar, 60 = C4 (Bitwig's own UI shows it as C3), !velocity unless {DEFAULT_VELOCITY}, ?chance, ~spread"
 
 
 def note_text(note: dict[str, Any]) -> str:

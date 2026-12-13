@@ -366,7 +366,7 @@ def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
 
 
 def since_runs(
-    earlier: dict[str, Any] | None, stems: Stems, nodes: Sequence[Node], measured: dict[str, compare.Measured]
+    earlier: dict[str, Any] | None, stems: Stems, nodes: Sequence[Node]
 ) -> tuple[dict[str, compare.Runs], dict[str, bool]]:
     """For each node of both runs: its earlier measurements and the noise floors its change is judged by (this run's
     own calibration, else the earlier run's), and whether the renders those floors come from were identical."""
@@ -615,7 +615,7 @@ async def report(
         noise, thresholds = calibration(files, again, measured, repeated)
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds)
-    sinces, exact = since_runs(earlier, stems, planned.nodes, measured)
+    sinces, exact = since_runs(earlier, stems, planned.nodes)
     done = {n.id: findings.node_result(n, measured[n.id], reference, label, sinces.get(n.id)) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
     moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}

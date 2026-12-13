@@ -19,7 +19,7 @@ SENDS_NOT_SUPPORTED = "sends_not_supported"
 CONFIRMED, MISMATCH, UNKNOWN = "confirmed", "mismatch", "unknown"
 PLAYABLE = ("instrument",)
 OTHER_TRACK = ("pre_fader", "post_fader", "track_notes")
-STATIC, KEEP = "static", "keep"
+STATIC = "static"
 
 
 class Unfinished(Exception):

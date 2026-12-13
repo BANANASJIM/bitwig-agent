@@ -1,4 +1,4 @@
-"""Reference ranges as data: schema v1, the importer for external summaries and the emitter from finished runs.
+"""Reference ranges as data: schema v1 and the emitter from finished runs.
 
 A reference holds, per level ("mix", "group:drums", "cat:kick", ...), one range per metric field ("loudness.plrLu"):
 {min, max, median, p10?, p90?, n}. Nothing here knows a genre; a genre is a file.
@@ -11,7 +11,7 @@ import math
 import statistics
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -76,38 +76,6 @@ def load(path: str) -> Reference:
 
 def dump(reference: Reference) -> str:
     return json.dumps(reference.model_dump(exclude_none=True), indent=1) + "\n"
-
-
-def _is_stat(node: Any) -> bool:
-    return (
-        isinstance(node, Mapping)
-        and all(
-            isinstance(node.get(k), int | float) and not isinstance(node.get(k), bool) for k in ("min", "max", "median")
-        )
-        and isinstance(node.get("n"), int)
-    )
-
-
-def _stats(node: Mapping[str, Any], prefix: str, aliases: Mapping[str, str]) -> dict[str, Stat]:
-    found: dict[str, Stat] = {}
-    for key, child in node.items():
-        path = f"{prefix}.{key}" if prefix else key
-        if _is_stat(child):
-            found[aliases.get(path, path)] = Stat(**{k: child[k] for k in ("min", "max", "median", "n")})
-        elif isinstance(child, Mapping):
-            found.update(_stats(child, path, aliases))
-    return found
-
-
-def import_summary(
-    summary: Mapping[str, Any], *, label: str, level: str = "mix", aliases: Mapping[str, str] | None = None
-) -> Reference:
-    """One external summary as a reference level. Every {min, max, median, n} object at any depth is a range,
-    named by its dotted path, or by `aliases[path]` where the summary's name differs from the metric field's."""
-    stats = _stats(summary, "", aliases or {})
-    if not stats:
-        raise ValueError("the summary holds no {min, max, median, n} range")
-    return Reference(source=Source(kind="external", label=label), levels={level: stats})
 
 
 def stat_of(values: Sequence[float]) -> Stat:

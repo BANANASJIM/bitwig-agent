@@ -8,7 +8,7 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
-from bitwig_agent.protocol.shared import shared as _shared
+from bitwig_agent.protocol.shared import shared
 
 
 @cache
@@ -16,9 +16,6 @@ def _load(path: str) -> dict[str, Any]:
     text = resources.files("bitwig_agent").joinpath(path).read_text(encoding="utf-8")
     loaded: dict[str, Any] = json.loads(text)
     return loaded
-
-
-shared = _shared  # `shared/<name>.json`: also bundled into the extension jar, read by both sides
 
 
 def host_version(connected: str | None = None) -> str:

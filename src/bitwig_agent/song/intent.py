@@ -17,8 +17,8 @@ from typing import Any
 
 from bitwig_agent.analysis.pitch import pitch_class
 from bitwig_agent.song import chords
+from bitwig_agent.song.constants import GRID_LEVEL, MIX_LEVEL, NOTES_LEVEL
 
-GRID_LEVEL, NOTES_LEVEL, MIX_LEVEL = 1, 2, 3
 DEFAULT_CHANNEL = 0
 FLAT_ROOT = re.compile(r"(?<![^/])([A-G])-")  # music21 spells a flat root or bass with '-'
 

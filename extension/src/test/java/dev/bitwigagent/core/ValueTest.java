@@ -43,7 +43,7 @@ public final class ValueTest {
     }
 
     @Test
-    void readBacksMatchTheVectorsSharedWithPython() throws java.io.IOException {
+    void readBacksMatchTheVectors() throws java.io.IOException {
         JsonArray vectors = JsonParser.parseString(
                         java.nio.file.Files.readString(java.nio.file.Path.of("tests/fixtures/value_match.json")))
                 .getAsJsonArray();
@@ -68,6 +68,7 @@ public final class ValueTest {
         assertFalse(ValueMatch.NORMALIZED.matches(json("0.5"), json(Double.toString(.5 + 2.0 / 16383))));
         assertFalse(ValueMatch.NORMALIZED.matches(json("0.5"), json("true")), "a boolean is not a number");
         assertFalse(ValueMatch.NORMALIZED.matches(json("0.5"), null));
+        assertFalse(ValueMatch.NORMALIZED.matches(json("0.5"), new JsonPrimitive(Double.NaN)), "NaN never matches");
         assertTrue(ValueMatch.raw(.01).matches(json("440"), json("440.005")));
         assertFalse(ValueMatch.raw(.01).matches(json("440"), json("440.5")));
         assertTrue(ValueMatch.EXACT.matches(json("1"), json("1.0")), "JSON numbers compare by value");

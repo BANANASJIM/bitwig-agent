@@ -275,7 +275,6 @@ def probe(x: Signal, rate: int, skip: float) -> dict[str, Any]:
     }
 
 
-# ---- bands ----------------------------------------------------------------------------------------------
 BandEdges = tuple[tuple[str, float, float], ...]
 BAND_EDGES: BandEdges = (
     ("sub", 0, 60),
@@ -469,7 +468,6 @@ def stereo_correlation(channels: list[Signal]) -> float | None:
     return None if corr is None else round(corr, 3)
 
 
-# ---- spectrogram ----------------------------------------------------------------------------------------
 SPEC_COLUMNS, SPEC_ROWS, SPEC_RANGE_DB, SPEC_LOW_HZ = 800, 256, 80.0, 30.0
 _PALETTE = np.array(((0, 0, 0), (40, 0, 90), (160, 20, 120), (240, 110, 30), (255, 230, 120), (255, 255, 255)), float)
 
@@ -714,7 +712,6 @@ REGISTRY.register(hits.METRIC)
 ALL_CHANNEL_MODES = ("loudness", "stereo", "dynamics")  # read every channel unless `channel` names one
 
 
-# ---- one call ---------------------------------------------------------------------------------------------
 def analyze(args: dict[str, Any]) -> dict[str, Any]:
     """Load, then let the shared core cut the requested sections, run the mode's metric and wrap the result."""
     source = load(args["path"])

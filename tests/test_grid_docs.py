@@ -154,10 +154,10 @@ def test_overrides_and_aliases_name_real_schema_modules():
 
 @pytest.mark.local_resource
 def test_real_install_maps_nearly_every_module(install_root):
-    report = grid_docs.mapping_report(install_root)
-    assert report["mapped"] >= 200, report["unmapped"]
     docs = grid_docs.get_docs(install_root)
     modules = bundled_schema()["modules"]
+    unmapped = [n for n in modules if docs.resource_id(n) is None]
+    assert len(modules) - len(unmapped) >= 200, unmapped
     select = grid_docs.describe_module(docs, "Select In", modules["Select In"])
     assert "selector" in select["description"].lower()
     assert "high" in next(p for p in select["ports"] if p["key"] == "SEL")["description"].lower()

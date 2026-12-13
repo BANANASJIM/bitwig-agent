@@ -23,8 +23,8 @@ from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import mix, notes
+from bitwig_agent.song.constants import GRID_LEVEL, MIX_LEVEL, NOTES_LEVEL
 
-GRID_LEVEL, NOTES_LEVEL, MIX_LEVEL = 1, 2, 3
 CHORD_METRICS = ("density", "phrases", "harmony")
 MIX_METRICS = ("mixer", "automation")
 DECIMALS = 9  # beats are multiples of 1/1048576: nine decimals keep every value apart and drop float noise

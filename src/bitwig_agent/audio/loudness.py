@@ -13,7 +13,7 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.signal import freqz_sos, resample_poly, sosfilt
+from scipy.signal import resample_poly, sosfilt
 
 from bitwig_agent.audio import subnormal
 
@@ -57,20 +57,9 @@ def _rlb(rate: int) -> tuple[tuple[float, float, float], tuple[float, float]]:
     return (1.0, -2.0, 1.0), (2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0)
 
 
-def coefficients(rate: int) -> dict[str, tuple[float, ...]]:
-    (b, a), (c, d) = _shelf(rate), _rlb(rate)
-    return {"shelfB": b, "shelfA": a, "rlbB": c, "rlbA": d}
-
-
 def _sos(rate: int) -> NDArray[np.float64]:
     """Both K-weighting stages as second-order sections."""
     return np.array([[*b, 1.0, *a] for b, a in (_shelf(rate), _rlb(rate))])
-
-
-def gain_db(rate: int, hz: float) -> float:
-    """Magnitude of the cascaded K-weighting filter at hz (for checks and documentation)."""
-    _, response = freqz_sos(_sos(rate), worN=[hz], fs=rate)
-    return float(20 * np.log10(np.abs(response[0])))
 
 
 def sub_block_energies(x: Energies, rate: int) -> Energies:

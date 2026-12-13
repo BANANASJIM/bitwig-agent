@@ -7,7 +7,7 @@ from mcp.types import CallToolRequestParams
 
 from bitwig_agent.core import views
 from bitwig_agent.frontends.mcp import call_tool
-from bitwig_agent.protocol import CLIENT_SIDE, TOOLS
+from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
 from bitwig_agent.protocol.base import REASONS
 from bitwig_agent.protocol.launcher import CLIP_REF, SLOT_REF
 
@@ -237,7 +237,7 @@ async def test_device_write_mcp_preserves_unknown_without_retry(mcp_session, hos
     assert response.is_error
     assert response.structured_content == unknown
     assert host.requests[0]["params"] == params
-    assert host.requests[0]["timeoutMs"] == TOOLS["parameters.set"].default_timeout_ms
+    assert host.requests[0]["timeoutMs"] == validate_call("parameters.set", params)[1]
     assert len(host.requests) == host.connections == 1
 
 

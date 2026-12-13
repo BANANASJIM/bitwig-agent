@@ -111,14 +111,6 @@ def shaping_schema(name: str) -> dict[str, Any]:
     return properties
 
 
-def index(prefix: str = "") -> dict[str, dict[str, Any]]:
-    return {
-        name: {"description": spec.description, "readOnly": spec.read_only}
-        for name, spec in _exposed().items()
-        if not prefix or name.startswith(prefix)
-    }
-
-
 def effect(name: str) -> str:
     """How a call changes the project, as help labels it: read-only, writes, or state that leaves content alone."""
     hints = resolve(name, TOOLS[name].annotations)

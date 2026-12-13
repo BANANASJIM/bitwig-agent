@@ -2,8 +2,9 @@ import asyncio
 from typing import Any
 
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.grid.bundled import device_parameters, shared
+from bitwig_agent.grid.bundled import device_parameters
 from bitwig_agent.protocol import validate_call
+from bitwig_agent.protocol.shared import shared
 
 ROWS: list[dict[str, Any]] = [
     {"name": "Filter+", "insert": {"kind": "file", "path": "/root/Library/devices/Synthetic.bwdevice"}},

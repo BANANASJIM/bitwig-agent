@@ -97,7 +97,7 @@ def read_meta(data: bytes) -> dict[str, Any] | None:
     return meta or None
 
 
-def _entry(source: str, root: Path, path: Path, parts: tuple[str, ...]) -> dict[str, Any]:
+def _entry(source: str, path: Path, parts: tuple[str, ...]) -> dict[str, Any]:
     name = path.stem
     entry: dict[str, Any] = {"name": name, "path": str(path), "source": source}
     if source == "package":
@@ -154,7 +154,7 @@ def scan(roots: list[tuple[str, Path]]) -> tuple[list[dict[str, Any]], list[str]
                 for file in sorted(files):
                     if file.lower().endswith(".bwpreset"):
                         path = Path(folder, file)
-                        entries.append(_entry(source, base, path, path.relative_to(base).parts))
+                        entries.append(_entry(source, path, path.relative_to(base).parts))
     return entries, searched
 
 

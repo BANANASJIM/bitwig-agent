@@ -35,6 +35,7 @@ from bitwig_agent.protocol.launcher import (
 from bitwig_agent.protocol.limits import (
     BATCH_ITEMS,
     BEAT_GRID,
+    BEAT_GRID_LABEL,
     DURATION_RESOLUTION,
     DURATION_RESOLUTION_DIVISOR,
     LONG_DEFAULT_TIMEOUT_MS,
@@ -1076,7 +1077,7 @@ NOTE_RULES = (
 NOTE_PATHS = (
     "With the native note binding (a host status lists in supportedBitwig) the write is one Undo step (undo=one_step) and is read back "
     "natively without selecting anything (exact=true, verification=native_readback). Without it the public API "
-    'writes note by note: onsets and range bounds on the 1/128-beat grid, a range inside the loop (not "all"), '
+    f'writes note by note: onsets and range bounds on the {BEAT_GRID_LABEL}-beat grid, a range inside the loop (not "all"), '
     "one onset per cell, one Undo step each (undo=per_note; per_step when a written note carries operators; none when no note is written), a write whose "
     "read the deadline cannot cover (about 0.25 s per beat) is unknown/deadline with nothing written (raise "
     "timeoutMs, up to 60000), the clip "
@@ -1483,7 +1484,7 @@ NOTES_GET_HOST_DESCRIPTION = (
     "output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: "
     "at most 131072 notes, and note JSON of at most 16 MiB less 64 KiB, which notes with many operators reach first; read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact "
     "and notes. exact=true: read natively (Bitwig versions in status supportedBitwig), no selection, onsets "
-    "exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one "
+    f"exact. exact=false: the public note grid, read on the {BEAT_GRID_LABEL}-beat write grid (onsetResolution {BEAT_GRID}), one "
     "onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a "
     "read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. "
     + ARRANGER_NOTES

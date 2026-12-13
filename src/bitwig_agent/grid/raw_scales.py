@@ -6,7 +6,7 @@ the scale in `grid.describe`. Most other seconds scales (cbrt/log10) live in gri
 
 status: verified = a schema default raw/display pair fits this scale and not the obvious alternatives;
         measured = measured natively, but the schema default does not discriminate (zero or 1.0), so it only has to agree.
-Parameters whose scale is not known are listed in UNVERIFIED and never converted.
+Parameters without an entry are never converted.
 """
 
 from __future__ import annotations
@@ -288,9 +288,6 @@ _add(
     ),
 )
 
-# (module, parameter) -> why no scale is recorded
-UNVERIFIED: dict[tuple[str, str], str] = {}
-
 
 def scale_for(type_name: str | None, pid: str, context: dict[str, Any] | None = None) -> tuple[Entry, Scale] | None:
     """The recorded (entry, scale) for a parameter; conditional entries need the controlling enum value in `context`."""
@@ -359,8 +356,7 @@ def describe(type_name: str, pid: str) -> dict[str, Any] | None:
     """The `rawScale` block for grid.describe, or None."""
     entry = RAW_SCALES.get((type_name, pid))
     if entry is None:
-        reason = UNVERIFIED.get((type_name, pid))
-        return {"scale": None, "status": "unverified", "note": reason} if reason else None
+        return None
     if isinstance(entry.scale, dict):
         scales = {str(v): SCALES[s].formula for v, s in entry.scale["options"].items()}
         block: dict[str, Any] = {

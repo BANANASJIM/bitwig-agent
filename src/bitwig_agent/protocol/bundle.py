@@ -22,7 +22,6 @@ def export_bundle() -> dict[str, Any]:
             name: {
                 "host": spec.host,
                 "readOnly": spec.read_only,
-                "projectWrite": spec.project_write,
                 "requires": list(spec.requires),
                 "inspect": spec.inspect,
                 "defaultTimeoutMs": timeout_default(spec.host_model),

@@ -330,10 +330,6 @@ class ToolSpec:
         return PROJECT_READY[0] in self.requires
 
     @property
-    def default_timeout_ms(self) -> int:
-        return timeout_default(self.model)
-
-    @property
     def max_timeout_ms(self) -> int:
         return timeout_ceiling(self.model)
 
