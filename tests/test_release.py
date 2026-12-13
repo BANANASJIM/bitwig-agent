@@ -188,6 +188,24 @@ def test_cut_commits_tags_and_records_the_built_hashes_without_pushing(
     cli.verify_tag(project, "v0.2.0")  # the release-tag workflow's check passes on the produced tag
 
 
+def test_the_sdist_must_pack_only_tracked_files(project: Path) -> None:
+    sdist = project.parent / "bitwig_agent-0.2.0.tar.gz"
+
+    def pack(*names: str) -> None:
+        with tarfile.open(sdist, "w:gz") as archive:
+            for name in names:
+                archive.add(project / "pyproject.toml", f"bitwig_agent-0.2.0/{name}")
+
+    pack("PKG-INFO", "pyproject.toml")
+    cli.check_sdist_tracked(project, sdist)
+    (project / ".hypothesis").mkdir()
+    (project / ".hypothesis/.gitignore").write_text("*\n", encoding="utf-8")
+    assert git(project, "status", "--porcelain") == ""  # git itself does not see the cache
+    pack("PKG-INFO", "pyproject.toml", ".hypothesis/x")
+    with pytest.raises(ReleaseError, match=r"1 file\(s\) git does not track: .hypothesis/x"):
+        cli.check_sdist_tracked(project, sdist)
+
+
 def test_a_failed_build_stops_with_recovery_steps(project: Path, capsys: pytest.CaptureFixture) -> None:
     (project / "scripts/build.py").write_text(FAKE_BUILD.format(version='"9.9.9"'), encoding="utf-8")
     commit_all(project, "Break the extension version")
