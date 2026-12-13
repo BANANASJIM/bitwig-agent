@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
 ### Breaking changes
 
 - A long job (`export.audio`, `tracks.bounce`, `project.saveAs`, a native `project.save`) that is still running at the end of its wait returns a running handle `{job:{id, method, state:"running", progress:{phase, elapsedMs}}, next}` with no `outcome`, instead of `{outcome:"unknown", reason:"deadline", job:"<id>"}`. The CLI exits 4 (it was 3) and MCP reports `isError: false`. Follow the job id without resending the write. A connection lost after dispatch can still leave an `unknown` outcome without a job id: if none was received, inspect the files or the arranger before further writes.
@@ -315,7 +317,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.0
 [0.6.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.6.0
 [0.5.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.5.0
 [0.4.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.4.0
