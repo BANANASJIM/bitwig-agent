@@ -24,7 +24,7 @@ from bitwig_agent.analysis.sections import (
     TempoMap,
     tempo_from_args,
 )
-from bitwig_agent.audio import loudness
+from bitwig_agent.audio import loudness, monitor
 from bitwig_agent.audio.source import Signal, Source, WavError, load
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.base import Verification
@@ -196,6 +196,9 @@ def _fade(block: Block, frames: int) -> None:
 
 def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     source = load(args["path"])
+    setting = monitor.resolve(args)
+    if setting is not None:
+        source = monitor.monitored(source, setting)
     tempo, meter = _tempo_and_meter(args)
     section = _resolve(source, args, tempo, meter)
     rate = source.rate
@@ -209,6 +212,8 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     )
     block = np.stack([s[first:last] for s in signals], axis=1)
     _fade(block, round(args.get("fadeMs", 0.0) / 1000 * rate))
+    if setting is not None:
+        block *= 10 ** (setting.gainDb / 20)
     start, end = first / rate, last / rate
     name = f"{Path(args['path']).stem}-excerpt-{start:.3f}-{end:.3f}-{mode}.wav"
     path = _target(args["outPath"], name)
@@ -231,6 +236,7 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
         "sampleRate": rate,
         "frames": len(block),
         "durationSeconds": rounded(len(block) / rate),
+        **({} if setting is None else {"monitor": monitor.describe(setting) | {"silent": not block.any()}}),
     }
 
 
@@ -245,7 +251,7 @@ def _measure(channels: Sequence[Signal], lo: int, hi: int, rate: int, what: str)
     value = _lufs(channels, lo, hi, rate)
     if value is None:
         raise invalid(
-            f"{what} cannot be loudness-matched: it is under {LOUDNESS_GATE_SECONDS:g} s or silent (BS.1770 needs 0.4 s above -70 LUFS)"
+            f"{what} cannot be loudness-matched (loudness cannot be measured): it is under {LOUDNESS_GATE_SECONDS:g} s or silent (BS.1770 needs 0.4 s above -70 LUFS)"
         )
     return value
 
@@ -295,8 +301,9 @@ def _gains(
 ) -> tuple[float, float, list[float]]:
     """(a's loudness, b's loudness) over the span and b's gain in dB per segment, from the integrated loudness."""
     rate = files[0].rate
+    heard = " after the monitor simulation" if "monitor" in args else ""
     whole = [
-        _measure(f.channels, edges[0] + o, edges[-1] + o, rate, f"the span of {name}")
+        _measure(f.channels, edges[0] + o, edges[-1] + o, rate, f"the span of {name}{heard}")
         for f, o, name in zip(files, offsets, NAMES, strict=True)
     ]
     if args.get("gain", "fixed") == "fixed":
@@ -305,8 +312,8 @@ def _gains(
         whole[0],
         whole[1],
         [
-            _measure(files[0].channels, lo + offsets[0], hi + offsets[0], rate, f"segment {k + 1} of a")
-            - _measure(files[1].channels, lo + offsets[1], hi + offsets[1], rate, f"segment {k + 1} of b")
+            _measure(files[0].channels, lo + offsets[0], hi + offsets[0], rate, f"segment {k + 1} of a{heard}")
+            - _measure(files[1].channels, lo + offsets[1], hi + offsets[1], rate, f"segment {k + 1} of b{heard}")
             for k, (lo, hi) in enumerate(pairwise(edges))
         ],
     )
@@ -364,12 +371,13 @@ def _frames_of(source: Source, offset: int, edges: Sequence[int]) -> bool:
 
 
 def ab(args: Mapping[str, Any]) -> dict[str, Any]:
-    files = (load(args["a"]), load(args["b"]))
-    a, b = files
+    a, b = load(args["a"]), load(args["b"])
     if (a.rate, len(a.channels)) != (b.rate, len(b.channels)):
         raise invalid(
             f"a and b differ: {a.rate} Hz x {len(a.channels)} channels against {b.rate} Hz x {len(b.channels)}"
         )
+    setting = monitor.resolve(args)
+    files = (a, b) if setting is None else (monitor.monitored(a, setting), monitor.monitored(b, setting))
     rate = a.rate
     tempo, meter = _tempo_and_meter(args)
     fade_ms = args.get("fadeMs", DEFAULT_AB_FADE_MS)
@@ -387,6 +395,8 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
     blind = args.get("blind", False)
     order = random.Random(args.get("seed")).choice(([0, 1], [1, 0])) if blind else [0, 1]
     out = _mix(files, plan, Setup(order, offsets, gains, fade_ms, args.get("crossfade", "linear")))
+    if setting is not None:
+        out *= 10 ** (setting.gainDb / 20)
     overwrite = args.get("overwrite", False)
     path = _target(args["outPath"], f"{Path(args['a']).stem}-vs-{Path(args['b']).stem}-ab.wav")
     manifest_path = path.with_suffix(".json")
@@ -438,9 +448,10 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         "startSeconds": rounded(edges[0] / rate),
         "endSeconds": rounded(edges[-1] / rate),
         **_bar_fields(tempo, meter, edges[0] / rate, edges[-1] / rate),
-        "channels": len(a.channels),
+        "channels": out.shape[1],
         "sampleRate": rate,
         "frames": len(out),
+        **({} if setting is None else {"monitor": monitor.describe(setting)}),
         "peakDbfs": loudness.db(peak),
         "warnings": warnings,
     }
