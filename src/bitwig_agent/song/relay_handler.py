@@ -4,71 +4,201 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from pathlib import Path
 from typing import Any
 
 from bitwig_agent.analysis.paging import page
+from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.audio import pipewire
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
-from bitwig_agent.project_analysis.model import Song
+from bitwig_agent.project_analysis.model import Song, Track
 from bitwig_agent.protocol import song as spec
 from bitwig_agent.song import relay, view
 
+FILE_NEEDS = ("tracks.list", "arranger.list", "notes.get")
+STEM_MARGIN_SECONDS = 0.25  # onset detection needs audio on both sides of a window edge
+MAPPING = ("tempoLane", "timeSignatureLane")
 
-async def read_song(client: Any, args: dict[str, Any], timeout_ms: int) -> Song:
-    if "file" not in args:
-        return await acquire.from_host(client, timeout_ms)
+
+class _NoHost:
+    async def call(self, method: str, _params: dict[str, Any], _timeout_ms: int) -> dict[str, Any]:
+        raise BridgeError({"reason": "limit_reached", "message": f"{method} was left out of the saved page"})
+
+
+class Saved:
+    """The reads of a saved project.read; a read the file lacks or holds as an error is recorded in missing."""
+
+    def __init__(self, entries: list[dict[str, Any]]):
+        self.replay = acquire.Replay(entries, _NoHost())
+        self.missing: list[dict[str, Any]] = []
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        try:
+            return await self.replay.call(method, params, timeout_ms)
+        except KeyError:
+            error = {"reason": "not_in_file", "message": f"the file has no {method} read for this target"}
+        except BridgeError as exc:
+            error = exc.error
+        if method in FILE_NEEDS:
+            self.missing.append({"method": method, "target": params.get("target"), "reason": error["reason"]})
+        raise BridgeError(error)
+
+
+async def read_file(path: str, timeout_ms: int) -> Song:
+    saved = Saved([])
     try:
-        saved = json.loads(await asyncio.to_thread(Path(args["file"]).read_text))
-        pages = saved if isinstance(saved, list) else [saved]
-        return await acquire.acquire(acquire.Replay([e for p in pages for e in p["reads"]]), timeout_ms)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise bridge_error("invalid_params", f"file is not a usable project.read result: {exc!r}.") from exc
+        pages = json.loads(await asyncio.to_thread(Path(path).read_text, encoding="utf-8"))
+        saved = Saved([e for p in (pages if isinstance(pages, list) else [pages]) for e in p["reads"]])
+        song = await acquire.acquire(saved, timeout_ms, keep_unreadable=True)
+    except (OSError, ValueError, KeyError, TypeError, BridgeError) as exc:
+        raise bridge_error(
+            "invalid_file", f"file is not a usable project.read result: {exc!r}.", missing=saved.missing
+        ) from exc
+    if saved.missing:
+        raise bridge_error("invalid_file", "file lacks reads song.beatRelay needs.", missing=saved.missing)
+    return song
 
 
-async def confirm(song: Song, finding: dict[str, Any], stems: dict[str, str]) -> dict[str, Any]:
-    """Per stopped track with a stem: the onsets audio.analyze finds in the finding's window."""
-    window = {"startSeconds": song.seconds(finding["startBeat"]), "endSeconds": song.seconds(finding["endBeat"])}
-    out = {}
+def pick(song: Song, wanted: list[str]) -> list[Track]:
+    """The tracks named (or given by id), refusing an unknown, ambiguous or repeated one."""
+    found, absent, ambiguous = [], [], {}
+    for key in wanted:
+        hits = [t for t in song.tracks if t.id == key] or [t for t in song.tracks if t.name == key]
+        if not hits:
+            absent.append(key)
+        elif len(hits) > 1:
+            ambiguous[key] = [t.ref for t in hits]
+        else:
+            found.append(hits[0])
+    if absent:
+        names = [t.name for t in song.tracks]
+        raise bridge_error("invalid_params", f"No unmuted track with notes or clips named {absent}.", tracks=names)
+    if ambiguous:
+        raise bridge_error("ambiguous_name", "Several tracks have this name: give a track id.", candidates=ambiguous)
+    if len({t.id for t in found}) < len(found):
+        raise bridge_error("invalid_params", "A track is named more than once in tracks.")
+    return found
+
+
+def bar_range(song: Song, bars: Any) -> dict[str, Any]:
+    """The asked bars cut to the song's (as song.view), refused when none is left."""
+    first, last = view.parse_bars(bars)
+    have = (math.floor(song.bar_of(song.start) + relay.EPS), round(song.bar_of(song.end)) - 1)
+    lo, hi = max(first, have[0]), min(last, have[1])
+    if lo > hi:
+        raise bridge_error(
+            "invalid_params", f"bars {first}-{last} lie outside the song: it has bars {have[0]}-{have[1]}."
+        )
+    return {"from": lo, "to": hi, "songBars": list(have), "clamped": (lo, hi) != (first, last)}
+
+
+async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
+    """The onsets audio.analyze finds in the run's window of a stem (detected with a margin, counted inside)."""
+    start, end = song.seconds(run["startBeat"]), song.seconds(run["endBeat"])
+    if start is None or end is None:
+        return {"skipped": "no_tempo"}
+    window = {"startSeconds": round(start, 3), "endSeconds": round(end, 3)}
+    caveats = [u["reason"] for u in song.source.get("unknown", ()) if u.get("element") in MAPPING]
+    try:
+        out = await pipewire.analyze(
+            {
+                "path": path,
+                "mode": "onsets",
+                "startSeconds": max(0.0, start - STEM_MARGIN_SECONDS),
+                "endSeconds": end + STEM_MARGIN_SECONDS,
+            }
+        )
+    except BridgeError as exc:
+        return window | {"skipped": exc.error["message"]}
+    inside = [t for t in out["onsets"] if start - relay.EPS <= t < end - relay.EPS]
+    return (
+        window
+        | {"onsets": None if out["truncated"] else len(inside)}
+        | ({"audioEndsAt": out["durationSeconds"]} if out["durationSeconds"] < end else {})
+        | ({"mappingCaveats": caveats} if caveats else {})
+    )
+
+
+async def shape(song: Song, finding: dict[str, Any], args: dict[str, Any]) -> None:
+    """Page each run's positions and count the stem onsets of each stopped track's runs."""
+    stems = args.get("stems", {})
     for stopped in finding["stopped"]:
-        if stopped["track"] in stems:
-            heard = await pipewire.analyze({"path": stems[stopped["track"]], "mode": "onsets", **window})
-            out[stopped["track"]] = {"onsets": heard["count"]}
-    return out
+        path = stems.get(stopped["ref"]["id"] if stopped["ref"] else None) or stems.get(stopped["track"])
+        for run in stopped["runs"]:
+            if path:
+                run["audio"] = await heard(song, run, path)
+    for run in [r for s in finding["stopped"] for r in s["runs"]] + finding["union"]:
+        for key in ("missedAt", "soundingAt"):
+            run[key], cut = page(
+                run[key], args.get("positionOffset", 0), args.get("positionLimit", spec.DEFAULT_RELAY_POSITIONS)
+            )
+            if cut:
+                run[key + "Truncated"] = cut
+
+
+def params(args: dict[str, Any]) -> relay.Params:
+    return relay.Params(
+        spec.RELAY_GRID_STEPS[args.get("grid", spec.DEFAULT_RELAY_GRID)],
+        args.get("toleranceBeats", spec.DEFAULT_TOLERANCE_BEATS),
+        args.get("minVelocity", spec.DEFAULT_MIN_VELOCITY),
+        args.get("lookbackBars", spec.DEFAULT_LOOKBACK_BARS),
+        args.get("steadyShare", spec.DEFAULT_STEADY_SHARE),
+        args.get("minRun", spec.DEFAULT_MIN_RUN),
+    )
+
+
+def per_bar(song: Song, p: relay.Params, grid: str) -> int:
+    cells = relay.positions_per_bar(song, p.spb)
+    if cells is None:
+        fits = [g for g, spb in spec.RELAY_GRID_STEPS.items() if relay.positions_per_bar(song, spb)]
+        raise bridge_error("invalid_params", f"grid {grid} does not divide the bar evenly.", grids=fits)
+    return cells
 
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    song = await read_song(client, args, timeout_ms)
+    song = await read_file(args["file"], timeout_ms) if "file" in args else await acquire.from_host(client, timeout_ms)
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
-    have = [t.name for t in song.tracks]
-    absent = [n for n in args["tracks"] if n not in have]
-    if absent:
-        raise bridge_error("invalid_params", f"No unmuted track with notes or clips named {absent}.", tracks=have)
-    found = relay.find(
-        song,
-        args["tracks"],
-        view.parse_bars(args["bars"]) if "bars" in args else None,
-        relay.Params(
-            spec.RELAY_GRID_STEPS[args.get("grid", spec.DEFAULT_RELAY_GRID)],
-            args.get("toleranceBeats", spec.DEFAULT_TOLERANCE_BEATS),
-            args.get("minVelocity", spec.DEFAULT_MIN_VELOCITY),
-            args.get("lookbackBars", spec.DEFAULT_LOOKBACK_BARS),
-            args.get("steadyShare", spec.DEFAULT_STEADY_SHARE),
-            args.get("minRun", spec.DEFAULT_MIN_RUN),
-        ),
-    )
-    ranked = relay.ranked(found["findings"])
+    tracks = pick(song, args["tracks"])
+    p, grid = params(args), args.get("grid", spec.DEFAULT_RELAY_GRID)
+    cells = per_bar(song, p, grid)
+    found = relay.find(song, tracks, p, cells)
+    findings, bars = found["findings"], None
+    if "bars" in args:
+        bars = bar_range(song, args["bars"])
+        lo, hi = song.meter.beat_of(bars["from"]), song.meter.beat_of(bars["to"] + 1)
+        findings = [f for f in findings if f["startBeat"] < hi and f["endBeat"] > lo]
+    if "event" in args:
+        findings = [f for f in findings if f["id"] == args["event"]]
+        if not findings:
+            raise bridge_error("invalid_params", f"No finding {args['event']} in these bars with these parameters.")
+    ranked = relay.ranked(findings)
     shown, cut = page(ranked, args.get("offset", 0), args.get("limit", spec.DEFAULT_RELAY_FINDINGS))
     for finding in shown:
-        if args.get("stems"):
-            finding["audio"] = await confirm(song, finding, args["stems"])
+        await shape(song, finding, args)
     return {
-        "grid": args.get("grid", spec.DEFAULT_RELAY_GRID),
-        "positionsPerBar": found["positionsPerBar"],
-        "tracks": args["tracks"],
-        "silentTracks": found["silent"],
-        "summary": {"findings": len(ranked), "offGrid": found["offGrid"]},
+        "grid": grid,
+        "positionsPerBar": cells,
+        "originBeat": song.meter.origin_beat if isinstance(song.meter, ConstantMeter) else None,
+        "meter": {"timeSignature": song.source.get("timeSignature"), "beatsPerBar": cells / p.spb},
+        "params": {
+            "toleranceBeats": p.tolerance,
+            "minVelocity": p.min_velocity,
+            "lookbackBars": p.lookback,
+            "steadyShare": p.steady,
+            "minRun": p.min_run,
+        },
+        "analyzed": {"startBeat": found["startBeat"], "endBeat": found["endBeat"]},
+        **({"barRange": bars} if bars else {}),
+        "tracks": found["tracks"],
+        "silentTracks": [t["track"] for t in found["tracks"] if not t["onsets"] and "unknownSpans" not in t],
+        **(
+            {"source": {k: v for k, v in song.source.items() if k in ("unknown", "partialClips")}}
+            if not song.source.get("complete", True)
+            else {}
+        ),
+        "summary": {"findings": len(ranked), "offGrid": sum(t["offGrid"] for t in found["tracks"])},
         "findings": shown,
         **({"truncated": cut} if cut else {}),
     }

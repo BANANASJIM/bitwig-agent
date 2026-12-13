@@ -1,187 +1,286 @@
 """song.beatRelay: who sounds on each grid position of the beat tracks, and where a steady pattern goes uncovered.
 
-A pure function of the song model. Every onset of a named track is snapped to the grid; each position in the bar
-learns its usual coverage from the same position in the previous `lookback` bars. A position whose share of covered
-bars reaches `steady` is expected. A run of `min_run` expected positions, in time order, with no onset is a finding.
-The history is frozen while a run is open, so a long stop is one finding and not a pattern that forgets itself.
-It runs for the union of the tracks (nothing sounds) and for each track (one stopped while others went on).
+A pure function of the song model, over the stretch from the bar of the first onset to the song end. Every onset of a
+beat track is snapped to the nearest grid cell (half a cell goes to the later one). Each position in the bar learns its
+usual coverage from the same position in the previous `lookback` bars; it is expected when that share reaches
+`steady`. A run of expected positions without an onset is a run; while it is open the expectation comes from the bars
+before it (a long stop stays one run), afterwards from the real history again, misses included. A cell whose notes
+were not read is unknown: never a miss, it ends an open run and keeps its position from being expected later on.
+Runs are found for the union of the tracks and for each track alone; runs whose windows overlap are one event.
 """
 
 from __future__ import annotations
 
 import math
-from collections import deque
 from dataclasses import dataclass, field
+from statistics import fmean
 from typing import Any
 
-from bitwig_agent.project_analysis.model import Song, Track
+from bitwig_agent.project_analysis.model import Region, Song, Track
 
 EPS = 1e-9
 DECIMALS = 3
+BEAT_DECIMALS = 6
+
+Covered = list[bool | None]
 
 
 @dataclass(frozen=True)
 class Params:
-    spb: int  # grid positions per beat
-    tolerance: float  # beats an onset may be from its position
+    spb: int  # grid cells per beat
+    tolerance: float  # beats an onset may be from its cell
     min_velocity: int
     lookback: int
     steady: float
     min_run: int
 
 
+def positions_per_bar(song: Song, spb: int) -> int | None:
+    """The grid cells in a bar, None when the grid does not divide the bar evenly."""
+    cells = (song.meter.beat_of(2) - song.meter.beat_of(1)) * spb
+    return round(cells) if abs(cells - round(cells)) < EPS else None
+
+
 @dataclass(frozen=True)
 class Grid:
-    """Cell g of the grid is the beat base + g * step; a bar holds per_bar cells."""
-
     song: Song
     base: float
-    step: float
+    spb: int
     per_bar: int
 
     def beat(self, cell: int) -> float:
-        return self.base + cell * self.step
+        return self.base + cell / self.spb
+
+    def cell(self, beat: float) -> int:
+        return math.floor((beat - self.base) * self.spb + 0.5)
 
     def label(self, cell: int) -> str:
         """bar:beat of a cell, beats counted from 1."""
         bar = math.floor(self.song.bar_of(self.beat(cell)) + EPS)
         return f"{bar}:{round(self.beat(cell) - self.song.meter.beat_of(bar) + 1, 4):g}"
 
-    def cell(self, beat: float) -> int:
-        return round((beat - self.base) / self.step)
-
 
 @dataclass
 class Run:
     first: int
-    last: int
-    missed: int = 0
+    missed: list[int] = field(default_factory=list)
     steady: list[float] = field(default_factory=list)
-    resumes: int | None = None
+    end: int = 0  # the window is [first, end): up to the covered expected cell, an unknown cell or the song end
+    ended_by: str = "end"
 
 
-def runs(covered: list[bool], per_bar: int, p: Params) -> list[Run]:
-    """The runs of expected positions left uncovered; covered[g] is whether grid cell g has an onset."""
-    history: list[deque[bool]] = [deque(maxlen=p.lookback) for _ in range(per_bar)]
+def runs(covered: Covered, per_bar: int, p: Params) -> list[Run]:
     found: list[Run] = []
     current: Run | None = None
     for g, has in enumerate(covered):
-        past = history[g % per_bar]
-        share = sum(past) / p.lookback
-        expected = len(past) == p.lookback and share >= p.steady - EPS
-        if expected and not has:
-            current = current or Run(g, g)
-            current.last = g
-            current.missed += 1
-            current.steady.append(share)
+        if has is None:
+            if current:
+                current.end, current.ended_by = g, "unknown"
+                found.append(current)
+                current = None
             continue
-        if expected and current:
-            current.resumes = g
+        anchor = g - per_bar * (1 if current is None else (g - current.first) // per_bar + 1)
+        past = (
+            [covered[anchor - k * per_bar] for k in range(p.lookback)] if anchor >= (p.lookback - 1) * per_bar else []
+        )
+        if not past or None in past:
+            continue
+        share = past.count(True) / p.lookback
+        if share < p.steady - EPS:
+            continue
+        if not has:
+            current = current or Run(g)
+            current.missed.append(g)
+            current.steady.append(share)
+        elif current:
+            current.end, current.ended_by = g, "resume"
             found.append(current)
             current = None
-        past.append(has)
     if current:
+        current.end = len(covered)
         found.append(current)
-    return [r for r in found if r.missed >= p.min_run]
+    return [r for r in found if len(r.missed) >= p.min_run]
 
 
-def snap(track: Track, grid: Grid, p: Params) -> tuple[set[int], int]:
-    """The cells a track has an onset in, and how many onsets were farther than the tolerance from every cell."""
-    cells, off = set[int](), 0
-    for note in track.notes:
-        if note.velocity >= p.min_velocity:
-            cell = grid.cell(note.start)
-            if abs(note.start - grid.beat(cell)) > p.tolerance + EPS:
-                off += 1
-            else:
-                cells.add(cell)
-    return cells, off
+@dataclass(frozen=True)
+class Beat:
+    """A beat track on the grid: whether each cell has an onset (None: its notes were not read), and its snap stats."""
+
+    track: Track
+    covered: Covered
+    stats: dict[str, Any]
 
 
-def find(song: Song, names: list[str], bars: tuple[int, int] | None, p: Params) -> dict[str, Any]:
-    """{findings (unranked), offGrid, silent, positionsPerBar}; bars limits which runs are reported."""
-    beat_tracks = [t for t in song.tracks if t.name in names]
-    per_bar = round((song.meter.beat_of(2) - song.meter.beat_of(1)) * p.spb)
-    first = min((n.start for t in beat_tracks for n in t.notes if n.velocity >= p.min_velocity), default=None)
-    if first is None:
-        return {"findings": [], "offGrid": 0, "silent": sorted(names), "positionsPerBar": per_bar}
-    grid = Grid(song, song.meter.beat_of(math.floor(song.bar_of(first) + EPS)), 1 / p.spb, per_bar)
-    snapped = {t.name: snap(t, grid, p) for t in beat_tracks}
-    onsets = {name: cells for name, (cells, _) in snapped.items()}
-    window = (
-        None if bars is None else (grid.cell(song.meter.beat_of(bars[0])), grid.cell(song.meter.beat_of(bars[1] + 1)))
-    )
-    last = max(max(cells, default=0) for cells in onsets.values())
-    cells = max(last + 1, window[1] if window else 0)
-    cells += -cells % per_bar
-    series = {None: [any(g in c for c in onsets.values()) for g in range(cells)]} | {
-        name: [g in c for g in range(cells)] for name, c in onsets.items() if c
+def unknown_spans(song: Song, track: Track) -> list[tuple[float, float]]:
+    """Where the track's notes are not known: clips whose notes could not be read or were read only in part."""
+    source = song.source
+    spans = [
+        (float(u["startBeat"]), float(u["endBeat"]))
+        for u in source.get("unknown", ())
+        if u.get("element") == "clipNotes" and u.get("track") == track.name
+    ]
+    partial = {float(c["start"]) for c in source.get("partialClips", ()) if c.get("track") == track.name}
+    return spans + [(r.start, r.end) for r in track.regions if r.start in partial]
+
+
+def place(song: Song, track: Track, grid: Grid, p: Params) -> Beat:
+    starts = sorted({n.start for n in track.notes if n.velocity >= p.min_velocity})
+    cells, off, error = set[int](), 0, 0.0
+    for start in starts:
+        cell = grid.cell(start)
+        miss = abs(start - grid.beat(cell))
+        if miss > p.tolerance + EPS:
+            off += 1
+        else:
+            cells.add(cell)
+            error = max(error, miss)
+    spans = unknown_spans(song, track)
+    covered: Covered = [
+        True if g in cells else None if any(a <= grid.beat(g) < b for a, b in spans) else False
+        for g in range(grid.cell(song.end))
+    ]
+    stats = {
+        "track": track.name,
+        "ref": track.ref,
+        "onsets": len(starts),
+        "offGrid": off,
+        "merged": len(starts) - off - len(cells),
+        "maxSnapErrorBeats": round(error, DECIMALS),
     }
-    found = [
-        (unit, r)
-        for unit, covered in series.items()
-        for r in runs(covered, per_bar, p)
-        if window is None or window[0] <= r.first < window[1]
+    return Beat(track, covered, stats | ({"unknownSpans": [list(s) for s in spans]} if spans else {}))
+
+
+Found = tuple[Beat | None, Run]
+
+
+def find(song: Song, tracks: list[Track], p: Params, per_bar: int) -> dict[str, Any]:
+    """Every event of the whole song (unranked), each track's snap stats and the analyzed stretch."""
+    first = min((n.start for t in tracks for n in t.notes if n.velocity >= p.min_velocity), default=song.start)
+    grid = Grid(song, song.meter.beat_of(math.floor(song.bar_of(first) + EPS)), p.spb, per_bar)
+    beats = [place(song, t, grid, p) for t in tracks]
+    union: Covered = [
+        True if True in col else None if None in col else False for col in zip(*(b.covered for b in beats), strict=True)
+    ]
+    found: list[Found] = [(None, r) for r in runs(union, per_bar, p)] + [
+        (b, r) for b in beats for r in runs(b.covered, per_bar, p)
     ]
     return {
-        "findings": [event(grid, group, onsets, names) for group in merge(found)],
-        "offGrid": sum(off for _, off in snapped.values()),
-        "silent": sorted(n for n in names if not onsets.get(n)),
-        "positionsPerBar": per_bar,
+        "findings": [event(grid, group, beats, union, p) for group in merge(found)],
+        "tracks": [b.stats for b in beats],
+        "startBeat": grid.base,
+        "endBeat": song.end,
     }
 
 
-def merge(found: list[tuple[str | None, Run]]) -> list[list[tuple[str | None, Run]]]:
-    """Runs whose windows overlap in time are one event."""
-    groups: list[list[tuple[str | None, Run]]] = []
+def merge(found: list[Found]) -> list[list[Found]]:
+    groups: list[list[Found]] = []
     reach = -1
-    for unit, run in sorted(found, key=lambda f: (f[1].first, f[1].last)):
-        if groups and run.first <= reach:
+    for unit, run in sorted(found, key=lambda f: (f[1].first, f[1].end)):
+        if groups and run.first < reach:
             groups[-1].append((unit, run))
         else:
             groups.append([(unit, run)])
-        reach = max(reach, run.last)
+        reach = max(reach, run.end)
     return groups
 
 
-def event(
-    grid: Grid, group: list[tuple[str | None, Run]], onsets: dict[str, set[int]], names: list[str]
-) -> dict[str, Any]:
-    first, last = min(r.first for _, r in group), max(r.last for _, r in group)
-    inside = {n: sum(first <= g <= last for g in c) for n, c in onsets.items()}
-    stats = dict(group)
-    union = stats.pop(None, None)
-    stopped: list[dict[str, Any]] = [
-        {"track": n, "missed": r.missed, "steadiness": round(sum(r.steady) / len(r.steady), DECIMALS)}
-        for n in onsets
-        if (r := stats.get(n, union)) is not None and onsets[n]
-    ]
-    kept = [n for n in onsets if n not in {s["track"] for s in stopped} and inside[n]]
-    resumed = [r.resumes for _, r in group if r.resumes is not None]
-    resume = min(resumed) if len(resumed) == len(group) else None
-    start, end = grid.beat(first), grid.beat(last + 1 if resume is None else resume)
-    steadiness = sum(s["steadiness"] for s in stopped) / len(stopped)
-    others = (t.name for t in grid.song.tracks if t.name not in names and any(start <= n.start < end for n in t.notes))
+def sounded(track: Track, start: float, end: float, p: Params) -> int:
+    return sum(1 for n in track.notes if start <= n.start < end and n.velocity >= p.min_velocity)
+
+
+def run_entry(grid: Grid, run: Run, covered: Covered) -> dict[str, Any]:
     return {
+        "from": grid.label(run.first),
+        "to": grid.label(run.missed[-1]),
+        "startBeat": grid.beat(run.first),
+        "endBeat": grid.beat(run.end),
+        "missed": len(run.missed),
+        "steadiness": round(fmean(run.steady), DECIMALS),
+        "endedBy": run.ended_by,
+        "resumesAt": grid.label(run.end) if run.ended_by == "resume" else None,
+        "missedAt": [grid.label(g) for g in run.missed],
+        "soundingAt": [grid.label(g) for g in range(run.first, run.end) if covered[g]],
+    }
+
+
+def placement(region: Region, start: float, end: float) -> dict[str, Any]:
+    """The part of a clip inside [start, end), with the content beat and loop pass it starts at."""
+    at = max(region.start, start)
+    row = {"ref": region.ref, "startBeat": at, "endBeat": min(region.end, end)}
+    for loop_pass, (offset, first, last) in enumerate(region.segments):
+        if offset <= at - region.start < offset + last - first:
+            return row | {
+                "contentBeat": round(first + at - region.start - offset, BEAT_DECIMALS),
+                "loopPass": loop_pass,
+            }
+    return row
+
+
+def clips(track: Track, start: float, end: float) -> dict[str, Any]:
+    inside = [r for r in track.regions if r.start < end and r.end > start]
+    if inside:
+        return {"clips": [placement(r, start, end) for r in inside]}
+    before = max((r for r in track.regions if r.end <= start), key=lambda r: r.end, default=None)
+    after = min((r for r in track.regions if r.start >= end), key=lambda r: r.start, default=None)
+    return {"emptyStretch": {"clipBefore": before and before.ref, "clipAfter": after and after.ref}}
+
+
+def stopped_entry(grid: Grid, beat: Beat, own: list[Run], p: Params) -> dict[str, Any]:
+    start, end = grid.beat(own[0].first), grid.beat(max(r.end for r in own))
+    prior = grid.beat(own[0].first - p.lookback * grid.per_bar)
+    return {
+        "track": beat.track.name,
+        "ref": beat.track.ref,
+        "missed": sum(len(r.missed) for r in own),
+        "steadiness": round(fmean(s for r in own for s in r.steady), DECIMALS),
+        "onsets": sounded(beat.track, start, end, p),
+        "priorOnsetsPerBar": round(sounded(beat.track, prior, start, p) / p.lookback, DECIMALS),
+        "runs": [run_entry(grid, r, beat.covered) for r in own],
+        **clips(beat.track, start, end),
+    }
+
+
+def event(grid: Grid, group: list[Found], beats: list[Beat], union: Covered, p: Params) -> dict[str, Any]:
+    first, last = min(r.first for _, r in group), max(r.end for _, r in group)
+    start, end = grid.beat(first), grid.beat(last)
+    own = [[r for u, r in group if u is b] for b in beats]
+    together = [r for u, r in group if u is None]
+    stopped = [stopped_entry(grid, b, mine, p) for b, mine in zip(beats, own, strict=True) if mine]
+    heard = [sounded(b.track, start, end, p) for b in beats]
+    before = grid.beat(max(0, first - p.lookback * grid.per_bar))
+    evidence = [[s for r in mine for s in r.steady] for mine in own if mine] or [r.steady for r in together]
+    steadiness = fmean(fmean(s) for s in evidence)
+    reach = max(s["missed"] for s in stopped) if stopped else max(len(r.missed) for r in together)
+    names = {b.track.id for b in beats}
+    others = (t.name for t in grid.song.tracks if t.id not in names and any(start <= n.start < end for n in t.notes))
+    return {
+        "id": f"E{round(start, BEAT_DECIMALS)!r}",
         "from": grid.label(first),
-        "to": grid.label(last),
+        "to": grid.label(max(r.missed[-1] for _, r in group)),
         "startBeat": start,
         "endBeat": end,
         "stopped": stopped,
-        "continued": [{"track": n, "onsets": inside[n]} for n in kept],
-        "sounding": {"before": len(stopped) + len(kept), "during": len(kept)},
+        "union": [run_entry(grid, r, union) for r in together],
+        "continued": [
+            {"track": b.track.name, "onsets": n} for b, mine, n in zip(beats, own, heard, strict=True) if n and not mine
+        ],
+        "sounding": {
+            "before": sum(1 for b in beats if sounded(b.track, before, start, p)),
+            "beforeFromBeat": before,
+            "during": sum(1 for n in heard if n),
+        },
         "steadiness": round(steadiness, DECIMALS),
+        "score": round(steadiness * max(len(stopped), 1) / len(beats) * reach, DECIMALS),
         "context": {
-            "everythingStopped": not any(inside.values()),
-            "resumesAt": None if resume is None else grid.label(resume),
+            "everythingStopped": not any(heard),
+            "resumesAt": grid.label(last) if all(r.ended_by == "resume" for _, r in group) else None,
             "markers": [
                 {"name": name, "beat": beat, "relation": relation}
                 for name, beat in grid.song.markers
-                if (relation := marker_relation(beat, start, end, grid.step)) is not None
+                if (relation := marker_relation(beat, start, end, 1 / grid.spb)) is not None
             ],
             "otherTracksSounding": sorted(others),
         },
-        "score": round(steadiness * len(stopped) / len(names) * max(s["missed"] for s in stopped), DECIMALS),
     }
 
 
@@ -195,4 +294,4 @@ def marker_relation(beat: float, start: float, end: float, step: float) -> str |
 
 def ranked(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_score = sorted(findings, key=lambda f: (-f["score"], f["startBeat"]))
-    return [{"id": f"R{i}", **f} for i, f in enumerate(by_score, 1)]
+    return [{**f, "rank": i} for i, f in enumerate(by_score, 1)]
