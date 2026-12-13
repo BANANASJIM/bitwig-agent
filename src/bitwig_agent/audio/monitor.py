@@ -67,6 +67,13 @@ def monitored(source: Source, monitor: Preset) -> Source:
     return replace(source, channels=apply(source.channels, monitor, source.rate))
 
 
+def layout(monitor: Preset, written: int, duplicated: bool = False) -> str:
+    """The output layout text for `written` channels; duplicated: the mono fold was copied onto two channels."""
+    if duplicated and monitor.mono:
+        return DUAL_MONO
+    return ONE_CHANNEL if written == 1 else f"{written} channels"
+
+
 def describe(monitor: Preset, channels: int, layout: str) -> dict[str, Any]:
     """The effective numbers, as echoed in a result: channels is how many source channels the fold averages."""
     return {

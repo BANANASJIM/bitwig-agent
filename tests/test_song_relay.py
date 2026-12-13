@@ -362,6 +362,48 @@ def test_a_file_without_a_notes_read_names_what_is_missing(tmp_path, change, rea
     ]
 
 
+def corrupt(result):
+    def change(_, entry):
+        entry["result"] = result
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "result", [None, {}, [], {"notes": None}, {"notes": [{"beat": 0}]}, {"notes": [], "complete": 1}]
+)
+def test_a_notes_read_that_is_not_a_notes_result_is_invalid_not_silent(tmp_path, result):
+    host = BeatHost({"A": Q})
+    out = from_file(saved_file(tmp_path, host, corrupt(result)), ["A"])
+    assert isinstance(out, Error)
+    assert out.error["reason"] == "invalid_file"
+    (missing,) = out.error["details"]["missing"]
+    assert (missing["method"], missing["target"], missing["reason"]) == (
+        "notes.get",
+        host.clips["A"][0]["ref"],
+        "invalid_result",
+    )
+
+
+def test_a_duplicate_key_in_a_saved_file_is_invalid_file(tmp_path):
+    path = tmp_path / "dup.json"
+    path.write_text('{"reads": [], "reads": []}', encoding="utf-8")
+    out = from_file(str(path), ["A"])
+    assert isinstance(out, Error)
+    assert out.error["reason"] == "invalid_file"
+    assert "Duplicate" in out.error["message"]
+
+
+def test_a_legal_empty_track_is_silent_and_a_partial_one_is_unknown(tmp_path):
+    empty = from_file(saved_file(tmp_path, BeatHost({"A": []}), lambda *_: None), ["A"])
+    assert isinstance(empty, Result)
+    assert empty.result["silentTracks"] == ["A"]
+    partial = from_file(saved_file(tmp_path, BeatHost({"A": []}), corrupt({"notes": [], "complete": False})), ["A"])
+    assert isinstance(partial, Result)
+    assert partial.result["silentTracks"] == []
+    assert partial.result["tracks"][0]["unknownSpans"]
+
+
 def test_a_partial_notes_read_is_unknown_and_never_a_confirmed_gap(tmp_path):
     host = BeatHost({"A": without(Q, 5, 5)})
     path = saved_file(tmp_path, host, lambda _, entry: entry["result"].update(complete=False))
