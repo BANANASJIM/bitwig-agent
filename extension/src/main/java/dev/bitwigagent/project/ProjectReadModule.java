@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,20 @@ public final class ProjectReadModule implements HostModule {
     static final Set<String> METHODS = Set.of("project.read");
     /** The reads the rest is planned from: when one fails there is nothing more to read, and its error is the answer. */
     private static final Set<String> BACKBONE = Set.of("tracks.list", "arranger.list");
+
+    /** The coverage domain each read counts toward. */
+    private static final Map<String, String> DOMAIN = Map.ofEntries(
+            Map.entry("tracks.list", "tracks"),
+            Map.entry("arranger.list", "clips"),
+            Map.entry("notes.get", "notes"),
+            Map.entry("tracks.get", "mixer"),
+            Map.entry("tracks.routing.get", "routing"),
+            Map.entry("devices.sidechain.get", "routing"),
+            Map.entry("devices.list", "devices"),
+            Map.entry("modulators.list", "devices"),
+            Map.entry("parameters.list", "parameters"),
+            Map.entry("automation.lanes.list", "automation"),
+            Map.entry("automation.points.get", "automation"));
 
     /** Serialized UTF-8 bytes of the entries one response carries; the transport refuses 16 MiB, so half is margin for
      *  the envelope. */
@@ -134,6 +149,12 @@ public final class ProjectReadModule implements HostModule {
         private int pending, used;
         private boolean planned;
         private JsonObject truncated;
+        /** Set once the lists are read: the sizes the coverage counts against. */
+        private boolean sized;
+
+        private int trackRows, pageRows, clipRows, mutedClips, pagedOutClips, mutedDevices;
+        /** The tracks after this page: what `next` reaches. */
+        private final Set<String> later = new HashSet<>();
 
         Job(HostOperation op, JsonObject p) {
             this.op = op;
@@ -159,12 +180,22 @@ public final class ProjectReadModule implements HostModule {
 
         private void plan(JsonArray rows, JsonArray clips) {
             int from = Math.min(offset, rows.size()), to = Math.min(rows.size(), from + limit);
+            sized = true;
+            trackRows = rows.size();
+            pageRows = to - from;
+            clipRows = clips.size();
             if (to < rows.size()) {
                 truncated = new JsonObject();
                 truncated.addProperty("shown", to - from);
                 truncated.addProperty("total", rows.size());
                 truncated.addProperty("nextOffset", to);
             }
+            for (int i = to; i < rows.size(); i++)
+                later.add(rows.get(i)
+                        .getAsJsonObject()
+                        .getAsJsonObject("ref")
+                        .get("id")
+                        .getAsString());
             List<JsonObject> page = new ArrayList<>();
             for (int i = from; i < to; i++) page.add(rows.get(i).getAsJsonObject());
             if (offset == 0) {
@@ -253,10 +284,12 @@ public final class ProjectReadModule implements HostModule {
 
         /** The notes of the instrument clips of the page's tracks (muted ones only when asked), one native job. */
         private void readNotes(List<JsonObject> page, JsonArray clips) {
-            Set<String> wanted = new LinkedHashSet<>();
-            for (JsonObject row : page)
-                if (includeMuted || !row.has("mute") || !row.get("mute").getAsBoolean())
-                    wanted.add(row.getAsJsonObject("ref").get("id").getAsString());
+            Set<String> wanted = new LinkedHashSet<>(), onPage = new HashSet<>(), mutedWithClips = new HashSet<>();
+            for (JsonObject row : page) {
+                String id = row.getAsJsonObject("ref").get("id").getAsString();
+                onPage.add(id);
+                if (includeMuted || !row.has("mute") || !row.get("mute").getAsBoolean()) wanted.add(id);
+            }
             List<JsonObject> targets = new ArrayList<>(), slots = new ArrayList<>();
             for (JsonElement e : clips) {
                 JsonObject clip = e.getAsJsonObject();
@@ -264,11 +297,19 @@ public final class ProjectReadModule implements HostModule {
                         .getAsJsonObject("track")
                         .get("id")
                         .getAsString();
-                if (!wanted.contains(track)
-                        || !"instrument".equals(clip.get("kind").getAsString())) continue;
+                if (!"instrument".equals(clip.get("kind").getAsString())) continue;
+                if (!wanted.contains(track)) {
+                    if (onPage.contains(track)) {
+                        mutedClips++;
+                        mutedWithClips.add(track);
+                    } else if (later.contains(track)) pagedOutClips++;
+                    continue;
+                }
                 targets.add(clip.getAsJsonObject("ref"));
                 slots.add(entry("notes.get", target(clip.getAsJsonObject("ref"))));
             }
+            mutedWithClips.removeAll(devicesRead);
+            mutedDevices = mutedWithClips.size();
             if (targets.isEmpty()) return;
             for (JsonObject slot : slots) entries.add(slot);
             pending++;
@@ -386,12 +427,90 @@ public final class ProjectReadModule implements HostModule {
             finish();
         }
 
+        /** What this page read against what the project holds, per domain: total, read, skipped by reason, failed by
+         *  error code. complete is true only when nothing was skipped or failed and no page follows;
+         *  paged_out counts only what lies after this page. */
+        private JsonObject coverage() {
+            Map<String, JsonObject> domains = new LinkedHashMap<>();
+            for (JsonElement e : entries) {
+                JsonObject entry = e.getAsJsonObject();
+                JsonObject domain =
+                        domains.computeIfAbsent(DOMAIN.get(entry.get("method").getAsString()), d -> counts());
+                add(domain, "total", 1);
+                if (entry.has("result")) add(domain, "read", 1);
+                else
+                    tally(
+                            domain,
+                            "failed",
+                            entry.getAsJsonObject("error").get("code").getAsString(),
+                            1);
+            }
+            if (sized) {
+                tally(size(domains, "tracks", trackRows, pageRows), "skipped", "paged_out", later.size());
+                size(domains, "clips", clipRows, clipRows);
+            }
+            if (mutedDevices > 0) {
+                JsonObject devices = domains.computeIfAbsent("devices", d -> counts());
+                add(devices, "total", mutedDevices);
+                tally(devices, "skipped", "muted", mutedDevices);
+            }
+            if (mutedClips + pagedOutClips > 0) {
+                JsonObject notes = domains.computeIfAbsent("notes", d -> counts());
+                add(notes, "total", mutedClips + pagedOutClips);
+                tally(notes, "skipped", "muted", mutedClips);
+                tally(notes, "skipped", "paged_out", pagedOutClips);
+            }
+            boolean complete = truncated == null;
+            JsonObject byDomain = new JsonObject();
+            for (Map.Entry<String, JsonObject> domain : domains.entrySet()) {
+                complete &=
+                        !domain.getValue().has("skipped") && !domain.getValue().has("failed");
+                byDomain.add(domain.getKey(), domain.getValue());
+            }
+            JsonObject out = new JsonObject();
+            out.addProperty("complete", complete);
+            if (truncated != null) {
+                JsonObject next = new JsonObject();
+                next.add("offset", truncated.get("nextOffset"));
+                out.add("next", next);
+            }
+            out.add("domains", byDomain);
+            return out;
+        }
+
+        private JsonObject counts() {
+            JsonObject out = new JsonObject();
+            out.addProperty("total", 0);
+            out.addProperty("read", 0);
+            return out;
+        }
+
+        private void add(JsonObject domain, String key, int by) {
+            domain.addProperty(key, domain.get(key).getAsInt() + by);
+        }
+
+        private void tally(JsonObject domain, String group, String key, int by) {
+            if (by == 0) return;
+            if (!domain.has(group)) domain.add(group, new JsonObject());
+            JsonObject counts = domain.getAsJsonObject(group);
+            counts.addProperty(key, (counts.has(key) ? counts.get(key).getAsInt() : 0) + by);
+        }
+
+        /** A domain whose size is known from the lists rather than from the reads issued. */
+        private JsonObject size(Map<String, JsonObject> domains, String name, int total, int read) {
+            JsonObject domain = domains.computeIfAbsent(name, d -> counts());
+            domain.addProperty("total", total);
+            domain.addProperty("read", read);
+            return domain;
+        }
+
         private void finish() {
             if (pending > 0 || !planned || op.result.isDone()) return;
             markAutomated();
             JsonObject out = new JsonObject();
             out.add("reads", entries);
             if (truncated != null) out.add("truncated", truncated);
+            out.add("coverage", coverage());
             op.result.complete(out);
         }
     }
