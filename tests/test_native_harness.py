@@ -1782,6 +1782,13 @@ def test_a_failed_setup_gives_no_verdict(tmp_path, monkeypatch):
     [
         ("project.nothing", {"steps": [READ]}, "unknown capability project.nothing"),
         ("project.key-signature", {"steps": [{"method": "no.such"}]}, "unknown method no.such"),
+        ("project.key-signature", {"steps": [{"method": "grid.catalog"}]}, "unknown method grid.catalog"),
+        ("project.key-signature", {"steps": [{**WRITE, "rc": 3}]}, "rc 3 is an unknown outcome"),
+        (
+            "project.key-signature",
+            {"steps": [{**WRITE, "params": {"root": "${鼓}"}}]},
+            "project.key.set uses ['鼓'] before a call captures them",
+        ),
         ("project.key-signature", {"steps": [READ]}, "never calls ['project.key.set']"),
         (
             "project.key-signature",
@@ -1831,3 +1838,34 @@ def test_paths_index_lists_and_variables_keep_their_type():
         "target": ref,
         "list": [ref, "x${t}"],
     }
+
+
+def test_embedded_and_key_forms_are_not_variables():
+    params = {"${k}": "x${a}", "list": ["${b}", {"n": "${鼓}"}]}
+    assert list(scenario.variables(params)) == ["b", "鼓"]
+
+
+@pytest.mark.parametrize("phase", ["setup", "steps"])
+def test_an_unknown_outcome_stops_the_scenario_without_a_retry(tmp_path, monkeypatch, capsys, phase):
+    sent: list[list[str]] = []
+
+    def fake(args, port, run=None):
+        sent.append(args)
+        code = 3 if len(sent) == 1 else 0
+        return subprocess.CompletedProcess(args, code, json.dumps({"outcome": "unknown"} if code else {}), "")
+
+    monkeypatch.setattr(scenario.bitwig, "cli", fake)
+    body = {"setup": [WRITE], "steps": [WRITE, READ]} if phase == "setup" else {"steps": [WRITE, WRITE, READ]}
+    run, _, code = run_replayed(tmp_path, monkeypatch, body)
+    assert code == 1
+    assert len(sent) == 1
+    assert [c.rc for c in written_transcript(run).calls] == [3]
+    assert json.loads((run / record.VERDICTS).read_text(encoding="utf-8"))["result"] == "fail"
+    assert "outcome unknown, stopped without retrying" in capsys.readouterr().out
+
+
+def test_the_verification_example_loads(tmp_path):
+    text = (record.ROOT / "VERIFICATION.md").read_text(encoding="utf-8")
+    block = re.search(r"```json\n(\{\n  \"format\": 1.*?\n\})\n```", text, re.S)
+    assert block
+    scenario.load(tmp_path / scenario_file(tmp_path, json.loads(block.group(1))))
