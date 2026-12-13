@@ -10,13 +10,14 @@ import os
 import re
 import shlex
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from bitwig_agent.frontends.cli import example_command
-from bitwig_agent.protocol import TOOLS
+from bitwig_agent.core import views
+from bitwig_agent.frontends.cli import EXIT_UNKNOWN, example_command
 from bitwig_agent.protocol.verification import HEADLINE_PLATFORM, Extension, Host, tagged
 
 from . import bitwig, evidence, harness, record, transcript
@@ -61,9 +62,16 @@ class Call(_Strict):
     @field_validator("method")
     @classmethod
     def _known(cls, method: str) -> str:
-        if method not in TOOLS:
+        if not views.exists(method):
             raise ValueError(f"unknown method {method}")
         return method
+
+    @field_validator("rc")
+    @classmethod
+    def _not_unknown(cls, rc: int) -> int:
+        if rc == EXIT_UNKNOWN:
+            raise ValueError(f"rc {EXIT_UNKNOWN} is an unknown outcome, which stops a run and cannot be expected")
+        return rc
 
 
 class Scenario(_Strict):
@@ -75,7 +83,7 @@ class Scenario(_Strict):
     def _captured_before_use(self) -> "Scenario":
         captured: set[str] = set()
         for call in [*self.setup, *self.steps]:
-            unknown = set(VARIABLE.findall(json.dumps(call.params))) - captured
+            unknown = set(variables(call.params)) - captured
             if unknown:
                 raise ValueError(f"{call.method} uses {sorted(unknown)} before a call captures them")
             captured |= set(call.capture)
@@ -95,6 +103,18 @@ def load(path: Path) -> tuple[str, Scenario]:
     if missing:
         raise SystemExit(f"refusing: {path} never calls {missing}, so it cannot pass {capability}")
     return capability, scenario
+
+
+def variables(node: Any) -> Iterator[str]:
+    """The names of the string values that are exactly `${name}`; keys and embedded forms stay literal."""
+    if isinstance(node, str) and (found := VARIABLE.fullmatch(node)):
+        yield found.group(1)
+    elif isinstance(node, list):
+        for item in node:
+            yield from variables(item)
+    elif isinstance(node, dict):
+        for item in node.values():
+            yield from variables(item)
 
 
 def substitute(node: Any, values: dict[str, Any]) -> Any:
@@ -191,14 +211,15 @@ def write_transcript(config: Config, run: Path, name: str, calls: list[transcrip
 def run_scenario(config: Config, file: str) -> int:
     """Run the scenario at file (relative to the caller's directory) through the current run's CLI and a recorder.
 
-    It stops at the first call that fails: a setup failure gives no verdict, a step failure a fail."""
+    It stops at the first call that fails: a setup failure gives no verdict, a step failure a fail. A call that
+    exits with an unknown outcome stops the run as a fail verdict, in setup too: it was recorded, never retried."""
     owner, run = harness.owned_run()
     capability, scenario = load(Path(os.environ.get("INIT_CWD", ".")) / file)
     record.checkout_at(record.clean_commit(run))
     name = f"{capability}/{Path(file).stem}"
     calls: list[transcript.Call] = []
     values: dict[str, Any] = {}
-    broken: tuple[str, list[str]] | None = None
+    broken: tuple[str, list[str], bool] | None = None
     with transcript.recording(owner["port"]) as recorder:
         planned: list[tuple[transcript.Phase, Call]] = [("setup", c) for c in scenario.setup]
         for phase, call in [*planned, *(("step", c) for c in scenario.steps)]:
@@ -207,13 +228,14 @@ def run_scenario(config: Config, file: str) -> int:
             at = recorder.clock()
             output = observed(bitwig.cli(args, recorder.port, run))
             calls.append(transcript.Call(phase=phase, argv=args, at=at, rc=output["rc"], exchanges=recorder.take()))
-            found = failures(call, output)
+            unknown = output["rc"] == EXIT_UNKNOWN
+            found = ["outcome unknown, stopped without retrying; inspect Bitwig"] if unknown else failures(call, output)
             if found:
-                broken = (phase, [f"{shlex.join(args)}: {text}" for text in found])
+                broken = (phase, [f"{shlex.join(args)}: {text}" for text in found], unknown)
                 break
             values |= {key: field(output, path) for key, path in call.capture.items()}
     print(write_transcript(config, run, name, calls))
-    if broken and broken[0] == "setup":
+    if broken and broken[0] == "setup" and not broken[2]:
         raise SystemExit("setup failed, no verdict:\n" + "\n".join(broken[1]))
     print(record.verdict(run, capability, "fail" if broken else "pass", "readback").model_dump_json())
     print("\n".join(broken[1]) if broken else f"{name}: every expectation held")
