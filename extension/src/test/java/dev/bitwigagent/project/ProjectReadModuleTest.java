@@ -356,6 +356,43 @@ public final class ProjectReadModuleTest {
     }
 
     @Test
+    void pagedOutCountsOnlyWhatLiesAfterThePage() {
+        world(row("first", false), row("middle", false), row("last", false));
+        clips.add(clip("first", 0, "instrument"));
+        clips.add(clip("middle", 0, "instrument"));
+        clips.add(clip("last", 0, "instrument"));
+        JsonObject domains =
+                run("{\"offset\":1,\"limit\":1}").getAsJsonObject("coverage").getAsJsonObject("domains");
+        assertEquals(json("{\"total\":3,\"read\":1,\"skipped\":{\"paged_out\":1}}"), domains.get("tracks"));
+        assertEquals(json("{\"total\":2,\"read\":1,\"skipped\":{\"paged_out\":1}}"), domains.get("notes"));
+    }
+
+    @Test
+    void theLastPageIsCompleteWhenNothingElseWasSkipped() {
+        world(row("first", false), row("middle", false), row("last", false));
+        clips.add(clip("first", 0, "instrument"));
+        clips.add(clip("last", 0, "instrument"));
+        JsonObject coverage = run("{\"offset\":2,\"limit\":1}").getAsJsonObject("coverage");
+        assertTrue(coverage.get("complete").getAsBoolean());
+        assertFalse(coverage.has("next"));
+        assertEquals(
+                json("{\"total\":3,\"read\":1}"),
+                coverage.getAsJsonObject("domains").get("tracks"));
+    }
+
+    @Test
+    void devicesOfAMutedTrackAreCountedAsSkipped() {
+        world(row("lead", false), row("pad", true));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("pad", 0, "instrument"));
+        JsonObject coverage = run("{}").getAsJsonObject("coverage");
+        assertFalse(coverage.get("complete").getAsBoolean());
+        assertEquals(
+                json("{\"total\":2,\"read\":1,\"skipped\":{\"muted\":1}}"),
+                coverage.getAsJsonObject("domains").get("devices"));
+    }
+
+    @Test
     void coverageIsCompleteWhenEverythingWasRead() {
         world(row("lead", false));
         clips.add(clip("lead", 0, "instrument"));

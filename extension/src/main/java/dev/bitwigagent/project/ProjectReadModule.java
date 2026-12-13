@@ -152,7 +152,9 @@ public final class ProjectReadModule implements HostModule {
         /** Set once the lists are read: the sizes the coverage counts against. */
         private boolean sized;
 
-        private int trackRows, pageRows, clipRows, instrumentClips, mutedClips, pagedOutClips;
+        private int trackRows, pageRows, clipRows, mutedClips, pagedOutClips, mutedDevices;
+        /** The tracks after this page: what `next` reaches. */
+        private final Set<String> later = new HashSet<>();
 
         Job(HostOperation op, JsonObject p) {
             this.op = op;
@@ -188,6 +190,12 @@ public final class ProjectReadModule implements HostModule {
                 truncated.addProperty("total", rows.size());
                 truncated.addProperty("nextOffset", to);
             }
+            for (int i = to; i < rows.size(); i++)
+                later.add(rows.get(i)
+                        .getAsJsonObject()
+                        .getAsJsonObject("ref")
+                        .get("id")
+                        .getAsString());
             List<JsonObject> page = new ArrayList<>();
             for (int i = from; i < to; i++) page.add(rows.get(i).getAsJsonObject());
             if (offset == 0) {
@@ -276,7 +284,7 @@ public final class ProjectReadModule implements HostModule {
 
         /** The notes of the instrument clips of the page's tracks (muted ones only when asked), one native job. */
         private void readNotes(List<JsonObject> page, JsonArray clips) {
-            Set<String> wanted = new LinkedHashSet<>(), onPage = new HashSet<>();
+            Set<String> wanted = new LinkedHashSet<>(), onPage = new HashSet<>(), mutedWithClips = new HashSet<>();
             for (JsonObject row : page) {
                 String id = row.getAsJsonObject("ref").get("id").getAsString();
                 onPage.add(id);
@@ -290,15 +298,18 @@ public final class ProjectReadModule implements HostModule {
                         .get("id")
                         .getAsString();
                 if (!"instrument".equals(clip.get("kind").getAsString())) continue;
-                instrumentClips++;
                 if (!wanted.contains(track)) {
-                    if (onPage.contains(track)) mutedClips++;
-                    else pagedOutClips++;
+                    if (onPage.contains(track)) {
+                        mutedClips++;
+                        mutedWithClips.add(track);
+                    } else if (later.contains(track)) pagedOutClips++;
                     continue;
                 }
                 targets.add(clip.getAsJsonObject("ref"));
                 slots.add(entry("notes.get", target(clip.getAsJsonObject("ref"))));
             }
+            mutedWithClips.removeAll(devicesRead);
+            mutedDevices = mutedWithClips.size();
             if (targets.isEmpty()) return;
             for (JsonObject slot : slots) entries.add(slot);
             pending++;
@@ -417,7 +428,8 @@ public final class ProjectReadModule implements HostModule {
         }
 
         /** What this page read against what the project holds, per domain: total, read, skipped by reason, failed by
-         *  error code. complete is true only when nothing was skipped or failed and no page follows. */
+         *  error code. complete is true only when nothing was skipped or failed and no page follows;
+         *  paged_out counts only what lies after this page. */
         private JsonObject coverage() {
             Map<String, JsonObject> domains = new LinkedHashMap<>();
             for (JsonElement e : entries) {
@@ -434,10 +446,15 @@ public final class ProjectReadModule implements HostModule {
                             1);
             }
             if (sized) {
-                tally(size(domains, "tracks", trackRows, pageRows), "skipped", "paged_out", trackRows - pageRows);
+                tally(size(domains, "tracks", trackRows, pageRows), "skipped", "paged_out", later.size());
                 size(domains, "clips", clipRows, clipRows);
             }
-            if (instrumentClips > 0) {
+            if (mutedDevices > 0) {
+                JsonObject devices = domains.computeIfAbsent("devices", d -> counts());
+                add(devices, "total", mutedDevices);
+                tally(devices, "skipped", "muted", mutedDevices);
+            }
+            if (mutedClips + pagedOutClips > 0) {
                 JsonObject notes = domains.computeIfAbsent("notes", d -> counts());
                 add(notes, "total", mutedClips + pagedOutClips);
                 tally(notes, "skipped", "muted", mutedClips);
