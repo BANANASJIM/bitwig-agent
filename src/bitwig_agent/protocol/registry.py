@@ -1,6 +1,9 @@
 import dataclasses
 import difflib
+import json
 from typing import Any
+
+from pydantic import TypeAdapter, ValidationError
 
 from bitwig_agent.protocol import (
     actions,
@@ -32,6 +35,7 @@ from bitwig_agent.protocol import (
 from bitwig_agent.protocol.annotations import resolve
 from bitwig_agent.protocol.base import ToolSpec
 from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, check_capabilities
+from bitwig_agent.protocol.refs import ArrangerClipRef, SceneRef, tag
 
 _DOMAINS = (
     project,
@@ -136,7 +140,7 @@ INSPECT: dict[str, str] = {
     "clips.duplicate": "launcher.list",
     "clips.slice": "tracks.list",
     "clips.stretch": "clips.get",
-    "clips.fades.set": "clips.get",
+    "clips.fades.set": "arranger.list",
     "clips.pitch": "clips.get",
     "clips.consolidate": "arranger.list",
     "clips.gain": "clips.get",
@@ -155,7 +159,15 @@ INSPECT: dict[str, str] = {
     "actions.invoke": "context.get",
     "dialog.answer": "status",
 }
-"""By host write, the read method an `unknown` result points at: the place to look before another write."""
+"""By host write, the read method an `unknown` result points at: the place to look before another write.
+
+For a write that takes launcher and arranger targets this is the launcher read; `inspect_for` swaps it per request."""
+
+PLACE_READS = {ArrangerClipRef.TAG: "arranger.list", SceneRef.TAG: "scenes.list"}
+"""Where a write that lands off the launcher slots is read, by the tag of the place it lands on."""
+LAUNCHER_READS = frozenset({"clips.get", "launcher.list"})
+EVERY_TRACK = "tracks.list, then launcher.list for each track"
+"""A write on "all" tracks has no single read: launcher.list takes one track."""
 
 
 def with_inspect(specs: dict[str, ToolSpec], table: dict[str, str]) -> dict[str, ToolSpec]:
@@ -177,6 +189,39 @@ def with_inspect(specs: dict[str, ToolSpec], table: dict[str, str]) -> dict[str,
             raise ValueError(f"{name} inspects {target}, which is not a host read")
         out[name] = dataclasses.replace(spec, inspect=target)
     return out
+
+
+def _places(params: dict[str, Any]) -> list[dict[str, Any]]:
+    """The objects a write names, the one it lands on first (`to`, then `target`, `targets`, `from`)."""
+    found = [params.get("to"), params.get("target"), *params.get("targets", ()), params.get("from")]
+    return [value for value in found if isinstance(value, dict)]
+
+
+def inspect_for(method: str, params: dict[str, Any]) -> str:
+    """The read an unknown result of this request points at, with the arguments that show its own target."""
+    read = TOOLS[method].inspect
+    if read is None:
+        raise ValueError(f"{method} is not a host write")
+    if params.get("target") == "all":
+        return EVERY_TRACK
+    places = _places(params)
+    if read in LAUNCHER_READS and places:
+        # A destination without a kind is an arranger position: the arranger holds what it adds.
+        place_tag = tag(places[0]) or (ArrangerClipRef.TAG if "start" in places[0] else None)
+        read = PLACE_READS.get(place_tag or "", read)
+    args: dict[str, Any] = {}
+    if read in ("arranger.list", "launcher.list"):
+        track = next((p["track"] for p in places if "track" in p), None)
+        args = {} if track is None else {"target": track}
+    elif read == "clips.get":
+        args = {"target": places[0]}
+    elif "target" in params and "target" in TOOLS[read].model.model_fields:
+        try:
+            TypeAdapter(TOOLS[read].model.model_fields["target"].annotation).validate_python(params["target"])
+            args = {"target": params["target"]}
+        except ValidationError:
+            pass
+    return f"{read} {json.dumps(args, separators=(',', ':'))}" if args else read
 
 
 ROW_WRITERS = frozenset({"presets.audition"})
