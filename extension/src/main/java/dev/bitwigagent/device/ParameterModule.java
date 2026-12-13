@@ -455,12 +455,12 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonObject expect,
             boolean display) {
         Object parameter = walk.parameter(ref);
-        double[] grid = walk.a.steps(parameter);
-        double applied = grid == null ? step(requested) : StepGrid.nearest(grid, requested);
-        Double snapped = grid != null && Math.abs(applied - requested) > TOLERANCE ? applied : null;
+        StepGrid grid = walk.a.steps(parameter);
+        double applied = grid == null ? step(requested) : grid.nearest(requested);
+        Double snapped = grid != null && Math.abs(applied - requested) > StepGrid.EPSILON ? applied : null;
         double before = walk.a.value(parameter);
-        requireExpected(expect, before);
-        if (Math.abs(before - applied) <= TOLERANCE)
+        requireExpected(expect, before, grid == null ? ValueMatch.NORMALIZED : ValueMatch.raw(StepGrid.EPSILON));
+        if (holds(grid, before, applied))
             return result(
                     ref,
                     asked,
@@ -475,7 +475,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         walk.dispatch();
         walk.a.write(parameter, applied);
         double seen = walk.a.value(parameter);
-        boolean ok = Math.abs(seen - applied) <= TOLERANCE;
+        boolean ok = holds(grid, seen, applied);
         JsonObject result = result(
                 ref,
                 asked,
@@ -544,10 +544,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     }
 
     private static void requireExpected(JsonObject expect, double value) {
+        requireExpected(expect, value, ValueMatch.NORMALIZED);
+    }
+
+    private static void requireExpected(JsonObject expect, double value, ValueMatch rule) {
         if (expect == null) return;
         JsonObject observed = new JsonObject();
         observed.addProperty("value", value);
-        ValueMatch.requireExpected(expect, observed, Map.of("value", ValueMatch.NORMALIZED));
+        ValueMatch.requireExpected(expect, observed, Map.of("value", rule));
+    }
+
+    /** Whether {@code value} is the written one: the same step where the steps are known, else within one host step. */
+    private static boolean holds(StepGrid grid, double value, double applied) {
+        if (grid == null) return Math.abs(value - applied) <= TOLERANCE;
+        return Double.isFinite(value) && grid.nearest(value) == applied;
     }
 
     // ---------------------------------------------------------------- display writes

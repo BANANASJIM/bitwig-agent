@@ -249,9 +249,9 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
     }
 
     @Override
-    public double[] steps(Object parameter) {
+    public StepGrid steps(Object parameter) {
         int steps = ((Param) parameter).steps;
-        return steps > 1 ? StepGrid.evenly(0, steps - 1) : null;
+        return steps > 0 ? StepGrid.evenly(0, steps - 1) : null;
     }
 
     @Override

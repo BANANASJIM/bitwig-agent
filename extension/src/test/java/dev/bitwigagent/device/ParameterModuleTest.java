@@ -639,7 +639,7 @@ public final class ParameterModuleTest {
         assertEquals("not_applied", far.get("outcome").getAsString());
         assertEquals("readback_mismatch", far.get("reason").getAsString());
         assertEquals("display_not_reachable", far.get("failure").getAsString());
-        assertEquals(kept, f.freq.value, 1e-4, "the value before the probes is put back");
+        assertEquals(kept, f.freq.value, 1e-12, "the value before the probes is put back");
         assertTrue(far.getAsJsonObject("displayWrite").get("restored").getAsBoolean());
     }
 
@@ -669,6 +669,45 @@ public final class ParameterModuleTest {
         assertEquals(4 / 15.0, value.getAsJsonObject("observed").get("value").getAsDouble(), 1e-9);
         JsonObject onStep = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.6"));
         assertFalse(onStep.getAsJsonObject("fields").getAsJsonObject("value").has("snapped"));
+        JsonObject near = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.26667"));
+        assertEquals(
+                4 / 15.0,
+                near.getAsJsonObject("fields")
+                        .getAsJsonObject("value")
+                        .get("snapped")
+                        .getAsDouble(),
+                1e-9);
+    }
+
+    @Test
+    void withKnownStepsAnAdjacentStepIsNeitherAlreadyMatchedNorAnExpectedValue() {
+        Fixture f = new Fixture();
+        f.mode.steps = 16384;
+        f.mode.value = 0;
+        JsonObject p = params(Refs.parameter(eq, "mode", null), "" + 1 / 16383.0);
+        JsonObject moved = f.run("parameters.set", p);
+        assertEquals("applied", moved.get("outcome").getAsString(), moved.toString());
+        assertEquals(1, f.mode.writes);
+        JsonObject next = params(Refs.parameter(eq, "mode", null), "0.5");
+        next.add("expect", HostFixture.json("{\"value\":0}"));
+        f.refused("target_changed", "parameters.set", next);
+    }
+
+    @Test
+    void anEndTriedAndMissedNeverLeavesTheValueItWrote() {
+        for (String target : List.of("-1 %", "110 %", "100.45 %")) {
+            Fixture f = new Fixture();
+            f.freq.display = v -> v <= 0
+                    ? "0 %"
+                    : v >= 1 ? "100 %" : String.format("%.2f %%", Math.min(99.99, Math.max(.01, v * 100)));
+            double original = 16382 / 16383.0;
+            f.freq.value = original;
+            JsonObject result = f.run(
+                    "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + target + "\"}"));
+            assertEquals("not_applied", result.get("outcome").getAsString(), target + result);
+            assertEquals("display_not_reachable", result.get("failure").getAsString());
+            assertEquals(original, f.freq.value, 1e-12, target);
+        }
     }
 
     @Test

@@ -266,18 +266,18 @@ public final class NativeChainAccess implements NativeChains.Access {
     }
 
     @Override
-    public double[] steps(Object parameter) {
+    public StepGrid steps(Object parameter) {
         List<Map.Entry<String, Double>> listed = options(parameter);
         if (listed != null)
-            return listed.stream()
+            return StepGrid.of(listed.stream()
                     .mapToDouble(Map.Entry::getValue)
                     .sorted()
                     .distinct()
-                    .toArray();
+                    .toArray());
         Integers i = integers.get(Integers::new);
         Object range = range(parameter);
         return i.definition.isInstance(range)
-                ? StepGrid.evenly((Integer) a.invoke(i.min, range), (Integer) a.invoke(i.max, range))
+                ? StepGrid.evenly((int) a.invoke(i.min, range), (int) a.invoke(i.max, range))
                 : null;
     }
 

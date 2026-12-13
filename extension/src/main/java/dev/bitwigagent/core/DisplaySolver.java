@@ -15,6 +15,8 @@ public final class DisplaySolver {
     /** Polls after the value callback before the display text is read (the two callbacks are independent). */
     static final int SETTLE_POLLS = 2;
 
+    private static final double TICK = 1.0 / (HostLimits.RESOLUTION - 1);
+
     /** One writable parameter as seen on the controller thread. */
     public interface Port {
         long valueSeq();
@@ -97,6 +99,8 @@ public final class DisplaySolver {
     private final java.util.ArrayDeque<Double> ends = new java.util.ArrayDeque<>(java.util.List.of(0.0, 1.0));
 
     private boolean endsTried;
+    /** The finest display precision a probe inside the scale showed: an end must match as closely to count. */
+    private double interior = Double.MAX_VALUE;
 
     public DisplaySolver(
             Scheduler scheduler,
@@ -235,7 +239,9 @@ public final class DisplaySolver {
         scheduler.poll(
                 op,
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
-                () -> !targetHolds() || port.valueSeq() > before && (port.readsBack() || near(port.value(), x)),
+                () -> !targetHolds()
+                        || port.valueSeq() > before
+                                && (port.readsBack() || (endsTried ? exactly(port.value(), x) : near(port.value(), x))),
                 () -> {
                     if (targetHolds()) settle(x, shown);
                     else fail("target_changed", Reason.TARGET_CHANGED);
@@ -272,7 +278,7 @@ public final class DisplaySolver {
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
         if (endsTried) {
-            if (fresh && Math.abs(number - target) <= tol) {
+            if (fresh && Math.abs(number - target) <= Math.min(tol, interior)) {
                 result.ok = true;
                 done.accept(result);
             } else unreachable();
@@ -300,6 +306,7 @@ public final class DisplaySolver {
             fail("display_not_reachable", Reason.READBACK_MISMATCH);
             return;
         }
+        interior = Math.min(interior, tol);
         seen.add(new double[] {x, number});
         narrow();
         if (result.probes >= MAX_PROBES || hi - lo < 2e-5) {
@@ -356,7 +363,7 @@ public final class DisplaySolver {
         try {
             port.guard();
             long before = port.valueSeq(), enabledBefore = port.enabledSeq();
-            boolean value = !near(port.value(), result.original);
+            boolean value = !exactly(port.value(), result.original);
             JsonElement enabledNow = port.enabled();
             boolean enabled = result.originalEnabled != null
                     && !enabledNow.isJsonNull()
@@ -388,12 +395,17 @@ public final class DisplaySolver {
 
     private boolean restored(long before, long enabledBefore, boolean value, boolean enabled) {
         JsonElement enabledNow = port.enabled();
-        boolean valueOk = !value || (port.valueSeq() > before && near(port.value(), result.original));
+        boolean valueOk = !value || (port.valueSeq() > before && exactly(port.value(), result.original));
         boolean enabledOk = !enabled
                 || (port.enabledSeq() > enabledBefore
                         && !enabledNow.isJsonNull()
                         && enabledNow.getAsBoolean() == result.originalEnabled);
         return valueOk && enabledOk;
+    }
+
+    /** The same raw tick: a restore or an end is never taken for done while the value is a tick away. */
+    private static boolean exactly(JsonElement value, double x) {
+        return !value.isJsonNull() && Math.abs(value.getAsDouble() - x) <= TICK / 2;
     }
 
     private static boolean near(JsonElement value, double x) {

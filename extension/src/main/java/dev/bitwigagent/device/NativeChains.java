@@ -8,6 +8,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,7 +74,7 @@ public final class NativeChains {
          * The normalized positions a stepped parameter can hold (an option or integer parameter), ascending; null when
          * the parameter is continuous or the host does not say.
          */
-        double[] steps(Object parameter);
+        StepGrid steps(Object parameter);
 
         /** Whether the parameter is an on/off parameter, whose value is 0 or 1. */
         boolean isBoolean(Object parameter);
