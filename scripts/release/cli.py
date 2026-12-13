@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
@@ -108,6 +109,17 @@ def build_sdist(root: Path, outdir: Path) -> Path:
     return sdist
 
 
+def check_sdist_tracked(root: Path, sdist: Path) -> None:
+    """Refuse an sdist that packs anything git does not track (a local cache hatchling does not ignore)."""
+    tracked = set(git(root, "ls-files").splitlines())
+    prefix = sdist.name.removesuffix(".tar.gz") + "/"
+    with tarfile.open(sdist) as archive:
+        members = {m.name.removeprefix(prefix) for m in archive if m.isfile()}
+    extra = sorted(members - tracked - {"PKG-INFO"})
+    if extra:
+        raise ReleaseError(f"{sdist.name} packs {len(extra)} file(s) git does not track: {', '.join(extra[:10])}")
+
+
 def check_reproducible(root: Path, sdist: str, expected: str) -> None:
     """Rebuild the sdist from the tree; hatchling's reproducible builds must give the recorded bytes."""
     with tempfile.TemporaryDirectory() as temporary:
@@ -177,6 +189,7 @@ def build(root: Path, version: str, out: Path, dry_run: bool) -> dict[str, str]:
         raise ReleaseError(
             f"Built versions {found}, extension build {properties.get('build')}: want {version}, {commit}"
         )
+    check_sdist_tracked(root, out / sdist)
     digests = write_sums(out, [wheel, sdist, extension])
     report(f"    ok: wheel, sdist and extension at {version}; extension build {properties['build']}")
     for name, digest in digests.items():
