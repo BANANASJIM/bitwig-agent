@@ -16,6 +16,7 @@ from bitwig_agent.protocol.base import (
     validate_local_path,
 )
 from bitwig_agent.protocol.limits import CAPTURE_MAX_SECONDS
+from bitwig_agent.protocol.monitor import MonitorArgs
 from bitwig_agent.protocol.refs import TrackRef
 from bitwig_agent.protocol.sections import SECTIONS_FIELD, Beat, Seconds, SpanArgs
 
@@ -469,6 +470,9 @@ class ListenSpanArgs(StatusArgs):
     fadeMs: Annotated[float, Field(ge=0, le=FADE_MAX_MS)] = omitted(
         description="Fade length in ms (excerpt: linear fade in and out at the edges, default 0; ab: crossfade centered on each switch and fade at the edges, default 20)."
     )
+    monitor: MonitorArgs = omitted(
+        description="Simulate a small or narrow-band playback device: mono fold, then high-pass and low-pass, then (ab) the loudness match, then gainDb; the same for both sides of ab. Give a preset and/or highpassHz, lowpassHz, order, mono, gainDb. The result echoes the effective numbers under monitor (simulated: true): conclusions hold for that condition only."
+    )
     outPath: Nonempty = Field(
         description="Absolute .wav path to write, or an existing directory (the file name is then derived from the inputs)."
     )
@@ -588,7 +592,8 @@ AUDIO_EXCERPT_DESCRIPTION = (
     "right, mid or side writes 2 or 1 channels; fadeMs adds a linear fade at both edges. The written file is read back before returning: "
     "the RIFF size, the data chunk size and the frame count must match what was cut, else the file is deleted and the call fails "
     "(job_failed) rather than returning a broken file. Returns outcome applied, verification file_readback, path, startSeconds/endSeconds "
-    "(exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds."
+    "(exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds. "
+    "monitor (preset and/or highpassHz, lowpassHz, order, mono, gainDb) simulates a small speaker: mono fold, then the Butterworth filters, then gainDb; the result's monitor holds the effective numbers, simulated true, the output layout and silent (every written float32 sample is exactly 0); peakDbfs and warnings report a peak above full scale (the gain is never changed). Cutoffs are each filter stage's -3 dB points; the slope is nominal and asymptotic; mono with channel=stereo writes 2 identical channels (use channel=mid for one)."
 )
 AUDIO_AB_DESCRIPTION = (
     "Offline (no Bitwig; the optional audio extra): one WAV that switches between two renders of the same music on bar boundaries, "
@@ -603,7 +608,9 @@ AUDIO_AB_DESCRIPTION = (
     "manifest file (outPath with .json). The manifest is written next to the WAV and is also the result's content when not blind: "
     "segments[{index, label, file, outStartFrame, outEndFrame, sourceStartFrame, sourceEndFrame, outStartSeconds, outEndSeconds, sourceStartSeconds, sourceEndSeconds, gainDb (applied), lufs (the segment's source, before the gain)}], loudness "
     "{aLufs, bLufs}, gain mode, fadeMs, mode, crossfade, peakDbfs of the output and warnings. The WAV is 32-bit float (no clipping from the gain) and verified by "
-    "reading it back as audio.excerpt does. Existing files are refused unless overwrite."
+    "reading it back as audio.excerpt does. Existing files are refused unless overwrite. "
+    "monitor (as audio.excerpt) is applied to both a and b before the loudness is measured and matched, so the match is on what is heard; gainDb then scales the whole output; "
+    "the manifest and result carry monitor with the effective numbers and simulated true."
 )
 
 SPECS: dict[str, ToolSpec] = {
