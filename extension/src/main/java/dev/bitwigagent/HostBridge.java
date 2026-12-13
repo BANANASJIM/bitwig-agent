@@ -1,6 +1,7 @@
 package dev.bitwigagent;
 
 import com.bitwig.extension.controller.api.*;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.actions.ActionModule;
 import dev.bitwigagent.actions.DialogModule;
@@ -174,7 +175,25 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 host, scheduler, window, transportSafety, selection, lock, holds, launcherTargets, launchClock);
         register(new LauncherModule(launcher, trackRefs, application, transport));
         RenderModule render = new RenderModule(
-                scheduler, window, trackRefs, project, transportSafety, natives.render(), holds, launcher, jobSession);
+                scheduler,
+                window,
+                trackRefs,
+                project,
+                transportSafety,
+                natives.render(),
+                holds,
+                launcher,
+                new RenderModule.Playhead() {
+                    public Double beats() {
+                        JsonElement value = transportModule.observed("position");
+                        return value == null ? null : value.getAsDouble();
+                    }
+
+                    public void seek(double beats) {
+                        transport.setPosition(beats);
+                    }
+                },
+                jobSession);
         MarkerModule markers = new MarkerModule(host, transport, scheduler, transportSafety, holds);
         ArrangerModule arranger = new ArrangerModule(
                 scheduler,

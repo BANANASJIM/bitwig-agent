@@ -628,6 +628,11 @@ public final class TestServices {
     }
 
     public RenderModule render(RenderModule.Access access, RenderModule.LauncherContent launcher) {
+        return render(access, launcher, null);
+    }
+
+    public RenderModule render(
+            RenderModule.Access access, RenderModule.LauncherContent launcher, RenderModule.Playhead playhead) {
         return new RenderModule(
                 scheduler,
                 window,
@@ -637,6 +642,7 @@ public final class TestServices {
                 port(access, natives.render()),
                 holds,
                 launcher,
+                playhead,
                 "t");
     }
 
