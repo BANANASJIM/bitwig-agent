@@ -467,7 +467,7 @@ class ListenSpanArgs(StatusArgs):
     beatsPerBar: Annotated[float, Field(ge=1, le=32)] = omitted(description="Beats per bar (default 4).")
     offsetBeats: Beat = omitted(description="The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in).")
     fadeMs: Annotated[float, Field(ge=0, le=FADE_MAX_MS)] = omitted(
-        description="Fade length in ms (excerpt: linear fade in and out at the edges, default 0; ab: equal-power crossfade centered on each switch and fade at the edges, default 20)."
+        description="Fade length in ms (excerpt: linear fade in and out at the edges, default 0; ab: crossfade centered on each switch and fade at the edges, default 20)."
     )
     outPath: Nonempty = Field(
         description="Absolute .wav path to write, or an existing directory (the file name is then derived from the inputs)."
@@ -520,6 +520,18 @@ class AudioAbArgs(ListenSpanArgs):
     )
     gain: Literal["fixed", "segment"] = omitted(
         description="fixed (default): one gain for all of b, from the integrated loudness of both over the whole span; segment: each b segment is matched to the a segment at the same time."
+    )
+    mode: Literal["alternate", "replay"] = omitted(
+        description="alternate (default): the music runs on and each segment switches file. replay: each segment plays from a, then again from b, so both sides of a switch are the same music (the output is twice the span)."
+    )
+    crossfade: Literal["linear", "equal_power"] = omitted(
+        description="linear (default; two versions of one mix are correlated, so the sum keeps the level) or equal_power (sin/cos; lifts the level of correlated material by up to 3 dB mid-fade)."
+    )
+    aOffsetSeconds: Annotated[float, Field(ge=-3600, le=3600)] = omitted(
+        description="Span time t is at t + this in a (default 0), to align renders with different lead-ins; seconds."
+    )
+    bOffsetSeconds: Annotated[float, Field(ge=-3600, le=3600)] = omitted(
+        description="Span time t is at t + this in b (default 0); b delayed by 0.5 s needs 0.5."
     )
     blind: OnlyTrue = omitted(
         description="Randomize which render is X and which Y; the result and the audio name only X and Y, the mapping is in the manifest file."
@@ -582,14 +594,15 @@ AUDIO_AB_DESCRIPTION = (
     "Offline (no Bitwig; the optional audio extra): one WAV that switches between two renders of the same music on bar boundaries, "
     "level-matched, for a listening A/B. The shared span (startSeconds/endSeconds or startBar/endBar, as audio.excerpt) is cut into "
     "segments of segmentBars (default 4, needs bpm or tempoChanges) or segmentSeconds; segment 1 plays a, segment 2 plays b, and so on, "
-    "all at the same musical time, so the output is as long as the span. Switches are equal-power crossfades of fadeMs (default 20) centered "
-    "on the boundary. Loudness is the integrated BS.1770 loudness audio.analyze measures: gain fixed (default) = one gain for all of b "
+    "all at the same musical time (mode replay plays each segment from a, then from b), with every edge computed from the exact span start and rounded to a frame once. "
+    "Switches are linear (default) or equal_power crossfades of fadeMs (default 20) centered on the boundary; aOffsetSeconds/bOffsetSeconds align renders with different lead-ins. "
+    "Segments are counted from the span start. Loudness is the integrated BS.1770 loudness audio.analyze measures: gain fixed (default) = one gain for all of b "
     "(a's loudness minus b's over the whole span), segment = each b segment matched to a's segment. a and b need the same sample rate and "
-    "channel count and must cover the span (else invalid_params); silence or a segment under 0.4 s cannot be matched (invalid_params). "
+    "channel count and must cover the span (else invalid_params); silence in the whole span, or in a segment with gain segment, or a segment under 0.4 s with gain segment, cannot be matched (invalid_params naming it; fixed gain reports lufs null for such a segment); result warnings lists a peak above full scale. "
     "blind=true randomizes whether a or b is X, labels the segments X and Y, and keeps the mapping out of the result: it is only in the "
     "manifest file (outPath with .json). The manifest is written next to the WAV and is also the result's content when not blind: "
-    "segments[{index, label, file, outStartSeconds, outEndSeconds, sourceStartSeconds, sourceEndSeconds, gainDb (applied), lufs (the segment's source, before the gain)}], loudness "
-    "{aLufs, bLufs}, gain mode, fadeMs, peakDbfs of the output. The WAV is 32-bit float (no clipping from the gain) and verified by "
+    "segments[{index, label, file, outStartFrame, outEndFrame, sourceStartFrame, sourceEndFrame, outStartSeconds, outEndSeconds, sourceStartSeconds, sourceEndSeconds, gainDb (applied), lufs (the segment's source, before the gain)}], loudness "
+    "{aLufs, bLufs}, gain mode, fadeMs, mode, crossfade, peakDbfs of the output and warnings. The WAV is 32-bit float (no clipping from the gain) and verified by "
     "reading it back as audio.excerpt does. Existing files are refused unless overwrite."
 )
 

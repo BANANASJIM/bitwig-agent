@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import math
+import os
 import random
 import struct
-from collections.abc import Mapping, Sequence
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import soundfile as sf
@@ -27,6 +30,9 @@ from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol.base import Verification
 
 MIN_SEGMENTS = 2
+MAX_SEGMENTS = 10000
+LOUDNESS_GATE_SECONDS = loudness.SUB_BLOCK_SECONDS * loudness.MOMENTARY_SUB
+FULL_SCALE = 1.0
 NAMES = ("a", "b")
 __all__ = ["WavError", "ab", "excerpt"]
 SUBTYPE = "FLOAT"
@@ -64,8 +70,8 @@ def _bar_fields(tempo: TempoMap | None, meter: ConstantMeter, start: float, end:
     return {"startBar": rounded(meter.bar_of(tempo.beat(start))), "endBar": rounded(meter.bar_of(tempo.beat(end)))}
 
 
-def _target(out_path: str, name: str, overwrite: bool) -> Path:
-    """The file to write: out_path itself (a .wav) or name inside it (a directory); refused when it exists."""
+def _target(out_path: str, name: str) -> Path:
+    """The WAV to write: out_path itself (a .wav) or name inside it (a directory)."""
     path = Path(out_path)
     if path.is_dir():
         path /= name
@@ -73,19 +79,28 @@ def _target(out_path: str, name: str, overwrite: bool) -> Path:
         raise invalid("outPath must end in .wav or be an existing directory")
     if not path.parent.is_dir():
         raise invalid(f"{path.parent} is not a directory")
-    if path.exists() and not overwrite:
-        raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it")
     return path
 
 
-def _ramp(length: int) -> Block:
-    """Equal-power rise of length samples; its reverse is the complementary fall (sin² + cos² = 1)."""
-    return np.sin((np.arange(length) + 0.5) / length * np.pi / 2) if length else np.zeros(0)
+def _check_free(paths: Sequence[Path], overwrite: bool) -> None:
+    """Every target is refused before anything is written: a directory always, an existing file without overwrite."""
+    for path in paths:
+        if path.is_dir():
+            raise invalid(f"{path} is a directory")
+        if path.exists() and not overwrite:
+            raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it")
+
+
+def _ramp(length: int, crossfade: str = "linear") -> Block:
+    """Rise of length samples at the sample centers; its reverse is the complementary fall (linear: sums to 1,
+    equal_power: sin² + cos² = 1)."""
+    x = (np.arange(length) + 0.5) / length if length else np.zeros(0)
+    return np.sin(x * np.pi / 2) if crossfade == "equal_power" else x
 
 
 def check_wav(path: Path, frames: int, channels: int, rate: int) -> str | None:
     """Why the file at path is not the WAV that was written (None when RIFF size, chunks, data size and the decoder's
-    frame count all agree), reading the header itself and not only through libsndfile."""
+    frame count and 32-bit float subtype all agree), reading the header itself and not only through libsndfile."""
     size = path.stat().st_size
     with path.open("rb") as handle:
         riff, total, kind = RIFF_HEADER.unpack(handle.read(RIFF_HEADER.size))
@@ -102,25 +117,64 @@ def check_wav(path: Path, frames: int, channels: int, rate: int) -> str | None:
     if data != frames * channels * SAMPLE_BYTES:
         return f"data chunk holds {data} bytes, expected {frames * channels * SAMPLE_BYTES}"
     info = sf.info(path)
-    if (info.frames, info.channels, info.samplerate) != (frames, channels, rate):
-        return f"decoder reads {info.frames} frames, {info.channels} channels at {info.samplerate} Hz"
+    if (info.frames, info.channels, info.samplerate, info.subtype) != (frames, channels, rate, SUBTYPE):
+        return f"decoder reads {info.frames} frames, {info.channels} channels at {info.samplerate} Hz as {info.subtype}"
     return None
 
 
-def write_verified(path: Path, block: Block, rate: int, overwrite: bool) -> None:
-    """Write block (frames x channels) beside path, verify it, then move it into place; a file that fails the check
-    is deleted and the call fails."""
-    if path.exists() and not overwrite:
-        raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it")
-    part = path.with_name(f".{path.name}.part")
+def _stage(path: Path, write: Callable[[Path], object]) -> Path:
+    """Run write on a new unique file beside path and return it; only this call's file is ever removed."""
+    handle, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".part")
+    os.close(handle)
+    staged = Path(name)
     try:
-        sf.write(part, block, rate, format="WAV", subtype=SUBTYPE)
-        problem = check_wav(part, len(block), block.shape[1], rate)
+        write(staged)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+    return staged
+
+
+def _stage_wav(path: Path, block: Block, rate: int) -> Path:
+    def write(staged: Path) -> None:
+        sf.write(staged, block, rate, format="WAV", subtype=SUBTYPE)
+        problem = check_wav(staged, len(block), block.shape[1], rate)
         if problem is not None:
             raise bridge_error("job_failed", f"The written WAV failed its readback and was deleted: {problem}")
-        part.replace(path)
+
+    return _stage(path, write)
+
+
+def _place(staged: Path, path: Path, overwrite: bool) -> None:
+    """Move a staged file to path: replacing it with overwrite, else only if nothing appeared there meanwhile."""
+    if overwrite:
+        staged.replace(path)
+        return
+    try:
+        os.link(staged, path)
+    except FileExistsError as exc:
+        raise bridge_error("target_exists", f"{path} exists; pass overwrite: true to replace it") from exc
     finally:
-        part.unlink(missing_ok=True)
+        staged.unlink(missing_ok=True)
+
+
+def publish(files: Sequence[tuple[Path, Path]], overwrite: bool) -> None:
+    """Place each (staged, target) pair; a failure removes this call's temporaries and any target it newly created,
+    so a WAV never stays without its manifest."""
+    created: list[Path] = []
+    try:
+        for staged, path in files:
+            existed = path.exists()
+            _place(staged, path, overwrite)
+            if not existed:
+                created.append(path)
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for staged, _ in files:
+            staged.unlink(missing_ok=True)
 
 
 def _resolve(source: Source, args: Mapping[str, Any], tempo: TempoMap | None, meter: ConstantMeter) -> Section:
@@ -133,7 +187,7 @@ def _resolve(source: Source, args: Mapping[str, Any], tempo: TempoMap | None, me
 
 
 def _fade(block: Block, frames: int) -> None:
-    """Rise and fall of up to frames at the two edges of block (frames x channels), in place."""
+    """Linear rise and fall of up to frames at the two edges of block (frames x channels), in place."""
     length = min(frames, len(block) // 2)
     up = _ramp(length)[:, None]
     block[:length] *= up
@@ -157,8 +211,10 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     _fade(block, round(args.get("fadeMs", 0.0) / 1000 * rate))
     start, end = first / rate, last / rate
     name = f"{Path(args['path']).stem}-excerpt-{start:.3f}-{end:.3f}-{mode}.wav"
-    path = _target(args["outPath"], name, args.get("overwrite", False))
-    write_verified(path, block, rate, args.get("overwrite", False))
+    path = _target(args["outPath"], name)
+    overwrite = args.get("overwrite", False)
+    _check_free([path], overwrite)
+    publish([(_stage_wav(path, block, rate), path)], overwrite)
     return {
         "outcome": "applied",
         "verification": Verification.FILE_READBACK,
@@ -178,130 +234,200 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _lufs(channels: Sequence[Signal], lo: int, hi: int, rate: int) -> float | None:
+    """Integrated loudness of frames lo..hi; None under the 400 ms gate block or when nothing passes the gates."""
+    if hi - lo < math.ceil(LOUDNESS_GATE_SECONDS * rate):
+        return None
+    return loudness.integrated_lufs([c[lo:hi] for c in channels], rate)
+
+
 def _measure(channels: Sequence[Signal], lo: int, hi: int, rate: int, what: str) -> float:
-    value = loudness.integrated_lufs([c[lo:hi] for c in channels], rate)
+    value = _lufs(channels, lo, hi, rate)
     if value is None:
-        raise invalid(f"{what} is too short or too quiet to measure its loudness (BS.1770 needs 0.4 s above -70 LUFS)")
+        raise invalid(
+            f"{what} cannot be loudness-matched: it is under {LOUDNESS_GATE_SECONDS:g} s or silent (BS.1770 needs 0.4 s above -70 LUFS)"
+        )
     return value
 
 
-def _segment_bounds(
-    args: Mapping[str, Any], tempo: TempoMap | None, meter: ConstantMeter, span: tuple[int, int], rate: int
+def _segment_edges(
+    args: Mapping[str, Any], tempo: TempoMap | None, meter: ConstantMeter, rate: int, fade_ms: float
 ) -> list[int]:
-    """Segment edges in source frames from the span start to its end, on bar lines counted from the span start."""
-    first, last = span
+    """Segment edges as frames in span time, each rounded once from its exact position: the span start and every
+    segment length counted from the unrounded start, bar lines in beats when a tempo places them."""
+    start, end = _bound(args, "start", meter), _bound(args, "end", meter)
+    first, last = round(start.seconds(tempo) * rate), round(end.seconds(tempo) * rate)
     if "segmentSeconds" in args:
+        start_s = start.seconds(tempo)
 
         def at(k: int) -> float:
-            return k * float(args["segmentSeconds"])
+            return start_s + k * float(args["segmentSeconds"])
     else:
         assert tempo is not None  # the schema requires bpm or tempoChanges with segmentBars or its default
-        beat = tempo.beat(first / rate)
+        beat = start.beat(tempo)
         step = args.get("segmentBars", DEFAULT_SEGMENT_BARS) * meter.beats_per_bar
 
         def at(k: int) -> float:
-            return tempo.seconds(beat + k * step) - first / rate
+            return tempo.seconds(beat + k * step)
 
-    edges, k = [], 0
-    while (edge := first + round(at(k) * rate)) < last:
+    shortest = max(1, round(fade_ms / 1000 * rate))
+    edges = [first]
+    while (edge := round(at(len(edges)) * rate)) < last:
+        if edge - edges[-1] < shortest or len(edges) >= MAX_SEGMENTS:
+            raise invalid(f"segments must be at least fadeMs (and one frame) long and at most {MAX_SEGMENTS}")
         edges.append(edge)
-        k += 1
+    if last - edges[-1] < shortest or len(edges) < MIN_SEGMENTS:
+        raise invalid("the span must hold at least two segments, each at least fadeMs long")
     return [*edges, last]
 
 
-def _gains(args: Mapping[str, Any], a: Source, b: Source, bounds: list[int]) -> tuple[float, float, list[float]]:
-    """(a's loudness, b's loudness, gain of b in dB) over the span, and b's gain in each segment."""
-    rate = a.rate
-    span = (bounds[0], bounds[-1])
-    a_lufs = _measure(a.channels, *span, rate, "the span of a")
-    b_lufs = _measure(b.channels, *span, rate, "the span of b")
+def _pieces(mode: str, edges: Sequence[int]) -> list[tuple[int, int, int, int]]:
+    """(segment index, position in the pair, lo, hi) in playing order: alternate switches at each edge, replay plays
+    the same segment from the first and then the second."""
+    segments = list(pairwise(edges))
+    if mode == "replay":
+        return [(k, pos, lo, hi) for k, (lo, hi) in enumerate(segments) for pos in (0, 1)]
+    return [(k, k % 2, lo, hi) for k, (lo, hi) in enumerate(segments)]
+
+
+def _gains(
+    args: Mapping[str, Any], files: Sequence[Source], offsets: Sequence[int], edges: Sequence[int]
+) -> tuple[float, float, list[float]]:
+    """(a's loudness, b's loudness) over the span and b's gain in dB per segment, from the integrated loudness."""
+    rate = files[0].rate
+    whole = [
+        _measure(f.channels, edges[0] + o, edges[-1] + o, rate, f"the span of {name}")
+        for f, o, name in zip(files, offsets, NAMES, strict=True)
+    ]
     if args.get("gain", "fixed") == "fixed":
-        return a_lufs, b_lufs, [a_lufs - b_lufs] * (len(bounds) - 1)
-    pairs = pairwise(bounds)
+        return whole[0], whole[1], [whole[0] - whole[1]] * (len(edges) - 1)
     return (
-        a_lufs,
-        b_lufs,
+        whole[0],
+        whole[1],
         [
-            _measure(a.channels, lo, hi, rate, f"segment {k + 1} of a")
-            - _measure(b.channels, lo, hi, rate, f"segment {k + 1} of b")
-            for k, (lo, hi) in enumerate(pairs)
+            _measure(files[0].channels, lo + offsets[0], hi + offsets[0], rate, f"segment {k + 1} of a")
+            - _measure(files[1].channels, lo + offsets[1], hi + offsets[1], rate, f"segment {k + 1} of b")
+            for k, (lo, hi) in enumerate(pairwise(edges))
         ],
     )
 
 
-def _mix(
-    files: Sequence[Source], order: Sequence[int], gains: Sequence[float], bounds: list[int], fade_ms: float
-) -> Block:
-    """The output: segment k plays files[order[k % 2]] at its source time with its gain, equal-power crossfaded
-    over fade_ms centered on each switch, with the same fade at the two ends."""
-    rate = files[0].rate
-    first, last = bounds[0], bounds[-1]
-    total = last - first
-    edge = round(fade_ms / 1000 * rate)
-    half = edge // 2
-    out = np.zeros((total, len(files[0].channels)))
-    for k, (lo, hi) in enumerate(pairwise(bounds)):
-        begin = 0 if k == 0 else lo - first - half
-        end = total if hi == last else hi - first + half
-        envelope = np.ones(end - begin)
-        up = _ramp(edge if k == 0 else 2 * half)
-        down = _ramp(edge if hi == last else 2 * half)[::-1]
-        envelope[: len(up)] *= up
-        envelope[len(envelope) - len(down) :] *= down
-        side = files[order[k % 2]]
-        gain = 10 ** (gains[k] / 20) if order[k % 2] else 1.0
-        for c, channel in enumerate(side.channels):
-            out[begin:end, c] += channel[first + begin : first + end] * envelope * gain
+def _read(channel: Signal, lo: int, hi: int) -> Block:
+    """Frames lo..hi of channel, zeros where the file does not reach."""
+    out = np.zeros(hi - lo)
+    begin, end = max(lo, 0), min(hi, len(channel))
+    if end > begin:
+        out[begin - lo : end - lo] = channel[begin:end]
     return out
 
 
+class Setup(NamedTuple):
+    """How the pieces are played: the file at each pair position, each file's offset, b's gain per segment, the
+    crossfade length in ms and its kind."""
+
+    order: Sequence[int]
+    offsets: Sequence[int]
+    gains: Sequence[float]
+    fade_ms: float
+    kind: str
+
+
+def _mix(files: Sequence[Source], plan: Sequence[tuple[int, int, int, int]], setup: Setup) -> Block:
+    """The output: each piece of the plan plays files[order[pos]] at its span time (plus that file's offset) with
+    its gain, crossfaded over fade_ms centered on each switch, with an edge fade of the same length at the two ends."""
+    order, offsets, gains, fade_ms, kind = setup
+    rate = files[0].rate
+    edge = round(fade_ms / 1000 * rate)
+    half = edge // 2
+    total = sum(hi - lo for _, _, lo, hi in plan)
+    out = np.zeros((total, len(files[0].channels)))
+    position = 0
+    for n, (k, pos, lo, hi) in enumerate(plan):
+        file = order[pos]
+        begin = 0 if n == 0 else position - half
+        end = total if n == len(plan) - 1 else position + hi - lo + half
+        envelope = np.ones(end - begin)
+        up = _ramp(edge if n == 0 else 2 * half, kind)
+        down = _ramp(edge if n == len(plan) - 1 else 2 * half, kind)[::-1]
+        envelope[: len(up)] *= up
+        envelope[len(envelope) - len(down) :] *= down
+        gain = 10 ** (gains[k] / 20) if file else 1.0
+        source = lo - position + offsets[file]
+        for c, channel in enumerate(files[file].channels):
+            out[begin:end, c] += _read(channel, source + begin, source + end) * envelope * gain
+        position += hi - lo
+    return out
+
+
+def _frames_of(source: Source, offset: int, edges: Sequence[int]) -> bool:
+    return edges[0] + offset >= 0 and edges[-1] + offset <= source.frames
+
+
 def ab(args: Mapping[str, Any]) -> dict[str, Any]:
-    a, b = load(args["a"]), load(args["b"])
+    files = (load(args["a"]), load(args["b"]))
+    a, b = files
     if (a.rate, len(a.channels)) != (b.rate, len(b.channels)):
         raise invalid(
             f"a and b differ: {a.rate} Hz x {len(a.channels)} channels against {b.rate} Hz x {len(b.channels)}"
         )
     rate = a.rate
     tempo, meter = _tempo_and_meter(args)
-    bounds_s = [_bound(args, side, meter).seconds(tempo) for side in ("start", "end")]
-    if bounds_s[0] < 0 or bounds_s[1] > min(a.frames, b.frames) / rate:
-        raise invalid(
-            f"the span {bounds_s[0]:g}-{bounds_s[1]:g} s must lie inside both files ({min(a.frames, b.frames) / rate:g} s)"
-        )
-    span = (round(bounds_s[0] * rate), round(bounds_s[1] * rate))
-    bounds = _segment_bounds(args, tempo, meter, span, rate)
     fade_ms = args.get("fadeMs", DEFAULT_AB_FADE_MS)
-    if len(bounds) <= MIN_SEGMENTS or min(np.diff(bounds)) < fade_ms / 1000 * rate:
-        raise invalid("the span must hold at least two segments, each at least fadeMs long")
-    a_lufs, b_lufs, gains = _gains(args, a, b, bounds)
+    edges = _segment_edges(args, tempo, meter, rate, fade_ms)
+    offsets = [round(args.get(f"{n}OffsetSeconds", 0.0) * rate) for n in NAMES]
+    for name, source, offset in zip(NAMES, files, offsets, strict=True):
+        if not _frames_of(source, offset, edges):
+            raise invalid(
+                f"the span (frames {edges[0]}-{edges[-1]}, offset {offset}) must lie inside {name} ({source.frames} frames)"
+            )
+    mode = args.get("mode", "alternate")
+    gain_mode = args.get("gain", "fixed")
+    a_lufs, b_lufs, gains = _gains(args, files, offsets, edges)
+    plan = _pieces(mode, edges)
     blind = args.get("blind", False)
     order = random.Random(args.get("seed")).choice(([0, 1], [1, 0])) if blind else [0, 1]
-    files = (a, b)
-    out = _mix(files, order, gains, bounds, fade_ms)
+    out = _mix(files, plan, Setup(order, offsets, gains, fade_ms, args.get("crossfade", "linear")))
     overwrite = args.get("overwrite", False)
-    path = _target(args["outPath"], f"{Path(args['a']).stem}-vs-{Path(args['b']).stem}-ab.wav", overwrite)
+    path = _target(args["outPath"], f"{Path(args['a']).stem}-vs-{Path(args['b']).stem}-ab.wav")
     manifest_path = path.with_suffix(".json")
-    if manifest_path.exists() and not overwrite:
-        raise bridge_error("target_exists", f"{manifest_path} exists; pass overwrite: true to replace it")
     labels = ("X", "Y") if blind else ("A", "B")
-    rows = [
-        {
-            "index": k + 1,
-            "label": labels[k % 2],
-            "file": args[NAMES[order[k % 2]]],
-            "outStartSeconds": rounded((lo - bounds[0]) / rate),
-            "outEndSeconds": rounded((hi - bounds[0]) / rate),
-            "sourceStartSeconds": rounded(lo / rate),
-            "sourceEndSeconds": rounded(hi / rate),
-            "gainDb": round(gains[k], 3) if order[k % 2] else 0.0,
-            "lufs": round(_measure(files[order[k % 2]].channels, lo, hi, rate, f"segment {k + 1}"), 2),
-        }
-        for k, (lo, hi) in enumerate(pairwise(bounds))
-    ]
+    rows = []
+    position = 0
+    for n, (k, pos, lo, hi) in enumerate(plan):
+        file = order[pos]
+        shifted = (lo + offsets[file], hi + offsets[file])
+        lufs = _lufs(files[file].channels, *shifted, rate)
+        rows.append(
+            {
+                "index": n + 1,
+                "label": labels[pos],
+                "file": args[NAMES[file]],
+                "outStartSeconds": rounded(position / rate),
+                "outEndSeconds": rounded((position + hi - lo) / rate),
+                "outStartFrame": position,
+                "outEndFrame": position + hi - lo,
+                "sourceStartFrame": shifted[0],
+                "sourceEndFrame": shifted[1],
+                "sourceStartSeconds": rounded(shifted[0] / rate),
+                "sourceEndSeconds": rounded(shifted[1] / rate),
+                "gainDb": round(gains[k], 3) if file else 0.0,
+                "lufs": None if lufs is None else round(lufs, 2),
+            }
+        )
+        position += hi - lo
+    peak = float(np.max(np.abs(out)))
+    warnings = (
+        [f"The output peaks at {loudness.db(peak)} dBFS, above full scale: a fixed-point player will clip it."]
+        if peak > FULL_SCALE
+        else []
+    )
     manifest = {
         "path": str(path),
+        "mode": mode,
+        "crossfade": args.get("crossfade", "linear"),
         "labels": {label: args[NAMES[order[i]]] for i, label in enumerate(labels)},
-        "gain": args.get("gain", "fixed"),
+        "gain": gain_mode,
+        "offsetsSeconds": {n: rounded(o / rate) for n, o in zip(NAMES, offsets, strict=True)},
         "loudness": {
             "aLufs": round(a_lufs, 2),
             "bLufs": round(b_lufs, 2),
@@ -309,22 +435,30 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         },
         "fadeMs": fade_ms,
         "segments": rows,
-        "startSeconds": rounded(bounds[0] / rate),
-        "endSeconds": rounded(bounds[-1] / rate),
-        **_bar_fields(tempo, meter, bounds[0] / rate, bounds[-1] / rate),
+        "startSeconds": rounded(edges[0] / rate),
+        "endSeconds": rounded(edges[-1] / rate),
+        **_bar_fields(tempo, meter, edges[0] / rate, edges[-1] / rate),
         "channels": len(a.channels),
         "sampleRate": rate,
         "frames": len(out),
-        "peakDbfs": loudness.db(float(np.max(np.abs(out)))),
+        "peakDbfs": loudness.db(peak),
+        "warnings": warnings,
     }
-    write_verified(path, out, rate, overwrite)
-    manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    _check_free([path, manifest_path], overwrite)
+    publish(
+        [
+            (_stage_wav(path, out, rate), path),
+            (
+                _stage(manifest_path, lambda p: p.write_text(json.dumps(manifest, indent=1), encoding="utf-8")),
+                manifest_path,
+            ),
+        ],
+        overwrite,
+    )
+    hidden = ("file", "gainDb", "lufs", "sourceStartFrame", "sourceEndFrame", "sourceStartSeconds", "sourceEndSeconds")
     shown = (
-        {k: v for k, v in manifest.items() if k not in ("labels", "loudness", "gain")}
-        | {
-            "segments": [{k: v for k, v in r.items() if k not in ("file", "gainDb", "lufs")} for r in rows],
-            "blind": True,
-        }
+        {k: v for k, v in manifest.items() if k not in ("labels", "loudness", "gain", "offsetsSeconds")}
+        | {"segments": [{k: v for k, v in r.items() if k not in hidden} for r in rows], "blind": True}
         if blind
         else manifest
     )

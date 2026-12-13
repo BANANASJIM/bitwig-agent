@@ -66,6 +66,7 @@ def test_excerpt_fades_clamps_and_refuses_overwrite(tmp_path):
     data = sf.read(out)[0]
     assert result["endClamped"]
     assert result["endFrame"] == 8 * BAR
+    assert data[399, 0] / tone(2, -6, rate=RATE)[399] == pytest.approx(399.5 / 800)
     assert abs(data[0, 0]) < 0.01
     assert abs(data[-1, 0]) < 0.01
     assert np.allclose(
@@ -131,7 +132,16 @@ def test_ab_crossfade_is_equal_power(tmp_path):
     a = wav(tmp_path / "a.wav", np.ones(8 * BAR), np.ones(8 * BAR))
     b = wav(tmp_path / "b.wav", np.ones(8 * BAR), np.ones(8 * BAR))
     result = call(
-        "audio.ab", a=a, b=b, startBar=1, endBar=9, segmentBars=2, fadeMs=100, outPath=str(tmp_path / "ab.wav"), **TEMPO
+        "audio.ab",
+        a=a,
+        b=b,
+        startBar=1,
+        endBar=9,
+        segmentBars=2,
+        fadeMs=100,
+        crossfade="equal_power",
+        outPath=str(tmp_path / "ab.wav"),
+        **TEMPO,
     )
     out = sf.read(result["path"], always_2d=True)[0][:, 0]
     switch = 4 * RATE
@@ -194,7 +204,188 @@ def test_ab_refuses_what_it_cannot_match(tmp_path):
         call(
             "audio.ab", a=a, b=silent, startSeconds=0, endSeconds=16, segmentSeconds=4, outPath=str(tmp_path / "x.wav")
         )
-    with pytest.raises(BridgeError, match="inside both files"):
+    with pytest.raises(BridgeError, match="must lie inside"):
         call("audio.ab", a=a, b=b, startSeconds=0, endSeconds=99, segmentSeconds=4, outPath=str(tmp_path / "x.wav"))
     with pytest.raises(BridgeError, match="two segments"):
         call("audio.ab", a=a, b=b, startSeconds=0, endSeconds=3, segmentSeconds=4, outPath=str(tmp_path / "x.wav"))
+
+
+HI = 48000
+
+
+def hi_wav(path, samples, rate=HI):
+    sf.write(path, np.stack([samples, samples], axis=1), rate, subtype="FLOAT")
+    return str(path)
+
+
+def frames_of(result):
+    return [r["sourceStartFrame"] for r in result["segments"]] + [result["segments"][-1]["sourceEndFrame"]]
+
+
+def test_segment_edges_come_from_the_unrounded_start(tmp_path):
+    both = hi_wav(tmp_path / "a.wav", tone(19, rate=HI))
+    result = call("audio.ab", a=both, b=both, bpm=174, startBar=6, endBar=14, outPath=str(tmp_path / "ab.wav"))
+    assert frames_of(result) == [331034, 595862, 860690]
+    changes = {"tempoChanges": [[0, 174], [32, 126]], "offsetBeats": -1}
+    result = call("audio.ab", a=both, b=both, startBar=4, endBar=12, outPath=str(tmp_path / "ab2.wav"), **changes)
+    assert frames_of(result) == [215172, 480000, 820493]
+
+
+def test_the_range_is_checked_in_frames_like_the_slice(tmp_path):
+    sine = tone(12, rate=HI)
+    exact = hi_wav(tmp_path / "e.wav", sine[:529655])
+    short = hi_wav(tmp_path / "s.wav", sine[:529654])
+    args = {"bpm": 174, "startBar": 1, "endBar": 9, "outPath": str(tmp_path / "ab.wav")}
+    assert call("audio.ab", a=exact, b=exact, **args)["frames"] == 529655
+    with pytest.raises(BridgeError, match="must lie inside"):
+        call("audio.ab", a=short, b=exact, **args)
+
+
+def test_a_short_tail_is_refused_with_gain_segment_and_null_with_fixed(tmp_path):
+    both = hi_wav(tmp_path / "a.wav", tone(3, rate=HI))
+    args = {
+        "a": both,
+        "b": both,
+        "startSeconds": 0,
+        "endSeconds": 2.05,
+        "segmentSeconds": 1,
+        "outPath": str(tmp_path / "x.wav"),
+    }
+    result = call("audio.ab", **args)
+    assert result["segments"][-1]["lufs"] is None
+    with pytest.raises(BridgeError, match="segment 3 of a"):
+        call("audio.ab", gain="segment", overwrite=True, **args)
+
+
+def test_a_silent_segment_gives_the_same_outcome_for_every_blind_seed(tmp_path):
+    a = hi_wav(tmp_path / "a.wav", tone(4, rate=HI))
+    quiet = tone(4, rate=HI)
+    quiet[HI : 2 * HI] = 0
+    b = hi_wav(tmp_path / "b.wav", quiet)
+    nulls = 0
+    for seed in range(6):
+        result = call(
+            "audio.ab",
+            a=a,
+            b=b,
+            startSeconds=0,
+            endSeconds=4,
+            segmentSeconds=1,
+            blind=True,
+            seed=seed,
+            outPath=str(tmp_path / f"{seed}.wav"),
+        )
+        assert result["outcome"] == "applied"
+        manifest = json.loads((tmp_path / f"{seed}.json").read_text(encoding="utf-8"))
+        nulls += sum(row["lufs"] is None for row in manifest["segments"])
+    assert nulls > 0
+
+
+def test_existing_files_survive_and_a_failed_manifest_leaves_no_wav(tmp_path):
+    a, b = pair(tmp_path)
+    (tmp_path / ".out.wav.part").write_text("keep", encoding="utf-8")
+    (tmp_path / "out.json").write_text("old", encoding="utf-8")
+    args = {"a": a, "b": b, "startSeconds": 0, "endSeconds": 16, "segmentSeconds": 4}
+    with pytest.raises(BridgeError):
+        call("audio.ab", outPath=str(tmp_path / "out.wav"), **args)
+    assert (tmp_path / "out.json").read_text(encoding="utf-8") == "old"
+    assert not (tmp_path / "out.wav").exists()
+    (tmp_path / "out.json").unlink()
+    call("audio.ab", outPath=str(tmp_path / "out.wav"), **args)
+    assert (tmp_path / ".out.wav.part").read_text(encoding="utf-8") == "keep"
+    (tmp_path / "bad.json").mkdir()
+    with pytest.raises(BridgeError):
+        call("audio.ab", outPath=str(tmp_path / "bad.wav"), overwrite=True, **args)
+    assert not (tmp_path / "bad.wav").exists()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.endswith(".part")) == [".out.wav.part"]
+
+
+def test_linear_crossfade_of_identical_files_is_the_file_and_equal_power_lifts_it(tmp_path):
+    sine = tone(4, db=-2, rate=HI)
+    both = hi_wav(tmp_path / "a.wav", sine)
+    args = {"a": both, "b": both, "startSeconds": 0, "endSeconds": 4, "segmentSeconds": 1}
+    linear = call("audio.ab", outPath=str(tmp_path / "l.wav"), **args)
+    assert np.allclose(sf.read(linear["path"])[0][960:-960, 0], sine[960:-960], atol=1e-6)
+    assert linear["warnings"] == []
+    lifted = call("audio.ab", crossfade="equal_power", outPath=str(tmp_path / "e.wav"), **args)
+    assert lifted["peakDbfs"] > 0
+    assert "above full scale" in lifted["warnings"][0]
+
+
+def test_tiny_segments_fail_fast(tmp_path):
+    a, b = pair(tmp_path)
+    with pytest.raises(BridgeError, match="at least fadeMs"):
+        call(
+            "audio.ab",
+            a=a,
+            b=b,
+            startBar=1,
+            endBar=9,
+            segmentBars=1e-8,
+            fadeMs=0,
+            outPath=str(tmp_path / "x.wav"),
+            **TEMPO,
+        )
+
+
+def test_a_wav_with_a_pcm_subtype_fails_the_check(tmp_path):
+    path = tmp_path / "x.wav"
+    sf.write(path, np.zeros((100, 1)), RATE, subtype="PCM_32")
+    problem = listen.check_wav(path, 100, 1, RATE)
+    assert problem
+    assert "PCM_32" in problem
+
+
+def pulses(tmp_path, delay):
+    burst = np.zeros(3 * HI)
+    burst[HI + HI // 4 : 2 * HI + HI // 4] = tone(1, rate=HI)
+    shifted = np.roll(burst, delay)
+    return hi_wav(tmp_path / "a.wav", burst), hi_wav(tmp_path / "b.wav", shifted)
+
+
+def test_replay_plays_each_segment_from_a_then_b_and_offsets_align_the_onsets(tmp_path):
+    a, b = pulses(tmp_path, 24000)
+    result = call(
+        "audio.ab",
+        a=a,
+        b=b,
+        startSeconds=0,
+        endSeconds=2,
+        segmentSeconds=1,
+        mode="replay",
+        bOffsetSeconds=0.5,
+        fadeMs=0,
+        outPath=str(tmp_path / "r.wav"),
+    )
+    rows = result["segments"]
+    assert [r["label"] for r in rows] == ["A", "B", "A", "B"]
+    assert [(r["outStartFrame"], r["outEndFrame"]) for r in rows] == [
+        (0, HI),
+        (HI, 2 * HI),
+        (2 * HI, 3 * HI),
+        (3 * HI, 4 * HI),
+    ]
+    assert rows[2]["sourceStartFrame"] + 0 == rows[3]["sourceStartFrame"] - 24000
+    out = sf.read(result["path"])[0][:, 0]
+    onsets = [int(np.argmax(np.abs(out[r["outStartFrame"] : r["outEndFrame"]]) > 0.01)) for r in rows[2:]]
+    assert onsets[0] == onsets[1]
+    assert abs(onsets[0] - HI // 4) <= 2
+
+
+def test_replay_without_offset_shows_the_delay(tmp_path):
+    a, b = pulses(tmp_path, 24000)
+    result = call(
+        "audio.ab",
+        a=a,
+        b=b,
+        startSeconds=0,
+        endSeconds=2,
+        segmentSeconds=1,
+        mode="replay",
+        fadeMs=0,
+        outPath=str(tmp_path / "r.wav"),
+    )
+    out = sf.read(result["path"])[0][:, 0]
+    rows = result["segments"]
+    onsets = [int(np.argmax(np.abs(out[r["outStartFrame"] : r["outEndFrame"]]) > 0.01)) for r in rows[2:]]
+    assert onsets[1] - onsets[0] == 24000
