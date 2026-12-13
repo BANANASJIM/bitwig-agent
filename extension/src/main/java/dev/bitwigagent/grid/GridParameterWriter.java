@@ -411,7 +411,7 @@ public final class GridParameterWriter {
                     Reason.INVALID_PARAMS,
                     field + " must be "
                             + (kind.equals("string")
-                                    ? "a JSON string of at most 1024 UTF-16 units."
+                                    ? "a JSON string of at most " + GridSnapshotReader.MAX_TEXT + " UTF-16 units."
                                     : kind.equals("boolean")
                                             ? "a JSON boolean."
                                             : kind.equals("float")

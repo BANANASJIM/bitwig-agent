@@ -74,8 +74,10 @@ public final class MethodSpecs {
                 defaultPort,
                 maxClipLength,
                 responseGraceMs,
-                pointBeatDivisor;
-        public final double beatGrid, durationResolution, normalizedTolerance, maxCurve;
+                pointBeatDivisor,
+                maxStringUnits,
+                maxSlices;
+        public final double beatGrid, durationResolution, normalizedTolerance, maxCurve, modulatorStepLimit;
 
         private Limits(JsonObject object) {
             trackWindow = integer(object, "trackWindow");
@@ -93,10 +95,13 @@ public final class MethodSpecs {
             maxClipLength = integer(object, "maxClipLength");
             responseGraceMs = integer(object, "responseGraceMs");
             pointBeatDivisor = integer(object, "pointBeatDivisor");
+            maxStringUnits = integer(object, "maxStringUnits");
+            maxSlices = integer(object, "maxSlices");
             beatGrid = object.get("beatGrid").getAsDouble();
             durationResolution = object.get("durationResolution").getAsDouble();
             normalizedTolerance = object.get("normalizedTolerance").getAsDouble();
             maxCurve = object.get("maxCurve").getAsDouble();
+            modulatorStepLimit = object.get("modulatorStepLimit").getAsDouble();
             if (Math.min(Math.min(trackWindow, sceneWindow), Math.min(deviceWindow, sendWindow)) < 1
                     || Math.min(
                                     Math.min(markerWindow, gridModules),
@@ -109,10 +114,13 @@ public final class MethodSpecs {
                     || maxClipLength < 1
                     || responseGraceMs < 2
                     || pointBeatDivisor < 1
+                    || maxStringUnits < 1
+                    || maxSlices < 1
                     || !(beatGrid > 0)
                     || !(durationResolution > 0)
                     || !(normalizedTolerance > 0)
-                    || !(maxCurve > 0)) throw new IllegalStateException("limits must be positive");
+                    || !(maxCurve > 0)
+                    || !(modulatorStepLimit > 0)) throw new IllegalStateException("limits must be positive");
         }
     }
 

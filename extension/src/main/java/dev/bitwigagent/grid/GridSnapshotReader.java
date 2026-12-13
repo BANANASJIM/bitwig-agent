@@ -15,13 +15,13 @@ import java.util.stream.Stream;
 /** Document-thread traversal, independent of version-specific symbol resolution and RPC targeting. */
 public final class GridSnapshotReader implements ParameterResolver.ModuleOwners {
     static final int MAX_MODULES = HostLimits.GRID_MODULES, MAX_CHILDREN = 256, MAX_OPTIONS = 256, MAX_CATALOG = 16384;
-    static final int MAX_ITEMS = 131072, MAX_TEXT = 1024;
+    static final int MAX_ITEMS = 131072, MAX_TEXT = HostLimits.STRING_UNITS;
     /** Step arrays: default exposure when STEPS is unreadable, the full-array cap, and the finite sanity bound for step values (not a per-module range: Pitches are in Grid pitch units, the rest 0..1). */
     static final int STEP_FALLBACK = 64, STEP_FULL = 256;
 
     static final double STEP_MIN = -128.0, STEP_MAX = 128.0;
-    /** The Steps modulator sliders are bipolar -1..1; modulators.steps.set refuses anything outside. */
-    static final double MODULATOR_STEP_LIMIT = 1.0;
+    /** The Steps modulator sliders are bipolar; modulators.steps.set refuses anything outside. */
+    static final double MODULATOR_STEP_LIMIT = HostLimits.MODULATOR_STEP_LIMIT;
 
     public enum Kind {
         MODULE,
@@ -1123,7 +1123,7 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
             throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Native text field is unavailable.");
         String text = (String) value;
         if (text.length() > MAX_TEXT)
-            throw Errors.notApplied(Reason.OUT_OF_BOUNDS, "Native text field exceeds 1024 characters.");
+            throw Errors.notApplied(Reason.OUT_OF_BOUNDS, "Native text field exceeds " + MAX_TEXT + " UTF-16 units.");
         return text;
     }
 

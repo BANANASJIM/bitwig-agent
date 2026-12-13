@@ -8,21 +8,20 @@ from pydantic.config import JsonDict
 
 from bitwig_agent.protocol.annotations import EDIT, SET
 from bitwig_agent.protocol.base import (
-    MAX_STRING_UNITS,
     NOT_RECORDING,
     PROJECT_READY,
     STOPPED,
     TRACK,
-    UTF16_BYTES_PER_UNIT,
     StatusArgs,
     StrictModel,
     ToolSpec,
     Uuid,
     long_timeout,
     omitted,
+    utf16_units,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import GRID_MODULES, LONG_TIMEOUT_MS, REMOTE_PAGE_SLOTS
+from bitwig_agent.protocol.limits import GRID_MODULES, LONG_TIMEOUT_MS, MAX_STRING_UNITS, REMOTE_PAGE_SLOTS
 from bitwig_agent.protocol.refs import (
     DeviceRef,
     GridParameterRef,
@@ -396,7 +395,7 @@ class GridRawWrite(StrictModel):
         if type(value) not in (bool, int, float, str):
             raise ValueError("raw value must be a JSON boolean, number or string, never null")
         if type(value) is str:
-            if len(value.encode("utf-16-le", errors="surrogatepass")) > MAX_STRING_UNITS * UTF16_BYTES_PER_UNIT:
+            if utf16_units(value) > MAX_STRING_UNITS:
                 raise ValueError(f"string value must be at most {MAX_STRING_UNITS} UTF-16 code units")
         elif type(value) is not bool:
             try:
