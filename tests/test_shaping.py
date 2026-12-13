@@ -72,6 +72,8 @@ def test_the_offered_schema_carries_format_and_fields_only_where_they_apply():
         ("tracks.list", {"fields": "name"}, "fields is an array"),
         ("tracks.list", {"fields": [""]}, "fields is an array"),
         ("tracks.list", {"format": "grid"}, "must be one of json, jsonl, csv, tsv"),
+        ("song.view", {"fields": ["x"]}, "song.view has no record list"),
+        ("song.view", {"format": "intent", "fields": ["x"]}, "song.view has no record list"),
         ("arranger.list", {"format": "timeline", "fields": ["name"]}, "fields does not apply to format=timeline"),
     ],
 )
@@ -220,3 +222,24 @@ def test_a_declared_records_path_resolves_on_the_results_this_suite_has():
         records = views.records(name)
         assert records, name
         assert rows.records_at(result, records), f"{name} declares {records}, which its result lacks"
+
+
+def test_fields_are_offered_only_where_a_record_list_exists():
+    assert "fields" not in views.shaping_schema("song.view")
+    assert "format" in views.shaping_schema("song.view")
+    assert not views.takes_fields("song.view")
+    assert views.takes_fields("notes.get")
+    shape = shaping.split("notes.get", {"fields": ["pitch"]})[1]
+    assert shape.fields == ("pitch",)
+    assert shaping.split("song.view", {"format": "intent"})[1].format == "intent"
+    assert shaping.split("song.view", {})[1].plain
+
+
+def test_the_cli_refuses_fields_for_a_method_without_records_and_hints_only_what_applies():
+    inputs = cli.Inputs(lambda: "")
+    view = cli.parse_options("song.view", ["--fields=abc"], inputs).view
+    with pytest.raises(ValueError, match=r"song\.view has no record list"):
+        shaping.check("song.view", view)
+    assert cli.unknown_flag("song.view", "nope").endswith("--timeoutMs, --format")
+    assert cli.unknown_flag("notes.get", "nope").endswith("--timeoutMs, --format, --fields")
+    assert cli.parse_options("notes.get", ["--fields=pitch"], inputs).view.fields == ("pitch",)
