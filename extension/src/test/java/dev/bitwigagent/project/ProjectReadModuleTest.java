@@ -339,6 +339,73 @@ public final class ProjectReadModuleTest {
                         .getAsString());
     }
 
+    @Test
+    void coverageCountsSkippedMutedPagedOutAndUnsupportedClipsAndIsIncomplete() {
+        world(row("lead", false), row("pad", true), row("later", false));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("lead", 4, "audio"));
+        clips.add(clip("pad", 0, "instrument"));
+        clips.add(clip("later", 0, "instrument"));
+        JsonObject coverage = run("{\"limit\":2}").getAsJsonObject("coverage");
+        assertFalse(coverage.get("complete").getAsBoolean());
+        assertEquals(json("{\"offset\":2}"), coverage.getAsJsonObject("next"));
+        JsonObject domains = coverage.getAsJsonObject("domains");
+        assertEquals(json("{\"total\":3,\"read\":2,\"skipped\":{\"paged_out\":1}}"), domains.get("tracks"));
+        assertEquals(json("{\"total\":4,\"read\":4}"), domains.get("clips"));
+        assertEquals(json("{\"total\":3,\"read\":1,\"skipped\":{\"muted\":1,\"paged_out\":1}}"), domains.get("notes"));
+    }
+
+    @Test
+    void coverageIsCompleteWhenEverythingWasRead() {
+        world(row("lead", false));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("lead", 4, "audio"));
+        JsonObject coverage = run("{}").getAsJsonObject("coverage");
+        assertTrue(coverage.get("complete").getAsBoolean());
+        assertFalse(coverage.has("next"));
+        assertEquals(
+                json("{\"total\":1,\"read\":1}"),
+                coverage.getAsJsonObject("domains").get("notes"));
+    }
+
+    @Test
+    void coverageNamesFailedReadsByErrorCode() {
+        world(row("lead", false));
+        answers.put("tracks.get lead", json("{\"error\":true}"));
+        JsonObject coverage = run("{\"include\":[\"mixer\"]}").getAsJsonObject("coverage");
+        assertFalse(coverage.get("complete").getAsBoolean());
+        JsonObject mixer = coverage.getAsJsonObject("domains").getAsJsonObject("mixer");
+        assertEquals(1, mixer.get("total").getAsInt());
+        assertEquals(0, mixer.get("read").getAsInt());
+        assertEquals(
+                1,
+                mixer.getAsJsonObject("failed").entrySet().stream()
+                        .findFirst()
+                        .get()
+                        .getValue()
+                        .getAsInt());
+    }
+
+    @Test
+    void coverageCountsEveryClipNotesFailedWhenTheNoteJobIsRefused() {
+        world(row("lead", false));
+        clips.add(clip("lead", 0, "instrument"));
+        clips.add(clip("lead", 4, "instrument"));
+        notesRefused = Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
+        JsonObject notes =
+                run("{}").getAsJsonObject("coverage").getAsJsonObject("domains").getAsJsonObject("notes");
+        assertEquals(2, notes.get("total").getAsInt());
+        assertEquals(0, notes.get("read").getAsInt());
+        assertEquals(
+                2,
+                notes.getAsJsonObject("failed")
+                        .entrySet()
+                        .iterator()
+                        .next()
+                        .getValue()
+                        .getAsInt());
+    }
+
     private static JsonObject device(String id, String track) {
         JsonObject ref = json("{\"kind\":\"device\",\"id\":\"" + id + "\"}");
         ref.add("track", ref(track));
