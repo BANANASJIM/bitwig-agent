@@ -15,10 +15,10 @@ from typing import Any
 
 from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
 from bitwig_agent.song import chords, diff_mix, diff_notes, suggest
+from bitwig_agent.song.constants import GRID_LEVEL, MIX_LEVEL, NOTES_LEVEL, SONG_LEVEL
 from bitwig_agent.song.findings import Context, Reads, Scope, bars_of, finding, narrowest, within
 
 BPM_TOLERANCE = 0.01
-LEVEL_SONG, LEVEL_BARS, LEVEL_NOTES, LEVEL_MIX = 0, 1, 2, 3
 Check = Callable[[Any, Any], bool]
 
 
@@ -137,16 +137,16 @@ def track_findings(c: Context) -> None:
 def used_names(c: Context) -> list[str]:
     """Every track name the in-scope parts of the intent refer to, in document order, once."""
     names: dict[str, None] = {}
-    if LEVEL_SONG in c.scope.levels:
+    if SONG_LEVEL in c.scope.levels:
         names |= dict.fromkeys(c.intent.get("tracks", {}))
-    if LEVEL_BARS in c.scope.levels:
+    if GRID_LEVEL in c.scope.levels:
         names |= dict.fromkeys(n for bar in c.intent.get("bars", {}).values() for n in bar.get("layers", []))
-    if LEVEL_NOTES in c.scope.levels:
+    if NOTES_LEVEL in c.scope.levels:
         notes = c.intent.get("notes", {})
         names |= dict.fromkeys(n for n in notes if n != "*")
         if "*" in notes:
             names |= dict.fromkeys(t["track"] for t in c.view.get("notes", []))
-    if LEVEL_MIX in c.scope.levels:
+    if MIX_LEVEL in c.scope.levels:
         mix = c.intent.get("mix", {})
         names |= dict.fromkeys(mix)
     return [n for n in names if c.scope.track(n)]
@@ -238,15 +238,15 @@ def bar_findings(c: Context) -> None:
 
 
 def levels_of(c: Context) -> None:
-    if LEVEL_SONG in c.scope.levels:
+    if SONG_LEVEL in c.scope.levels:
         song_findings(c)
         section_findings(c)
         track_findings(c)
-    if LEVEL_BARS in c.scope.levels:
+    if GRID_LEVEL in c.scope.levels:
         bar_findings(c)
-    if LEVEL_NOTES in c.scope.levels:
+    if NOTES_LEVEL in c.scope.levels:
         diff_notes.note_findings(c)
-    if LEVEL_MIX in c.scope.levels:
+    if MIX_LEVEL in c.scope.levels:
         diff_mix.mix_findings(c)
 
 
@@ -280,6 +280,6 @@ def diff(
     levels_of(c)
     found = sorted(c.found.values(), key=lambda f: (f["level"], -(2**31) if f["bar"] is None else f["bar"], f["id"]))
     left_out: list[str] = [
-        k for k in ("mix", "energy") if k in intent and (k == "energy" or LEVEL_MIX not in scope.levels)
+        k for k in ("mix", "energy") if k in intent and (k == "energy" or MIX_LEVEL not in scope.levels)
     ]
     return {"summary": summarize(found, view, left_out), "findings": found}, c.wanted

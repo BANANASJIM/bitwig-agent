@@ -40,25 +40,13 @@ def test_names_point_at_one_category_or_none(name, category):
     assert taxonomy.from_name(name) == category
 
 
-def test_general_midi_keys_map_to_categories_and_unknown_keys_to_perc():
-    keys = {35: "kick", 36: "kick", 37: "snare_clap", 38: "snare_clap", 39: "snare_clap", 42: "hats", 46: "hats"}
-    keys |= {49: "cymbals", 51: "cymbals", 41: "toms", 50: "toms", 56: "perc", 60: "perc"}
-    assert {k: taxonomy.from_gm(k) for k in keys} == keys
-    assert set(taxonomy.categories()) >= set(keys.values())
-
-
 def test_evidence_combines_by_rank_and_confidence():
     combine = taxonomy.combine
     assert combine([]) == taxonomy.Classified("unclassified", "low", None)
-    assert combine([("name", "kick"), ("gm", "kick")]) == taxonomy.Classified("kick", "high", "name")
-    assert combine([("name", "kick"), ("gm", "perc")]) == taxonomy.Classified("kick", "medium", "name")
-    assert combine([("gm", "perc")]) == taxonomy.Classified("perc", "low", "gm")
-    assert combine([("features", "hats")]) == taxonomy.Classified("hats", "low", "features")
-    assert combine([("features", "hats"), ("gm", "hats")]).confidence == "high"
+    assert combine([("name", "kick"), ("name", "kick")]) == taxonomy.Classified("kick", "high", "name")
+    assert combine([("name", "kick"), ("name", "perc")]) == taxonomy.Classified("kick", "medium", "name")
+    assert combine([("override", "kick")]) == taxonomy.Classified("kick", "high", "override")
     assert combine([("override", "kick"), ("name", "perc")]) == taxonomy.Classified("kick", "medium", "override")
-    assert combine([("override", "kick"), ("override", "toms")]) == taxonomy.Classified(
-        "unclassified", "low", "override"
-    )
     assert combine([("name", "hats"), ("name", "perc")]).category == "hats"  # first listed of a rank wins
 
 

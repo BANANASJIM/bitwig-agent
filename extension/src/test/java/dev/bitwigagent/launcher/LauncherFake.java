@@ -1114,7 +1114,6 @@ public final class LauncherFake {
             return dev.bitwigagent.host.TrackFactories.added(before, trackIds());
         }
 
-        /** The id of the track the last slice made. */
         public String lastMade() {
             return made;
         }

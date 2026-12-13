@@ -17,7 +17,7 @@ from fakes import ARRANGER_FRAME, ProjectReads, RunningRender, project_read, tra
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
 from bitwig_agent.analysis_tree.reference import Reference, Source, Stat
-from bitwig_agent.analysis_tree.taxonomy import Classified, categories
+from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.core.invoke import Result, Running, invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
 from bitwig_agent.frontends.cli import exit_code
@@ -789,7 +789,7 @@ def test_the_handler_is_reachable_through_invoke_with_its_arguments_checked(tmp_
 
 def test_the_role_and_category_words_of_the_protocol_are_the_data_files_words():
     assert set(TREE_ROLES) == set(classify.taxonomy.data("role_tokens.json"))
-    assert set(DRUM_CATEGORIES) == set(categories())
+    assert set(DRUM_CATEGORIES) == set(classify.taxonomy.data("drum_taxonomy.json")["tokens"])
 
 
 @pytest.mark.parametrize(

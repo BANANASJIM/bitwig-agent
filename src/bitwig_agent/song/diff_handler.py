@@ -12,10 +12,10 @@ from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, view
 from bitwig_agent.song.chords import ChordError
+from bitwig_agent.song.constants import GRID_LEVEL, LEVELS, MIX_LEVEL, NOTES_LEVEL
 from bitwig_agent.song.findings import Reads, Scope
 from bitwig_agent.song.mix import ref_key
 
-MIX_LEVEL, NOTES_LEVEL, GRID_LEVEL = 3, 2, 1
 ALL_NOTES = 100000  # the most song.view maxNotes takes: a cut view is reported unknown past the cut, never compared
 
 
@@ -58,7 +58,7 @@ def lookup_reads(lookups: dict[str, Any]) -> list[dict[str, str]]:
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     intent = args["intent"]
-    levels = sorted(set(args.get("levels", (0, 1, 2, 3))))
+    levels = sorted(set(args.get("levels", LEVELS)))
     view_for = view_args(intent, args, levels)
     reading = await view.read(client, timeout_ms, view_for["level"] >= MIX_LEVEL)
     song = reading.song

@@ -17,7 +17,8 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from bitwig_agent.grid.bundled import bundled_schema, host_version, shared
+from bitwig_agent.grid.bundled import bundled_schema, host_version
+from bitwig_agent.protocol.shared import shared
 
 
 def main() -> None:

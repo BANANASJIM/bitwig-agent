@@ -58,10 +58,6 @@ def loudness_of(found: Mapping[str, Any]) -> tuple[Mapping[str, Any], str]:
     return scan, SCAN
 
 
-def db(rms: float) -> float:
-    return float(20 * math.log10(rms)) if rms > 0 else -math.inf
-
-
 def attack_ms(windows: list[dict[str, Any]]) -> float:
     """Milliseconds from the start of a note's window to the first of its windows within ATTACK_WITHIN_DB of its
     loudest."""

@@ -18,6 +18,7 @@ from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import leaf_rule_holds
 from bitwig_agent.protocol.grid import DEVICE as EXAMPLE_DEVICE
 from bitwig_agent.protocol.recipes import BASS_MODULES, BASS_SPEC, BASS_TWEAK
+from bitwig_agent.protocol.shared import shared
 from bitwig_agent.protocol.topics import TOPICS
 
 
@@ -951,7 +952,7 @@ def test_notes_and_pitch_mod_warning():
     assert len(result["notes"]) < 8
 
 
-@pytest.mark.parametrize("version", [host["version"] for host in bundled.shared("host")])
+@pytest.mark.parametrize("version", [host["version"] for host in shared("host")])
 def test_notes_file_is_value_free_and_covers_catalog_types(version):
     notes = bundled.measured_notes(version)
     assert notes["hostVersion"] == version
@@ -959,7 +960,7 @@ def test_notes_file_is_value_free_and_covers_catalog_types(version):
 
 
 def test_grid_data_follows_the_connected_host_and_offline_the_newest():
-    newest = bundled.shared("host")[-1]["version"]
+    newest = shared("host")[-1]["version"]
     assert bundled.bundled_schema()["hostVersion"] == newest
     assert bundled.bundled_schema("0.0.0")["hostVersion"] == newest
     assert bundled.measured_notes("6.1.4")["hostVersion"] == "6.1.4"

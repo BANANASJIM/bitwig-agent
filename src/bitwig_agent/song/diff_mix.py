@@ -25,7 +25,6 @@ from bitwig_agent.song.diff_notes import withhold
 from bitwig_agent.song.findings import Context, finding, span, within
 from bitwig_agent.song.mix import ref_key, source_name
 
-LEVEL_MIX = 3
 POINT_TICK = 1 / POINT_BEAT_DIVISOR
 PARAMETER_DECIMALS = 4  # the automation metric's precision: an intent value is compared at the same one
 SOURCE_KINDS = ("post_fader", "pre_fader", "track_notes")

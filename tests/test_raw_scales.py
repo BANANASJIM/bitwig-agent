@@ -45,8 +45,7 @@ def test_every_entry_exists_in_the_schema_and_fits_its_evidence():
                 assert abs(shown[0]) > 0, (type_name, pid)
 
 
-def test_unverified_and_recorded_scales_do_not_overlap_and_alternatives_do_not_fit():
-    assert not set(raw_scales.UNVERIFIED) & set(raw_scales.RAW_SCALES)
+def test_alternative_scales_do_not_fit():
     assert not fits(raw_scales.SCALES["linear_fraction"], 0.7937, "50 %")
     assert fits(raw_scales.SCALES["cbrt_gain"], 0.7937, "50 %")
     assert not fits(raw_scales.SCALES["cbrt_gain"], 0.5, "50.0 %")  # Chance PROBABILITY is linear

@@ -495,7 +495,6 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
         return read(ref, check);
     }
 
-    /** The track's id, as the clips' refs carry it. */
     public String trackId() {
         return trackId.get();
     }

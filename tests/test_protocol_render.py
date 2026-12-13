@@ -56,7 +56,7 @@ def test_export_audio_and_tracks_bounce_are_strict_long_write_tools():
     assert TOOLS["tracks.bounce"].read_only is False
     assert TOOLS["jobs.get"].read_only is True
     assert TOOLS["export.audio"].max_timeout_ms == TOOLS["tracks.bounce"].max_timeout_ms == 600000
-    assert TOOLS["jobs.get"].default_timeout_ms == 180000
+    assert validate_call("jobs.get", {"id": "j"})[1] == 180000
     assert TOOLS["jobs.get"].max_timeout_ms == 600000
     assert TOOLS["jobs.get"].host_model.model_fields["timeoutMs"].default == 5000
     bad: Any
@@ -125,8 +125,7 @@ def test_the_old_render_names_are_gone():
 
 
 def test_a_full_song_render_and_a_calibrated_analysis_fit_the_default_and_the_ceiling():
-    assert TOOLS["export.audio"].default_timeout_ms == TOOLS["tracks.bounce"].default_timeout_ms == 180000
-    assert TOOLS["project.analyzeTree"].default_timeout_ms == TOOLS["project.analyzeTree"].max_timeout_ms == 600000
+    assert validate_call("project.analyzeTree", {})[1] == TOOLS["project.analyzeTree"].max_timeout_ms == 600000
     assert validate_call("project.analyzeTree", {"calibrate": True, "timeoutMs": 600000})[1] == 600000
     with pytest.raises(ValidationError):
         validate_call("project.analyzeTree", {"timeoutMs": 600001})

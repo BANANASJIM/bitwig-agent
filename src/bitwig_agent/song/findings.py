@@ -15,17 +15,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bitwig_agent.project_analysis.model import Lane, Region
+from bitwig_agent.song.constants import LEVELS
 
 EPS = 1e-9  # float noise on beats, which Bitwig stores in multiples of 1/1048576
 BAR_SPAN = re.compile(r"(-?\d+)(?:-(\d+))?")
-KINDS = ("missing", "extra", "different", "unknown", "ambiguous")
 
 
 @dataclass(frozen=True)
 class Scope:
     """What the call asked for: the levels, a window of song bars and the tracks."""
 
-    levels: frozenset[int] = frozenset({0, 1, 2, 3})
+    levels: frozenset[int] = frozenset(LEVELS)
     bars: tuple[int, int] | None = None
     tracks: frozenset[str] | None = None
 

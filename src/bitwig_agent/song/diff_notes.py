@@ -23,12 +23,12 @@ from typing import Any
 from bitwig_agent.analysis.pitch import note_name, parse_key, pitch_class
 from bitwig_agent.project_analysis.model import Region
 from bitwig_agent.song import suggest
+from bitwig_agent.song.constants import DEFAULT_VELOCITY
 from bitwig_agent.song.findings import EPS, Context, bars_of, finding, within
 from bitwig_agent.song.placement import NO_CLIP, Placement
 from bitwig_agent.song.suggest import NOTE_TICK
 from bitwig_agent.song.view import clip_key
 
-DEFAULT_VELOCITY = 100  # Bitwig's default note velocity, what the view omits as `!vel`; a new note needs one
 NAME = re.compile(r"([A-G][#b]?)(-?\d)")
 GRID_STEP = re.compile(r"1/(\d+)")
 Edit = tuple[Region | None, float]

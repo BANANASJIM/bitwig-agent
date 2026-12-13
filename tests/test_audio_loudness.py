@@ -3,9 +3,11 @@
 import asyncio
 import math
 
+import numpy as np
 import pytest
 from audio_golden import sine as golden_sine
 from audio_golden import write
+from scipy.signal import freqz_sos
 
 from bitwig_agent.audio import loudness, pipewire
 from bitwig_agent.errors import BridgeError
@@ -28,22 +30,28 @@ def analyze(path, **args):
     return asyncio.run(pipewire.analyze(params))
 
 
+def gain_db(rate, hz):
+    """Magnitude of the cascaded K-weighting filter at hz."""
+    _, response = freqz_sos(loudness._sos(rate), worN=[hz], fs=rate)
+    return float(20 * np.log10(np.abs(response[0])))
+
+
 def expected_lufs(amplitude_db, hz, channel_weights=(1.0, 1.0), rate=RATE):
     """BS.1770 by hand for a steady sine: -0.691 + 10 log10(sum_c G_c * (A^2/2) * |H(f)|^2), |H| evaluated analytically."""
     power = 10 ** (amplitude_db / 10) / 2
-    h = 10 ** (loudness.gain_db(rate, hz) / 10)
+    h = 10 ** (gain_db(rate, hz) / 10)
     return -0.691 + 10 * math.log10(sum(w * power * h for w in channel_weights))
 
 
 def test_k_weighting_matches_the_standard_at_48k():
-    c = loudness.coefficients(48000)
+    shelf, rlb = loudness._sos(48000)
     # ITU-R BS.1770-4 Table 1 and 2.
-    assert c["shelfB"] == pytest.approx((1.53512485958697, -2.69169618940638, 1.19839281085285), abs=1e-12)
-    assert c["shelfA"] == pytest.approx((-1.69065929318241, 0.73248077421585), abs=1e-12)
-    assert c["rlbA"] == pytest.approx((-1.99004745483398, 0.99007225036621), abs=1e-12)
-    assert loudness.gain_db(48000, 997) == pytest.approx(0.691, abs=0.01)  # why the -0.691 offset exists
-    assert loudness.gain_db(48000, 10) < -20
-    assert loudness.gain_db(48000, 10000) > 3
+    assert shelf[:3] == pytest.approx((1.53512485958697, -2.69169618940638, 1.19839281085285), abs=1e-12)
+    assert shelf[4:] == pytest.approx((-1.69065929318241, 0.73248077421585), abs=1e-12)
+    assert rlb[4:] == pytest.approx((-1.99004745483398, 0.99007225036621), abs=1e-12)
+    assert gain_db(48000, 997) == pytest.approx(0.691, abs=0.01)  # why the -0.691 offset exists
+    assert gain_db(48000, 10) < -20
+    assert gain_db(48000, 10000) > 3
 
 
 def test_stereo_sine_is_its_level_in_lufs(tmp_path):

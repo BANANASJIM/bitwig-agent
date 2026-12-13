@@ -6,7 +6,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from bitwig_agent.core.invoke import invalid_params
 from bitwig_agent.protocol import TOOLS, export_bundle, invalid_params_reason
-from bitwig_agent.protocol.positions import DEVICE_POSITION, DevicePosition, TrackDestination, TrackPosition
+from bitwig_agent.protocol.positions import DEVICE_POSITION, DevicePosition, TrackPosition
 from bitwig_agent.protocol.refs import (
     PARAMETER_VARIANTS,
     READS,
@@ -219,7 +219,7 @@ def test_positions_are_an_edge_or_an_anchor_ref():
             position.validate_python(wrong)
     track_position: TypeAdapter[Any] = TypeAdapter(TrackPosition)
     assert track_position.validate_python({"before": TRACK}).before.id == TRACK["id"]
-    assert TrackDestination.model_validate({"position": {"after": TRACK}}).position
+    assert track_position.validate_python({"after": TRACK}).after.id == TRACK["id"]
 
 
 def test_ref_name_limit_counts_utf16_units():

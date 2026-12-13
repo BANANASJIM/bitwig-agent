@@ -5,9 +5,10 @@ from pathlib import Path
 import pytest
 
 from bitwig_agent.grid import display, docs
-from bitwig_agent.grid.bundled import bundled_schema, host_version, measured_notes, shared
+from bitwig_agent.grid.bundled import bundled_schema, host_version, measured_notes
 from bitwig_agent.grid.names import resolve
 from bitwig_agent.grid.spec import TypeCatalog
+from bitwig_agent.protocol.shared import shared
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = shared("display")["vectors"]

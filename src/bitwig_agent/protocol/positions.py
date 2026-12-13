@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Discriminator, Tag, ValidationError, ValidatorFunctionWrapHandler, WrapValidator
 
-from bitwig_agent.protocol.base import StrictModel, omitted
+from bitwig_agent.protocol.base import StrictModel
 from bitwig_agent.protocol.refs import ChainRef, DeviceRef, TrackRef, tag
 
 Edge = Literal["start", "end"]
@@ -43,8 +43,3 @@ def _device_position(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
 DevicePosition = Annotated[Edge | BeforeDevice | AfterDevice, WrapValidator(_device_position)]
 """Where in a device chain; omitted means "end". The anchor is a device of the same chain."""
 DeviceParent = Annotated[Annotated[TrackRef, Tag("track")] | Annotated[ChainRef, Tag("chain")], Discriminator(tag)]
-
-
-class TrackDestination(StrictModel):
-    parent: TrackRef = omitted(description="The group track to move into; omitted keeps the current parent.")
-    position: TrackPosition

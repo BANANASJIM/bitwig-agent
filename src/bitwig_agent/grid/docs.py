@@ -466,13 +466,6 @@ def search(docs: Docs, modules: dict[str, Any], query: str, limit: int) -> list[
     return ranked[:limit]
 
 
-def mapping_report(root: str | os.PathLike[str] | None = None, lang: str = "en") -> dict[str, Any]:
-    docs = get_docs(root, lang)
-    modules = bundled_schema()["modules"]
-    unmapped = [n for n in modules if docs.resource_id(n) is None]
-    return {"modules": len(modules), "mapped": len(modules) - len(unmapped), "unmapped": unmapped}
-
-
 def describe(args: dict[str, Any]) -> dict[str, Any]:
     """Tool entry point; `args` is the validated GridDescribeArgs dump."""
     if "query" in args:

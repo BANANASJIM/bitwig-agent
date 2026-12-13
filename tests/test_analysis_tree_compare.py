@@ -3,7 +3,9 @@ audio.compare. The acceptance test rebuilds kawaii-bass-v5's cmp_final table fro
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -56,10 +58,42 @@ def table():
     return out
 
 
+def is_stat(node: Any) -> bool:
+    return (
+        isinstance(node, Mapping)
+        and all(
+            isinstance(node.get(k), int | float) and not isinstance(node.get(k), bool) for k in ("min", "max", "median")
+        )
+        and isinstance(node.get("n"), int)
+    )
+
+
+def stats_in(node: Mapping[str, Any], prefix: str, aliases: Mapping[str, str]) -> dict[str, reference.Stat]:
+    found: dict[str, reference.Stat] = {}
+    for key, child in node.items():
+        path = f"{prefix}.{key}" if prefix else key
+        if is_stat(child):
+            found[aliases.get(path, path)] = reference.Stat(**{k: child[k] for k in ("min", "max", "median", "n")})
+        elif isinstance(child, Mapping):
+            found.update(stats_in(child, path, aliases))
+    return found
+
+
+def import_summary(
+    summary: Mapping[str, Any], *, label: str, level: str = "mix", aliases: Mapping[str, str] | None = None
+) -> reference.Reference:
+    """One external summary as a reference level. Every {min, max, median, n} object at any depth is a range,
+    named by its dotted path, or by `aliases[path]` where the summary's name differs from the metric field's."""
+    stats = stats_in(summary, "", aliases or {})
+    if not stats:
+        raise ValueError("the summary holds no {min, max, median, n} range")
+    return reference.Reference(source=reference.Source(kind="external", label=label), levels={level: stats})
+
+
 def genre_reference(genre):
     """The summary's ranges, with the rhythm ranges emitted from the reference tracks' own measurements."""
     summary = json.loads((FIXTURES / "summary.json").read_text(encoding="utf-8"))[genre]
-    imported = reference.import_summary(summary, label=f"summary {genre}")
+    imported = import_summary(summary, label=f"summary {genre}")
     runs = json.loads((FIXTURES / "rhythm_runs.json").read_text(encoding="utf-8"))[genre]
     emitted = reference.emit([{"mix": run} for run in runs], label=genre)
     return {**imported.level("mix"), **emitted.level("mix")}
@@ -107,22 +141,6 @@ def test_a_stat_needs_ordered_values_and_a_reference_a_known_version_and_source(
     assert reference.parse(reference.dump(ref)) == ref
     with pytest.raises(ValueError, match="no level 'bus'"):
         ref.level("bus")
-
-
-def test_the_importer_names_ranges_by_path_and_by_alias_and_refuses_an_empty_summary():
-    summary = {
-        "plr_db": {"min": 7, "max": 11, "median": 9, "n": 4},
-        "stereo": {"low": {"min": 0, "max": 0.3, "median": 0.1, "n": 4}},
-        "tracks": ["a", "b"],
-        "curve": [1, 2],
-        "partial": {"min": 1, "max": 2},
-        "flag": {"min": True, "max": 1, "median": 1, "n": 1},
-    }
-    ref = reference.import_summary(summary, label="ext", level="group:drums", aliases={"plr_db": "dynamics.plrLu"})
-    assert (ref.source.kind, ref.source.label) == ("external", "ext")
-    assert sorted(ref.levels["group:drums"]) == ["dynamics.plrLu", "stereo.low"]
-    with pytest.raises(ValueError, match=r"no \{min, max, median, n\} range"):
-        reference.import_summary({"tracks": []}, label="x")
 
 
 def test_a_percentile_of_equal_values_stays_inside_min_and_max():
@@ -434,7 +452,7 @@ async def test_audio_compare_ranks_what_is_outside_the_targets(renders):
 
 @pytest.mark.anyio
 async def test_audio_compare_reads_a_reference_file_and_merges_targets_over_it(renders, tmp_path):
-    ref = reference.import_summary(
+    ref = import_summary(
         {
             "loudness": {"integratedLufs": {"min": -23, "max": -14, "median": -18, "n": 3}},
             "dynamics": {"plrLu": {"min": 1, "max": 2, "median": 1, "n": 1}},

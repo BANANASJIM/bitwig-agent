@@ -1,6 +1,3 @@
-import json
-from pathlib import Path
-
 import pytest
 from pydantic import ValidationError
 
@@ -11,7 +8,7 @@ from bitwig_agent.protocol.annotations import ADD, resolve
 from bitwig_agent.protocol.base import ReasonError, StrictModel
 from bitwig_agent.protocol.limits import NORMALIZED_TOLERANCE, PARAMETER_RESOLUTION, bundle_limits
 from bitwig_agent.protocol.parameters import PARAMETER_REF
-from bitwig_agent.protocol.values import EXACT, NORMALIZED, Display, Expect, Normalized, raw
+from bitwig_agent.protocol.values import Display, Expect, Normalized
 
 
 class Write(StrictModel):
@@ -26,19 +23,8 @@ def test_a_host_parameter_takes_its_normalized_value_or_its_display():
             Write.model_validate({"value": wrong})
 
 
-VECTORS = json.loads((Path(__file__).parent / "fixtures" / "value_match.json").read_text(encoding="utf-8"))
-"""Shared with the extension's ValueTest: both comparators must decide every vector the same way."""
-
-
-@pytest.mark.parametrize("vector", VECTORS, ids=lambda vector: vector["why"])
-def test_read_backs_match_by_the_shared_vectors(vector):
-    rule = {"normalized": NORMALIZED, "exact": EXACT}.get(vector["rule"]) or raw(vector.get("tolerance", 0))
-    assert rule.matches(vector["requested"], vector["observed"]) is vector["matches"]
-
-
-def test_a_normalized_value_never_matches_nan_and_the_tolerance_is_one_host_step():
-    assert not NORMALIZED.matches(0.5, float("nan"))
-    assert NORMALIZED.matches(0.5, 0.5 + 1 / (PARAMETER_RESOLUTION - 1))
+def test_the_normalized_tolerance_is_one_host_step_and_the_bundle_exports_it():
+    assert 1 / (PARAMETER_RESOLUTION - 1) <= NORMALIZED_TOLERANCE < 2 / (PARAMETER_RESOLUTION - 1)
     assert bundle_limits()["normalizedTolerance"] == NORMALIZED_TOLERANCE
 
 

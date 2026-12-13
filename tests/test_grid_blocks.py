@@ -2,7 +2,7 @@ import pytest
 from fakes import INVALID_NAMES, assert_rejected_before_tcp
 
 from bitwig_agent.core import views
-from bitwig_agent.protocol import TOOLS
+from bitwig_agent.protocol import validate_call
 from bitwig_agent.protocol.grid import TARGET
 
 pytestmark = pytest.mark.anyio
@@ -215,7 +215,7 @@ async def test_grid_host_unknown_error_survives_the_core_without_retry(core, hos
     response = await core.call_tool("grid.parameters.set", {**TARGET, **GRID_WRITE})
     assert response.is_error is True
     assert response.structured_content == unknown
-    assert host.requests[0]["timeoutMs"] == TOOLS["grid.parameters.set"].default_timeout_ms
+    assert host.requests[0]["timeoutMs"] == validate_call("grid.parameters.set", {**TARGET, **GRID_WRITE})[1]
     assert host.connections == 1
     assert len(host.requests) == 1
     assert host.requests[0]["params"]["expectedValue"] is False
