@@ -17,6 +17,7 @@ Fields, limits and result shapes come from `<path> --help`; this page is the wor
 2. Check playback and the recording and automation-write flags before writing. Unknown is not false. Do not change tempo, start playback or switch safety modes just to write notes.
 3. `notes get` the clip: every note, as records `{beat, pitch, velocity, duration, channel?}`. Then write with the same records:
    - Change some notes (velocity, length) or add notes: `notes set` with just those notes and no `range`. Nothing else is touched or removed; `velocity` or `duration` may be left out to keep the current value.
+   - Change one voice across chords (hold the top note longer, release the bass early): `notes get --voice=top` (or `bottom`; `--chordTolerance` in beats groups rolled chords, default 1/8) returns only that note of each chord; change its `duration` and `notes set` those records without `range`. Pitch ties are all returned and listed in `voice.ties`.
    - Rewrite a passage, delete or move notes: `notes get` the range, edit the list, `notes set` the same `range` (`{start, end, pitches?}`; `pitches:[42,42]` is one drum row). The range becomes exactly your list.
 4. Read the result: `summary {inserted, updated, removed, unchanged}` says what changed, so you need not read the clip again to confirm the rest is intact. `already_matched` means it was already so. After `unknown`, `notes get` before anything else; never resend blindly.
 

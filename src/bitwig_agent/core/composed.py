@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, presets
+from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, notes_voice, presets
 from bitwig_agent.analysis_tree import audio_compare, execute
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import batch, jobs
@@ -52,6 +52,7 @@ HANDLERS = {
     "devices.insert": configured_insert.devices_insert,
     "chains.insert": configured_insert.chains_insert,
     "clips.import": file_import.clips_import,
+    "notes.get": notes_voice.notes_get,
     "modulators.insert": configured_insert.modulators_insert,
     "modulators.describe": modulators_describe,
     "grid.apply": grid_apply,
