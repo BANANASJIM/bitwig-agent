@@ -61,7 +61,9 @@ public final class ParameterModuleTest {
             });
             node.on("setDirectParameterValueNormalized", args -> {
                 String id = (String) args[0];
-                double value = ((Number) args[1]).doubleValue() / ((Number) args[2]).doubleValue();
+                // Bitwig's DeviceProxy.doSetDirectParameterValueNormalized computes raw * (1 / (resolution - 1))
+                // (6.1.4, 6.1.7, 6.1.10).
+                double value = ((Number) args[1]).doubleValue() / (((Number) args[2]).doubleValue() - 1);
                 writes++;
                 if (ignoredWrites.contains(id)) return null;
                 values.put(id, value);
@@ -638,8 +640,178 @@ public final class ParameterModuleTest {
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900000 Hz\"}"));
         assertEquals("not_applied", far.get("outcome").getAsString());
         assertEquals("readback_mismatch", far.get("reason").getAsString());
-        assertEquals(kept, f.freq.value, 1e-4, "the value before the probes is put back");
+        assertEquals("display_not_reachable", far.get("failure").getAsString());
+        assertEquals(kept, f.freq.value, 1e-12, "the value before the probes is put back");
         assertTrue(far.getAsJsonObject("displayWrite").get("restored").getAsBoolean());
+    }
+
+    @Test
+    void aDisplayShownOnlyAtAnEndOfTheScaleIsWrittenThereDirectly() {
+        Fixture f = new Fixture();
+        f.freq.display = v ->
+                v <= 0 ? "0 %" : v >= 1 ? "100 %" : String.format("%.2f %%", Math.min(99.99, Math.max(.01, v * 100)));
+        for (String end : List.of("0 %", "100 %")) {
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + end + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(end, observed(result).get("display").getAsString());
+            assertEquals(end.startsWith("0") ? 0 : 1, f.freq.value, 0);
+        }
+    }
+
+    @Test
+    void aBareValueBetweenTheStepsOfASteppedParameterIsWrittenAsTheNearestStep() {
+        Fixture f = new Fixture();
+        f.mode.steps = 16;
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.27"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        JsonObject value = result.getAsJsonObject("fields").getAsJsonObject("value");
+        assertEquals(.27, value.get("requested").getAsDouble());
+        assertEquals(4 / 15.0, value.get("snapped").getAsDouble(), 1e-9);
+        assertEquals(4 / 15.0, value.getAsJsonObject("observed").get("value").getAsDouble(), 1e-9);
+        JsonObject onStep = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.6"));
+        assertFalse(onStep.getAsJsonObject("fields").getAsJsonObject("value").has("snapped"));
+        JsonObject near = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.26667"));
+        assertEquals(
+                4 / 15.0,
+                near.getAsJsonObject("fields")
+                        .getAsJsonObject("value")
+                        .get("snapped")
+                        .getAsDouble(),
+                1e-9);
+    }
+
+    @Test
+    void withKnownStepsAnAdjacentStepIsNeitherAlreadyMatchedNorAnExpectedValue() {
+        Fixture f = new Fixture();
+        f.mode.steps = 16384;
+        f.mode.value = 0;
+        JsonObject p = params(Refs.parameter(eq, "mode", null), "" + 1 / 16383.0);
+        JsonObject moved = f.run("parameters.set", p);
+        assertEquals("applied", moved.get("outcome").getAsString(), moved.toString());
+        assertEquals(1, f.mode.writes);
+        JsonObject next = params(Refs.parameter(eq, "mode", null), "0.5");
+        next.add("expect", HostFixture.json("{\"value\":0}"));
+        f.refused("target_changed", "parameters.set", next);
+    }
+
+    private static final DoubleFunction<String> TWO_DECIMALS =
+            v -> v <= 0 ? "0 %" : v >= 1 ? "100 %" : String.format("%.2f %%", Math.min(99.99, Math.max(.01, v * 100)));
+
+    @Test
+    void withoutNativeAccessTheEndsOfTheScaleAreWrittenThroughTheProxy() {
+        for (String end : List.of("0 %", "100 %")) {
+            Fixture f = new Fixture(HostFixture.withoutNativeAccess());
+            f.eqParameters.displays.put("freq", TWO_DECIMALS);
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + end + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(end.startsWith("0") ? 0 : 1, f.eqParameters.values.get("freq"), 1e-12);
+        }
+    }
+
+    @Test
+    void aFineOrContinuousOriginalIsRestoredToItsOwnValueWhenNoEndShowsTheDisplay() {
+        for (double original : List.of(65534 / 65535.0, .99999)) {
+            Fixture f = new Fixture();
+            f.freq.display = TWO_DECIMALS;
+            f.freq.steps = original > .9999 && original < .99999 ? 65536 : 0;
+            f.freq.value = original;
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"110 %\"}"));
+            assertEquals("not_applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(original, f.freq.value, 1e-12, "the value before the probes is put back");
+        }
+    }
+
+    @Test
+    void aDisplayWriteKeepsTheStrictExpectOfAKnownStepGrid() {
+        Fixture f = new Fixture();
+        f.mode.steps = 16384;
+        f.mode.value = 1 / 16383.0;
+        f.mode.display = v -> String.format("%.0f %%", v * 100);
+        JsonObject p = params(Refs.parameter(eq, "mode", null), "{\"display\":\"100 %\"}");
+        p.add("expect", HostFixture.json("{\"value\":0}"));
+        f.refused("target_changed", "parameters.set", p);
+        assertEquals(0, f.mode.writes);
+    }
+
+    @Test
+    void anApproximateEndNeverBeatsAnExactOneNorPassesForAnInteriorValue() {
+        Fixture f = new Fixture();
+        f.freq.display = v -> v <= 0 ? "0 %" : v >= 1 ? "0.4 %" : "54 %";
+        JsonObject exact = f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"0.4 %\"}"));
+        assertEquals("applied", exact.get("outcome").getAsString(), exact.toString());
+        assertEquals(1, f.freq.value, 1e-12);
+        Fixture g = new Fixture();
+        g.freq.display = TWO_DECIMALS;
+        g.freq.value = 1;
+        JsonObject kept =
+                g.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("not_applied", kept.get("outcome").getAsString(), kept.toString());
+        assertEquals(1, g.freq.value, 1e-12);
+        Fixture h = new Fixture();
+        h.freq.display = TWO_DECIMALS;
+        h.freq.steps = 5;
+        h.freq.value = .25;
+        JsonObject snapped =
+                h.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("not_applied", snapped.get("outcome").getAsString(), snapped.toString());
+        assertEquals(.25, h.freq.value, 1e-12);
+    }
+
+    @Test
+    void aDisplayMatchedOnlyToTheShownPrecisionSaysSo() {
+        DoubleFunction<String> coarseInTheMiddle =
+                v -> v > .4 && v < .6 ? String.format("%.0f %%", v * 200) : String.format("%.2f %%", v * 200);
+        Fixture f = new Fixture();
+        f.freq.display = coarseInTheMiddle;
+        f.freq.value = .7;
+        JsonObject applied =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("applied", applied.get("outcome").getAsString(), applied.toString());
+        assertTrue(applied.get("approximate").getAsBoolean());
+        assertEquals(1, applied.get("displayPrecision").getAsDouble(), 1e-9);
+        assertTrue(applied.getAsJsonObject("displayWrite").get("approximate").getAsBoolean());
+        f.freq.value = .5;
+        JsonObject kept =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("already_matched", kept.get("outcome").getAsString(), kept.toString());
+        assertTrue(kept.get("approximate").getAsBoolean());
+        JsonObject exact =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"150.00 %\"}"));
+        assertEquals("applied", exact.get("outcome").getAsString(), exact.toString());
+        assertFalse(exact.has("approximate") || exact.has("displayPrecision"), exact.toString());
+    }
+
+    @Test
+    void aDisplayAnEndShowsOverARangeIsWrittenAtTheEnd() {
+        for (String end : List.of("0 %", "200 %")) {
+            Fixture f = new Fixture();
+            f.freq.display = v -> v <= .002 ? "0 %" : v >= .998 ? "200 %" : String.format("%.1f %%", v * 200);
+            f.freq.value = .3;
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + end + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(end.startsWith("0") ? 0 : 1, f.freq.value, 0, end);
+        }
+    }
+
+    @Test
+    void anEndTriedAndMissedNeverLeavesTheValueItWrote() {
+        for (String target : List.of("-1 %", "110 %", "100.45 %")) {
+            Fixture f = new Fixture();
+            f.freq.display = v -> v <= 0
+                    ? "0 %"
+                    : v >= 1 ? "100 %" : String.format("%.2f %%", Math.min(99.99, Math.max(.01, v * 100)));
+            double original = 16382 / 16383.0;
+            f.freq.value = original;
+            JsonObject result = f.run(
+                    "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + target + "\"}"));
+            assertEquals("not_applied", result.get("outcome").getAsString(), target + result);
+            assertEquals("display_not_reachable", result.get("failure").getAsString());
+            assertEquals(original, f.freq.value, 1e-12, target);
+        }
     }
 
     @Test

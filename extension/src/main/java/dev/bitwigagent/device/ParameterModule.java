@@ -15,6 +15,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.core.ValueInput;
 import dev.bitwigagent.core.ValueMatch;
 import dev.bitwigagent.core.Verification;
@@ -307,6 +308,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     ref,
                     input.text,
                     expect,
+                    true,
                     safety ->
                             new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
         else chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
@@ -331,6 +333,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                         ref,
                         input.text,
                         expect,
+                        false,
                         safety ->
                                 new NativeParameterPort(
                                         chains, scheduler, op, owner, walk -> walk.parameter(ref), safety) {
@@ -453,11 +456,13 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonElement asked,
             JsonObject expect,
             boolean display) {
-        double applied = step(requested);
         Object parameter = walk.parameter(ref);
+        StepGrid grid = walk.a.steps(parameter);
+        double applied = grid == null ? step(requested) : grid.nearest(requested);
+        Double snapped = grid != null && Math.abs(applied - requested) > StepGrid.EPSILON ? applied : null;
         double before = walk.a.value(parameter);
-        requireExpected(expect, before);
-        if (Math.abs(before - applied) <= TOLERANCE)
+        requireExpected(expect, before, grid == null ? ValueMatch.NORMALIZED : ValueMatch.raw(StepGrid.EPSILON));
+        if (holds(grid, before, applied))
             return result(
                     ref,
                     asked,
@@ -465,13 +470,14 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     display ? walk.a.display(parameter) : null,
                     Outcome.ALREADY_MATCHED,
                     null,
-                    Verification.NATIVE_READBACK);
+                    Verification.NATIVE_READBACK,
+                    snapped);
         if (!walk.a.writable(parameter))
             throw Errors.notApplied(Reason.INVALID_TARGET, "The host does not let this parameter be written now.");
         walk.dispatch();
         walk.a.write(parameter, applied);
         double seen = walk.a.value(parameter);
-        boolean ok = Math.abs(seen - applied) <= TOLERANCE;
+        boolean ok = holds(grid, seen, applied);
         JsonObject result = result(
                 ref,
                 asked,
@@ -479,7 +485,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 display ? walk.a.display(parameter) : null,
                 ok ? Outcome.APPLIED : Outcome.UNKNOWN,
                 ok ? null : Reason.READBACK_MISMATCH,
-                Verification.NATIVE_READBACK);
+                Verification.NATIVE_READBACK,
+                snapped);
         if (ok) walk.a.provenance(result);
         return result;
     }
@@ -539,10 +546,20 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     }
 
     private static void requireExpected(JsonObject expect, double value) {
+        requireExpected(expect, value, ValueMatch.NORMALIZED);
+    }
+
+    private static void requireExpected(JsonObject expect, double value, ValueMatch rule) {
         if (expect == null) return;
         JsonObject observed = new JsonObject();
         observed.addProperty("value", value);
-        ValueMatch.requireExpected(expect, observed, Map.of("value", ValueMatch.NORMALIZED));
+        ValueMatch.requireExpected(expect, observed, Map.of("value", rule));
+    }
+
+    /** Whether {@code value} is the written one: the same step where the steps are known, else within one host step. */
+    private static boolean holds(StepGrid grid, double value, double applied) {
+        if (grid == null) return Math.abs(value - applied) <= TOLERANCE;
+        return Double.isFinite(value) && grid.nearest(value) == applied;
     }
 
     // ---------------------------------------------------------------- display writes
@@ -558,6 +575,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonObject ref,
             String text,
             JsonObject expect,
+            boolean stepped,
             Function<Runnable, NativeParameterPort> ports) {
         DisplayScale.Quantity wanted = DisplayScale.quantity(text);
         Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
@@ -566,7 +584,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 op,
                 ref.getAsJsonObject("owner"),
                 walk -> {
-                    requireExpected(expect, walk.a.value(port.bind(walk)));
+                    StepGrid grid = stepped ? walk.a.steps(walk.parameter(ref)) : null;
+                    requireExpected(
+                            expect,
+                            walk.a.value(port.bind(walk)),
+                            grid == null ? ValueMatch.NORMALIZED : ValueMatch.raw(StepGrid.EPSILON));
                     if (wanted == null)
                         throw DisplaySolver.unsupportedUnit(unparsed(text), port.value(), port.display());
                     scheduler.schedule(
@@ -612,6 +634,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         JsonObject result =
                 result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
         if (outcome == Outcome.APPLIED) provenance.accept(result);
+        if (solved.failure != null) result.addProperty("failure", solved.failure);
+        if (solved.approximate) {
+            result.addProperty("approximate", true);
+            result.addProperty("displayPrecision", solved.precision);
+        }
         result.add("displayWrite", solved.json(text, wanted.value));
         op.result.complete(result);
     }
@@ -827,13 +854,27 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             Outcome outcome,
             Reason reason,
             Verification how) {
+        return result(ref, requested, observed, display, outcome, reason, how, null);
+    }
+
+    /** {@code snapped}: the step the requested value was moved to before it was written, when the host gives the steps. */
+    private static JsonObject result(
+            JsonObject ref,
+            JsonElement requested,
+            Double observed,
+            String display,
+            Outcome outcome,
+            Reason reason,
+            Verification how,
+            Double snapped) {
         JsonObject result = Results.outcome(outcome, how);
         if (reason != null) result.addProperty("reason", reason.wire());
         result.add("ref", ref);
         JsonObject fields = new JsonObject();
-        fields.add(
-                "value",
-                Results.field(requested, observed == null ? null : unit(observed, display), outcome, reason, how));
+        JsonObject value =
+                Results.field(requested, observed == null ? null : unit(observed, display), outcome, reason, how);
+        if (snapped != null) value.addProperty("snapped", snapped);
+        fields.add("value", value);
         result.add("fields", fields);
         return result;
     }

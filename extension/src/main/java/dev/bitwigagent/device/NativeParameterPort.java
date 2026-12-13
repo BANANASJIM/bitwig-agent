@@ -10,6 +10,7 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.StepGrid;
 import java.util.function.Function;
 
 /**
@@ -73,6 +74,12 @@ class NativeParameterPort implements DisplaySolver.Port {
     @Override
     public boolean readsBack() {
         return true;
+    }
+
+    /** The native value reads back exactly as it was written, so two values are the same only within float noise. */
+    @Override
+    public boolean at(double value, double x) {
+        return Math.abs(value - x) <= StepGrid.EPSILON;
     }
 
     @Override
