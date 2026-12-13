@@ -14,6 +14,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
+import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.project.ProjectSaveAsPlan;
 import dev.bitwigagent.recovery.JobsModule;
 import dev.bitwigagent.rpc.RpcServer;
@@ -342,8 +343,11 @@ public final class RenderModuleTest {
         p.add("fileType", JsonParser.parseString("[\"wav\",\"opus\"]"));
         op = wrong.start("export.audio", p, 5000);
         wrong.drainUntil(op);
-        JsonObject failed = assertUnknown("job_failed", op);
-        assertTrue(failed.toString().contains("not_ogg"), "the WAV was written, the opus file did not verify");
+        RpcException failed = assertRpcError("job_failed", op);
+        assertTrue(
+                !failed.unknown && failed.getMessage().contains("not_ogg"),
+                "the opus file did not verify, so not even the valid WAV was moved: nothing changed");
+        assertEquals(Set.of(), names(wrong.dir));
     }
 
     private static String problem(Path file, ProjectSaveAsPlan.Stat before, String type) {
@@ -735,12 +739,12 @@ public final class RenderModuleTest {
         garbage.garbage = true;
         op = garbage.start("export.audio", export(garbage.dir.toString(), "master"), 5000);
         garbage.drainUntil(op);
-        assertUnknown("job_failed", op);
+        assertTrue(!assertRpcError("job_failed", op).unknown, "invalid staged output changed no target");
         job = garbage.job("render:t:1");
         assertTrue(
-                job.get("outcome").getAsString().equals("unknown")
+                job.get("outcome").getAsString().equals("not_applied")
                         && job.get("reason").getAsString().equals("job_failed"),
-                "written but invalid output is unknown");
+                "written but invalid output is not applied: only the staging folder was written");
         Sim kept = new Sim();
         kept.write = false;
         Files.write(kept.dir.resolve("Mix.wav"), new byte[] {1, 2});
@@ -771,7 +775,7 @@ public final class RenderModuleTest {
         sim.done = true;
         JsonObject job = sim.job("render:t:1");
         assertTrue(
-                job.get("outcome").getAsString().equals("unknown")
+                job.get("outcome").getAsString().equals("not_applied")
                         && job.getAsJsonArray("files")
                                 .get(0)
                                 .getAsJsonObject()
@@ -779,7 +783,61 @@ public final class RenderModuleTest {
                                 .getAsString()
                                 .equals("truncated_riff"),
                 "a truncated file is reported as failed verification");
+        JsonObject row = job.getAsJsonArray("files").get(0).getAsJsonObject();
+        assertTrue(
+                !row.get("exists").getAsBoolean()
+                        && !row.has("bytes")
+                        && !row.has("frames")
+                        && row.getAsJsonObject("staged").get("bytes").getAsLong() > 0
+                        && row.getAsJsonObject("staged").get("removed").getAsBoolean(),
+                "the row describes the target (absent); the staged file is reported apart");
         assertEquals(Set.of(), names(sim.dir), "nothing reaches the target and the staging files are removed");
+    }
+
+    @Test
+    void anUnwritableTargetFolderChangesNothingAndNamesTheLeftoverStaging() throws IOException {
+        Sim sim = new Sim();
+        sim.finish = false;
+        HostOperation op = sim.start("export.audio", export(sim.dir.toString(), "master"), 200);
+        sim.drainUntil(op);
+        assertRunning(op);
+        sim.complete();
+        // Windows ignores the read-only flag on directories, so the refusal is asserted only where it is enforced.
+        if (!sim.dir.toFile().setWritable(false) || Files.isWritable(sim.dir)) return;
+        try {
+            JsonObject job = sim.job("render:t:1");
+            assertTrue(
+                    job.get("outcome").getAsString().equals("not_applied")
+                            && job.get("reason").getAsString().equals("invalid_target")
+                            && job.get("stagingLeft").getAsString().contains(RenderPlan.STAGING_PREFIX),
+                    "nothing moved: not applied, and the leftover folder is named");
+            JsonObject row = job.getAsJsonArray("files").get(0).getAsJsonObject();
+            assertTrue(
+                    !row.get("exists").getAsBoolean()
+                            && !row.has("bytes")
+                            && row.getAsJsonObject("staged").get("frames").getAsLong() > 0
+                            && row.getAsJsonObject("staged").get("removed").getAsBoolean()
+                            && row.get("problem").getAsString().startsWith("move_failed"),
+                    "the target is absent; the staged file's facts and removal are reported apart");
+        } finally {
+            sim.dir.toFile().setWritable(true);
+        }
+    }
+
+    @Test
+    void aPartialMoveNamesTheTargetsThatChanged() throws IOException {
+        Path dir = temp("bwa-render-partial");
+        RenderPlan plan = RenderPlan.export(dir, "Stem", 2, List.of("wav"), true);
+        plan.stage();
+        wav(Path.of(plan.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 100);
+        wav(Path.of(plan.basePaths()[1] + ".wav"), 1, 2, 48000, 24, 100);
+        Files.createDirectories(dir.resolve("Stem-02.wav").resolve("occupied"));
+        RenderPlan.Settled settled = plan.settle(24, 0, true);
+        assertTrue(!settled.verified && settled.reason == Reason.INVALID_TARGET, "the second move failed");
+        assertEquals(List.of(dir.resolve("Stem-01.wav").toString()), settled.moved, "the first target changed");
+        assertTrue(settled.rows.get(0).get("exists").getAsBoolean()
+                && settled.rows.get(0).has("frames"));
+        assertTrue(settled.rows.get(1).has("staged") && settled.stagingLeft == null);
     }
 
     @Test
@@ -824,7 +882,7 @@ public final class RenderModuleTest {
         wav(first, 1, 2, 48000, 24, 100);
         Files.write(second, new byte[64]);
         RenderPlan.Settled bad = plan.settle(24, 0, false);
-        assertTrue(!bad.verified && bad.changed, "one invalid file fails the export");
+        assertTrue(!bad.verified && bad.moved.isEmpty(), "one invalid file fails the export");
         assertEquals(Set.of(), names(dir), "no target written, the staging files and folder removed");
         assertEquals("not_riff_wav", bad.rows.get(1).get("problem").getAsString());
         assertEquals(

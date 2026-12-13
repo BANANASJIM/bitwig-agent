@@ -110,63 +110,94 @@ final class RenderPlan {
         }
     }
 
-    /** One export's staged files after verification: a row per file (naming its target), and whether any appeared. */
+    /** One export's staged files after verification: a row per file describing its target, what moved, what is left. */
     static final class Settled {
         final List<JsonObject> rows = new ArrayList<>();
-        boolean verified = true, changed;
+        /** The targets that now hold a new file; empty means no target was changed. */
+        final List<String> moved = new ArrayList<>();
+
+        boolean verified = true;
+        /** Why a verified export could not be moved into place; null for a verification failure. */
+        Reason reason;
+        /** The staging folder when it could not be removed. */
+        Path stagingLeft;
     }
 
     /**
      * Verifies every staged file and, only when all are valid, renames each onto its target (replacing one only with
      * {@code overwrite}); then removes the staging folder. A failure leaves every target untouched, except that targets
-     * already renamed stay (each a complete file). Run once per export.
+     * already renamed stay (each a complete file). A row describes its target as it is after this; a file that did not
+     * move carries the staged file's facts under {@code staged}. Run once per export.
      */
     Settled settle(int bitDepth, int sampleRate, boolean overwrite) {
         Settled out = new Settled();
+        List<JsonObject> inspected = new ArrayList<>();
         for (int i = 0; i < files.size(); i++) {
             JsonObject row = inspect(inStaging(files.get(i)), ABSENT, types.get(i), bitDepth, sampleRate);
-            out.changed |= row.get("exists").getAsBoolean();
             out.verified &= row.get("valid").getAsBoolean();
-            out.rows.add(row);
+            inspected.add(row);
         }
-        for (int i = 0; i < files.size(); i++) {
-            JsonObject row = out.rows.get(i);
-            if (out.verified) {
-                String problem = move(inStaging(files.get(i)), files.get(i), overwrite);
-                if (problem != null) {
-                    out.verified = false;
-                    out.changed = true;
-                    row.addProperty("valid", false);
-                    row.addProperty("problem", problem);
+        List<Path> staged = files.stream().map(this::inStaging).collect(java.util.stream.Collectors.toList());
+        for (int i = 0; i < files.size() && out.verified; i++) {
+            Path target = files.get(i);
+            if (!overwrite && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                out.reason = Reason.TARGET_EXISTS;
+                inspected.get(i).addProperty("problem", "target_exists");
+            } else {
+                try {
+                    Files.move(staged.get(i), target, StandardCopyOption.ATOMIC_MOVE);
+                    out.moved.add(target.toString());
+                    continue;
+                } catch (IOException error) {
+                    out.reason = Reason.INVALID_TARGET;
+                    inspected.get(i).addProperty("problem", "move_failed: " + error.getMessage());
                 }
             }
-            row.addProperty("file", files.get(i).toString());
+            inspected.get(i).addProperty("valid", false);
+            out.verified = false;
         }
-        discard();
+        out.stagingLeft = discard();
+        for (int i = 0; i < files.size(); i++) {
+            JsonObject row = inspected.get(i);
+            if (out.moved.contains(files.get(i).toString())) {
+                row.addProperty("file", files.get(i).toString());
+                out.rows.add(row);
+            } else out.rows.add(unmoved(files.get(i), staged.get(i), row));
+        }
         return out;
     }
 
-    private static String move(Path from, Path to, boolean overwrite) {
-        if (!overwrite && Files.exists(to, LinkOption.NOFOLLOW_LINKS)) return "target_exists";
-        try {
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
-            return null;
-        } catch (IOException error) {
-            return "move_failed: " + error.getMessage();
-        }
+    /** The row of a target that was not written: the target as it is, and the staged file apart from it. */
+    private static JsonObject unmoved(Path target, Path staged, JsonObject inspected) {
+        JsonObject row = new JsonObject();
+        ProjectSaveAsPlan.Stat now = ProjectSaveAsPlan.Stat.of(target);
+        row.addProperty("file", target.toString());
+        row.addProperty("exists", now.exists);
+        if (now.exists) row.addProperty("bytes", now.size);
+        row.addProperty("written", false);
+        row.add("valid", inspected.get("valid"));
+        if (inspected.has("problem")) row.add("problem", inspected.get("problem"));
+        for (String key : List.of("exists", "written", "valid", "problem")) inspected.remove(key);
+        inspected.addProperty("removed", !Files.exists(staged, LinkOption.NOFOLLOW_LINKS));
+        row.add("staged", inspected);
+        return row;
     }
 
-    /** Removes the staging folder and what Bitwig left in it; the targets are not touched. Best effort. */
-    void discard() {
+    /**
+     * Removes the staging folder and what Bitwig left in it; the targets are not touched. Returns the folder when it
+     * could not be removed (an unwritable parent), else null.
+     */
+    Path discard() {
         Path folder = staging;
         staging = null;
-        if (folder == null) return;
+        if (folder == null) return null;
         try (var entries = Files.list(folder)) {
             for (Path entry : (Iterable<Path>) entries::iterator)
                 if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(entry);
             Files.deleteIfExists(folder);
-        } catch (IOException ignored) {
-            // A leftover hidden folder is harmless and not worth failing a finished export for.
+            return null;
+        } catch (IOException error) {
+            return folder;
         }
     }
 

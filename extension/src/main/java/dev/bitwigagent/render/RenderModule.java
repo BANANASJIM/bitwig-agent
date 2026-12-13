@@ -173,6 +173,9 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         volatile Double positionBefore;
 
         volatile JsonObject exported, restoration;
+        /** Why the verified files could not be moved into place; null otherwise. */
+        volatile Reason exportReason;
+
         volatile boolean dispatched, settled, reported, returned, abandoned;
         volatile Handle handle;
         volatile long doneAt;
@@ -660,8 +663,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 rows.add(row);
             }
             verified = settled.verified;
-            changed = settled.changed;
+            changed = !settled.moved.isEmpty();
+            current.exportReason = settled.reason;
             out.add("files", rows);
+            if (changed && !verified) out.add("changedTargets", strings(settled.moved));
+            if (settled.stagingLeft != null) out.addProperty("stagingLeft", settled.stagingLeft.toString());
         } else {
             for (int i = 0; i < current.ids.size(); i++) {
                 String id = current.ids.get(i);
@@ -914,7 +920,14 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         return evaluation.get("changed").getAsBoolean() ? Outcome.UNKNOWN : Outcome.NOT_APPLIED;
     }
 
+    private static JsonArray strings(List<String> items) {
+        JsonArray out = new JsonArray();
+        items.forEach(out::add);
+        return out;
+    }
+
     private static Reason failure(Job current, Outcome outcome) {
+        if (current.exportReason != null) return current.exportReason;
         return current.bounce() && outcome == Outcome.UNKNOWN ? Reason.READBACK_MISMATCH : Reason.JOB_FAILED;
     }
 
@@ -931,13 +944,15 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         ? "Bitwig finished the bounce but the arranger readback differs from one new audio clip over the range; inspect arranger.list on its tracks, then ack "
                                 + QUARANTINE + ". Never retry: "
                         : "Bitwig finished the bounce job without changing any lane (Bitwig reports the reason as a notification): "
-                : "Bitwig finished the export job but the files did not verify"
+                : "Bitwig finished the export job but its files were not all put in place"
                         + (outcome == Outcome.NOT_APPLIED
-                                ? "; nothing was written (Bitwig reports the reason as a notification)"
-                                : "; inspect them, never retry")
+                                ? "; no target was changed (a render that wrote nothing: Bitwig reports the reason as a notification)"
+                                : "; some targets were changed, inspect them, never retry")
                         + ": ";
         return message
                 + evaluation.get(bounce ? "tracks" : "files")
+                + (evaluation.has("changedTargets") ? " targets changed: " + evaluation.get("changedTargets") : "")
+                + (evaluation.has("stagingLeft") ? " stagingLeft: " + evaluation.get("stagingLeft") : "")
                 + (evaluation.has("problem") ? " " + evaluation.get("problem").getAsString() : "");
     }
 
@@ -965,6 +980,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             result.addProperty("nativeUndo", true);
         } else {
             result.add("files", evaluation.get("files"));
+            if (evaluation.has("stagingLeft")) result.add("stagingLeft", evaluation.get("stagingLeft"));
             result.addProperty("mayOpenFileManager", true);
             if (!current.warnings.isEmpty()) {
                 JsonArray warnings = new JsonArray();
@@ -990,6 +1006,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     "next",
                     "Inspect " + (current.bounce() ? "arranger.list on its tracks" : "the files") + "; never retry.");
         row.add(current.bounce() ? "tracks" : "files", evaluation.get(current.bounce() ? "tracks" : "files"));
+        for (String key : List.of("changedTargets", "stagingLeft"))
+            if (evaluation.has(key)) row.add(key, evaluation.get(key));
         return ended(row, current, "completed");
     }
 
