@@ -197,12 +197,15 @@ def only_true(value: object) -> object:
 
 OnlyTrue = Annotated[Literal[True], BeforeValidator(only_true)]
 """A switch that only turns something on: true, never 1."""
-UTF16_BYTES_PER_UNIT = 2
-MAX_STRING_UNITS = 1024
 MAX_BEAT = 4194304
 FIRST_PRINTABLE_ASCII = 32
 DELETE_CHARACTER = 127
 LAST_C1_CONTROL = 159
+
+
+def utf16_units(text: str) -> int:
+    """Java String.length: UTF-16 code units, not code points."""
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
 
 
 def has_control_character(text: str) -> bool:
@@ -247,7 +250,7 @@ class StrictModel(BaseModel):
         for key, field in type(self).model_fields.items():
             value = getattr(self, key)
             if isinstance(value, str):
-                length = len(value.encode("utf-16-le", errors="surrogatepass")) // 2
+                length = utf16_units(value)
                 for constraint in (*field.metadata, *union_metadata(field.annotation)):
                     limit = getattr(constraint, "max_length", None)
                     if limit is not None and length > limit:

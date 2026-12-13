@@ -2,6 +2,7 @@ package dev.bitwigagent.device;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.NativeReadContext;
@@ -9,7 +10,10 @@ import java.util.*;
 
 /** One document-callback observation; never loads contents or traverses another control's value. */
 public final class ModulatorSnapshotReader {
-    public static final int MAX_MODULATORS = 4096, MAX_CHILDREN = 256, MAX_EXAMINED = 16384, MAX_TEXT = 1024;
+    public static final int MAX_MODULATORS = 4096,
+            MAX_CHILDREN = 256,
+            MAX_EXAMINED = 16384,
+            MAX_TEXT = HostLimits.STRING_UNITS;
 
     public enum Kind {
         COLLECTION,
@@ -327,7 +331,7 @@ public final class ModulatorSnapshotReader {
         if (!(value instanceof String))
             throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Native text has an unsupported type.");
         String text = (String) value;
-        if (text.length() > MAX_TEXT) bounds("Native text exceeds 1024 UTF-16 units; not truncated.");
+        if (text.length() > MAX_TEXT) bounds("Native text exceeds " + MAX_TEXT + " UTF-16 units; not truncated.");
         return text;
     }
 

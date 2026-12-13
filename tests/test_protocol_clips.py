@@ -19,7 +19,7 @@ from bitwig_agent.protocol.clips import (
     NextActionName,
 )
 from bitwig_agent.protocol.launcher import ARRANGER_CLIP_REF, CLIP_REF, SCENE_REF, SLOT_REF, TRACK_REF
-from bitwig_agent.protocol.limits import BATCH_ITEMS
+from bitwig_agent.protocol.limits import BATCH_ITEMS, MAX_SLICES
 
 SLOT = SLOT_REF
 START = {"track": TRACK_REF, "start": 16}
@@ -400,7 +400,7 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler", "by": "onset", "sensitivity": 0.4}),
         ("clips.slice", {"target": CLIP_REF, "to": "slicedSampler", "divisions": 16}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine"}),
-        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": 128}),
+        ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "multisample", "by": "1/16", "maxSlices": MAX_SLICES}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "drumMachine", "by": "onset", "sensitivity": 0}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "by": "onset", "sensitivity": 0.5}),
@@ -425,7 +425,7 @@ def test_clip_commands():
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/4", "sensitivity": 0.5}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "by": "1/64"}),
-        ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "maxSlices": 129}),
+        ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "maxSlices": MAX_SLICES + 1}),
         ("clips.slice", {"target": CLIP_REF, "to": "drumMachine", "sensitivity": 1.5, "by": "onset"}),
         ("clips.slice", {"target": ARRANGER_CLIP_REF, "to": "inPlace", "maxSlices": 4}),
         ("clips.stretch", {"target": CLIP_REF, "tempo": MIN_EVENT_TEMPO - 1}),

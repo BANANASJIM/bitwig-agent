@@ -40,6 +40,7 @@ from bitwig_agent.protocol.limits import (
     DURATION_RESOLUTION_DIVISOR,
     LONG_DEFAULT_TIMEOUT_MS,
     MAX_CLIP_BEATS,
+    MAX_SLICES,
 )
 from bitwig_agent.protocol.refs import (
     ArrangerClipRef,
@@ -58,7 +59,6 @@ MAX_ARRANGER_CLIP_BEATS = 65536
 MIN_EVENT_TEMPO, MAX_EVENT_TEMPO = 20, 9999
 """Bitwig's Set Event Tempo clamps its tempo to this range."""
 MAX_GAIN_DB = 24
-MAX_SLICES = 128
 MAX_CLIP_NAME = 128
 MIDI_SUFFIXES = (".mid", ".midi")
 

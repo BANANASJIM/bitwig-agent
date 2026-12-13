@@ -8,13 +8,13 @@ from bitwig_agent.protocol.annotations import ADD, EDIT, SET, STEER
 from bitwig_agent.protocol.base import (
     NOT_RECORDING,
     STOPPED,
-    UTF16_BYTES_PER_UNIT,
     Nonempty,
     StatusArgs,
     StrictModel,
     ToolSpec,
     long_timeout,
     omitted,
+    utf16_units,
     validate_local_path,
 )
 from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS, SCENE_WINDOW, TRACK_WINDOW
@@ -82,7 +82,7 @@ class ProjectSaveAsArgs(StrictModel):
         name = path.name[: -len(PROJECT_EXTENSION)]
         if (
             not name
-            or len(name.encode("utf-16-le", errors="surrogatepass")) // UTF16_BYTES_PER_UNIT > MAX_PROJECT_NAME_UNITS
+            or utf16_units(name) > MAX_PROJECT_NAME_UNITS
             or name != name.strip()
             or name.startswith(".")
             or name.lower() == "template"
