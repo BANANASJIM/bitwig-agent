@@ -308,6 +308,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     ref,
                     input.text,
                     expect,
+                    true,
                     safety ->
                             new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
         else chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
@@ -332,6 +333,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                         ref,
                         input.text,
                         expect,
+                        false,
                         safety ->
                                 new NativeParameterPort(
                                         chains, scheduler, op, owner, walk -> walk.parameter(ref), safety) {
@@ -573,6 +575,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonObject ref,
             String text,
             JsonObject expect,
+            boolean stepped,
             Function<Runnable, NativeParameterPort> ports) {
         DisplayScale.Quantity wanted = DisplayScale.quantity(text);
         Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
@@ -581,7 +584,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 op,
                 ref.getAsJsonObject("owner"),
                 walk -> {
-                    requireExpected(expect, walk.a.value(port.bind(walk)));
+                    StepGrid grid = stepped ? walk.a.steps(walk.parameter(ref)) : null;
+                    requireExpected(
+                            expect,
+                            walk.a.value(port.bind(walk)),
+                            grid == null ? ValueMatch.NORMALIZED : ValueMatch.raw(StepGrid.EPSILON));
                     if (wanted == null)
                         throw DisplaySolver.unsupportedUnit(unparsed(text), port.value(), port.display());
                     scheduler.schedule(

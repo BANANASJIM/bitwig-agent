@@ -15,7 +15,7 @@ public final class DisplaySolver {
     /** Polls after the value callback before the display text is read (the two callbacks are independent). */
     static final int SETTLE_POLLS = 2;
 
-    private static final double TICK = 1.0 / (HostLimits.RESOLUTION - 1);
+    private static final double TICK_COUNT = HostLimits.RESOLUTION - 1;
 
     /** One writable parameter as seen on the controller thread. */
     public interface Port {
@@ -35,6 +35,14 @@ public final class DisplaySolver {
          */
         default boolean readsBack() {
             return false;
+        }
+
+        /**
+         * Whether the port holds {@code value} where {@code x} was written. The API takes ticks of 1/16383, so by
+         * default two values are the same when they round to the same tick.
+         */
+        default boolean at(double value, double x) {
+            return Math.round(value * TICK_COUNT) == Math.round(x * TICK_COUNT);
         }
 
         /** Counts display updates; a port that has it lets a probe wait for the text its own write produced. */
@@ -99,8 +107,11 @@ public final class DisplaySolver {
     private final java.util.ArrayDeque<Double> ends = new java.util.ArrayDeque<>(java.util.List.of(0.0, 1.0));
 
     private boolean endsTried;
-    /** The finest display precision a probe inside the scale showed: an end must match as closely to count. */
-    private double interior = Double.MAX_VALUE;
+    /** The finest display precision a probe inside the scale showed (NaN before one): an end must match as closely to count. */
+    private double interior = Double.NaN;
+
+    private boolean confirming;
+    private double candidate = Double.NaN, candidateDiff = Double.MAX_VALUE;
 
     public DisplaySolver(
             Scheduler scheduler,
@@ -153,7 +164,7 @@ public final class DisplaySolver {
     private boolean matchesNow(String shown, double value) {
         if (target <= DisplayScale.MINUS_INF && quantity == null) return false;
         double number = number(shown), tol = tolerance(shown);
-        if (Double.isNaN(number) || Math.abs(number - target) > tol) return false;
+        if (!matches(number, tol, value)) return false;
         result.ok = true;
         result.normalized = value;
         result.observedDisplay = shown;
@@ -215,8 +226,7 @@ public final class DisplaySolver {
         result.probes++;
         long before = port.valueSeq(), shown = port.displaySeq();
         // An end is written even when the value is within a host step of it: that step still shows its own text.
-        boolean same =
-                endsTried ? !port.value().isJsonNull() && port.value().getAsDouble() == x : near(port.value(), x);
+        boolean same = endsTried ? at(port.value(), x) : near(port.value(), x);
         if (!same) {
             op.markDispatched();
             result.dispatched = true;
@@ -241,7 +251,7 @@ public final class DisplaySolver {
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
                 () -> !targetHolds()
                         || port.valueSeq() > before
-                                && (port.readsBack() || (endsTried ? exactly(port.value(), x) : near(port.value(), x))),
+                                && (port.readsBack() || (endsTried ? at(port.value(), x) : near(port.value(), x))),
                 () -> {
                     if (targetHolds()) settle(x, shown);
                     else fail("target_changed", Reason.TARGET_CHANGED);
@@ -278,10 +288,23 @@ public final class DisplaySolver {
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
         if (endsTried) {
-            if (fresh && Math.abs(number - target) <= Math.min(tol, interior)) {
-                result.ok = true;
-                done.accept(result);
-            } else unreachable();
+            if (fresh && matches(number, tol, result.normalized)) {
+                double diff = Math.abs(number - target);
+                if (diff <= StepGrid.EPSILON || confirming || candidate == x) {
+                    result.ok = true;
+                    done.accept(result);
+                    return;
+                }
+                if (diff < candidateDiff) {
+                    candidate = x;
+                    candidateDiff = diff;
+                }
+            }
+            if (!ends.isEmpty()) probe(ends.poll());
+            else if (!Double.isNaN(candidate) && !confirming) {
+                confirming = true;
+                probe(candidate);
+            } else fail("display_not_reachable", Reason.READBACK_MISMATCH);
             return;
         }
         if (Double.isNaN(number)) {
@@ -297,7 +320,7 @@ public final class DisplaySolver {
             else probe((lo + hi) / 2);
             return;
         }
-        if (fresh && Math.abs(number - target) <= tol) {
+        if (fresh && matches(number, tol, result.normalized)) {
             result.ok = true;
             done.accept(result);
             return;
@@ -306,7 +329,7 @@ public final class DisplaySolver {
             fail("display_not_reachable", Reason.READBACK_MISMATCH);
             return;
         }
-        interior = Math.min(interior, tol);
+        if (!atEnd(result.normalized)) interior = Double.isNaN(interior) ? tol : Math.min(interior, tol);
         seen.add(new double[] {x, number});
         narrow();
         if (result.probes >= MAX_PROBES || hi - lo < 2e-5) {
@@ -321,7 +344,7 @@ public final class DisplaySolver {
      * quantity not found is tried at 0 and at 1 before it is called unreachable.
      */
     private void unreachable() {
-        if (quantity == null || ends.isEmpty()) {
+        if (quantity == null) {
             fail("display_not_reachable", Reason.READBACK_MISMATCH);
             return;
         }
@@ -363,7 +386,7 @@ public final class DisplaySolver {
         try {
             port.guard();
             long before = port.valueSeq(), enabledBefore = port.enabledSeq();
-            boolean value = !exactly(port.value(), result.original);
+            boolean value = !at(port.value(), result.original);
             JsonElement enabledNow = port.enabled();
             boolean enabled = result.originalEnabled != null
                     && !enabledNow.isJsonNull()
@@ -395,7 +418,7 @@ public final class DisplaySolver {
 
     private boolean restored(long before, long enabledBefore, boolean value, boolean enabled) {
         JsonElement enabledNow = port.enabled();
-        boolean valueOk = !value || (port.valueSeq() > before && exactly(port.value(), result.original));
+        boolean valueOk = !value || (port.valueSeq() > before && at(port.value(), result.original));
         boolean enabledOk = !enabled
                 || (port.enabledSeq() > enabledBefore
                         && !enabledNow.isJsonNull()
@@ -403,9 +426,24 @@ public final class DisplaySolver {
         return valueOk && enabledOk;
     }
 
-    /** The same raw tick: a restore or an end is never taken for done while the value is a tick away. */
-    private static boolean exactly(JsonElement value, double x) {
-        return !value.isJsonNull() && Math.abs(value.getAsDouble() - x) <= TICK / 2;
+    private boolean at(JsonElement value, double x) {
+        return !value.isJsonNull() && port.at(value.getAsDouble(), x);
+    }
+
+    private boolean atEnd(double value) {
+        return port.at(value, 0) || port.at(value, 1);
+    }
+
+    /**
+     * Whether a display of the target's unit shows it. A quantity at an end of the scale may show fewer digits than the
+     * inside does ("100 %" for 100.45 %), so there it counts only when exact or as close as the inside was seen to
+     * show.
+     */
+    private boolean matches(double number, double tol, double value) {
+        double limit = quantity != null && atEnd(value)
+                ? Math.min(tol, Double.isNaN(interior) ? StepGrid.EPSILON : interior)
+                : tol;
+        return Math.abs(number - target) <= limit;
     }
 
     private static boolean near(JsonElement value, double x) {
