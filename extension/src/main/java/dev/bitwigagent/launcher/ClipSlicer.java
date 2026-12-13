@@ -140,7 +140,6 @@ public final class ClipSlicer {
 
     static final String DEFAULT_BY = "1/8";
     static final double DEFAULT_SENSITIVITY = 1;
-    static final int MAX_SLICES = 128;
     /** How long a sliced Sampler's slice count must stand still before its note clip is planned. */
     static final long SETTLED_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250);
     /** The note clip Bitwig makes has no name (X12a probe, 6.1.7). */
@@ -172,7 +171,7 @@ public final class ClipSlicer {
                 p.get("to").getAsString().equals("drumMachine"),
                 MODES.get(by(p)),
                 sensitivity(p),
-                p.has("maxSlices") ? p.get("maxSlices").getAsInt() : MAX_SLICES);
+                p.has("maxSlices") ? p.get("maxSlices").getAsInt() : HostLimits.MAX_SLICES);
     }
 
     /** The request's by (its wire name), or the default. */

@@ -530,7 +530,8 @@ public final class GridConnectionWriter {
                     || !value.getAsJsonPrimitive().isString()
                     || value.getAsString().length() > GridSnapshotReader.MAX_TEXT)
                 throw Errors.notApplied(
-                        Reason.INVALID_PARAMS, name + " must be a string of at most 1024 UTF-16 units.");
+                        Reason.INVALID_PARAMS,
+                        name + " must be a string of at most " + GridSnapshotReader.MAX_TEXT + " UTF-16 units.");
             return value.getAsString();
         }
     }

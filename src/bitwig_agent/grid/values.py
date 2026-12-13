@@ -8,8 +8,9 @@ from typing import Any, cast
 
 from bitwig_agent.grid.display import display_matches
 from bitwig_agent.grid.problems import SpecError, near
+from bitwig_agent.protocol.base import utf16_units
+from bitwig_agent.protocol.limits import MAX_STRING_UNITS
 
-MAX_STRING_UNITS = 1024
 STEP_TYPES = ("Steps", "Pitches", "Gates", "Probabilities", "Accents")
 STEP_ENTRIES, STEP_BOUND = 256, 128
 
@@ -69,7 +70,7 @@ def _check_enum_option(pid: str, raw: int, p: dict[str, Any]) -> None:
 def _check_string(pid: str, raw: Any) -> None:
     if type(raw) is not str:
         raise SpecError([f"{pid}: string parameter needs a string, got {raw!r}"])
-    if len(raw.encode("utf-16-le", "surrogatepass")) // 2 > MAX_STRING_UNITS:
+    if utf16_units(raw) > MAX_STRING_UNITS:
         raise SpecError([f"{pid}: string longer than {MAX_STRING_UNITS} UTF-16 units"])
 
 

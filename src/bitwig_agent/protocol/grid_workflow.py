@@ -8,7 +8,6 @@ from pydantic import Field, field_validator, model_validator
 from bitwig_agent.protocol.annotations import EDIT, READ, SET
 from bitwig_agent.protocol.audio import wav_path
 from bitwig_agent.protocol.base import (
-    MAX_STRING_UNITS,
     Nonempty,
     StatusArgs,
     StrictModel,
@@ -27,7 +26,7 @@ from bitwig_agent.protocol.grid import (
     GridVoicingFields,
     module_file,
 )
-from bitwig_agent.protocol.limits import CAPTURE_MAX_SECONDS, GRID_MODULES
+from bitwig_agent.protocol.limits import CAPTURE_MAX_SECONDS, GRID_MODULES, MAX_STRING_UNITS
 from bitwig_agent.protocol.recipes import BASS_SPEC
 from bitwig_agent.protocol.refs import DeviceRef
 

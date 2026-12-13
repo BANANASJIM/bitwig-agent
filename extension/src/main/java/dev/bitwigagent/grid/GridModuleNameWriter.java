@@ -171,7 +171,7 @@ public final class GridModuleNameWriter {
                     Reason.NATIVE_UNAVAILABLE, "Native module name reader did not return a String: " + field);
         String text = (String) value;
         if (text.length() > MAX_NAME)
-            throw Errors.notApplied(Reason.OUT_OF_BOUNDS, "Native module name exceeds 1024 UTF-16 units.");
+            throw Errors.notApplied(Reason.OUT_OF_BOUNDS, "Native module name exceeds " + MAX_NAME + " UTF-16 units.");
         return text;
     }
 
@@ -245,7 +245,8 @@ public final class GridModuleNameWriter {
         private static String bounded(String value, String key) {
             if (value == null || value.length() > MAX_NAME)
                 throw Errors.notApplied(
-                        Reason.INVALID_PARAMS, key + " must contain at most 1024 UTF-16 units; empty is allowed.");
+                        Reason.INVALID_PARAMS,
+                        key + " must contain at most " + MAX_NAME + " UTF-16 units; empty is allowed.");
             return value;
         }
 

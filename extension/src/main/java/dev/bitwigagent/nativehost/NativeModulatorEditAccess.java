@@ -644,7 +644,8 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         String text = (String) value;
         if (text != null && text.length() > ModulatorEditor.MAX_TEXT)
             throw Errors.notApplied(
-                    Reason.OUT_OF_BOUNDS, "Native text exceeds 1024 UTF-16 units; values are never truncated.");
+                    Reason.OUT_OF_BOUNDS,
+                    "Native text exceeds " + ModulatorEditor.MAX_TEXT + " UTF-16 units; values are never truncated.");
         return text;
     }
 }

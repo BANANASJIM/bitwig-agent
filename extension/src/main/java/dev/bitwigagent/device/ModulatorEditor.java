@@ -2,6 +2,7 @@ package dev.bitwigagent.device;
 
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Reason;
@@ -29,7 +30,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
     /** The Steps sliders are bipolar; the native array would also hold any other finite value the GUI cannot show. */
     static final float STEP_LIMIT = 1f;
 
-    public static final int MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = 1024;
+    public static final int MAX_CHILDREN = 256, MAX_MAPPINGS = 256, MAX_TEXT = HostLimits.STRING_UNITS;
     public static final List<String> TRANSFERS =
             List.of("linear", "rectify_pos", "rectify_neg", "abs_linear", "inv_abs_linear", "cubic", "inv_cubic");
 
@@ -336,7 +337,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 || !value.isJsonPrimitive()
                 || !value.getAsJsonPrimitive().isString()
                 || value.getAsString().length() > MAX_TEXT)
-            throw Errors.notApplied(Reason.INVALID_PARAMS, key + " must be a string of at most 1024 UTF-16 units.");
+            throw Errors.notApplied(
+                    Reason.INVALID_PARAMS, key + " must be a string of at most " + MAX_TEXT + " UTF-16 units.");
         return value.getAsString();
     }
 

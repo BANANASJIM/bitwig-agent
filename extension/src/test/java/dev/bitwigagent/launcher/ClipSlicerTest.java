@@ -36,6 +36,17 @@ final class ClipSlicerTest {
     }
 
     @Test
+    void anOmittedSliceLimitIsTheProtocolDefaultAndAnExplicitOneIsKept() {
+        assertEquals(128, HostLimits.MAX_SLICES);
+        JsonObject p = params("to", "drumMachine");
+        assertEquals(HostLimits.MAX_SLICES, ClipSlicer.slice(p).max);
+        p.addProperty("maxSlices", HostLimits.MAX_SLICES);
+        assertEquals(HostLimits.MAX_SLICES, ClipSlicer.slice(p).max);
+        p.addProperty("maxSlices", HostLimits.MAX_SLICES + 1);
+        assertEquals(HostLimits.MAX_SLICES + 1, ClipSlicer.slice(p).max);
+    }
+
+    @Test
     void aLauncherClipBecomesANewTrackAndItsNoteClipInTheSameScene() {
         LauncherFake f = loop();
         JsonObject out = f.call("clips.slice", slice(f, f.clip(2)));

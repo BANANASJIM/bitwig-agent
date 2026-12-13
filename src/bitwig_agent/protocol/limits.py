@@ -8,6 +8,11 @@ SEND_WINDOW = 32
 MARKER_WINDOW = 1024
 GRID_MODULES = 4096
 BATCH_ITEMS = 1024
+# Java String.length counts UTF-16 units; every host string bound is in them.
+MAX_STRING_UNITS = 1024
+MAX_SLICES = 128
+# The Steps modulator sliders are bipolar -MODULATOR_STEP_LIMIT..MODULATOR_STEP_LIMIT.
+MODULATOR_STEP_LIMIT = 1.0
 LANE_POINTS = 65536
 PRESET_PAGE = 1000
 CAPTURE_MAX_SECONDS = 1800
@@ -75,4 +80,7 @@ def bundle_limits() -> dict[str, int | float]:
         "responseGraceMs": RESPONSE_GRACE_MS,
         "maxCurve": MAX_CURVE,
         "pointBeatDivisor": POINT_BEAT_DIVISOR,
+        "maxStringUnits": MAX_STRING_UNITS,
+        "maxSlices": MAX_SLICES,
+        "modulatorStepLimit": MODULATOR_STEP_LIMIT,
     }

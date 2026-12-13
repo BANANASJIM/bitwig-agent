@@ -6,6 +6,7 @@ from pydantic import Field, model_validator
 
 from bitwig_agent.protocol.base import STOPPED, StatusArgs, StrictModel, ToolSpec, Uuid, omitted
 from bitwig_agent.protocol.grid import STEP_ENTRIES, STEP_MAX, STEP_MIN
+from bitwig_agent.protocol.limits import MODULATOR_STEP_LIMIT
 from bitwig_agent.protocol.parameters import InitialParams
 from bitwig_agent.protocol.refs import (
     DeviceParameterRef,
@@ -113,7 +114,6 @@ class ModulatorsDeleteArgs(StatusArgs):
     target: ModulatorRef
 
 
-MODULATOR_STEP_LIMIT = 1.0
 StepValues = Annotated[
     list[Annotated[float, Field(ge=-MODULATOR_STEP_LIMIT, le=MODULATOR_STEP_LIMIT)]],
     Field(min_length=1, max_length=STEP_ENTRIES),
