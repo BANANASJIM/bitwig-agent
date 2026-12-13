@@ -498,7 +498,8 @@ def test_run_drops_the_environment_that_changes_the_builds(monkeypatch: pytest.M
 
 def test_recipe_edits_match_the_committed_recipe_and_reject_disagreement() -> None:
     recipe = Recipe.read(REPO_ROOT)
-    assert recipe.with_version(recipe.version) == recipe
+    same = recipe.with_version(recipe.version)  # a release resets pkgrel; a pkgrel bump on the same version is not one
+    assert (same.version, same.digests(), same.assets) == (recipe.version, recipe.digests(), recipe.assets)
     assert recipe.with_checksums(recipe.digests()) == recipe
     bumped = recipe.with_version("10.0.0")
     assert bumped.version == "10.0.0"
