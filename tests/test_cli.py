@@ -10,6 +10,7 @@ import pytest
 from fakes import INVALID_NAMES, LAYER_UNKNOWN_RESULT, assert_rejected_before_tcp, parse_arguments
 from fakes import execute_cli as execute
 from pydantic import ValidationError
+from replay import Replay
 
 from bitwig_agent.core import views
 from bitwig_agent.core.invoke import Result
@@ -607,8 +608,12 @@ async def test_every_error_code_has_an_exit_code(host, monkeypatch, code):
 
 async def test_reads_exit_zero_without_outcome(host, monkeypatch):
     monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
-    reply_with(host, {"scope": "flat_track_bank", "tracks": []})
-    assert (await execute(["tracks", "list"])) == ({"result": {"scope": "flat_track_bank", "tracks": []}}, 0)
+    replay = Replay("project.key-signature/set-and-read")
+    host.reply = replay.reply
+    payload, code = await execute(["project", "key", "get"])
+    replay.check()
+    assert (payload, code) == ({"result": replay.served[0]["result"]}, 0)
+    assert "outcome" not in payload["result"]
 
 
 async def test_unknown_method_and_verb_are_usage_errors_with_suggestions(host, monkeypatch):
