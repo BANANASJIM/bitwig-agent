@@ -15,6 +15,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
+import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.core.ValueInput;
 import dev.bitwigagent.core.ValueMatch;
 import dev.bitwigagent.core.Verification;
@@ -453,8 +454,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonElement asked,
             JsonObject expect,
             boolean display) {
-        double applied = step(requested);
         Object parameter = walk.parameter(ref);
+        double[] grid = walk.a.steps(parameter);
+        double applied = grid == null ? step(requested) : StepGrid.nearest(grid, requested);
+        Double snapped = grid != null && Math.abs(applied - requested) > TOLERANCE ? applied : null;
         double before = walk.a.value(parameter);
         requireExpected(expect, before);
         if (Math.abs(before - applied) <= TOLERANCE)
@@ -465,7 +468,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     display ? walk.a.display(parameter) : null,
                     Outcome.ALREADY_MATCHED,
                     null,
-                    Verification.NATIVE_READBACK);
+                    Verification.NATIVE_READBACK,
+                    snapped);
         if (!walk.a.writable(parameter))
             throw Errors.notApplied(Reason.INVALID_TARGET, "The host does not let this parameter be written now.");
         walk.dispatch();
@@ -479,7 +483,8 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 display ? walk.a.display(parameter) : null,
                 ok ? Outcome.APPLIED : Outcome.UNKNOWN,
                 ok ? null : Reason.READBACK_MISMATCH,
-                Verification.NATIVE_READBACK);
+                Verification.NATIVE_READBACK,
+                snapped);
         if (ok) walk.a.provenance(result);
         return result;
     }
@@ -612,6 +617,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         JsonObject result =
                 result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
         if (outcome == Outcome.APPLIED) provenance.accept(result);
+        if (solved.failure != null) result.addProperty("failure", solved.failure);
         result.add("displayWrite", solved.json(text, wanted.value));
         op.result.complete(result);
     }
@@ -827,13 +833,27 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             Outcome outcome,
             Reason reason,
             Verification how) {
+        return result(ref, requested, observed, display, outcome, reason, how, null);
+    }
+
+    /** {@code snapped}: the step the requested value was moved to before it was written, when the host gives the steps. */
+    private static JsonObject result(
+            JsonObject ref,
+            JsonElement requested,
+            Double observed,
+            String display,
+            Outcome outcome,
+            Reason reason,
+            Verification how,
+            Double snapped) {
         JsonObject result = Results.outcome(outcome, how);
         if (reason != null) result.addProperty("reason", reason.wire());
         result.add("ref", ref);
         JsonObject fields = new JsonObject();
-        fields.add(
-                "value",
-                Results.field(requested, observed == null ? null : unit(observed, display), outcome, reason, how));
+        JsonObject value =
+                Results.field(requested, observed == null ? null : unit(observed, display), outcome, reason, how);
+        if (snapped != null) value.addProperty("snapped", snapped);
+        fields.add("value", value);
         result.add("fields", fields);
         return result;
     }

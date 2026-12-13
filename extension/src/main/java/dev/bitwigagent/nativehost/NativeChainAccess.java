@@ -3,6 +3,7 @@ package dev.bitwigagent.nativehost;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.host.DeviceSources;
 import java.io.File;
@@ -58,6 +59,7 @@ public final class NativeChainAccess implements NativeChains.Access {
     private final LazyBinding<Layers> layers = new LazyBinding<>("Native layer binding unavailable: ");
     private final LazyBinding<Method> presetName = new LazyBinding<>("Native preset name binding unavailable: ");
     private final LazyBinding<Options> options = new LazyBinding<>("Native option list binding unavailable: ");
+    private final LazyBinding<Integers> integers = new LazyBinding<>("Native integer range binding unavailable: ");
 
     public NativeChainAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
@@ -246,10 +248,43 @@ public final class NativeChainAccess implements NativeChains.Access {
         }
     }
 
+    /** An integer parameter's range ({@code parameter.integerDefinition}): its positions are the integers min..max. */
+    private final class Integers {
+        final Class<?> definition;
+        final Method min, max;
+
+        Integers() throws ReflectiveOperationException {
+            definition = a.type("parameter.integerDefinition");
+            min = a.exactMethod("parameter.integerDefinition.min", int.class, false);
+            max = a.exactMethod("parameter.integerDefinition.max", int.class, false);
+        }
+    }
+
+    private Object range(Object parameter) {
+        Options o = options.get(Options::new);
+        return a.invoke(o.range, a.invoke(o.reference, null, parameter));
+    }
+
+    @Override
+    public double[] steps(Object parameter) {
+        List<Map.Entry<String, Double>> listed = options(parameter);
+        if (listed != null)
+            return listed.stream()
+                    .mapToDouble(Map.Entry::getValue)
+                    .sorted()
+                    .distinct()
+                    .toArray();
+        Integers i = integers.get(Integers::new);
+        Object range = range(parameter);
+        return i.definition.isInstance(range)
+                ? StepGrid.evenly((Integer) a.invoke(i.min, range), (Integer) a.invoke(i.max, range))
+                : null;
+    }
+
     @Override
     public List<Map.Entry<String, Double>> options(Object parameter) {
         Options o = options.get(Options::new);
-        Object range = a.invoke(o.range, a.invoke(o.reference, null, parameter));
+        Object range = range(parameter);
         if (!o.enumDefinition.isInstance(range)) return null;
         List<Map.Entry<String, Double>> out = new ArrayList<>();
         for (Object option : (List<?>) a.invoke(o.list, range))

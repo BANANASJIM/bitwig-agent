@@ -93,6 +93,10 @@ public final class DisplaySolver {
     private final Result result = new Result();
     private final java.util.List<double[]> seen = new java.util.ArrayList<>();
     private double lo = 0, hi = 1, floor = 0, ceiling = 1;
+    /** The ends of the scale still to try once bisection has converged without showing the target (a quantity only). */
+    private final java.util.ArrayDeque<Double> ends = new java.util.ArrayDeque<>(java.util.List.of(0.0, 1.0));
+
+    private boolean endsTried;
 
     public DisplaySolver(
             Scheduler scheduler,
@@ -206,7 +210,9 @@ public final class DisplaySolver {
         }
         result.probes++;
         long before = port.valueSeq(), shown = port.displaySeq();
-        boolean same = near(port.value(), x);
+        // An end is written even when the value is within a host step of it: that step still shows its own text.
+        boolean same =
+                endsTried ? !port.value().isJsonNull() && port.value().getAsDouble() == x : near(port.value(), x);
         if (!same) {
             op.markDispatched();
             result.dispatched = true;
@@ -265,6 +271,13 @@ public final class DisplaySolver {
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
+        if (endsTried) {
+            if (fresh && Math.abs(number - target) <= tol) {
+                result.ok = true;
+                done.accept(result);
+            } else unreachable();
+            return;
+        }
         if (Double.isNaN(number)) {
             // An end of the scale may read "Off": that is out of range, not a failure, while the target itself parses.
             if (bottom || quantity == null || seen.isEmpty() || result.probes >= MAX_PROBES) {
@@ -274,7 +287,7 @@ public final class DisplaySolver {
             if (x < 0.5) floor = Math.max(floor, x);
             else ceiling = Math.min(ceiling, x);
             narrow();
-            if (hi - lo < 2e-5) fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            if (hi - lo < 2e-5) unreachable();
             else probe((lo + hi) / 2);
             return;
         }
@@ -290,10 +303,23 @@ public final class DisplaySolver {
         seen.add(new double[] {x, number});
         narrow();
         if (result.probes >= MAX_PROBES || hi - lo < 2e-5) {
-            fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            unreachable();
             return;
         }
         probe((lo + hi) / 2);
+    }
+
+    /**
+     * Bisection cannot land on an end of the scale ("0 %" is reached only at 0, while the probes close in on 0.01 %), so a
+     * quantity not found is tried at 0 and at 1 before it is called unreachable.
+     */
+    private void unreachable() {
+        if (quantity == null || ends.isEmpty()) {
+            fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            return;
+        }
+        endsTried = true;
+        probe(ends.poll());
     }
 
     /**

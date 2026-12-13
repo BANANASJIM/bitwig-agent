@@ -638,8 +638,37 @@ public final class ParameterModuleTest {
                 f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"900000 Hz\"}"));
         assertEquals("not_applied", far.get("outcome").getAsString());
         assertEquals("readback_mismatch", far.get("reason").getAsString());
+        assertEquals("display_not_reachable", far.get("failure").getAsString());
         assertEquals(kept, f.freq.value, 1e-4, "the value before the probes is put back");
         assertTrue(far.getAsJsonObject("displayWrite").get("restored").getAsBoolean());
+    }
+
+    @Test
+    void aDisplayShownOnlyAtAnEndOfTheScaleIsWrittenThereDirectly() {
+        Fixture f = new Fixture();
+        f.freq.display = v ->
+                v <= 0 ? "0 %" : v >= 1 ? "100 %" : String.format("%.2f %%", Math.min(99.99, Math.max(.01, v * 100)));
+        for (String end : List.of("0 %", "100 %")) {
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + end + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(end, observed(result).get("display").getAsString());
+            assertEquals(end.startsWith("0") ? 0 : 1, f.freq.value, 0);
+        }
+    }
+
+    @Test
+    void aBareValueBetweenTheStepsOfASteppedParameterIsWrittenAsTheNearestStep() {
+        Fixture f = new Fixture();
+        f.mode.steps = 16;
+        JsonObject result = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.27"));
+        assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+        JsonObject value = result.getAsJsonObject("fields").getAsJsonObject("value");
+        assertEquals(.27, value.get("requested").getAsDouble());
+        assertEquals(4 / 15.0, value.get("snapped").getAsDouble(), 1e-9);
+        assertEquals(4 / 15.0, value.getAsJsonObject("observed").get("value").getAsDouble(), 1e-9);
+        JsonObject onStep = f.run("parameters.set", params(Refs.parameter(eq, "mode", null), "0.6"));
+        assertFalse(onStep.getAsJsonObject("fields").getAsJsonObject("value").has("snapped"));
     }
 
     @Test

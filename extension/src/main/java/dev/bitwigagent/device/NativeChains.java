@@ -69,6 +69,12 @@ public final class NativeChains {
          */
         List<Map.Entry<String, Double>> options(Object parameter);
 
+        /**
+         * The normalized positions a stepped parameter can hold (an option or integer parameter), ascending; null when
+         * the parameter is continuous or the host does not say.
+         */
+        double[] steps(Object parameter);
+
         /** Whether the parameter is an on/off parameter, whose value is 0 or 1. */
         boolean isBoolean(Object parameter);
 

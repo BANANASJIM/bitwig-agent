@@ -1,6 +1,7 @@
 package dev.bitwigagent.device;
 
 import com.google.gson.JsonObject;
+import dev.bitwigagent.core.StepGrid;
 import dev.bitwigagent.host.DeviceSources;
 import java.util.*;
 import java.util.function.DoubleConsumer;
@@ -245,6 +246,12 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
     @Override
     public List<Map.Entry<String, Double>> options(Object parameter) {
         return ((Param) parameter).options;
+    }
+
+    @Override
+    public double[] steps(Object parameter) {
+        int steps = ((Param) parameter).steps;
+        return steps > 1 ? StepGrid.evenly(0, steps - 1) : null;
     }
 
     @Override
