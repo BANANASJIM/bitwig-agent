@@ -10,7 +10,7 @@ from bitwig_agent.client import BridgeClient
 from bitwig_agent.errors import BridgeError
 
 SCENARIO = "project.key-signature/set-and-read"
-FIXTURES = {SCENARIO}
+FIXTURES: set[str] = set()
 """Hand-built format fixtures, not native evidence: each is re-recorded by its scenario in a native run."""
 
 pytestmark = pytest.mark.anyio
@@ -48,13 +48,21 @@ def test_scrubbing_replaces_paths_and_the_user_and_blanks_licence_fields():
     }
 
 
+def exchanges(replay: Replay) -> list[transcript.Exchange]:
+    return [exchange for call in replay.transcript.calls for exchange in call.exchanges]
+
+
+async def call_as_recorded(client, exchange: transcript.Exchange):
+    request = exchange.request
+    return await client.call(request["method"], request["params"], request["timeoutMs"])
+
+
 async def test_replay_answers_in_recorded_order_and_refuses_a_request_it_lacks():
     replay = Replay(SCENARIO)
-    read = await replay.call("project.key.get", {})
-    written = await replay.call("project.key.set", {"root": "G", "scale": "Major"})
-    assert (read["root"]["label"], written["root"]["label"], written["outcome"]) == ("C", "G", "applied")
+    recorded = exchanges(replay)
+    assert [await call_as_recorded(replay, e) for e in recorded] == [e.response["result"] for e in recorded]
     with pytest.raises(AssertionError, match="has no answer to"):
-        await replay.call("project.key.get", {})
+        await call_as_recorded(replay, recorded[0])
     with pytest.raises(AssertionError, match="has no answer to"):
         replay.check()
 
@@ -62,11 +70,11 @@ async def test_replay_answers_in_recorded_order_and_refuses_a_request_it_lacks()
 async def test_the_recorder_keeps_each_exchange_as_the_replay_served_it(host):
     replay = Replay(SCENARIO)
     host.reply = replay.reply
+    recorded = exchanges(replay)[0]
     with transcript.recording(host.port) as recorder:
-        result = await BridgeClient(recorder.port).call("project.key.get", {})
+        result = await call_as_recorded(BridgeClient(recorder.port), recorded)
         [exchange] = recorder.take()
         assert recorder.take() == []
-    recorded = replay.transcript.calls[0].exchanges[0]
     assert (exchange.request, exchange.response) == (recorded.request, recorded.response)
     assert result == recorded.response["result"]
 

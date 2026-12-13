@@ -1670,8 +1670,23 @@ def test_hashes_are_refused_from_another_checkouts_environment(tmp_path, monkeyp
 # scenarios
 
 KEY_SCENARIO = "project.key-signature/set-and-read"
-READ = {"method": "project.key.get", "expect": [{"path": "result.root.label", "op": "equals", "value": "C"}]}
+READ = {"method": "project.key.get"}
 WRITE = {"method": "project.key.set", "params": {"root": "G", "scale": "Major"}}
+
+
+def recorded_calls() -> list[dict]:
+    """The committed transcript's requests as scenario calls, each expecting the root label Bitwig answered."""
+    return [
+        {
+            "method": exchange.request["method"],
+            "params": exchange.request["params"],
+            "expect": [
+                {"path": "result.root.label", "op": "equals", "value": exchange.response["result"]["root"]["label"]}
+            ],
+        }
+        for call in Replay(KEY_SCENARIO).transcript.calls
+        for exchange in call.exchanges
+    ]
 
 
 def scenario_file(tmp_path: Path, body: dict, capability: str = "project.key-signature") -> str:
@@ -1711,13 +1726,13 @@ def written_transcript(run: Path):
 def test_a_scenario_records_every_exchange_and_gives_a_readback_verdict_the_record_commits(
     tmp_path, monkeypatch, capsys
 ):
-    write = {**WRITE, "expect": [{"path": "result.fields.scale.outcome", "op": "equals", "value": "already_matched"}]}
-    run, replay, code = run_replayed(tmp_path, monkeypatch, {"steps": [{**READ, "capture": {"m": "result"}}, write]})
+    calls = recorded_calls()
+    body = {"setup": calls[:1], "steps": [*calls[1:-1], {**calls[-1], "capture": {"m": "result"}}]}
+    run, replay, code = run_replayed(tmp_path, monkeypatch, body)
     assert code == 0
     written = written_transcript(run)
     assert [(c.phase, c.argv[:3], c.rc) for c in written.calls] == [
-        ("step", ["project", "key", "get"], 0),
-        ("step", ["project", "key", "set"], 0),
+        ("setup" if i == 0 else "step", call["method"].split("."), 0) for i, call in enumerate(calls)
     ]
     recorded = [(e.request, e.response) for c in replay.transcript.calls for e in c.exchanges]
     assert [(e.request, e.response) for c in written.calls for e in c.exchanges] == recorded
@@ -1743,12 +1758,14 @@ def test_a_scenario_records_every_exchange_and_gives_a_readback_verdict_the_reco
 
 
 def test_a_failed_step_is_a_fail_verdict_and_stops_the_scenario(tmp_path, monkeypatch, capsys):
-    wrong = {**READ, "expect": [{"path": "result.root.label", "op": "equals", "value": "D"}]}
-    run, _, code = run_replayed(tmp_path, monkeypatch, {"steps": [wrong, WRITE]})
+    first, *rest = recorded_calls()
+    answered = first["expect"][0]["value"]
+    wrong = {**first, "expect": [{"path": "result.root.label", "op": "equals", "value": f"not {answered}"}]}
+    run, _, code = run_replayed(tmp_path, monkeypatch, {"steps": [wrong, *rest]})
     assert code == 1
     assert len(written_transcript(run).calls) == 1
     assert json.loads((run / record.VERDICTS).read_text(encoding="utf-8"))["result"] == "fail"
-    assert 'result.root.label equals "D": got "C"' in capsys.readouterr().out
+    assert f'result.root.label equals "not {answered}": got "{answered}"' in capsys.readouterr().out
 
 
 def test_a_failed_setup_gives_no_verdict(tmp_path, monkeypatch):

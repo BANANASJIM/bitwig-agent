@@ -1,34 +1,39 @@
 {
   "format": 1,
-  "provenance": "fixture",
+  "provenance": "native",
   "scenario": "project.key-signature/set-and-read",
-  "run": "2026-12-03-221930-6.1.10-iehayg1f",
+  "run": "2026-12-13-000432-6.1.10-4bmkanhh",
   "host": {
     "version": "6.1.10",
     "jarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe",
     "platform": "linux"
   },
   "extension": {
-    "commit": "28c10d2f",
-    "build": "28c10d2f+20d43d862226"
+    "commit": "7f7fb31e",
+    "build": "7f7fb31e+58e2bd7c2781"
   },
   "calls": [
     {
-      "phase": "step",
+      "phase": "setup",
       "argv": [
         "project",
         "key",
-        "get"
+        "set",
+        "--root=\"C\"",
+        "--scale=\"Major\""
       ],
-      "at": 0.0,
+      "at": 0.001,
       "rc": 0,
       "exchanges": [
         {
-          "at": 0.0,
-          "ms": 0.0,
+          "at": 0.276,
+          "ms": 48.8,
           "request": {
-            "method": "project.key.get",
-            "params": {},
+            "method": "project.key.set",
+            "params": {
+              "root": "C",
+              "scale": "Major"
+            },
             "timeoutMs": 5000,
             "protocol": "0.5"
           },
@@ -188,7 +193,21 @@
                 "label": "Major"
               },
               "scaleName": "major",
+              "outcome": "already_matched",
               "verification": "native_readback",
+              "fields": {
+                "root": {
+                  "requested": "C",
+                  "outcome": "already_matched",
+                  "verification": "native_readback"
+                },
+                "scale": {
+                  "requested": "Major",
+                  "outcome": "already_matched",
+                  "verification": "native_readback"
+                }
+              },
+              "nativeUndo": false,
               "nativeVersion": "6.1.10",
               "nativeJarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe"
             }
@@ -202,15 +221,15 @@
         "project",
         "key",
         "set",
-        "--root=G",
-        "--scale=Major"
+        "--root=\"G\"",
+        "--scale=\"Major\""
       ],
-      "at": 60.0,
+      "at": 0.378,
       "rc": 0,
       "exchanges": [
         {
-          "at": 60.0,
-          "ms": 0.0,
+          "at": 0.637,
+          "ms": 42.7,
           "request": {
             "method": "project.key.set",
             "params": {
@@ -392,6 +411,391 @@
               },
               "nativeUndo": true,
               "undoLabel": "Set Key Signature",
+              "nativeVersion": "6.1.10",
+              "nativeJarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "phase": "step",
+      "argv": [
+        "project",
+        "key",
+        "get"
+      ],
+      "at": 0.745,
+      "rc": 0,
+      "exchanges": [
+        {
+          "at": 1.004,
+          "ms": 29.9,
+          "request": {
+            "method": "project.key.get",
+            "params": {},
+            "timeoutMs": 5000,
+            "protocol": "0.5"
+          },
+          "response": {
+            "result": {
+              "scope": "project_key_signature",
+              "root": {
+                "value": 7,
+                "options": [
+                  {
+                    "value": 0,
+                    "label": "C"
+                  },
+                  {
+                    "value": 1,
+                    "label": "C♯ / D♭"
+                  },
+                  {
+                    "value": 2,
+                    "label": "D"
+                  },
+                  {
+                    "value": 3,
+                    "label": "D♯ / E♭"
+                  },
+                  {
+                    "value": 4,
+                    "label": "E"
+                  },
+                  {
+                    "value": 5,
+                    "label": "F"
+                  },
+                  {
+                    "value": 6,
+                    "label": "F♯ / G♭"
+                  },
+                  {
+                    "value": 7,
+                    "label": "G"
+                  },
+                  {
+                    "value": 8,
+                    "label": "G♯ / A♭"
+                  },
+                  {
+                    "value": 9,
+                    "label": "A"
+                  },
+                  {
+                    "value": 10,
+                    "label": "A♯ / B♭"
+                  },
+                  {
+                    "value": 11,
+                    "label": "B"
+                  }
+                ],
+                "label": "G"
+              },
+              "scale": {
+                "value": 2741,
+                "options": [
+                  {
+                    "value": 2741,
+                    "label": "Major"
+                  },
+                  {
+                    "value": 1453,
+                    "label": "Minor"
+                  },
+                  {
+                    "value": 1709,
+                    "label": "Dorian"
+                  },
+                  {
+                    "value": 1451,
+                    "label": "Phrygian"
+                  },
+                  {
+                    "value": 2773,
+                    "label": "Lydian"
+                  },
+                  {
+                    "value": 1717,
+                    "label": "Mixolydian"
+                  },
+                  {
+                    "value": 1387,
+                    "label": "Locrian"
+                  },
+                  {
+                    "value": 2485,
+                    "label": "Harmonic Major"
+                  },
+                  {
+                    "value": 2477,
+                    "label": "Harmonic Minor"
+                  },
+                  {
+                    "value": 1749,
+                    "label": "Overtone Scale"
+                  },
+                  {
+                    "value": 2733,
+                    "label": "Jazz Minor"
+                  },
+                  {
+                    "value": 669,
+                    "label": "Blues Major"
+                  },
+                  {
+                    "value": 1257,
+                    "label": "Blues Minor"
+                  },
+                  {
+                    "value": 2483,
+                    "label": "Double Harmonic Major"
+                  },
+                  {
+                    "value": 2509,
+                    "label": "Double Harmonic Minor"
+                  },
+                  {
+                    "value": 1365,
+                    "label": "Whole Tone"
+                  },
+                  {
+                    "value": 1389,
+                    "label": "Half-diminished"
+                  },
+                  {
+                    "value": 2925,
+                    "label": "Diminished WH"
+                  },
+                  {
+                    "value": 1755,
+                    "label": "Diminished HW"
+                  },
+                  {
+                    "value": 661,
+                    "label": "Major Pentatonic"
+                  },
+                  {
+                    "value": 1193,
+                    "label": "Minor Pentatonic"
+                  },
+                  {
+                    "value": 145,
+                    "label": "Major Triad"
+                  },
+                  {
+                    "value": 137,
+                    "label": "Minor Triad"
+                  }
+                ],
+                "label": "Major"
+              },
+              "scaleName": "major",
+              "verification": "native_readback",
+              "nativeVersion": "6.1.10",
+              "nativeJarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "phase": "step",
+      "argv": [
+        "project",
+        "key",
+        "set",
+        "--root=\"G\"",
+        "--scale=2741"
+      ],
+      "at": 1.084,
+      "rc": 0,
+      "exchanges": [
+        {
+          "at": 1.39,
+          "ms": 39.7,
+          "request": {
+            "method": "project.key.set",
+            "params": {
+              "root": "G",
+              "scale": 2741
+            },
+            "timeoutMs": 5000,
+            "protocol": "0.5"
+          },
+          "response": {
+            "result": {
+              "scope": "project_key_signature",
+              "root": {
+                "value": 7,
+                "options": [
+                  {
+                    "value": 0,
+                    "label": "C"
+                  },
+                  {
+                    "value": 1,
+                    "label": "C♯ / D♭"
+                  },
+                  {
+                    "value": 2,
+                    "label": "D"
+                  },
+                  {
+                    "value": 3,
+                    "label": "D♯ / E♭"
+                  },
+                  {
+                    "value": 4,
+                    "label": "E"
+                  },
+                  {
+                    "value": 5,
+                    "label": "F"
+                  },
+                  {
+                    "value": 6,
+                    "label": "F♯ / G♭"
+                  },
+                  {
+                    "value": 7,
+                    "label": "G"
+                  },
+                  {
+                    "value": 8,
+                    "label": "G♯ / A♭"
+                  },
+                  {
+                    "value": 9,
+                    "label": "A"
+                  },
+                  {
+                    "value": 10,
+                    "label": "A♯ / B♭"
+                  },
+                  {
+                    "value": 11,
+                    "label": "B"
+                  }
+                ],
+                "label": "G"
+              },
+              "scale": {
+                "value": 2741,
+                "options": [
+                  {
+                    "value": 2741,
+                    "label": "Major"
+                  },
+                  {
+                    "value": 1453,
+                    "label": "Minor"
+                  },
+                  {
+                    "value": 1709,
+                    "label": "Dorian"
+                  },
+                  {
+                    "value": 1451,
+                    "label": "Phrygian"
+                  },
+                  {
+                    "value": 2773,
+                    "label": "Lydian"
+                  },
+                  {
+                    "value": 1717,
+                    "label": "Mixolydian"
+                  },
+                  {
+                    "value": 1387,
+                    "label": "Locrian"
+                  },
+                  {
+                    "value": 2485,
+                    "label": "Harmonic Major"
+                  },
+                  {
+                    "value": 2477,
+                    "label": "Harmonic Minor"
+                  },
+                  {
+                    "value": 1749,
+                    "label": "Overtone Scale"
+                  },
+                  {
+                    "value": 2733,
+                    "label": "Jazz Minor"
+                  },
+                  {
+                    "value": 669,
+                    "label": "Blues Major"
+                  },
+                  {
+                    "value": 1257,
+                    "label": "Blues Minor"
+                  },
+                  {
+                    "value": 2483,
+                    "label": "Double Harmonic Major"
+                  },
+                  {
+                    "value": 2509,
+                    "label": "Double Harmonic Minor"
+                  },
+                  {
+                    "value": 1365,
+                    "label": "Whole Tone"
+                  },
+                  {
+                    "value": 1389,
+                    "label": "Half-diminished"
+                  },
+                  {
+                    "value": 2925,
+                    "label": "Diminished WH"
+                  },
+                  {
+                    "value": 1755,
+                    "label": "Diminished HW"
+                  },
+                  {
+                    "value": 661,
+                    "label": "Major Pentatonic"
+                  },
+                  {
+                    "value": 1193,
+                    "label": "Minor Pentatonic"
+                  },
+                  {
+                    "value": 145,
+                    "label": "Major Triad"
+                  },
+                  {
+                    "value": 137,
+                    "label": "Minor Triad"
+                  }
+                ],
+                "label": "Major"
+              },
+              "scaleName": "major",
+              "outcome": "already_matched",
+              "verification": "native_readback",
+              "fields": {
+                "root": {
+                  "requested": "G",
+                  "outcome": "already_matched",
+                  "verification": "native_readback"
+                },
+                "scale": {
+                  "requested": 2741,
+                  "outcome": "already_matched",
+                  "verification": "native_readback"
+                }
+              },
+              "nativeUndo": false,
               "nativeVersion": "6.1.10",
               "nativeJarSha256": "0246df65520ba556f5f0c30c45a2ed391ad562a7d32c3a7d61dd2223440e80fe"
             }
