@@ -514,7 +514,8 @@ def test_muted_tracks_are_kept_and_flagged_only_when_asked_for():
 def test_a_cut_note_list_marks_the_source_incomplete():
     model = asyncio.run(acquire.from_host(Host(complete=False), 5000))
     assert model.source["complete"] is False
-    assert model.source["partialClips"] == [{"track": "Keys", "clip": "k", "start": 0}]
+    (part,) = model.source["partialClips"]
+    assert (part["track"], part["clip"], part["start"], part["ref"]["track"]["id"]) == ("Keys", "k", 0, "k")
 
 
 def note_events(start, end, pitch, velocity=100, channel=0):

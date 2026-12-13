@@ -6,7 +6,16 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
-from bitwig_agent.protocol.base import StatusArgs, StrictModel, ToolSpec, long_timeout, omitted
+from bitwig_agent.protocol.annotations import READ
+from bitwig_agent.protocol.audio import wav_path
+from bitwig_agent.protocol.base import (
+    StatusArgs,
+    StrictModel,
+    ToolSpec,
+    long_timeout,
+    omitted,
+    validate_local_path,
+)
 from bitwig_agent.protocol.sections import Beat
 
 MAX_NAMED_TRACKS = 64
@@ -409,4 +418,149 @@ SPECS["song.diff"] = ToolSpec(
         {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
     ),
     host=False,
+)
+
+
+# --- song.beatRelay ---
+
+DEFAULT_RELAY_FINDINGS = 20
+DEFAULT_RELAY_POSITIONS = 16
+RELAY_GRID_STEPS = {"1/4": 1, "1/8": 2, "1/12": 3, "1/16": 4, "1/24": 6}  # grid cells per beat
+DEFAULT_RELAY_GRID = "1/16"
+DEFAULT_TOLERANCE_BEATS = 0.125
+DEFAULT_LOOKBACK_BARS = 4
+DEFAULT_STEADY_SHARE = 0.75
+DEFAULT_MIN_RUN = 2
+DEFAULT_MIN_VELOCITY = 1
+
+
+class SongBeatRelayArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
+    tracks: Annotated[list[TrackName], Field(min_length=1, max_length=MAX_NAMED_TRACKS)] = Field(
+        description="The tracks that carry the beat (hats, kick, snare, perc, ...): exact names, or a track id where "
+        "two tracks share a name. A name or track given twice is refused."
+    )
+    bars: str | BarSpan = omitted(
+        description='Song bars to report findings in: "33-48", "7" or {from, to}; bars past the song are cut to it. '
+        "Default: the whole song. The relay is found over the whole song either way; a finding is listed when its "
+        "window meets these bars."
+    )
+    grid: Literal["1/4", "1/8", "1/12", "1/16", "1/24"] = omitted(
+        description=f"The grid an onset is placed on (default {DEFAULT_RELAY_GRID}; 1/12 and 1/24 are triplet "
+        "eighths and sixteenths). A grid that does not divide the bar evenly is refused with the grids that do."
+    )
+    originBeat: Beat = omitted(description="The project beat where song bar 1 starts (default 0, as song.view).")
+    file: str = omitted(
+        description="A saved project.read result (one page or a list of pages, JSON) to read instead of the open "
+        "project: no host is needed."
+    )
+    stems: dict[TrackName, str] = omitted(
+        description="Per track (a name only one track has, or a track id), a stem WAV rendered from project beat 0: "
+        "every run of that track counts the onsets audio.analyze finds in the run's window, each onset moved to its "
+        "first sample (hits mode) and counted when that frame lies in the window's frames, start included, end not."
+    )
+    event: str = omitted(description="Only the finding with this id (ids stay the same across bars, paging and rank).")
+    toleranceBeats: float = omitted(
+        ge=0,
+        le=1,
+        description=f"An onset farther than this from the nearest grid position is off the grid and not counted "
+        f"(default {DEFAULT_TOLERANCE_BEATS}: swung sixteenths stay on the grid).",
+    )
+    minVelocity: int = omitted(
+        ge=1,
+        le=127,
+        description=f"Notes softer than this (ghost notes) do not count as sounding (default {DEFAULT_MIN_VELOCITY}).",
+    )
+    lookbackBars: int = omitted(
+        ge=2,
+        le=64,
+        description=f"A position's usual coverage is its coverage in this many previous bars (default {DEFAULT_LOOKBACK_BARS}).",
+    )
+    steadyShare: float = omitted(
+        gt=0,
+        le=1,
+        description=f"A position is expected when at least this share of the previous bars covered it (default {DEFAULT_STEADY_SHARE}).",
+    )
+    minRun: int = omitted(
+        ge=1,
+        le=1024,
+        description=f"Consecutive expected positions without an onset that make a finding (default {DEFAULT_MIN_RUN}).",
+    )
+    limit: int = omitted(ge=1, le=1000, description=f"Findings per page (default {DEFAULT_RELAY_FINDINGS}).")
+    offset: int = omitted(ge=0, le=1000000, description="Findings to skip; the result's truncated.nextOffset.")
+    positionLimit: int = omitted(
+        ge=1,
+        le=1000,
+        description=f"Positions per run in missedAt and soundingAt (default {DEFAULT_RELAY_POSITIONS}).",
+    )
+    positionOffset: int = omitted(
+        ge=0, le=1000000, description="Positions to skip in missedAt and soundingAt; their truncated.nextOffset."
+    )
+
+    @field_validator("bars")
+    @classmethod
+    def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
+        return check_bars(value)
+
+    @field_validator("file")
+    @classmethod
+    def validate_file(cls, value: str) -> str:
+        validate_local_path(value)
+        return value
+
+    @field_validator("stems")
+    @classmethod
+    def validate_stems(cls, value: dict[str, str]) -> dict[str, str]:
+        for path in value.values():
+            wav_path(path)
+        return value
+
+
+SONG_BEAT_RELAY_DESCRIPTION = (
+    "Who sounds on each beat, and where a steadily covered beat goes uncovered: the beat relay of the named beat tracks. "
+    "Read only, over the notes song.view reads (or a saved project.read file); nothing is written or rendered. "
+    "The relay is found over the whole song, from the bar of the first onset to the song end (analyzed); bars only "
+    "chooses which findings are listed, so the same finding has the same id, window and counts in any bars. "
+    "Every onset of a named track (a note start, softer than minVelocity left out) is snapped to the nearest grid "
+    "position, half a position to the later one; one farther than toleranceBeats is off the grid and not counted. "
+    "Per track, tracks[] gives onsets, offGrid, merged (onsets that share a position with another) and maxSnapErrorBeats "
+    "(offGrid 0 alone does not prove the notes sit on the grid). Each position in the bar learns its usual coverage from "
+    "the same position in the previous lookbackBars bars: it is expected when at least steadyShare of them had an onset. "
+    "A run is minRun or more expected positions in a row without an onset; while it is open the expectation comes from the "
+    "bars before it, so a long stop is one run, and afterwards from the real history again, short misses included. This "
+    "runs for the union of the tracks (none of them sounds where together they usually do) and for each track alone. A "
+    "clip whose notes were read only in part (source.partialClips) is unknown: never a miss, and it ends a run "
+    "(endedBy unknown). Runs whose windows overlap are one finding: {id, rank, from, to (bar:beat of the first and last "
+    "missed position, beats counted from 1), startBeat, endBeat (the window, half open, holding every missed position), "
+    "stopped [{track, ref, missed, steadiness, onsets (note starts in its window), priorOnsetsPerBar (in the lookbackBars "
+    "bars before), runs}] (tracks that broke their own pattern), "
+    "union [run] (positions no track covered), continued [{track, onsets}], sounding {before (tracks with an onset from "
+    "beforeFromBeat, lookbackBars bars before the window, to its start), beforeFromBeat, during (tracks with an onset in "
+    "the window)}, steadiness, score, context {everythingStopped (no named track has an onset in the window), resumesAt "
+    "(null unless every run resumed), markers [{name, beat, relation: starts at | ends at | inside}], otherTracksSounding}}. "
+    "A run is {from, to, startBeat, endBeat (until the next covered expected position, an unknown stretch or the song "
+    "end: endedBy resume | unknown | end), missed, steadiness, resumesAt, clips [{ref, startBeat, endBeat, contentBeat, loopPass}] (what notes.get target=ref "
+    "reads) or emptyStretch {clipBefore, clipAfter} (no clip under the run: no notes to look for; union runs have neither), "
+    "missedAt and soundingAt (paged with "
+    "positionLimit and positionOffset; soundingAt: positions with an onset in the window where none was expected, which "
+    "tells a shift or a thinner pattern from a stop), audio {startSeconds, endSeconds, onsets, audioEndsAt when the stem "
+    "ends inside the window, mappingCaveats (tempo ramps or meter changes the beat-to-seconds map does not follow)} or "
+    "{skipped} when stems are given (no_tempo without a project tempo)}. score = steadiness x share of named tracks that "
+    "stopped (one when only the union stopped) x the most missed positions, highest first; the call does not decide "
+    "whether a finding is a broken fill or a deliberate rest. A track without any onset is listed under silentTracks "
+    "unless its notes were not all read. Muted tracks are not read (a named muted track is invalid_params). A file that "
+    "lacks a notes, tracks or arranger read, or holds one as an error, is invalid_file with details.missing."
+)
+
+SPECS["song.beatRelay"] = ToolSpec(
+    SongBeatRelayArgs,
+    SONG_BEAT_RELAY_DESCRIPTION,
+    True,
+    examples=(
+        {"tracks": ["Hats", "Kick", "Snare"]},
+        {"tracks": ["Hats", "Kick", "Snare"], "bars": "9-16", "grid": "1/8", "minRun": 3},
+        {"tracks": ["Hats", "Kick"], "file": "/home/me/project-read.json"},
+    ),
+    host=False,
+    annotations=READ,
 )

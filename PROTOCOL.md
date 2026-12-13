@@ -384,7 +384,7 @@ Every method an agent can call, from the method table in `src/bitwig_agent/proto
 - **context**: [`context.get`](#contextget)
 - **project**: [`project.read`](#projectread), [`project.save`](#projectsave), [`project.saveAs`](#projectsaveas), [`project.open`](#projectopen), [`project.activateEngine`](#projectactivateengine), [`project.key.get`](#projectkeyget), [`project.key.set`](#projectkeyset), [`project.analyze`](#projectanalyze), [`project.analyzeTree`](#projectanalyzetree)
 - **export**: [`export.midi`](#exportmidi), [`export.audio`](#exportaudio)
-- **song**: [`song.view`](#songview), [`song.diff`](#songdiff)
+- **song**: [`song.view`](#songview), [`song.diff`](#songdiff), [`song.beatRelay`](#songbeatrelay)
 - **diagnostics**: [`diagnostics.get`](#diagnosticsget)
 - **ack**: [`ack`](#ack)
 - **jobs**: [`jobs.get`](#jobsget)
@@ -700,6 +700,44 @@ Compare an intent document (help song.intent) with the open project as song.view
 
 ```json
 {"intent": {"intent": 1, "timeline": {"originBeat": 4}, "song": {"bpm": 150, "timeSignature": "4/4", "key": "F:ionian", "bars": 8}, "sections": [{"name": "verse", "bars": "1-4"}, {"name": "pre", "bars": "5-8"}], "tracks": {"Lead": {"kind": "instrument"}, "Drums": {"kind": "instrument", "drums": true}}, "bars": {"5-8": {"layers": ["Drums", "Lead"]}, "1": {"chord": "F"}}, "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": 69, "duration": 1}]}, "rules": {"7-8": {"scale": "F:ionian", "range": [65, 84], "onsetsPerBar": [4, 8], "grid": "1/16"}}}}}, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]}
+```
+
+### `song.beatRelay`
+
+*read-only · client-side, may call the host*
+
+Who sounds on each beat, and where a steadily covered beat goes uncovered: the beat relay of the named beat tracks. Read only, over the notes song.view reads (or a saved project.read file); nothing is written or rendered. The relay is found over the whole song, from the bar of the first onset to the song end (analyzed); bars only chooses which findings are listed, so the same finding has the same id, window and counts in any bars. Every onset of a named track (a note start, softer than minVelocity left out) is snapped to the nearest grid position, half a position to the later one; one farther than toleranceBeats is off the grid and not counted. Per track, tracks[] gives onsets, offGrid, merged (onsets that share a position with another) and maxSnapErrorBeats (offGrid 0 alone does not prove the notes sit on the grid). Each position in the bar learns its usual coverage from the same position in the previous lookbackBars bars: it is expected when at least steadyShare of them had an onset. A run is minRun or more expected positions in a row without an onset; while it is open the expectation comes from the bars before it, so a long stop is one run, and afterwards from the real history again, short misses included. This runs for the union of the tracks (none of them sounds where together they usually do) and for each track alone. A clip whose notes were read only in part (source.partialClips) is unknown: never a miss, and it ends a run (endedBy unknown). Runs whose windows overlap are one finding: {id, rank, from, to (bar:beat of the first and last missed position, beats counted from 1), startBeat, endBeat (the window, half open, holding every missed position), stopped [{track, ref, missed, steadiness, onsets (note starts in its window), priorOnsetsPerBar (in the lookbackBars bars before), runs}] (tracks that broke their own pattern), union [run] (positions no track covered), continued [{track, onsets}], sounding {before (tracks with an onset from beforeFromBeat, lookbackBars bars before the window, to its start), beforeFromBeat, during (tracks with an onset in the window)}, steadiness, score, context {everythingStopped (no named track has an onset in the window), resumesAt (null unless every run resumed), markers [{name, beat, relation: starts at | ends at | inside}], otherTracksSounding}}. A run is {from, to, startBeat, endBeat (until the next covered expected position, an unknown stretch or the song end: endedBy resume | unknown | end), missed, steadiness, resumesAt, clips [{ref, startBeat, endBeat, contentBeat, loopPass}] (what notes.get target=ref reads) or emptyStretch {clipBefore, clipAfter} (no clip under the run: no notes to look for; union runs have neither), missedAt and soundingAt (paged with positionLimit and positionOffset; soundingAt: positions with an onset in the window where none was expected, which tells a shift or a thinner pattern from a stop), audio {startSeconds, endSeconds, onsets, audioEndsAt when the stem ends inside the window, mappingCaveats (tempo ramps or meter changes the beat-to-seconds map does not follow)} or {skipped} when stems are given (no_tempo without a project tempo)}. score = steadiness x share of named tracks that stopped (one when only the union stopped) x the most missed positions, highest first; the call does not decide whether a finding is a broken fill or a deliberate rest. A track without any onset is listed under silentTracks unless its notes were not all read. Muted tracks are not read (a named muted track is invalid_params). A file that lacks a notes, tracks or arranger read, or holds one as an error, is invalid_file with details.missing.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `tracks` | string[] | yes |  | items ≥ 1, items ≤ 64, each length ≥ 1, each length ≤ 256 | The tracks that carry the beat (hats, kick, snare, perc, ...): exact names, or a track id where two tracks share a name. A name or track given twice is refused. |
+| `bars` | string \| [BarSpan](#barspan) |  |  |  | Song bars to report findings in: "33-48", "7" or {from, to}; bars past the song are cut to it. Default: the whole song. The relay is found over the whole song either way; a finding is listed when its window meets these bars. |
+| `grid` | 1/4\|1/8\|1/12\|1/16\|1/24 |  |  |  | The grid an onset is placed on (default 1/16; 1/12 and 1/24 are triplet eighths and sixteenths). A grid that does not divide the bar evenly is refused with the grids that do. |
+| `originBeat` | number |  |  | ≥ -65536, ≤ 65536 | The project beat where song bar 1 starts (default 0, as song.view). |
+| `file` | string |  |  |  | A saved project.read result (one page or a list of pages, JSON) to read instead of the open project: no host is needed. |
+| `stems` | object |  |  |  | Per track (a name only one track has, or a track id), a stem WAV rendered from project beat 0: every run of that track counts the onsets audio.analyze finds in the run's window, each onset moved to its first sample (hits mode) and counted when that frame lies in the window's frames, start included, end not. |
+| `event` | string |  |  |  | Only the finding with this id (ids stay the same across bars, paging and rank). |
+| `toleranceBeats` | number |  |  | ≥ 0, ≤ 1 | An onset farther than this from the nearest grid position is off the grid and not counted (default 0.125: swung sixteenths stay on the grid). |
+| `minVelocity` | integer |  |  | ≥ 1, ≤ 127 | Notes softer than this (ghost notes) do not count as sounding (default 1). |
+| `lookbackBars` | integer |  |  | ≥ 2, ≤ 64 | A position's usual coverage is its coverage in this many previous bars (default 4). |
+| `steadyShare` | number |  |  | > 0, ≤ 1 | A position is expected when at least this share of the previous bars covered it (default 0.75). |
+| `minRun` | integer |  |  | ≥ 1, ≤ 1024 | Consecutive expected positions without an onset that make a finding (default 2). |
+| `limit` | integer |  |  | ≥ 1, ≤ 1000 | Findings per page (default 20). |
+| `offset` | integer |  |  | ≥ 0, ≤ 1000000 | Findings to skip; the result's truncated.nextOffset. |
+| `positionLimit` | integer |  |  | ≥ 1, ≤ 1000 | Positions per run in missedAt and soundingAt (default 16). |
+| `positionOffset` | integer |  |  | ≥ 0, ≤ 1000000 | Positions to skip in missedAt and soundingAt; their truncated.nextOffset. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 60000 |  |
+
+```json
+{"tracks": ["Hats", "Kick", "Snare"]}
+```
+
+```json
+{"tracks": ["Hats", "Kick", "Snare"], "bars": "9-16", "grid": "1/8", "minRun": 3}
+```
+
+```json
+{"tracks": ["Hats", "Kick"], "file": "/home/me/project-read.json"}
 ```
 
 ### `diagnostics.get`

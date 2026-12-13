@@ -377,7 +377,7 @@ async def _track(
         if read is None:
             continue
         if read.get("complete") is False:
-            tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"]})
+            tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"], "ref": clip["ref"]})
         notes += placed(clip, read.get("notes", []))
         slots[json.dumps(clip["ref"], sort_keys=True)] = tuple(
             (float(n["beat"]), int(n["pitch"])) for n in read.get("notes", [])

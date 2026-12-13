@@ -19,6 +19,7 @@ from bitwig_agent.grid.render import render as grid_render
 from bitwig_agent.presets_audition import execute as audition
 from bitwig_agent.project_analysis import analyze as project_analysis
 from bitwig_agent.song import diff_handler as song_diff
+from bitwig_agent.song import relay_handler as song_relay
 from bitwig_agent.song import view as song_view
 
 
@@ -90,6 +91,7 @@ HANDLERS = {
     "project.analyzeTree": execute.analyze_tree,
     "song.view": song_view.handle,
     "song.diff": song_diff.handle,
+    "song.beatRelay": song_relay.handle,
     "diagnostics.get": diagnostics,
     "presets.search": presets_search,
     "presets.audition": audition.audition,
