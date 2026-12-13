@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import struct
 from pathlib import Path
 
@@ -185,3 +187,18 @@ def test_save_takes_a_device_and_a_new_preset_path():
     ):
         with pytest.raises(ValidationError):
             validate_call("presets.save", bad)
+
+
+HEADER_VECTORS = json.loads((Path(__file__).parent / "fixtures/preset_headers.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", HEADER_VECTORS, ids=lambda c: c["name"])
+def test_header_vectors_shared_with_the_extension(case):
+    assert presets.read_meta(base64.b64decode(case["header"])) == case["expected"]
+
+
+def test_string_list_tags_do_not_break_search(tmp_path):
+    header = next(c for c in HEADER_VECTORS if c["name"] == "string list keeps later fields")["header"]
+    (tmp_path / "Night.bwpreset").write_bytes(base64.b64decode(header))
+    found = presets.search({"query": "dark"}, [("user", tmp_path)])["presets"]
+    assert [(p["name"], p["tags"], p["creator"]) for p in found] == [("Night", ["warm", "dark"], "Ada")]
