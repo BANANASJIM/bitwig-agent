@@ -10,10 +10,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
+from pydantic import ValidationError
+
 from bitwig_agent.core import invoke as call_path  # invoke dispatches batch itself: a module reference, not names
 from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
 from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
+from bitwig_agent.protocol.batch import BatchCall
 
 Emit = Callable[["call_path.Envelope"], None]
 Start = Callable[[int], None]
@@ -22,6 +25,18 @@ UNBATCHABLE = {
     "batch": "batch cannot contain batch: put its calls in this one",
     "ack": "ack cannot be batched: it releases a hold after you inspected what it covers; call it on its own",
 }
+
+
+CALL_SHAPE = 'expected {"method":"a.b","params":{...}} (method non-empty, params optional, an object)'
+
+
+def parse_call(item: Any) -> tuple[str, dict[str, Any]]:
+    """One decoded batch row as (method, params), by the same model the MCP batch tool validates."""
+    try:
+        call = BatchCall.model_validate(item)
+    except ValidationError as exc:
+        raise ValueError(CALL_SHAPE) from exc
+    return call.method, call.params or {}
 
 
 def refusal(method: str, params: Mapping[str, Any]) -> call_path.Error | None:
