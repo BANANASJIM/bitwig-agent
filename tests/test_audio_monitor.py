@@ -141,6 +141,41 @@ def test_ab_matches_loudness_on_the_filtered_signals(tmp_path):
     assert json.loads(Path(heard["manifest"]).read_text(encoding="utf-8"))["monitor"]["simulated"] is True
 
 
+@pytest.mark.parametrize(("mono", "channels", "layout"), [(False, 2, "2 channels"), (True, 1, "one channel")])
+def test_ab_names_the_layout_it_wrote(tmp_path, mono, channels, layout):
+    a = tone(SECONDS, -20, hz=1000)
+    b = tone(SECONDS, -26, hz=1000)
+    out = call(
+        "audio.ab",
+        a=str(write(tmp_path / "a.wav", a, a)),
+        b=str(write(tmp_path / "b.wav", b, b)),
+        segmentSeconds=1,
+        startSeconds=0,
+        endSeconds=SECONDS,
+        outPath=str(tmp_path / "ab.wav"),
+        monitor={"mono": mono, "highpassHz": 100},
+    )
+    assert sf.read(out["path"], always_2d=True)[0].shape[1] == out["channels"] == channels
+    assert out["monitor"]["outputLayout"] == layout
+
+
+def test_excerpt_layout_follows_what_was_written(tmp_path):
+    x = tone(SECONDS, -6)
+    assert cut(tmp_path, x, x, highpassHz=100)[0]["monitor"]["outputLayout"] == "2 channels"
+    mid = call(
+        "audio.excerpt",
+        path=str(write(tmp_path / "m.wav", x, x)),
+        startSeconds=0,
+        endSeconds=SECONDS,
+        outPath=str(tmp_path),
+        overwrite=True,
+        channel="mid",
+        monitor={"mono": True},
+    )
+    assert mid["monitor"]["outputLayout"] == "one channel"
+    assert "channel=mid" in cut(tmp_path, x, x, mono=True)[0]["monitor"]["outputLayout"]
+
+
 def test_output_gain_follows_the_loudness_match(tmp_path):
     a = tone(SECONDS, -20, hz=1000)
     b = tone(SECONDS, -26, hz=1000)
