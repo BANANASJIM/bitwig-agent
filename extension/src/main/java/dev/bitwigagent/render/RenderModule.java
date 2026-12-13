@@ -22,7 +22,6 @@ import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
-import dev.bitwigagent.project.ProjectSaveAsPlan;
 import dev.bitwigagent.recovery.JobsModule;
 import java.nio.file.Path;
 import java.util.*;
@@ -82,6 +81,13 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     public interface Handle {
         boolean done();
+    }
+
+    /** The transport's play position in quarter-note beats (null when not observed) and a way to put it back. */
+    public interface Playhead {
+        Double beats();
+
+        void seek(double beats);
     }
     /** One lane read: native clip objects (compared by identity) and their arranger.list rows, same order. */
     public static final class Clips {
@@ -163,6 +169,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         /** Bounce to new tracks: the track list (flat window) before dispatch; null for in place. */
         List<String> layout;
 
+        /** Export: the play position when dispatched, the files' verified-and-moved result, the position restoration. */
+        volatile Double positionBefore;
+
+        volatile JsonObject exported, restoration;
         volatile boolean dispatched, settled, reported, returned, abandoned;
         volatile Handle handle;
         volatile long doneAt;
@@ -216,6 +226,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     private final TrackEpochs epochs;
 
     private final LauncherContent launcher;
+    private final Playhead playhead;
     private volatile Job job;
     private final String session;
     private int sequence;
@@ -233,7 +244,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             PortHandle<Access> access,
             Holds holds,
             String session) {
-        this(scheduler, window, trackRefs, project, transportSafety, access, holds, null, session);
+        this(scheduler, window, trackRefs, project, transportSafety, access, holds, null, null, session);
     }
 
     public RenderModule(
@@ -245,8 +256,10 @@ public final class RenderModule implements HostModule, JobsModule.Source {
             PortHandle<Access> access,
             Holds holds,
             LauncherContent launcher,
+            Playhead playhead,
             String session) {
         this.session = session;
+        this.playhead = playhead;
         this.launcher = launcher;
         this.scheduler = scheduler;
         this.window = window;
@@ -477,6 +490,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     check.run();
                     Runnable before = () -> {
                         check.run();
+                        if (export) next.positionBefore = playhead == null ? null : playhead.beats();
                         op.markDispatched();
                         op.job = JobsModule.job(next.id, next.method, "unknown");
                         next.dispatched = true;
@@ -485,6 +499,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         for (int i = 0; i < ids.size(); i++)
                             if (slots[i] >= 0 && launcher != null) warnOverride(next, bridge, check, i, slots[i]);
                         next.plan.refresh(next.export.overwrite);
+                        next.plan.stage();
                         next.handle =
                                 bridge.export(project, proxies, ids, next.plan.basePaths(), next.export, check, before);
                     } else {
@@ -577,6 +592,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     private void settle(Job next, Job previous) {
         next.settled = true;
         if (!next.dispatched) {
+            if (next.plan != null) next.plan.discard();
             if (job == next) job = previous;
         } else if (next.bounce()) {
             next.reported = true;
@@ -611,7 +627,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                                 op.result.complete(running(current));
                                 return;
                             }
-                            complete(op, current, bridge, evaluation, now);
+                            restore(op, current, () -> complete(op, current, bridge, evaluation, now));
                         },
                         0);
             } catch (RuntimeException | Error error) {
@@ -629,24 +645,22 @@ public final class RenderModule implements HostModule, JobsModule.Source {
 
     /** Document thread for bounce (arranger readback); export reads only files. */
     private JsonObject evaluate(Job current, Access bridge, Layout listed, Runnable check) {
-        JsonObject out = new JsonObject();
+        JsonObject out = current.exported;
+        if (out != null) return out;
+        out = new JsonObject();
         boolean verified = true, changed = false;
         JsonArray rows = new JsonArray();
         if (!current.bounce()) {
-            for (int i = 0; i < current.plan.files.size(); i++) {
-                JsonObject row = RenderPlan.inspect(
-                        current.plan.files.get(i),
-                        current.plan.before.get(i),
-                        current.plan.types.get(i),
-                        current.export.bitDepth,
-                        current.export.sampleRate);
+            // The first look after the latch moves the verified files onto their targets; later looks reuse it.
+            RenderPlan.Settled settled =
+                    current.plan.settle(current.export.bitDepth, current.export.sampleRate, current.export.overwrite);
+            for (int i = 0; i < settled.rows.size(); i++) {
+                JsonObject row = settled.rows.get(i);
                 row.add("source", current.sources.get(current.plan.sources.get(i)));
-                verified &= row.get("valid").getAsBoolean();
-                ProjectSaveAsPlan.Stat was = current.plan.before.get(i),
-                        now = ProjectSaveAsPlan.Stat.of(current.plan.files.get(i));
-                changed |= was.exists != now.exists || was.size != now.size || was.modified != now.modified;
                 rows.add(row);
             }
+            verified = settled.verified;
+            changed = settled.changed;
             out.add("files", rows);
         } else {
             for (int i = 0; i < current.ids.size(); i++) {
@@ -694,7 +708,50 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
         out.addProperty("verified", verified);
         out.addProperty("changed", changed);
+        if (!current.bounce()) current.exported = out;
         return out;
+    }
+
+    /**
+     * Export only, once: puts the play position back to where it was at dispatch (never starting playback), then
+     * continues. The result says whether the position was observed back.
+     */
+    private void restore(HostOperation op, Job current, Runnable then) {
+        if (current.bounce() || current.restoration != null) {
+            then.run();
+            return;
+        }
+        Double before = current.positionBefore;
+        if (before == null || playhead == null || playhead.beats() == null) {
+            restored(current, "the play position was not observed");
+            then.run();
+        } else if (back(before)) {
+            restored(current, null);
+            then.run();
+        } else if (Boolean.TRUE.equals(transportSafety.playing())) {
+            restored(current, "the transport is playing; the position was left alone");
+            then.run();
+        } else {
+            playhead.seek(before);
+            scheduler.poll(op, scheduler.observeUntil(op), () -> back(before), ok -> {
+                restored(
+                        current,
+                        ok ? null : "the play position did not read back as " + before + " (" + playhead.beats() + ")");
+                then.run();
+            });
+        }
+    }
+
+    private boolean back(double beats) {
+        Double now = playhead.beats();
+        return now != null && near(beats, now);
+    }
+
+    private static void restored(Job current, String reason) {
+        JsonObject out = new JsonObject();
+        out.addProperty("positionRestored", reason == null);
+        if (reason != null) out.addProperty("positionReason", reason);
+        current.restoration = out;
     }
 
     /** One track's readback: whether anything changed, the bounced clip (and the new track holding it), or why not. */
@@ -981,6 +1038,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     "sampleRate",
                     current.export.sampleRate == 0 ? "current" : String.valueOf(current.export.sampleRate));
             result.addProperty("directory", current.plan.directory.toString());
+            if (current.restoration != null)
+                current.restoration.entrySet().forEach(e -> result.add(e.getKey(), e.getValue()));
         }
         result.addProperty("elapsedMs", elapsedMs(current));
         bridge.provenance(result);
@@ -1012,6 +1071,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 op.result.complete(running(current, "dispatching"));
                 return;
             }
+            if (current.plan != null) current.plan.discard();
             JsonObject unknown = Results.unknown();
             unknown.addProperty("reason", Reason.NOT_OBSERVED.wire());
             unknown.addProperty("message", "Dispatched but no native job was observed.");
@@ -1033,7 +1093,8 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         op,
                         () -> {
                             if (waiting(current, evaluation)) op.result.complete(running(current));
-                            else op.result.complete(ended(current, bridge, evaluation, now));
+                            else
+                                restore(op, current, () -> op.result.complete(ended(current, bridge, evaluation, now)));
                         },
                         0);
             } catch (RuntimeException | Error error) {

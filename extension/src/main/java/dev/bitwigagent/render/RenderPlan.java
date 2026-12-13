@@ -13,12 +13,18 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Host-free export.audio targets and output checks. Bitwig 6.1.4 is given extensionless base paths: the WAV writer
+ * Host-free export.audio targets, staging and output checks. Bitwig renders into a hidden folder next to the targets
+ * (same filesystem); each file is verified there and only then renamed onto its target, so a target holds nothing or a
+ * complete file. Bitwig 6.1.4 is given extensionless base paths: the WAV writer
  * (WuK) appends ".wav" and the encoder (dip) appends "." + fileType, so the files are base + ".wav" / ".flac"; mp3,
  * ogg and opus are expected the same way (base + ".mp3" / ".ogg" / ".opus"), not yet confirmed on a native host.
  */
 final class RenderPlan {
     static final int MAX_NAME = 128;
+    static final String STAGING_PREFIX = ".bwa-export-";
+    /** The pre-render observation of a file that does not exist (a staged file is always new). */
+    private static final ProjectSaveAsPlan.Stat ABSENT = ProjectSaveAsPlan.Stat.of(Path.of(""));
+
     static final Set<String> COMPRESSED = Set.of("mp3", "ogg", "opus");
     final Path directory;
     final List<Path> bases = new ArrayList<>(), files = new ArrayList<>();
@@ -27,6 +33,8 @@ final class RenderPlan {
 
     final List<Integer> sources = new ArrayList<>();
     final List<ProjectSaveAsPlan.Stat> before = new ArrayList<>();
+    /** The folder Bitwig renders into; null until {@link #stage()} and after {@link #discard()}. */
+    private Path staging;
 
     private RenderPlan(Path directory) {
         this.directory = directory;
@@ -80,10 +88,86 @@ final class RenderPlan {
         }
     }
 
+    /** What Bitwig is given: the staged bases once staged, else the targets' bases. */
     String[] basePaths() {
         String[] out = new String[bases.size()];
-        for (int i = 0; i < out.length; i++) out[i] = bases.get(i).toString();
+        for (int i = 0; i < out.length; i++) out[i] = inStaging(bases.get(i)).toString();
         return out;
+    }
+
+    private Path inStaging(Path target) {
+        return staging == null ? target : staging.resolve(target.getFileName());
+    }
+
+    /** Creates the hidden, uniquely named staging folder right before dispatch. */
+    void stage() {
+        try {
+            staging = Files.createTempDirectory(directory, STAGING_PREFIX);
+        } catch (IOException error) {
+            throw Errors.notApplied(
+                    Reason.INVALID_TARGET,
+                    "Cannot create a staging folder in " + directory + ": " + error.getMessage());
+        }
+    }
+
+    /** One export's staged files after verification: a row per file (naming its target), and whether any appeared. */
+    static final class Settled {
+        final List<JsonObject> rows = new ArrayList<>();
+        boolean verified = true, changed;
+    }
+
+    /**
+     * Verifies every staged file and, only when all are valid, renames each onto its target (replacing one only with
+     * {@code overwrite}); then removes the staging folder. A failure leaves every target untouched, except that targets
+     * already renamed stay (each a complete file). Run once per export.
+     */
+    Settled settle(int bitDepth, int sampleRate, boolean overwrite) {
+        Settled out = new Settled();
+        for (int i = 0; i < files.size(); i++) {
+            JsonObject row = inspect(inStaging(files.get(i)), ABSENT, types.get(i), bitDepth, sampleRate);
+            out.changed |= row.get("exists").getAsBoolean();
+            out.verified &= row.get("valid").getAsBoolean();
+            out.rows.add(row);
+        }
+        for (int i = 0; i < files.size(); i++) {
+            JsonObject row = out.rows.get(i);
+            if (out.verified) {
+                String problem = move(inStaging(files.get(i)), files.get(i), overwrite);
+                if (problem != null) {
+                    out.verified = false;
+                    out.changed = true;
+                    row.addProperty("valid", false);
+                    row.addProperty("problem", problem);
+                }
+            }
+            row.addProperty("file", files.get(i).toString());
+        }
+        discard();
+        return out;
+    }
+
+    private static String move(Path from, Path to, boolean overwrite) {
+        if (!overwrite && Files.exists(to, LinkOption.NOFOLLOW_LINKS)) return "target_exists";
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+            return null;
+        } catch (IOException error) {
+            return "move_failed: " + error.getMessage();
+        }
+    }
+
+    /** Removes the staging folder and what Bitwig left in it; the targets are not touched. Best effort. */
+    void discard() {
+        Path folder = staging;
+        staging = null;
+        if (folder == null) return;
+        try (var entries = Files.list(folder)) {
+            for (Path entry : (Iterable<Path>) entries::iterator)
+                if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(entry);
+            Files.deleteIfExists(folder);
+        } catch (IOException ignored) {
+            // A leftover hidden folder is harmless and not worth failing a finished export for.
+        }
     }
 
     /**
@@ -125,8 +209,9 @@ final class RenderPlan {
 
     private static String wav(RandomAccessFile in, JsonObject out) throws IOException {
         if (in.length() < 12 || !tag(in).equals("RIFF")) return "not_riff_wav";
-        le(in, 4);
+        long riff = le(in, 4);
         if (!tag(in).equals("WAVE")) return "not_riff_wav";
+        if (riff + 8 > in.length()) return "truncated_riff";
         int format = -1, channels = 0, rate = 0, bits = 0, block = 0;
         while (in.getFilePointer() + 8 <= in.length()) {
             String id = tag(in);
