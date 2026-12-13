@@ -212,3 +212,11 @@ def sections_from_args(args: Mapping[str, Any]) -> list[Section]:
     if any(k in args for k in SPAN_KEYS):
         return [Section(None, _bound(args, "start"), _bound(args, "end"))]
     return []
+
+
+def tempo_from_args(args: Mapping[str, Any]) -> TempoMap | None:
+    """The tempo map bpm or tempoChanges (with offsetBeats) name; None when the arguments give neither."""
+    offset = args.get("offsetBeats", 0.0)
+    if "tempoChanges" in args:
+        return PiecewiseTempo(tuple((float(b), float(bpm)) for b, bpm in args["tempoChanges"]), offset)
+    return ConstantTempo(args["bpm"], offset) if "bpm" in args else None

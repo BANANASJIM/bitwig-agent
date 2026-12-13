@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import importlib
 import json
 import os
 import re
@@ -107,10 +108,10 @@ AUDIO_EXTRA = "pip install 'bitwig-agent[audio]'"
 AUDIO_MODULES = ("numpy", "scipy", "soundfile")
 
 
-def load_analysis() -> ModuleType:
-    """The analysis module; its numpy/scipy/soundfile imports are the optional [audio] extra."""
+def load_audio_module(name: str) -> ModuleType:
+    """A module of bitwig_agent.audio whose numpy/scipy/soundfile imports are the optional [audio] extra."""
     try:
-        from bitwig_agent.audio import analysis  # noqa: PLC0415 - optional dependencies load on first use
+        return importlib.import_module(f"bitwig_agent.audio.{name}")
     except ImportError as exc:
         if (exc.name or "").partition(".")[0] not in AUDIO_MODULES:
             raise
@@ -119,7 +120,10 @@ def load_analysis() -> ModuleType:
             f"Audio analysis needs the optional audio dependencies (numpy, scipy, soundfile); {exc.name} is missing. "
             f"Install them with {AUDIO_EXTRA} (Arch: python-numpy python-scipy python-soundfile).",
         ) from exc
-    return analysis
+
+
+def load_analysis() -> ModuleType:
+    return load_audio_module("analysis")
 
 
 def check_platform() -> None:

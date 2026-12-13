@@ -67,6 +67,8 @@ EXEMPT = {
     "audio.capture": "an unknown result only for a solo restore that failed, read back and listed to restore",
     "audio.route": "pw-link writes with no steps or next of their own",
     "audio.exportReference": "one file written and read back: applied, or an error; never an unknown result",
+    "audio.excerpt": "one file written and read back: applied, or an error; never an unknown result",
+    "audio.ab": "one file and its manifest written and read back: applied, or an error; never an unknown result",
     "presets.audition": "an unknown result only when one of its writes or its one export.audio ended unknown: that result passes through whole, with the host's own next; the run keeps its tracks and lists them, and run= never repeats a write or the render",
     "notes.get": "the host read passes through whole, with its own outcome and next; the voice selection only filters its notes",
     "project.analyzeTree": "an unknown result only when an export.audio ended unknown: that result passes through whole, with its own next (follow the job with jobs.get); a render still running is a running handle, not unknown",

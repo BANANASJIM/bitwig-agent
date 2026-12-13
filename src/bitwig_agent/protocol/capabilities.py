@@ -418,6 +418,8 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "audio.route": NO_CAPABILITY,
     "audio.capture": NO_CAPABILITY,
     "audio.analyze": NO_CAPABILITY,
+    "audio.excerpt": NO_CAPABILITY,
+    "audio.ab": NO_CAPABILITY,
     "audio.compare": NO_CAPABILITY,
     "audio.exportReference": NO_CAPABILITY,
     "project.analyze": NO_CAPABILITY,
