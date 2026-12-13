@@ -38,9 +38,11 @@ def test_every_exposed_method_is_tagged_and_only_infrastructure_does_no_producer
     none = sorted(name for name, ids in CAPABILITIES.items() if ids == NO_CAPABILITY)
     assert none == [
         "ack",
+        "audio.ab",
         "audio.analyze",
         "audio.capture",
         "audio.compare",
+        "audio.excerpt",
         "audio.exportReference",
         "audio.route",
         "batch",

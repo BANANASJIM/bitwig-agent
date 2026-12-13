@@ -10,6 +10,7 @@ from bitwig_agent.analysis_tree import audio_compare, execute
 from bitwig_agent.audio import pipewire
 from bitwig_agent.core import batch, jobs
 from bitwig_agent.diagnostics import diagnostics
+from bitwig_agent.errors import bridge_error
 from bitwig_agent.grid import docs as grid_docs
 from bitwig_agent.grid.apply import apply as grid_apply
 from bitwig_agent.grid.export import export as grid_export
@@ -33,6 +34,23 @@ async def audio_route(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
 
 async def audio_analyze(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     return await pipewire.analyze(args)
+
+
+async def audio_listen(method: str, args: dict[str, Any]) -> dict[str, Any]:
+    listen = pipewire.load_audio_module("listen")
+    try:
+        result: dict[str, Any] = await asyncio.to_thread(getattr(listen, method), args)
+        return result
+    except listen.WavError as exc:
+        raise bridge_error("invalid_params", str(exc)) from exc
+
+
+async def audio_excerpt(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    return await audio_listen("excerpt", args)
+
+
+async def audio_ab(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    return await audio_listen("ab", args)
 
 
 async def grid_describe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -65,6 +83,8 @@ HANDLERS = {
     "audio.route": audio_route,
     "audio.capture": pipewire.capture,
     "audio.analyze": audio_analyze,
+    "audio.excerpt": audio_excerpt,
+    "audio.ab": audio_ab,
     "audio.compare": audio_compare.compare_runs,
     "audio.exportReference": audio_compare.export_reference,
     "project.analyze": project_analysis.handle,

@@ -404,7 +404,7 @@ Every method an agent can call, from the method table in `src/bitwig_agent/proto
 - **scenes**: [`scenes.list`](#sceneslist), [`scenes.insert`](#scenesinsert), [`scenes.set`](#scenesset), [`scenes.launch`](#sceneslaunch), [`scenes.duplicate`](#scenesduplicate), [`scenes.delete`](#scenesdelete)
 - **arranger**: [`arranger.selection.get`](#arrangerselectionget), [`arranger.selection.set`](#arrangerselectionset), [`arranger.list`](#arrangerlist), [`arranger.time`](#arrangertime)
 - **automation**: [`automation.lanes.list`](#automationlaneslist), [`automation.points.get`](#automationpointsget), [`automation.points.set`](#automationpointsset), [`automation.clips.insert`](#automationclipsinsert)
-- **audio**: [`audio.route`](#audioroute), [`audio.capture`](#audiocapture), [`audio.analyze`](#audioanalyze), [`audio.compare`](#audiocompare), [`audio.exportReference`](#audioexportreference)
+- **audio**: [`audio.route`](#audioroute), [`audio.capture`](#audiocapture), [`audio.analyze`](#audioanalyze), [`audio.compare`](#audiocompare), [`audio.exportReference`](#audioexportreference), [`audio.excerpt`](#audioexcerpt), [`audio.ab`](#audioab)
 - **actions**: [`actions.list`](#actionslist), [`actions.invoke`](#actionsinvoke)
 - **dialog**: [`dialog.answer`](#dialoganswer)
 - **batch**: [`batch`](#batch)
@@ -3297,6 +3297,69 @@ Offline (no Bitwig; the optional audio extra): measure each of paths with audio.
 
 ```json
 {"paths": ["/tmp/ref1.wav", "/tmp/ref2.wav"], "outPath": "/tmp/ref.json", "modes": ["loudness"]}
+```
+
+### `audio.excerpt`
+
+*writes · client-side, may call the host*
+
+Offline (no Bitwig; the optional audio extra): cut one span of an absolute .wav/.flac into a listenable 32-bit float WAV at outPath (an absolute .wav, or an existing directory that gets a derived name; an existing file is refused unless overwrite). The span is startSeconds/endSeconds or startBar/endBar (bar 1 at beat 0, endBar is where the span ends, so bars 5-8 are 5..9; bars need bpm or tempoChanges, beatsPerBar default 4, offsetBeats), clamped to the file (startClamped/endClamped). channel stereo (default), left, right, mid or side writes 2 or 1 channels; fadeMs adds a linear fade at both edges. The written file is read back before returning: the RIFF size, the data chunk size and the frame count must match what was cut, else the file is deleted and the call fails (job_failed) rather than returning a broken file. Returns outcome applied, verification file_readback, path, startSeconds/endSeconds (exact frames), startFrame/endFrame in the source, startBar/endBar (with tempo), channelMode, channels, sampleRate, frames, durationSeconds.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Span start in seconds from the file start. |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Span end in seconds. |
+| `startBar` | number |  |  | ≥ -4096, ≤ 4096 | Span start at the start of this bar (bar 1 starts at beat 0; needs bpm or tempoChanges). |
+| `endBar` | number |  |  | ≥ -4096, ≤ 4096 | Span end at the start of this bar, so startBar 5, endBar 9 is bars 5-8 (needs bpm or tempoChanges). |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | Tempo of the render; places bars and is never estimated. |
+| `tempoChanges` | array<number>[] |  |  | items ≥ 1, items ≤ 256, each items ≥ 2, each items ≤ 2 | Tempo map [[beat, bpm], ...] in beat order in place of bpm. |
+| `beatsPerBar` | number |  |  | ≥ 1, ≤ 32 | Beats per bar (default 4). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in). |
+| `fadeMs` | number |  |  | ≥ 0, ≤ 500 | Fade length in ms (excerpt: linear fade in and out at the edges, default 0; ab: crossfade centered on each switch and fade at the edges, default 20). |
+| `outPath` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav path to write, or an existing directory (the file name is then derived from the inputs). |
+| `overwrite` | boolean |  |  | = true | Replace an existing file; refused by default. |
+| `path` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac to cut from. |
+| `channel` | stereo\|left\|right\|mid\|side |  |  |  | stereo (default: left and right), or one mono signal: left, right, mid (L+R)/2 or side (L-R)/2. |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"path": "/tmp/mix.wav", "bpm": 128, "startBar": 9, "endBar": 13, "channel": "side", "outPath": "/tmp/listen"}
+```
+
+### `audio.ab`
+
+*writes · client-side, may call the host*
+
+Offline (no Bitwig; the optional audio extra): one WAV that switches between two renders of the same music on bar boundaries, level-matched, for a listening A/B. The shared span (startSeconds/endSeconds or startBar/endBar, as audio.excerpt) is cut into segments of segmentBars (default 4, needs bpm or tempoChanges) or segmentSeconds; segment 1 plays a, segment 2 plays b, and so on, all at the same musical time (mode replay plays each segment from a, then from b), with every edge computed from the exact span start and rounded to a frame once. Switches are linear (default) or equal_power crossfades of fadeMs (default 20) centered on the boundary; aOffsetSeconds/bOffsetSeconds align renders with different lead-ins. Segments are counted from the span start. Loudness is the integrated BS.1770 loudness audio.analyze measures: gain fixed (default) = one gain for all of b (a's loudness minus b's over the whole span), segment = each b segment matched to a's segment. a and b need the same sample rate and channel count and must cover the span (else invalid_params); silence in the whole span, or in a segment with gain segment, or a segment under 0.4 s with gain segment, cannot be matched (invalid_params naming it; fixed gain reports lufs null for such a segment); result warnings lists a peak above full scale. blind=true randomizes whether a or b is X, labels the segments X and Y, and keeps the mapping out of the result: it is only in the manifest file (outPath with .json). The manifest is written next to the WAV and is also the result's content when not blind: segments[{index, label, file, outStartFrame, outEndFrame, sourceStartFrame, sourceEndFrame, outStartSeconds, outEndSeconds, sourceStartSeconds, sourceEndSeconds, gainDb (applied), lufs (the segment's source, before the gain)}], loudness {aLufs, bLufs}, gain mode, fadeMs, mode, crossfade, peakDbfs of the output and warnings. The WAV is 32-bit float (no clipping from the gain) and verified by reading it back as audio.excerpt does. Existing files are refused unless overwrite.
+
+| Field | Type | Required | Default | Limits | Description |
+|---|---|---|---|---|---|
+| `startSeconds` | number |  |  | ≥ 0, ≤ 3600 | Span start in seconds from the file start. |
+| `endSeconds` | number |  |  | ≥ 0, ≤ 3600 | Span end in seconds. |
+| `startBar` | number |  |  | ≥ -4096, ≤ 4096 | Span start at the start of this bar (bar 1 starts at beat 0; needs bpm or tempoChanges). |
+| `endBar` | number |  |  | ≥ -4096, ≤ 4096 | Span end at the start of this bar, so startBar 5, endBar 9 is bars 5-8 (needs bpm or tempoChanges). |
+| `bpm` | number |  |  | ≥ 20, ≤ 666 | Tempo of the render; places bars and is never estimated. |
+| `tempoChanges` | array<number>[] |  |  | items ≥ 1, items ≤ 256, each items ≥ 2, each items ≤ 2 | Tempo map [[beat, bpm], ...] in beat order in place of bpm. |
+| `beatsPerBar` | number |  |  | ≥ 1, ≤ 32 | Beats per bar (default 4). |
+| `offsetBeats` | number |  |  | ≥ -65536, ≤ 65536 | The beat at second 0 (default 0; -4 = one 4/4 bar of lead-in). |
+| `fadeMs` | number |  |  | ≥ 0, ≤ 500 | Fade length in ms (excerpt: linear fade in and out at the edges, default 0; ab: crossfade centered on each switch and fade at the edges, default 20). |
+| `outPath` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav path to write, or an existing directory (the file name is then derived from the inputs). |
+| `overwrite` | boolean |  |  | = true | Replace an existing file; refused by default. |
+| `a` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac: the render played in the A segments (the loudness reference). |
+| `b` | string | yes |  | length ≥ 1, length ≤ 4096 | Absolute .wav/.flac: the render played in the B segments, gained to match a. |
+| `segmentBars` | number |  |  | > 0, ≤ 64 | Bars per segment (default 4; needs bpm or tempoChanges). |
+| `segmentSeconds` | number |  |  | ≥ 0.5, ≤ 600 | Seconds per segment, in place of segmentBars (no tempo needed). |
+| `gain` | fixed\|segment |  |  |  | fixed (default): one gain for all of b, from the integrated loudness of both over the whole span; segment: each b segment is matched to the a segment at the same time. |
+| `mode` | alternate\|replay |  |  |  | alternate (default): the music runs on and each segment switches file. replay: each segment plays from a, then again from b, so both sides of a switch are the same music (the output is twice the span). |
+| `crossfade` | linear\|equal_power |  |  |  | linear (default; two versions of one mix are correlated, so the sum keeps the level) or equal_power (sin/cos; lifts the level of correlated material by up to 3 dB mid-fade). |
+| `aOffsetSeconds` | number |  |  | ≥ -3600, ≤ 3600 | Span time t is at t + this in a (default 0), to align renders with different lead-ins; seconds. |
+| `bOffsetSeconds` | number |  |  | ≥ -3600, ≤ 3600 | Span time t is at t + this in b (default 0); b delayed by 0.5 s needs 0.5. |
+| `blind` | boolean |  |  | = true | Randomize which render is X and which Y; the result and the audio name only X and Y, the mapping is in the manifest file. |
+| `seed` | integer |  |  | ≥ 0, ≤ 2147483648 | Blind: seed of the draw (default random). |
+| `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
+
+```json
+{"a": "/tmp/v1.wav", "b": "/tmp/v2.wav", "bpm": 128, "startBar": 9, "endBar": 25, "outPath": "/tmp/ab.wav"}
 ```
 
 ### `actions.list`

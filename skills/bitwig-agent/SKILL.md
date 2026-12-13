@@ -57,6 +57,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Render and measure the whole mix, groups and tracks, with ranked findings; one row per node with its values (`format=tsv`); a later run against an earlier one (`since`) | `project.analyzeTree` | one `export.audio` plus `audio.analyze` per stem, or diffing two runs' nodes by hand |
 | Hear several presets from `presets.search`, or your own tuned tracks, on the same phrase (notes or a note clip of the song) and a key sweep, with a file, loudness and sounding keys per item, optionally blind | `presets.audition` | `tracks.insert`, `devices.insert`, `export.audio`, `audio.analyze` and `tracks.delete` per candidate by hand |
 | Measure one existing render or capture | `audio.analyze` | none |
+| Hear a verified span (bars or seconds; stereo, left, right, mid, side) of a render, or two renders alternating on bar lines at equal loudness (optionally blind) | `audio.excerpt`, `audio.ab` | cutting WAVs and matching loudness by hand |
 | Compare a render with reference ranges or a previous render | `audio.compare` (references from `audio.exportReference`) | comparing `audio.analyze` numbers by hand |
 | Files of chosen tracks over a range, offline, project unchanged | `export.audio` | `audio.capture` |
 | Replace or add audio in the project | `tracks.bounce` | `export.audio` |
