@@ -67,6 +67,7 @@ def test_the_skeleton_at_level_zero_is_the_song_map():
     Intent.model_validate(doc)
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_skeleton_at_level_one_adds_layers_and_one_chord_per_bar():
     _, _, doc = exported(level=1)
     assert doc["bars"]["5-8"]["layers"] == ["Pad", "Bass", "Lead"]  # Keys is muted: it does not sound
@@ -99,6 +100,7 @@ def test_the_skeleton_is_deterministic_and_identical_in_the_text_form():
     assert json.loads(text_views.render("song.view", "intent", out)) == doc
 
 
+@pytest.mark.usefixtures("music21")
 def test_nothing_unreadable_is_locked_as_an_expectation():
     host = SongHost()
     host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "private read", "update the extension")
@@ -136,6 +138,7 @@ def test_help_prints_the_schema_and_the_bundle_exports_it():
         ("Eb", ["Bb", "Eb", "G"], "Eb"),
     ],
 )
+@pytest.mark.usefixtures("music21")
 def test_a_chord_is_written_as_a_symbol_in_the_flat_spelling(bass, tones, symbol):
     assert intent.chord_symbol({"bass": bass, "tones": tones}) == symbol
 
@@ -151,6 +154,7 @@ def test_a_track_name_shared_by_two_tracks_is_never_locked():
     assert "Pad" in doc["notes"]
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_chord_music21_cannot_name_back_to_the_same_tones_is_not_locked():
     assert intent.chord_symbol({"tones": ["C", "E", "A"], "bass": "A"}) == "Am"
     assert intent.chord_symbol({"tones": ["C", "A", "F"], "bass": "Gb"}) == "F/Gb"

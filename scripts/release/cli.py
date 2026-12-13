@@ -22,8 +22,10 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from tooling import sha256_of
+
 from . import ReleaseError
-from .artifacts import SUMS, extension_properties, names, sdist_version, sha256, wheel_version, write_sums
+from .artifacts import SUMS, extension_properties, names, sdist_version, wheel_version, write_sums
 from .changelog import released, section
 from .recipe import DIRECTORY, Recipe
 
@@ -109,7 +111,7 @@ def check_reproducible(root: Path, sdist: str, expected: str) -> None:
     """Rebuild the sdist from the tree; hatchling's reproducible builds must give the recorded bytes."""
     with tempfile.TemporaryDirectory() as temporary:
         rebuilt = build_sdist(root, Path(temporary))
-        if rebuilt.name != sdist or sha256(rebuilt) != expected:
+        if rebuilt.name != sdist or sha256_of(rebuilt) != expected:
             raise ReleaseError(f"{rebuilt.name} rebuilt from the tree is not the recorded {sdist} ({expected})")
     report(f"    ok: {sdist} rebuilds byte-identical (sha256 {expected})")
 

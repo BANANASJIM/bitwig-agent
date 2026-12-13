@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import pyloudnorm
 import pytest
 import soundfile as sf
 from audio_golden import key, run_all, sine, write
+from reference_libraries import reference
 
 import bitwig_agent.audio
 from bitwig_agent.audio import analysis, loudness, pipewire, source
@@ -147,7 +147,7 @@ def test_integrated_loudness_agrees_with_pyloudnorm(tmp_path, rate):
     data = _program(rate)
     sf.write(tmp_path / "p.wav", data, rate, subtype="FLOAT")
     out = run_analyze(tmp_path / "p.wav", mode="loudness")
-    meter = pyloudnorm.Meter(rate)
+    meter = reference("pyloudnorm").Meter(rate)
     assert out["integratedLufs"] == pytest.approx(meter.integrated_loudness(data), abs=0.1)
     # pyloudnorm's LRA is documented as an attempt; recorded here as a loose check of the same order.
     assert out["loudnessRangeLu"] == pytest.approx(meter.loudness_range(data), abs=1.0)

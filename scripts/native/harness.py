@@ -14,6 +14,8 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
+from tooling import sha256_of
+
 import build
 from bitwig_agent.audio import pipewire
 
@@ -83,7 +85,7 @@ def install_extension(iso: Path, extension: str) -> str | None:
     target = iso / "BWS/Extensions" / EXTENSION
     if extension:
         shutil.copy2(Path(os.environ.get("INIT_CWD", ".")) / extension, target)
-    return evidence.sha256(target) if target.is_file() else None
+    return sha256_of(target) if target.is_file() else None
 
 
 def require_adapter(host: Host, extension: Path) -> None:

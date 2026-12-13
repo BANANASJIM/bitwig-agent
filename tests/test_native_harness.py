@@ -35,6 +35,7 @@ from fakes import FakePW
 from native import __main__ as entry
 from native import audio, bitwig, config, doctor, evidence, harness, lock, monitor, record, sandbox, scenario
 from replay import Replay, listening
+from tooling import sha256_of
 
 INSTALL = str(sandbox.INSTALL)
 SILENT = json.dumps({"outcome": "applied", "silent": True})
@@ -755,7 +756,7 @@ def test_doctor_checks_tools_pixi_jars_and_homes(tmp_path, monkeypatch):
         "",
     )
     monkeypatch.setattr(
-        doctor, "shared", lambda name: [{"version": "6.1.7", "jarSha256": evidence.sha256(root / "bin/bitwig.jar")}]
+        doctor, "shared", lambda name: [{"version": "6.1.7", "jarSha256": sha256_of(root / "bin/bitwig.jar")}]
     )
     monkeypatch.setattr(doctor.shutil, "which", lambda tool: None if tool == "magick" else f"/usr/bin/{tool}")
     monkeypatch.setattr(doctor.sandbox, "INSTALL", tmp_path)
@@ -885,7 +886,7 @@ def prepared(tmp_path: Path, desktop: Desktop, monkeypatch) -> config.Config:
     (root / "bin").mkdir(parents=True)
     (root / "bin/bitwig.jar").write_bytes(b"jar")
     monkeypatch.setattr(
-        doctor, "shared", lambda name: [{"version": "6.1.7", "jarSha256": evidence.sha256(root / "bin/bitwig.jar")}]
+        doctor, "shared", lambda name: [{"version": "6.1.7", "jarSha256": sha256_of(root / "bin/bitwig.jar")}]
     )
     state = tmp_path / "state"
     (state / "seed/prefs").mkdir(parents=True)
@@ -935,7 +936,7 @@ def test_up_and_down_record_a_passing_run(tmp_path, desktop, monkeypatch, capsys
     run = harness.up(cfg, "6.1.7", extension.name)
     assert capsys.readouterr().out.endswith(f"export BWA_NATIVE_RUN={run.name}\n")
     data = evidence.read_run(run)
-    assert data["extensionSha256"] == evidence.sha256(extension)
+    assert data["extensionSha256"] == sha256_of(extension)
     assert data["pid"] == 1102
     assert data["strayLinks"] == []
     assert data["extensionBuild"] == BUILD
@@ -1578,7 +1579,7 @@ def test_a_record_from_a_fixture_run_validates_and_holds_no_path(tmp_path, monke
     assert written.date.isoformat() == "2026-12-01"
     assert (written.host.version, written.host.jarSha256, written.host.platform) == ("6.1.7", JAR, "linux")
     assert (written.extension.commit, written.extension.build) == ("2e1bd8c9", BUILD)
-    assert written.evidence == "sha256:" + evidence.sha256(run / "cli.log")[:16]
+    assert written.evidence == "sha256:" + sha256_of(run / "cli.log")[:16]
     hashes = contract_hashes()
     assert [(c.capability, c.result, c.judgement, c.methods) for c in written.checks] == [
         ("project.save", "pass", "agent", {"project.save": hashes["project.save"]}),

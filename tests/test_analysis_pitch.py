@@ -30,6 +30,7 @@ def test_key_specs_round_trip_between_the_tools():
 
 
 @pytest.mark.parametrize(("pcs", "expected"), [((3, 7, 10), "Eb:ionian"), ((9, 0, 4), "A:aeolian")])
+@pytest.mark.usefixtures("music21")
 def test_a_project_key_spec_is_an_audio_key(pcs, expected):
     classes = [0.0] * 12
     for pc, weight in zip(pcs, (4, 2, 2), strict=True):

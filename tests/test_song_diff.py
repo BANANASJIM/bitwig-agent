@@ -28,6 +28,7 @@ def test_the_locked_state_diffs_to_nothing_at_every_level():
         assert result["summary"]["viewHash"]
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_result_carries_the_summary_the_findings_and_the_views_source():
     result = run(mutated(["song", "bpm"], 140))
     assert result["summary"]["byLevel"] == {"L0": {"different": 1}}
@@ -74,6 +75,7 @@ def test_bpm_is_compared_within_a_hundredth_and_the_signature_and_length_exactly
     assert only(run({"intent": 1, "song": {"bars": 9}}), "L0.bars")["actual"] == 8
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_different_declared_key_suggests_project_key_set_with_the_pitch_class_and_mask():
     found = only(run({"intent": 1, "song": {"key": "D:aeolian"}}), "L0.key")
     assert (found["kind"], found["expected"], found["actual"]) == ("different", "D:aeolian", (5, "ionian"))
@@ -201,6 +203,7 @@ def test_an_unreadable_clip_makes_the_layer_unknown_never_missing():
     )
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_chord_passes_when_its_tones_are_contained_and_the_bass_is_the_same_and_flats_are_read():
     assert (
         run({"intent": 1, "bars": {"1": {"chord": "F"}, "2": {"chord": "Dm"}, "3": {"chord": "Bb"}}})["findings"] == []
@@ -214,6 +217,7 @@ def test_a_chord_passes_when_its_tones_are_contained_and_the_bass_is_the_same_an
     assert found["bar"] == 4
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_bar_without_a_chord_is_missing_and_without_the_analysis_extra_unknown(monkeypatch):
     missing = only(run({"intent": 1, "bars": {"20": {"chord": "F"}}}), "L1.20.chord")
     assert missing["kind"] == "missing"
@@ -230,6 +234,7 @@ def test_a_bar_without_a_chord_is_missing_and_without_the_analysis_extra_unknown
     assert (found["kind"], found["reason"], found["expected"]) == ("unknown", "unsupported_platform", {"symbol": "F"})
 
 
+@pytest.mark.usefixtures("music21")
 def test_an_unreadable_chord_symbol_is_invalid_params():
     with pytest.raises(BridgeError, match="not a chord symbol"):
         run({"intent": 1, "bars": {"1": {"chord": "Hm"}}})
@@ -541,6 +546,7 @@ def test_a_bad_intent_is_refused_by_the_schema():
     assert not Scope(tracks=frozenset({"y"})).track("x")
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_bass_counts_as_sounding_when_the_harmony_row_does_not_list_it_among_the_tones():
     _, out = seen(level=1)
     for item in out["bars"]:
@@ -622,6 +628,7 @@ def partial_host(*names):
     return host
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_cut_notes_read_makes_its_bars_unknown_for_notes_layers_and_chords_with_no_suggestion():
     host = partial_host("Lead pre")
     doc = {
@@ -639,6 +646,7 @@ def test_a_cut_notes_read_makes_its_bars_unknown_for_notes_layers_and_chords_wit
     assert result["summary"]["complete"] is False
 
 
+@pytest.mark.usefixtures("music21")
 def test_a_chord_over_a_pitched_clip_that_could_not_be_read_is_unknown_and_a_muted_ones_is_not():
     host = Host()
     host.fails["notes.get", "Lead pre"] = bridge_error("native_unavailable", "no names")

@@ -13,7 +13,8 @@ DEPS_DIR = ROOT / "build" / "deps"
 
 
 def sha256_of(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def download_verified(url: str, sha256: str, target: Path, limit: int) -> Path:
