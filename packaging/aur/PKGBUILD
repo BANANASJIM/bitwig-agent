@@ -18,8 +18,8 @@ optdepends=('bitwig-studio: native host; private APIs require exact-JAR-gated 6.
 source=("${url}/releases/download/v${pkgver}/bitwig_agent-${pkgver}.tar.gz"
         "BitwigAgent-${pkgver}.bwextension::${url}/releases/download/v${pkgver}/BitwigAgent.bwextension")
 noextract=("BitwigAgent-${pkgver}.bwextension")
-sha256sums=('4f4fe348f069b49e0333ca4e20a0093c549e993c2b1b85ffddfa4560652db0e6'
-            '1c1ffb06bad83b8644ab2e10e94f0b4842a074ddfc204cef06551e47e3bfdb20')
+sha256sums=('09840ea5e602eb9eaa13485021fe3d1e69b1346e047f0d4eb101d6cfb62c0dfd'
+            'a3e22c856c16885f65c37e50848d1590a23b92521cdda0ce682c6d4521617c0f')
 
 build() {
     cd "bitwig_agent-${pkgver}"
