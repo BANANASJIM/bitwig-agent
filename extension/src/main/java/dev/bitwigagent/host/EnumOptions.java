@@ -42,11 +42,6 @@ public final class EnumOptions {
         return id;
     }
 
-    /** True when the host currently reports a value its own option list does not contain (e.g. a stored project value). */
-    static boolean outsideOptions(EnumValue value) {
-        return outsideOptions(value, value.get());
-    }
-
     /** observed: the value the module reports (its observer's last callback), which can differ from EnumValue.get() for stored project values. */
     public static boolean outsideOptions(EnumValue value, String current) {
         List<String> options = ids(value);

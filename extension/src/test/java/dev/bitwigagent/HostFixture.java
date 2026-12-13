@@ -502,15 +502,6 @@ public final class HostFixture {
         }
     }
 
-    FakeHost slot(int track, int scene) {
-        return tracks[track].child("clipLauncherSlotBank").item(scene);
-    }
-
-    void occupySlot(int track, int scene, String name) {
-        slot(track, scene).child("hasContent").data = true;
-        slot(track, scene).child("name").data = name;
-    }
-
     public void addTrack(int slot, String id, String type) {
         FakeHost track = tracks[slot];
         track.child("channelId").emit(id);

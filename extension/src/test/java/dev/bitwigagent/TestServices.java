@@ -339,10 +339,6 @@ public final class TestServices {
         return new LauncherModule(launcherState(), trackRefs, application, transport);
     }
 
-    public NoteModule notes() {
-        return notes(null);
-    }
-
     /** {@code access} null: the bindings are tried on the test host, which fails closed to the public setters. */
     public NoteModule notes(NativeNotes.Access access) {
         return new NoteModule(launcherState(), new NativeNotes(port(access, natives.noteWrites())), arranger(null));
@@ -625,10 +621,6 @@ public final class TestServices {
     public RenderModule render(RenderModule.Access access) {
         return new RenderModule(
                 scheduler, window, trackRefs, project, transportSafety, port(access, natives.render()), holds, "t");
-    }
-
-    public RenderModule render(RenderModule.Access access, RenderModule.LauncherContent launcher) {
-        return render(access, launcher, null);
     }
 
     public RenderModule render(

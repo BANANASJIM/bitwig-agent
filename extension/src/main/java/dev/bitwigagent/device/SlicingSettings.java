@@ -8,14 +8,12 @@ import java.util.Objects;
 
 /**
  * A sliced sample's slicing mode and each mode's own setting, as the Sampler's Slicing panel shows them (Bitwig 6.1
- * release notes): Divisions cuts into a number of equal pieces (at most {@value #MAX_DIVISIONS}), Beats at a fixed beat
+ * release notes): Divisions cuts into a number of equal pieces, Beats at a fixed beat
  * length on the sample's detected tempo, Onsets at transients above a sensitivity (1 uses every onset), Pitch at pitch
  * changes above a sensitivity, and Manual keeps only the slices made by hand. Every mode keeps its setting while
  * another one is active.
  */
 public final class SlicingSettings {
-    static final int MAX_DIVISIONS = 64;
-
     /** The slicing modes, as the Sampler's Slicing menu names them. */
     public enum Mode {
         DIVISIONS,
