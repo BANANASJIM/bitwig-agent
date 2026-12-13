@@ -3,6 +3,7 @@
 import datetime
 import re
 import shlex
+import shutil
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -23,11 +24,11 @@ from bitwig_agent.protocol.verification import (
 
 from . import evidence
 from .config import ROOT, Config
+from .transcript import FOLDER, RECORDS
 
 VERDICTS = "verdicts.jsonl"
 PACKAGE = Path(bitwig_agent.__file__).resolve().parent
 """The bitwig_agent the contract hashes come from."""
-RECORDS = ROOT / "docs" / "verification"
 CLEAN_BUILD = re.compile(r"([0-9a-f]{7,40})\+[0-9a-f]+")
 """`<short sha>+<classes digest>`: an uncommitted build carries `-dirty`, one outside git `unknown`."""
 JUDGEMENTS = ("agent", "tester")
@@ -127,9 +128,21 @@ def make_record(run: Path) -> Record:
     )
 
 
-def write_record(config: Config, run_id: str) -> Path:
+def copy_transcripts(run: Path) -> list[Path]:
+    """The run's scenario transcripts, committed beside its record (a later recording of a scenario replaces it)."""
+    copied = []
+    for found in sorted((run / FOLDER).rglob("*.json")):
+        target = RECORDS / FOLDER / found.relative_to(run / FOLDER)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(found, target)
+        copied.append(target)
+    return copied
+
+
+def write_record(config: Config, run_id: str) -> list[Path]:
+    """The record and the run's transcripts it wrote."""
     run = config.runs / run_id
     record = make_record(run)
     path = RECORDS / f"{run.name}.json"
     path.write_text(record.model_dump_json(indent=2) + "\n", encoding="utf-8")
-    return path
+    return [path, *copy_transcripts(run)]
