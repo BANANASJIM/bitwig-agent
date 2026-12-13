@@ -2542,7 +2542,7 @@ Set one audio clip's tempo. A tempo in BPM is Bitwig's Set Event Tempo on a laun
 
 ### `clips.fades.set`
 
-*writes · host call · requires `stopped` · inspect with `clips.get`*
+*writes · host call · requires `stopped` · inspect with `arranger.list`*
 
 Set one arranger audio clip's clip-level fade in and fade out, as the arranger clip Inspector's Fade section does (https://www.bitwig.com/userguide/latest/the_inspector_panel_on_arranger_clips#fade_section), without a selection or focus: length in beats (0: no fade), shape (slope or sCurve) and level (the linear gain at the fade's midpoint; the Inspector shows it in dB). Omitted fields are kept. Fade in plus fade out may not exceed the clip's length, kept fades included (Bitwig would shorten them): out_of_bounds, nothing sent. Level defaults to 1; lengths are compared on Bitwig's 1/1048576-beat grid. One Undo step; verified by native readback of both fades, fades:{before, after}, and clipLength; fades already as requested are already_matched with nothing written. A clip that is not audio is not_applied/unsupported_scope. Launcher clips are not taken: Bitwig does not play clip fades on them. Fades that do not read back are unknown and hold arranger writes; inspect arranger.list and ack, never retry. Needs a stopped transport.
 

@@ -11,7 +11,7 @@ from bitwig_agent.protocol.registry import EVERY_TRACK, inspect_for
 pytestmark = pytest.mark.anyio
 
 CASES = [(name, example) for name, spec in TOOLS.items() if spec.inspect for example in spec.host_examples]
-ARRANGER_WRITES = {
+ARRANGER_WRITES: dict[str, dict[str, Any]] = {
     "clips.set": {"target": ARRANGER_CLIP_REF, "name": "Other"},
     "clips.transpose": {"target": ARRANGER_CLIP_REF, "semitones": 2},
     "notes.set": {"target": ARRANGER_CLIP_REF, "notes": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 1}]},
@@ -37,11 +37,17 @@ def test_the_read_an_unknown_result_names_accepts_the_request_it_follows(method,
 
 @pytest.mark.parametrize("method", ARRANGER_WRITES)
 def test_an_arranger_clip_write_is_read_back_from_the_arranger(method):
-    assert inspect_for(method, ARRANGER_WRITES[method]) == f"arranger.list {json.dumps({'target': TRACK_REF}, separators=(',', ':'))}"
+    assert (
+        inspect_for(method, ARRANGER_WRITES[method])
+        == f"arranger.list {json.dumps({'target': TRACK_REF}, separators=(',', ':'))}"
+    )
 
 
 def test_a_launcher_clip_write_still_reads_the_clip():
-    assert read_of(inspect_for("clips.set", {"target": CLIP_REF, "name": "Other"})) == ("clips.get", {"target": CLIP_REF})
+    assert read_of(inspect_for("clips.set", {"target": CLIP_REF, "name": "Other"})) == (
+        "clips.get",
+        {"target": CLIP_REF},
+    )
 
 
 @pytest.mark.parametrize("method", ARRANGER_WRITES)

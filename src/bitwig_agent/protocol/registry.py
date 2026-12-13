@@ -1,9 +1,10 @@
 import dataclasses
 import difflib
 import json
+from collections.abc import Iterator
 from typing import Any
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from bitwig_agent.protocol import (
     actions,
@@ -197,6 +198,17 @@ def _places(params: dict[str, Any]) -> list[dict[str, Any]]:
     return [value for value in found if isinstance(value, dict)]
 
 
+def _refs(value: Any) -> Iterator[dict[str, Any]]:
+    """Every ref inside value, outermost first: the owner of a parameter, the track of a device."""
+    if isinstance(value, dict):
+        if "kind" in value:
+            yield value
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from _refs(item)
+
+
 def inspect_for(method: str, params: dict[str, Any]) -> str:
     """The read an unknown result of this request points at, with the arguments that show its own target."""
     read = TOOLS[method].inspect
@@ -210,17 +222,16 @@ def inspect_for(method: str, params: dict[str, Any]) -> str:
         place_tag = tag(places[0]) or (ArrangerClipRef.TAG if "start" in places[0] else None)
         read = PLACE_READS.get(place_tag or "", read)
     args: dict[str, Any] = {}
-    if read in ("arranger.list", "launcher.list"):
-        track = next((p["track"] for p in places if "track" in p), None)
-        args = {} if track is None else {"target": track}
-    elif read == "clips.get":
+    if read == "clips.get":
         args = {"target": places[0]}
-    elif "target" in params and "target" in TOOLS[read].model.model_fields:
-        try:
-            TypeAdapter(TOOLS[read].model.model_fields["target"].annotation).validate_python(params["target"])
-            args = {"target": params["target"]}
-        except ValidationError:
-            pass
+    else:
+        for candidate in _refs([params.get(key) for key in ("target", "targets", "source", "to")]):
+            try:
+                TOOLS[read].model.model_validate({"target": candidate})
+            except ValidationError:
+                continue
+            args = {"target": candidate}
+            break
     return f"{read} {json.dumps(args, separators=(',', ':'))}" if args else read
 
 

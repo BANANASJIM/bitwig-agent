@@ -22,8 +22,8 @@ from bitwig_agent.protocol.limits import (
     RESPONSE_GRACE_MS,
     mebibytes,
 )
-from bitwig_agent.protocol.shared import shared
 from bitwig_agent.protocol.registry import inspect_for
+from bitwig_agent.protocol.shared import shared
 
 RESPONSE_TOO_LARGE = f"Response exceeds {mebibytes(MAX_MESSAGE_BYTES)}"
 METHODS = frozenset(TOOLS) - CLIENT_SIDE
