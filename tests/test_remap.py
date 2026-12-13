@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from remap import classfile, inventory, table
 from remap.__main__ import main, run
 from remap.bytecode import tokens
+from tooling import sha256_of
 
 OBJECT = "java/lang/Object"
 RETURN, ALOAD_0, ILOAD_1, IRETURN, ICONST_1, ICONST_2, IADD = 0xB1, 0x2A, 0x1B, 0xAC, 0x04, 0x05, 0x60
@@ -396,8 +397,8 @@ def test_verify_resolves_every_member_and_records_the_hashes(jars, capsys):
     names.write_text(table.render(NAMES), encoding="utf-8")
     assert table.main(["verify", str(names), str(jars / "old.jar"), "--record", str(record)]) == 0
     assert json.loads(record.read_text(encoding="utf-8"))["names_old"] == {
-        "jarSha256": classfile.sha256(jars / "old.jar"),
-        "tableSha256": table.file_sha256(names),
+        "jarSha256": sha256_of(jars / "old.jar"),
+        "tableSha256": sha256_of(names),
     }
     wrong = json.loads(names.read_text(encoding="utf-8"))
     wrong["members"]["host.run"]["desc"] = "(I)V"

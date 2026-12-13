@@ -3,10 +3,10 @@
 import json
 
 import numpy as np
-import pyloudnorm
 import pytest
 from audio_support import BPM, RATE, run, steps, tone, write
 from pydantic import ValidationError
+from reference_libraries import reference
 
 from bitwig_agent.audio import analysis
 from bitwig_agent.errors import BridgeError
@@ -93,7 +93,7 @@ def test_bar_loudness_agrees_with_pyloudnorm(tmp_path):
     x = rng.normal(0, 0.1, 6 * RATE) * np.repeat([0.3, 1.0, 0.6], 2 * RATE)
     path = write(tmp_path / "n.wav", x, 0.7 * x)
     rows = run(path, mode="loudness", bpm=BPM, bars=True)["bars"]
-    meter = pyloudnorm.Meter(RATE)
+    meter = reference("pyloudnorm").Meter(RATE)
     data = np.stack([x, 0.7 * x], axis=1)
     expected = [meter.integrated_loudness(data[i * 2 * RATE : (i + 1) * 2 * RATE]) for i in range(3)]
     assert [b["integratedLufs"] for b in rows] == pytest.approx(expected, abs=0.1)

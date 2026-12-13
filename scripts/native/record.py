@@ -7,6 +7,7 @@ import shutil
 from pathlib import Path
 
 from pydantic import ValidationError
+from tooling import sha256_of
 
 import bitwig_agent
 import build
@@ -124,7 +125,7 @@ def make_record(run: Path) -> Record:
         host=Host(version=data["host"], jarSha256=data["jarSha256"], platform=HEADLINE_PLATFORM),
         extension=Extension(commit=clean_commit(run), build=data["extensionBuild"]),
         checks=list({check.capability: check for check in checks}.values()),
-        evidence="sha256:" + evidence.sha256(run / "cli.log")[:16],
+        evidence="sha256:" + sha256_of(run / "cli.log")[:16],
     )
 
 

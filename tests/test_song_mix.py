@@ -232,6 +232,7 @@ def test_the_automation_shape_is_per_section_in_the_intents_words():
     assert mix_of(out, "Pad")["automation"] == []
 
 
+@pytest.mark.usefixtures("music21")
 def test_an_unmapped_lane_and_a_cut_lane_are_unknown_with_their_reason_never_a_shape():
     host = MixHost()
     host.cutoff = [point(20 + i, 0.3) for i in range(3)]

@@ -652,6 +652,7 @@ def test_peak_finds_the_first_fullest_bar_and_section_in_beats_and_seconds():
 I_IV_V_I = [(48, 60, 64, 67), (53, 60, 65, 69), (55, 62, 67, 71), (48, 60, 64, 67)]
 
 
+@pytest.mark.usefixtures("music21")
 def test_harmony_finds_the_key_and_a_chord_and_roman_numeral_per_bar_without_drums():
     keys = Track("k", "Keys", "instrument", chords(I_IV_V_I * 2))
     kick = Track("d", "Drums", "instrument", tuple(Note(b, 0.25, 37, 100) for b in range(32)), drums=True)
@@ -682,6 +683,7 @@ def test_harmony_finds_the_key_and_a_chord_and_roman_numeral_per_bar_without_dru
     assert out["degrees"] == {"I": 4, "IV": 2, "V": 2}
 
 
+@pytest.mark.usefixtures("music21")
 def test_harmony_reports_silence_and_merges_repeated_chords():
     held = Track("k", "Keys", "instrument", chords([(57, 60, 64)] * 2))
     out = run("harmony", song([held], end=12))
@@ -856,6 +858,7 @@ def test_a_new_origin_recomputes_the_song_extent_on_its_grid():
     assert result["metrics"]["peak"]["firstMaxOnsetsPerBeat"]["bar"] == 2
 
 
+@pytest.mark.usefixtures("music21")
 def test_the_key_of_a_cropped_span_names_the_beats_it_covers():
     keys = Track("k", "Keys", "instrument", chords(I_IV_V_I * 2))
     result = analyze.analyze(model([keys], end=32), {"startBeat": 16, "metrics": ["harmony"]})
@@ -868,6 +871,7 @@ async def run_call(args, client=None):
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("music21")
 async def test_project_analyze_runs_every_metric_on_a_midi_file_offline(tmp_path):
     path = write_midi(
         tmp_path / "s.mid",

@@ -12,7 +12,7 @@ import tomllib
 import zipfile
 from pathlib import Path
 
-from tooling import dependency
+from tooling import dependency, sha256_of
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -82,12 +82,12 @@ def host_jars(release=False):
                 "Set BITWIG_API_JAR to the installed Bitwig API jar (bitwig.jar in the Bitwig Studio install), "
                 "or BITWIG_HOST_JARS to a directory of <version>.jar host jars"
             )
-        digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+        digest = sha256_of(jar)
         jars = {version: jar.resolve() for version, sha in hosts.items() if sha == digest}
         if not jars:
             raise SystemExit(f"{jar} (SHA-256 {digest}) is not a supported host jar in host.json")
     for version, jar in jars.items():
-        digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+        digest = sha256_of(jar)
         if digest != hosts[version]:
             raise SystemExit(f"{jar} (SHA-256 {digest}) is not the Bitwig {version} jar host.json names")
     missing = [version for version in hosts if version not in jars]

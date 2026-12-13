@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from reference_libraries import reference
 
 from bitwig_agent.analysis_tree import pool
 from bitwig_agent.core import jobs
@@ -138,3 +139,8 @@ def clock(monkeypatch):
     monkeypatch.setattr(jobs, "sleep", sleep)
     monkeypatch.setattr(jobs, "clock", lambda: now[0])
     return now
+
+
+@pytest.fixture
+def music21():
+    return reference("music21")

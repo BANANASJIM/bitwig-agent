@@ -1,21 +1,17 @@
 """The release assets: their SHA-256 manifest and the versions their metadata carries."""
 
-import hashlib
 import tarfile
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
+
+from tooling import sha256_of
 
 from . import ReleaseError
 
 SUMS = "SHA256SUMS"
 EXTENSION = "BitwigAgent.bwextension"
 PROPERTIES = "bitwig-agent-build.properties"
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def names(version: str) -> tuple[str, str, str]:
@@ -25,7 +21,7 @@ def names(version: str) -> tuple[str, str, str]:
 
 def write_sums(directory: Path, assets: list[str]) -> dict[str, str]:
     """Write SHA256SUMS (`<digest>  <bare name>`, the sha256sum format) for the assets in `directory`."""
-    digests = {name: sha256(directory / name) for name in assets}
+    digests = {name: sha256_of(directory / name) for name in assets}
     (directory / SUMS).write_text("".join(f"{digest}  {name}\n" for name, digest in digests.items()), encoding="utf-8")
     return digests
 

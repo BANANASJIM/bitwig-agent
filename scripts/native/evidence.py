@@ -1,7 +1,6 @@
 """The evidence directory of one run: file snapshots, run.json and the proof summary."""
 
 import gzip
-import hashlib
 import json
 import os
 import re
@@ -16,11 +15,6 @@ MONITOR_CLEAN = re.compile(
     r"monitor stopped .* outside \S+: dump=0 poll=0; pw-dump exited early: no; pw-link poller died: no;"
 )
 SILENT_OUTCOMES = ("applied", "already_matched")
-
-
-def sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def snapshot(roots: list[Path]) -> list[str]:

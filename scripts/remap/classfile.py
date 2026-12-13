@@ -1,6 +1,5 @@
 """Class-file reader: parses bytes only, never loads or runs a class (jars are untrusted input)."""
 
-import hashlib
 import struct
 import zipfile
 from collections.abc import Iterator
@@ -136,14 +135,6 @@ def read_jar(path: Path) -> dict[str, ClassFile]:
             for entry in jar.namelist()
             if entry.endswith(".class") and not entry.startswith("META-INF")
         }
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def code_body(code: bytes) -> bytes:

@@ -4,10 +4,12 @@ import os
 import shutil
 import subprocess
 
+from tooling import sha256_of
+
 import build
 from bitwig_agent.protocol.shared import shared
 
-from . import evidence, sandbox
+from . import sandbox
 from .config import Config, Host
 
 # System packages, not pixi: pw-link and pactl must match the running PipeWire daemon, and conda-forge has no pactl.
@@ -21,7 +23,7 @@ def expected_jar(host: Host) -> str | None:
 
 def jar_sha(host: Host) -> str | None:
     jar = host.root / "bin/bitwig.jar"
-    return evidence.sha256(jar) if jar.is_file() else None
+    return sha256_of(jar) if jar.is_file() else None
 
 
 def pixi_version() -> tuple[int, ...] | None:

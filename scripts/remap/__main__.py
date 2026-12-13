@@ -19,8 +19,10 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
+from tooling import sha256_of
+
 from . import classmap, inventory, report, table
-from .classfile import read_jar, sha256
+from .classfile import read_jar
 from .classmap import Jar
 from .inventory import Symbol
 from .members import Members
@@ -35,8 +37,8 @@ def mapped(old_jar: Path, new_jar: Path, bound: Callable[[Jar], list[Symbol]], u
     members = Members(cm, use_order)
     mapped = Mapper(cm, members).map_all(symbols)
     meta = {
-        "old_sha256": sha256(old_jar),
-        "new_sha256": sha256(new_jar),
+        "old_sha256": sha256_of(old_jar),
+        "new_sha256": sha256_of(new_jar),
         "classes_mapped": len(cm.forward),
         "classes_old": len(old),
         "classes_new": len(new),

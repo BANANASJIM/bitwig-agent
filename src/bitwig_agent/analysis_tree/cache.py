@@ -53,11 +53,8 @@ def new_run(project: Path, fingerprint: str) -> tuple[str, Path]:
 
 
 def sha256(path: Path | str) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as stream:
-        for block in iter(lambda: stream.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def fingerprint(*parts: Any) -> str:

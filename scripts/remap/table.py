@@ -12,14 +12,15 @@ edited since its last real-jar check.
 """
 
 import argparse
-import hashlib
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
-from .classfile import read_jar, sha256
+from tooling import sha256_of
+
+from .classfile import read_jar
 from .classmap import Jar
 from .hierarchy import Hierarchy
 from .inventory import Symbol, internal
@@ -125,10 +126,6 @@ def generate(
     return out, errors
 
 
-def file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="remap.table", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -146,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.record:
         record = json.loads(args.record.read_text(encoding="utf-8")) if args.record.exists() else {}
-        record[args.table.stem] = {"jarSha256": sha256(args.jar), "tableSha256": file_sha256(args.table)}
+        record[args.table.stem] = {"jarSha256": sha256_of(args.jar), "tableSha256": sha256_of(args.table)}
         args.record.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(
         f"{args.table.name}: {len(table['classes'])} classes, {len(table['members'])} members resolve", file=sys.stderr
