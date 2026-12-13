@@ -53,6 +53,8 @@ def check(name: str, shape: Shape) -> None:
         )
     if shape.format not in allowed:
         raise ValueError(f"format for {name} must be one of {', '.join(allowed)}, got {shape.format!r}")
+    if shape.fields and not views.takes_fields(name):
+        raise ValueError(f"{name} has no record list: fields does not apply, only format ({', '.join(allowed)})")
     if shape.fields and shape.format in views.text_views_of(name):
         raise ValueError(f"fields does not apply to format={shape.format}: a text view shows fixed fields")
 

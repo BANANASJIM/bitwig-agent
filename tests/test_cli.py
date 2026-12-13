@@ -960,6 +960,10 @@ async def test_batch_stops_at_the_first_error_and_names_the_line(host, monkeypat
         ('{"params":{}}\n', "line 1: expected"),
         ('{"method":"status","params":[]}\n', "line 1: expected"),
         ('{"method":"status","extra":1}\n', "line 1: expected"),
+        ('{"method":"","params":{}}\n', "line 1: expected"),
+        ('{"method":"transport.set","params":null}\n', "line 1: expected"),
+        ('{"method":"transport.set"}\n', "line 1: transport.set: "),
+        ("[1]\n", "line 1: expected"),
         ("\n \n", "no calls"),
         ('{"method":"nope"}\n', "line 1: Unknown method"),
         (

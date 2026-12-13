@@ -288,3 +288,24 @@ async def test_the_cli_exit_code_of_jobs_get_is_the_original_calls(cli_host, ans
     answers(cli_host, {"jobs.get": answer})
     out = await cli.execute(["jobs.get", "--id=render:1", "--timeoutMs=100"])
     assert (out.code, json.loads(out.stdout)) == (code, answer)
+
+
+@pytest.mark.anyio
+async def test_follow_returns_at_once_when_an_ack_arrives_mid_poll(clock):
+    acknowledged = handle()
+    acknowledged["job"]["acknowledged"] = True
+    client = Client(handle(), acknowledged, ended())
+    assert await jobs.follow(client, handle()) == acknowledged
+    assert len(client.calls) == 2
+    assert {method for method, _, _ in client.calls} == {"jobs.get"}
+    assert clock[0] == jobs.POLL_SECONDS
+
+
+@pytest.mark.anyio
+async def test_an_explicit_jobs_get_still_reports_an_acknowledged_job(clock):
+    acknowledged = handle()
+    acknowledged["job"]["acknowledged"] = True
+    client = Client(acknowledged, ended())
+    envelope = await call("jobs.get", {"id": "render:1"}, client)
+    assert isinstance(envelope, Result)
+    assert len(client.calls) == 2
