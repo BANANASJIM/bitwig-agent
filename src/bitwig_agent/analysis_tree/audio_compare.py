@@ -46,13 +46,7 @@ def _ranges(args: Mapping[str, Any], level: str) -> tuple[Reference | None, dict
     """The reference file and/or the inline targets (which replace the file's ranges of the same fields), and the
     ranges of the level."""
     try:
-        loaded = refs.load(args["reference"]) if "reference" in args else None
-        if "targets" in args:
-            request = refs.from_targets(args["targets"], level=level)
-            if loaded is None:
-                loaded = request
-            else:
-                loaded.levels.setdefault(level, {}).update(request.levels[level])
+        loaded = refs.from_request(args, level=level)
         return loaded, loaded.level(level) if loaded is not None else {}
     except (OSError, ValueError) as exc:
         raise bridge_error("invalid_params", f"reference: {exc}") from exc
