@@ -11,6 +11,7 @@ pkgbase = bitwig-agent
 	checkdepends = python-numpy
 	checkdepends = python-scipy
 	checkdepends = python-soundfile
+	checkdepends = librsvg
 	makedepends = python-build
 	makedepends = python-hatchling
 	makedepends = python-installer
