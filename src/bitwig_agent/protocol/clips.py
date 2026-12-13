@@ -86,6 +86,7 @@ def plain(value: Decimal) -> str:
 
 
 Channel = Annotated[int, Field(ge=0, le=15, description="MIDI channel 0..15; omitted means 0.")]
+CHORD_TOLERANCE = 0.125
 NoteBeat = Annotated[float, Field(ge=0, le=MAX_BEAT, description="Onset in beats from the clip start.")]
 Pitch = Annotated[int, Field(ge=0, le=127)]
 Velocity = Annotated[int, Field(ge=1, le=127, description="MIDI velocity 1..127.")]
@@ -981,6 +982,23 @@ class NotesGetArgs(AnyClipTargetArgs):
     range: Range = omitted(description="Limits the notes returned; default the whole clip. " + RANGE_DESCRIPTION)
 
 
+class NotesGetVoiceArgs(NotesGetArgs):
+    voice: Literal["top", "bottom"] = omitted(
+        description="Only the highest or lowest note of each chord (a chord: onsets within chordTolerance), in the "
+        "record notes.set takes. A single note is its own top and bottom. Pitch ties are all kept and listed in "
+        "voice.ties."
+    )
+    chordTolerance: Annotated[float, Field(gt=0, le=MAX_BEAT)] = omitted(
+        description=f"Needs voice. Beats within which onsets form one chord; default {CHORD_TOLERANCE} (a 32nd)."
+    )
+
+    @model_validator(mode="after")
+    def validate_voice(self) -> Self:
+        if self.chordTolerance is not None and self.voice is None:
+            raise ValueError("chordTolerance needs voice")
+        return self
+
+
 class NotesSetArgs(AnyClipTargetArgs):
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     notes: list[NotePatch] = omitted(
@@ -1459,7 +1477,7 @@ ARRANGER_NOTES = (
     "Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; "
     "Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable). "
 )
-NOTES_GET_DESCRIPTION = (
+NOTES_GET_HOST_DESCRIPTION = (
     "Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert "
     "take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the "
     "output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: "
@@ -1469,6 +1487,12 @@ NOTES_GET_DESCRIPTION = (
     "onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a "
     "read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. "
     + ARRANGER_NOTES
+)
+NOTES_GET_DESCRIPTION = NOTES_GET_HOST_DESCRIPTION + (
+    " voice (top|bottom) keeps only that note of each chord (onsets within chordTolerance beats, default "
+    f"{CHORD_TOLERANCE}), still in the record notes.set takes: read, change a field, write back, and only those "
+    "notes change. A pitch tie keeps every tied note; the result adds voice {voice, chordTolerance, chords, ties "
+    "[{pitch, beats}]}, and count is the notes kept."
 )
 NOTES_SET_DESCRIPTION = (
     "Write the notes of one clip. Without range: each listed note is written in place (identity: channel, "
@@ -1719,17 +1743,20 @@ SPECS: dict[str, ToolSpec] = {
         requires=STOPPED,
     ),
     "notes.get": ToolSpec(
-        NotesGetArgs,
+        NotesGetVoiceArgs,
         NOTES_GET_DESCRIPTION,
         False,
         examples=(
             {"target": CLIP_REF},
             {"target": CLIP_REF, "range": {"start": 0, "end": 4, "pitches": [36, 42]}},
             {"target": ARRANGER_CLIP_REF},
+            {"target": CLIP_REF, "voice": "top"},
         ),
         annotations=STEER,
         records="notes",
         views=("grid",),
+        wire=NotesGetArgs,
+        wire_description=NOTES_GET_HOST_DESCRIPTION,
     ),
     "notes.set": ToolSpec(
         NotesSetArgs,
