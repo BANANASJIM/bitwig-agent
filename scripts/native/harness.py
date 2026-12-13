@@ -412,11 +412,15 @@ def reset(config: Config, name: str, extension: str, wait: float = 0) -> None:
     up(config, name, extension, wait)
 
 
-def cli(args: list[str]) -> int:
-    owner, run = owned_run()
+def refuse_cli(args: list[str]) -> None:
     refused = [word for word in REFUSED_CLI if word in " ".join(args)]
     if refused:
         raise SystemExit(f"refusing: {refused} through native-cli; the test instance stays silent")
+
+
+def cli(args: list[str]) -> int:
+    owner, run = owned_run()
+    refuse_cli(args)
     done = bitwig.cli(args, owner["port"], run)
     sys.stdout.write(done.stdout)
     sys.stderr.write(done.stderr)
