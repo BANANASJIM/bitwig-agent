@@ -28,6 +28,18 @@ jobs:
         env:
           PYTHONPATH: scripts
         run: pixi run --environment py311 python -m release verify-tag "$GITHUB_REF_NAME"
+      - name: Run the recipe's check() on the sdist outside the checkout
+        # Mirrors PKGBUILD check(): the sdist has no packaging/ or other repository-only files, so a test that
+        # reads one fails here, before the release is published, not in aur.yml after.
+        run: |
+          work=$(mktemp -d)
+          pixi run --environment py311 python -m build --sdist --no-isolation --outdir "$work"
+          tar -xzf "$work"/bitwig_agent-*.tar.gz -C "$work"
+          cd "$work"/bitwig_agent-*/
+          pixi run --manifest-path "$GITHUB_WORKSPACE/pyproject.toml" --environment py311 bash -euc '
+            python -m build --wheel --no-isolation
+            python -m zipfile -e dist/*.whl ../check-root
+            PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$PWD/../check-root" python -m pytest -q -p no:cacheprovider --ignore=tests/test_aur_workflow.py --ignore=tests/test_release.py'
 
   srcinfo:
     name: .SRCINFO matches makepkg

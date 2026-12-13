@@ -1,7 +1,7 @@
 pkgbase = bitwig-agent
 	pkgdesc = Thin MCP/CLI bridge and controller extension for Bitwig Studio
 	pkgver = 0.7.0
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/BANANASJIM/bitwig-agent
 	arch = any
 	license = MIT
