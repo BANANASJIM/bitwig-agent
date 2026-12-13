@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Callable
 from typing import Any, NamedTuple, cast
 
-from bitwig_agent.grid import raw_scales
+from bitwig_agent.grid import quantity, raw_scales
 from bitwig_agent.grid.problems import SpecError
 from bitwig_agent.protocol.shared import shared
 
@@ -37,10 +36,6 @@ SECONDS_PARAMS: dict[tuple[str | None, str], tuple[str, float, str]] = {
 SECONDS_SCALES: dict[str, tuple[Converter, Converter]] = {
     formula: FORMULAS[formula](1.0) for formula, _, _ in SECONDS_PARAMS.values()
 }
-_TEXT = re.compile(_DATA["quantity"]["pattern"], re.ASCII)
-_TOLERANCE_RELATIVE: float = _DATA["quantity"]["toleranceRelative"]
-_TOLERANCE_ABSOLUTE: float = _DATA["quantity"]["toleranceAbsolute"]
-_JAVA_TRIM = "".join(map(chr, range(33)))
 
 
 class DisplayBasis(NamedTuple):
@@ -63,20 +58,14 @@ class DisplayBasis(NamedTuple):
 
 def parse_quantity(unit: str, text: str | None) -> tuple[float, float] | None:
     """(natural value, half display step) or None; same grammar as the host."""
-    if not isinstance(text, str) or unit not in DISPLAY_UNITS:
+    if unit not in DISPLAY_UNITS or (q := quantity.parse(text)) is None:
         return None
-    m = _TEXT.fullmatch(text.replace("\u2212", "-").strip(_JAVA_TRIM))
-    if m is None:
-        return None
-    scale = DISPLAY_UNITS[unit][0].get(m.group(4).lower())
-    if scale is None:
-        return None
-    fraction = m.group(2) if m.group(2) is not None else m.group(3) if m.group(3) is not None else ""
-    return float(m.group(1)) * scale, 0.5 * 10 ** -len(fraction) * scale
+    scale = DISPLAY_UNITS[unit][0].get(q.suffix)
+    return None if scale is None else (q.number * scale, q.half_step * scale)
 
 
 def _near_quantity(shown: tuple[float, float], natural: float) -> bool:
-    return abs(shown[0] - natural) <= shown[1] * _TOLERANCE_RELATIVE + _TOLERANCE_ABSOLUTE
+    return abs(shown[0] - natural) <= shown[1] * quantity.TOLERANCE_RELATIVE + quantity.TOLERANCE_ABSOLUTE
 
 
 def display_matches(wanted: str, live: str | None, unit: str | None = None) -> bool:

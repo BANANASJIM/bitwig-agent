@@ -730,3 +730,22 @@ def test_a_calibrations_floors_judge_the_change_in_place_of_a_repeat_render():
         (None, "z"): "unknown_noise",  # no floor was measured for z
     }
     assert found[(None, "x")]["noise"] == 3.0
+
+
+def test_from_request_merges_the_file_and_the_inline_targets(tmp_path):
+    path = tmp_path / "ref.json"
+    path.write_text(reference.dump(reference.emit([{"mix": {"a": 1.0, "b": 2.0}}], label="file")), encoding="utf-8")
+    targets = {"a": {"min": 5, "max": 9}}
+    assert reference.from_request({}, level="mix") is None
+    only = reference.from_request({"targets": targets}, level="mix")
+    assert only is not None
+    assert (only.source.label, only.level("mix")["a"].median) == ("request", 7)
+    merged = reference.from_request({"reference": str(path), "targets": targets}, level="mix")
+    assert merged is not None
+    assert merged.source.label == "file"
+    assert (merged.level("mix")["a"].median, merged.level("mix")["b"].median) == (7, 2.0)
+    with pytest.raises(ValueError, match="no level 'cat:kick'"):
+        merged.level("cat:kick")
+    assert reference.from_request({"reference": str(path)}, level="cat:kick") is not None  # the caller picks the level
+    with pytest.raises(OSError, match="nope"):
+        reference.from_request({"reference": str(tmp_path / "nope.json")}, level="mix")

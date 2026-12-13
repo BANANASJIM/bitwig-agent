@@ -6,7 +6,7 @@ import pytest
 from fakes import DEVICE, FakeGrid, apply_grid, assert_display_rejected
 
 from bitwig_agent.errors import BridgeError
-from bitwig_agent.grid import bundled, raw_scales
+from bitwig_agent.grid import bundled, quantity, raw_scales
 from bitwig_agent.grid import docs as grid_docs
 
 SCHEMA = bundled.bundled_schema()["modules"]
@@ -198,3 +198,30 @@ def test_filter_cutoff_mod_is_linear_and_oscillator_pitch_mod_is_cube_root():
         assert raw_scales.RAW_SCALES[(t, "CUTOFF_MOD")].scale == "linear_st120", t
     assert raw_scales.convert("Comb", "CUTOFF_MOD", "60 st", (-1.0, 1.0)) == 0.5
     assert raw_scales.effective(cutoff, 0.5) == "60 st"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("\u22121.20 dB", (-1.2, "db", 0.005)),
+        (".5 ms", (0.5, "ms", 0.05)),
+        ("6 dB", (6.0, "db", 0.5)),
+        ("12", None),
+    ],
+)
+def test_the_shared_quantity_grammar(text, expected):
+    assert quantity.parse(text) == expected
+
+
+def test_each_end_point_is_converted_on_its_own_scale():
+    db = raw_scales.SCALES["linear_db"]
+    assert raw_scales.parse(db, "\u22121.20 dB") == pytest.approx((-1.2, -1.205, -1.195))
+    assert raw_scales.parse(db, "5 ms") is None
+    assert raw_scales.parse(db, "5") is None
+    cbrt = raw_scales.SCALES["cbrt_seconds"]
+    parsed = raw_scales.parse(cbrt, ".5 ms")
+    assert parsed == pytest.approx((0.0005, 0.00045, 0.00055))
+    assert parsed is not None
+    base, lo, hi = parsed
+    assert raw_scales.parse(cbrt, "250 ms") == pytest.approx((0.25, 0.2495, 0.2505))
+    assert cbrt.to_raw(lo) < cbrt.to_raw(base) < cbrt.to_raw(hi)
