@@ -1,0 +1,101 @@
+"""Native transcripts without Bitwig: the committed ones, scrubbing, the wire recorder and the replay that serves them."""
+
+import socket
+
+import pytest
+from pydantic import ValidationError
+from replay import Replay, listening, transcript
+
+from bitwig_agent.client import BridgeClient
+from bitwig_agent.errors import BridgeError
+
+SCENARIO = "project.key-signature/set-and-read"
+FIXTURES: set[str] = set()
+"""Hand-built format fixtures, not native evidence: each is re-recorded by its scenario in a native run."""
+
+pytestmark = pytest.mark.anyio
+
+
+def committed() -> dict[str, transcript.Transcript]:
+    root = transcript.RECORDS / transcript.FOLDER
+    names = [path.relative_to(root).with_suffix("").as_posix() for path in root.rglob("*.json")]
+    return {name: transcript.load(name) for name in names}
+
+
+def test_committed_transcripts_load_under_their_scenario_and_fixtures_say_so():
+    found = committed()
+    assert SCENARIO in found
+    assert all(item.scenario == name for name, item in found.items())
+    assert {name for name, item in found.items() if item.provenance == "fixture"} <= FIXTURES
+
+
+@pytest.mark.parametrize("text", ["/home/someone/x.bwpreset", "open '--path=/srv/p/a.bwproject'", "C:\\Users\\a"])
+def test_a_transcript_with_an_absolute_path_is_refused(text):
+    data = transcript.load(SCENARIO).model_dump()
+    data["calls"][0]["argv"].append(text)
+    with pytest.raises(ValidationError, match="an absolute path is left after scrubbing"):
+        transcript.Transcript.model_validate(data)
+
+
+def test_scrubbing_replaces_paths_and_the_user_and_blanks_licence_fields():
+    scrub = transcript.scrubber({"/h/u": "~", "/h/u/state/runs/r1": "<run>"}, "u")
+    raw = {"path": "/h/u/state/runs/r1/user/a.bwpreset", "/h/u/x": ["user u", "unused"], "licenseKey": "K-1", "n": 3}
+    assert scrub(raw) == {
+        "path": "<run>/user/a.bwpreset",
+        "~/x": ["user <user>", "unused"],
+        "licenseKey": "<scrubbed>",
+        "n": 3,
+    }
+
+
+def exchanges(replay: Replay) -> list[transcript.Exchange]:
+    return [exchange for call in replay.transcript.calls for exchange in call.exchanges]
+
+
+async def call_as_recorded(client, exchange: transcript.Exchange):
+    request = exchange.request
+    return await client.call(request["method"], request["params"], request["timeoutMs"])
+
+
+async def test_replay_answers_in_recorded_order_and_refuses_a_request_it_lacks():
+    replay = Replay(SCENARIO)
+    recorded = exchanges(replay)
+    assert [await call_as_recorded(replay, e) for e in recorded] == [e.response["result"] for e in recorded]
+    with pytest.raises(AssertionError, match="has no answer to"):
+        await call_as_recorded(replay, recorded[0])
+    with pytest.raises(AssertionError, match="has no answer to"):
+        replay.check()
+
+
+async def test_the_recorder_keeps_each_exchange_as_the_replay_served_it(host):
+    replay = Replay(SCENARIO)
+    host.reply = replay.reply
+    recorded = exchanges(replay)[0]
+    with transcript.recording(host.port) as recorder:
+        result = await call_as_recorded(BridgeClient(recorder.port), recorded)
+        [exchange] = recorder.take()
+        assert recorder.take() == []
+    assert (exchange.request, exchange.response) == (recorded.request, recorded.response)
+    assert result == recorded.response["result"]
+
+
+async def test_the_recorder_keeps_text_and_a_missing_answer(host):
+    host.reply = lambda request: b"not json\n"
+    with socket.socket() as closed:
+        closed.bind((transcript.LOOPBACK, 0))
+        gone = closed.getsockname()[1]
+    for upstream, response in ((host.port, "not json\n"), (gone, None)):
+        with transcript.recording(upstream) as recorder:
+            with pytest.raises(BridgeError):
+                await BridgeClient(recorder.port).call("status", {})
+            assert recorder.take()[0].response == response
+
+
+async def test_a_replay_on_a_port_serves_text_and_no_answer_as_recorded(monkeypatch):
+    replay = Replay(SCENARIO)
+    responses = iter(["not json", None])
+    monkeypatch.setattr(replay, "answer", lambda request: next(responses))
+    with listening(replay) as port:
+        for _ in range(2):
+            with pytest.raises(BridgeError):
+                await BridgeClient(port).call("status", {})

@@ -15,7 +15,10 @@
   verdict CAPABILITY pass|fail [--judgement=tester]
                     record your verdict on a capability for the current run (judgement: agent by default);
                     CAPABILITY is an id such as project.save (docs/capabilities.md), not a method name
-  record RUN        write the run's verification record to docs/verification/ (proof passing, clean build)
+  scenario FILE     run scenarios/<capability>/<name>.json against the current run: its calls go through cli,
+                    every request and response to the run's transcript, the result to a readback verdict
+  record RUN        write the run's verification record to docs/verification/ (proof passing, clean build),
+                    and its transcripts to docs/verification/transcripts/
 
 Machine paths come from BWA_NATIVE_CONFIG, else native-hosts.local.toml of this checkout, else
 $XDG_CONFIG_HOME/bitwig-agent/native-hosts.toml (default ~/.config); see native-hosts.example.toml.
@@ -25,7 +28,7 @@ import argparse
 import math
 import sys
 
-from . import doctor, harness, record
+from . import doctor, harness, record, scenario
 from .config import load
 
 
@@ -55,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     verdict.add_argument("capability")
     verdict.add_argument("result", choices=("pass", "fail"))
     verdict.add_argument("--judgement", choices=record.JUDGEMENTS, default="agent")
+    commands.add_parser("scenario").add_argument("file")
     commands.add_parser("record").add_argument("run")
     args = parser.parse_args(argv)
     config = load()
@@ -67,13 +71,13 @@ def main(argv: list[str] | None = None) -> int:
         return harness.cli(args.args)
     if args.command == "proof":
         return int(not harness.proof(config, args.run))
-    if args.command == "verdict":
-        print(record.verdict(harness.owned_run()[1], args.capability, args.result, args.judgement).model_dump_json())
-        return 0
-    if args.command == "record":
-        print(record.write_record(config, args.run))
-        return 0
+    if args.command == "scenario":
+        return scenario.run_scenario(config, args.file)
     actions = {
+        "verdict": lambda: print(
+            record.verdict(harness.owned_run()[1], args.capability, args.result, args.judgement).model_dump_json()
+        ),
+        "record": lambda: print("\n".join(map(str, record.write_record(config, args.run)))),
         "init": lambda: harness.init(config, args.host),
         "up": lambda: harness.up(config, args.host, args.extension, args.wait),
         "reset": lambda: harness.reset(config, args.host, args.extension, args.wait),

@@ -121,6 +121,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(root, "tag", "--annotate", "v0.1.0", "-m", "bitwig-agent 0.1.0")
     (root / "docs/verification").mkdir(parents=True)
     (root / "docs/verification/run-1.json").write_text("{}", encoding="utf-8")
+    (root / "docs/verification/transcripts/c").mkdir(parents=True)
+    (root / "docs/verification/transcripts/c/s.json").write_text("{}", encoding="utf-8")
     commit_all(root, "Record a native run")
     git(root, "push", "--quiet", "origin", "main", "v0.1.0")
     return root
@@ -170,6 +172,7 @@ def test_cut_commits_tags_and_records_the_built_hashes_without_pushing(
     release_commit = git(project, "rev-parse", "--short", "v0.2.0~1")
     assert f"build `{release_commit}+0123456789ab`" in notes
     assert "[run-1](https://github.com/owner/bitwig-agent/blob/v0.2.0/docs/verification/run-1.json)" in notes
+    assert "transcripts" not in notes
     assert "- A new thing." in notes
     assert "git push origin v0.2.0" in out
     cli.verify_tag(project, "v0.2.0")  # the release-tag workflow's check passes on the produced tag

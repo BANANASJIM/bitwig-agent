@@ -33,7 +33,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from fakes import FakePW
 from native import __main__ as entry
-from native import audio, bitwig, config, doctor, evidence, harness, lock, monitor, record, sandbox
+from native import audio, bitwig, config, doctor, evidence, harness, lock, monitor, record, sandbox, scenario
+from replay import Replay, listening
 
 INSTALL = str(sandbox.INSTALL)
 SILENT = json.dumps({"outcome": "applied", "silent": True})
@@ -1568,7 +1569,7 @@ def test_a_record_from_a_fixture_run_validates_and_holds_no_path(tmp_path, monke
     record.verdict(run, "project.save", "fail", "agent")
     record.verdict(run, "project.save", "pass", "agent")
     record.verdict(run, "project.key-signature", "pass", "tester")
-    path = record.write_record(runs_config(tmp_path), RUN_ID)
+    [path] = record.write_record(runs_config(tmp_path), RUN_ID)
     assert path == tmp_path / "verification" / f"{RUN_ID}.json"
     text = path.read_text(encoding="utf-8")
     written = Record.model_validate_json(text)
@@ -1664,3 +1665,168 @@ def test_hashes_are_refused_from_another_checkouts_environment(tmp_path, monkeyp
     monkeypatch.setattr(record, "PACKAGE", tmp_path / "site-packages/bitwig_agent")
     with pytest.raises(SystemExit, match="run from this checkout's environment"):
         record.verdict(run, "project.save", "pass", "agent")
+
+
+# scenarios
+
+KEY_SCENARIO = "project.key-signature/set-and-read"
+READ = {"method": "project.key.get"}
+WRITE = {"method": "project.key.set", "params": {"root": "G", "scale": "Major"}}
+
+
+def recorded_calls() -> list[dict]:
+    """The committed transcript's requests as scenario calls, each expecting the root label Bitwig answered."""
+    return [
+        {
+            "method": exchange.request["method"],
+            "params": exchange.request["params"],
+            "expect": [
+                {"path": "result.root.label", "op": "equals", "value": exchange.response["result"]["root"]["label"]}
+            ],
+        }
+        for call in Replay(KEY_SCENARIO).transcript.calls
+        for exchange in call.exchanges
+    ]
+
+
+def scenario_file(tmp_path: Path, body: dict, capability: str = "project.key-signature") -> str:
+    """The scenario under tmp_path, which is the caller's directory; returns its path relative to it."""
+    path = tmp_path / "scenarios" / capability / "replayed.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"format": 1, **body}), encoding="utf-8")
+    return str(path.relative_to(tmp_path))
+
+
+def run_replayed(tmp_path: Path, monkeypatch, body: dict) -> tuple[Path, Replay, int | str]:
+    """Run a scenario through the real CLI against the committed key-signature transcript; returns the run, the
+    replay and the exit code (the message of a refusal)."""
+    run = recordable_run(tmp_path, monkeypatch)
+    (run / "cli.log").write_text("", encoding="utf-8")
+    monkeypatch.setenv("BWA_NATIVE_CONFIG", str(write_config(tmp_path / "c.toml", tmp_path / "state", tmp_path)))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("BWA_NATIVE_RUN", RUN_ID)
+    monkeypatch.setenv("INIT_CWD", str(tmp_path))
+    replay = Replay(KEY_SCENARIO)
+    with listening(replay) as port:
+        lock.write_owner({"run": str(run), "port": port})
+        try:
+            code: int | str = entry.main(["scenario", scenario_file(tmp_path, body)])
+        except SystemExit as exc:
+            code = str(exc)
+    replay.check()
+    return run, replay, code
+
+
+def written_transcript(run: Path):
+    return scenario.transcript.Transcript.model_validate_json(
+        (run / "transcripts/project.key-signature/replayed.json").read_text(encoding="utf-8")
+    )
+
+
+def test_a_scenario_records_every_exchange_and_gives_a_readback_verdict_the_record_commits(
+    tmp_path, monkeypatch, capsys
+):
+    calls = recorded_calls()
+    body = {"setup": calls[:1], "steps": [*calls[1:-1], {**calls[-1], "capture": {"m": "result"}}]}
+    run, replay, code = run_replayed(tmp_path, monkeypatch, body)
+    assert code == 0
+    written = written_transcript(run)
+    assert [(c.phase, c.argv[:3], c.rc) for c in written.calls] == [
+        ("setup" if i == 0 else "step", call["method"].split("."), 0) for i, call in enumerate(calls)
+    ]
+    recorded = [(e.request, e.response) for c in replay.transcript.calls for e in c.exchanges]
+    assert [(e.request, e.response) for c in written.calls for e in c.exchanges] == recorded
+    assert (written.provenance, written.run, written.host.version, written.extension.build) == (
+        "native",
+        RUN_ID,
+        "6.1.7",
+        BUILD,
+    )
+    assert str(tmp_path) not in (run / "transcripts/project.key-signature/replayed.json").read_text(encoding="utf-8")
+    verdict = json.loads((run / record.VERDICTS).read_text(encoding="utf-8"))
+    assert (verdict["capability"], verdict["result"], verdict["judgement"]) == (
+        "project.key-signature",
+        "pass",
+        "readback",
+    )
+    lock.clear_owner(run)
+    capsys.readouterr()
+    assert entry.main(["record", RUN_ID]) == 0
+    committed = tmp_path / "verification/transcripts/project.key-signature/replayed.json"
+    assert capsys.readouterr().out.splitlines() == [f"{tmp_path / 'verification' / RUN_ID}.json", str(committed)]
+    assert committed.read_bytes() == (run / "transcripts/project.key-signature/replayed.json").read_bytes()
+
+
+def test_a_failed_step_is_a_fail_verdict_and_stops_the_scenario(tmp_path, monkeypatch, capsys):
+    first, *rest = recorded_calls()
+    answered = first["expect"][0]["value"]
+    wrong = {**first, "expect": [{"path": "result.root.label", "op": "equals", "value": f"not {answered}"}]}
+    run, _, code = run_replayed(tmp_path, monkeypatch, {"steps": [wrong, *rest]})
+    assert code == 1
+    assert len(written_transcript(run).calls) == 1
+    assert json.loads((run / record.VERDICTS).read_text(encoding="utf-8"))["result"] == "fail"
+    assert f'result.root.label equals "not {answered}": got "{answered}"' in capsys.readouterr().out
+
+
+def test_a_failed_setup_gives_no_verdict(tmp_path, monkeypatch):
+    missing = {**READ, "expect": [], "capture": {"x": "result.nothing"}}
+    run, _, code = run_replayed(tmp_path, monkeypatch, {"setup": [missing], "steps": [WRITE]})
+    assert str(code).startswith("setup failed, no verdict:\nproject key get: capture x: nothing at result.nothing")
+    assert not (run / record.VERDICTS).exists()
+    assert [c.phase for c in written_transcript(run).calls] == ["setup"]
+
+
+@pytest.mark.parametrize(
+    ("capability", "body", "message"),
+    [
+        ("project.nothing", {"steps": [READ]}, "unknown capability project.nothing"),
+        ("project.key-signature", {"steps": [{"method": "no.such"}]}, "unknown method no.such"),
+        ("project.key-signature", {"steps": [READ]}, "never calls ['project.key.set']"),
+        (
+            "project.key-signature",
+            {"steps": [{**READ, "expect": [{"path": "result.root.value", "op": "near", "value": "7"}]}]},
+            "near on result.root.value needs a number as value",
+        ),
+        (
+            "project.key-signature",
+            {"steps": [{**WRITE, "params": {"root": "${root}"}}, {**READ, "capture": {"root": "result.root"}}]},
+            "project.key.set uses ['root'] before a call captures them",
+        ),
+    ],
+)
+def test_a_scenario_that_cannot_pass_is_refused_before_any_call(tmp_path, capability, body, message):
+    with pytest.raises(SystemExit, match=re.escape(message)):
+        scenario.load(tmp_path / scenario_file(tmp_path, body, capability))
+
+
+def test_committed_scenarios_load():
+    found = sorted((record.ROOT / "scripts/native/scenarios").rglob("*.json"))
+    assert found
+    for path in found:
+        scenario.load(path)
+
+
+@pytest.mark.parametrize(
+    ("expect", "value", "held"),
+    [
+        ({"op": "near", "value": 120, "tolerance": 0.01}, 120.005, True),
+        ({"op": "near", "value": 120, "tolerance": 0.01}, 120.5, False),
+        ({"op": "near", "value": 1}, True, False),
+        ({"op": "present"}, None, True),
+        ({"op": "absent"}, scenario.MISSING, True),
+        ({"op": "equals", "value": [1]}, [1], True),
+    ],
+)
+def test_expectations(expect, value, held):
+    assert scenario.holds(scenario.Expect(path="x", **expect), value) is held
+
+
+def test_paths_index_lists_and_variables_keep_their_type():
+    document = {"result": {"tracks": [{"ref": {"kind": "track", "index": 0}}]}}
+    assert scenario.field(document, "result.tracks.0.ref.index") == 0
+    assert scenario.field(document, "result.tracks.1") is scenario.MISSING
+    ref = scenario.field(document, "result.tracks.0.ref")
+    assert scenario.substitute({"target": "${t}", "list": ["${t}", "x${t}"]}, {"t": ref}) == {
+        "target": ref,
+        "list": [ref, "x${t}"],
+    }
