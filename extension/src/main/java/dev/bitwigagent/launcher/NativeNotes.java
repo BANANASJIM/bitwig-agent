@@ -85,7 +85,6 @@ public final class NativeNotes {
     }
 
     final PortHandle<Access> port;
-    private String unavailable;
 
     public NativeNotes(PortHandle<Access> port) {
         this.port = port;
@@ -97,14 +96,8 @@ public final class NativeNotes {
             return port.get(op);
         } catch (RpcException error) {
             if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
-            unavailable = error.getMessage();
             return null;
         }
-    }
-
-    /** Why the native bindings are unavailable; null when they are bound or not yet tried. */
-    String unavailable() {
-        return unavailable;
     }
 
     /** The {@code undo} value of a write that dispatched {@code dispatched} notes. */

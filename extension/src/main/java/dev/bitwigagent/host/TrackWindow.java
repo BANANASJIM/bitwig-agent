@@ -164,10 +164,6 @@ public final class TrackWindow {
         return observed;
     }
 
-    Track track(String trackId) {
-        return at(trackSlot(trackId));
-    }
-
     public int trackSlot(String trackId) {
         if (!observed) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
         int slot = find(trackId);

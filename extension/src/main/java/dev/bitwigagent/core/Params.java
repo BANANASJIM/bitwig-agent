@@ -82,16 +82,6 @@ public final class Params {
         return number;
     }
 
-    static double number(JsonObject p, String key, double min, double max) {
-        JsonElement value = value(p, key);
-        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())
-            throw Errors.invalid(key + " must be numeric.");
-        double number = value.getAsDouble();
-        if (!Double.isFinite(number) || number < min || number > max)
-            throw Errors.invalid(key + " is outside its range.");
-        return number;
-    }
-
     public static boolean bool(JsonObject p, String key) {
         JsonElement value = value(p, key);
         if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isBoolean())

@@ -78,7 +78,6 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
     private final Object noModifiers;
     private final String completed;
     private final Class<?> transferType;
-    String structureError, mapError, insertError;
     private static final String UPDATE_LABEL = "Change Modulation";
     private final LazyBinding<Update> update = new LazyBinding<>("Exact modulation mapping setters unavailable: ");
 

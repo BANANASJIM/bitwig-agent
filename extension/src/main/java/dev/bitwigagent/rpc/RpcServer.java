@@ -199,7 +199,7 @@ public final class RpcServer implements AutoCloseable {
         }
     }
 
-    static final int MIN_TIMEOUT_MS = HostLimits.LIMITS.minTimeoutMs, SOCKET_EXPIRY_MS = 15000, SOCKET_GRACE_MS = 5000;
+    static final int SOCKET_EXPIRY_MS = 15000, SOCKET_GRACE_MS = 5000;
     /** Half the client's wait past the deadline, so a dispatched operation's own answer still reaches it. */
     static final int ANSWER_GRACE_MS = HostLimits.LIMITS.responseGraceMs / 2;
 

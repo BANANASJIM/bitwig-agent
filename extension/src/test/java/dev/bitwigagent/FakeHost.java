@@ -33,7 +33,6 @@ public final class FakeHost implements InvocationHandler {
     private final Map<Class<?>, Object> proxies = new HashMap<>();
     private final Map<String, Object> constants = new HashMap<>();
     private final Map<String, Function<Object[], Object>> handlers = new HashMap<>();
-    private Map<IntegerValueChangedCallback, Integer> unassignedObservers;
     private Runnable writeGuard = () -> {};
     private Class<?> itemType;
     private Class<?> type;
@@ -88,24 +87,6 @@ public final class FakeHost implements InvocationHandler {
     FakeHost returns(String method, Object value) {
         constants.put(method, value);
         return this;
-    }
-
-    /**
-     * An integer value like the host's assignable ones: observers registered with a value-when-unassigned are kept
-     * apart from ordinary ones, and re-emitting an equal value is not a change.
-     */
-    static FakeHost assignmentInteger(String name) {
-        FakeHost node = new FakeHost(name);
-        node.data = 0;
-        node.unassignedObservers = new IdentityHashMap<>();
-        return node;
-    }
-
-    void unassign() {
-        boolean changed = !Objects.equals(data, 0);
-        data = 0;
-        if (changed) for (Object observer : observers) notifyObserver(observer);
-        unassignedObservers.forEach(IntegerValueChangedCallback::valueChanged);
     }
 
     /** Declares a separately built subtree as the named child. */
@@ -171,11 +152,7 @@ public final class FakeHost implements InvocationHandler {
     public void emit(Object value) {
         boolean changed = !Objects.equals(data, value);
         data = value;
-        if (unassignedObservers != null && !changed) return;
         for (Object observer : observers) notifyObserver(observer);
-        if (unassignedObservers != null)
-            for (IntegerValueChangedCallback observer : unassignedObservers.keySet())
-                observer.valueChanged(((Number) data).intValue());
     }
 
     float[] rgb() {
@@ -210,13 +187,6 @@ public final class FakeHost implements InvocationHandler {
         String name = method.getName();
         Class<?> type = method.getReturnType();
         if (VALUE_OBSERVERS.contains(name)) {
-            if (unassignedObservers != null
-                    && args.length == 2
-                    && args[0] instanceof IntegerValueChangedCallback
-                    && (Integer) args[1] != 0) {
-                unassignedObservers.put((IntegerValueChangedCallback) args[0], (Integer) args[1]);
-                return null;
-            }
             Object callback = args[0] instanceof IntegerValueChangedCallback ? args[0] : args[args.length - 1];
             // Native EnumValue rejects a StringValue callback despite the erased API signature.
             if (self instanceof EnumValue) EnumValueChangedCallback.class.cast(callback);
