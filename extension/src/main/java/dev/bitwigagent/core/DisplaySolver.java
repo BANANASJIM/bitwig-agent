@@ -63,6 +63,10 @@ public final class DisplaySolver {
 
     public static final class Result {
         public boolean ok, dispatched, restoreAttempted, restored;
+        /** The matched display shows a number other than the requested one, to {@code precision} (the display's own step). */
+        public boolean approximate;
+
+        public double precision = Double.NaN;
         public Reason reason;
         public String failure, observedDisplay;
         Boolean originalEnabled;
@@ -84,6 +88,10 @@ public final class DisplaySolver {
             if (!Double.isNaN(original)) out.addProperty("originalNormalized", original);
             out.addProperty("probes", probes);
             out.addProperty("matched", ok);
+            if (approximate) {
+                out.addProperty("approximate", true);
+                out.addProperty("displayPrecision", precision);
+            }
             out.addProperty("method", "bisection_on_observed_display");
             if (failure != null) out.addProperty("failure", failure);
             if (restoreAttempted) out.addProperty("restored", restored);
@@ -111,6 +119,10 @@ public final class DisplaySolver {
     private double interior = Double.NaN;
 
     private boolean confirming;
+    /** An interior match is being checked against the nearer end, which may show the same text: where it was found. */
+    private boolean checkingEnd, returning;
+
+    private double matchedAt;
     private double candidate = Double.NaN, candidateDiff = Double.MAX_VALUE;
 
     public DisplaySolver(
@@ -165,10 +177,9 @@ public final class DisplaySolver {
         if (target <= DisplayScale.MINUS_INF && quantity == null) return false;
         double number = number(shown), tol = tolerance(shown);
         if (!matches(number, tol, value)) return false;
-        result.ok = true;
         result.normalized = value;
         result.observedDisplay = shown;
-        done.accept(result);
+        accept(number, tol);
         return true;
     }
 
@@ -226,7 +237,7 @@ public final class DisplaySolver {
         result.probes++;
         long before = port.valueSeq(), shown = port.displaySeq();
         // An end is written even when the value is within a host step of it: that step still shows its own text.
-        boolean same = endsTried ? at(port.value(), x) : near(port.value(), x);
+        boolean same = endsTried || checkingEnd ? at(port.value(), x) : near(port.value(), x);
         if (!same) {
             op.markDispatched();
             result.dispatched = true;
@@ -251,7 +262,8 @@ public final class DisplaySolver {
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
                 () -> !targetHolds()
                         || port.valueSeq() > before
-                                && (port.readsBack() || (endsTried ? at(port.value(), x) : near(port.value(), x))),
+                                && (port.readsBack()
+                                        || (endsTried || checkingEnd ? at(port.value(), x) : near(port.value(), x))),
                 () -> {
                     if (targetHolds()) settle(x, shown);
                     else fail("target_changed", Reason.TARGET_CHANGED);
@@ -287,12 +299,26 @@ public final class DisplaySolver {
         result.observedDisplay = display.isJsonNull() ? null : display.getAsString();
         boolean bottom = target <= DisplayScale.MINUS_INF;
         double number = number(result.observedDisplay), tol = tolerance(result.observedDisplay);
+        if (checkingEnd) {
+            checkingEnd = false;
+            if (fresh && matches(number, tol, result.normalized)) {
+                accept(number, tol);
+                return;
+            }
+            returning = true;
+            probe(matchedAt);
+            return;
+        }
+        if (returning) {
+            if (fresh && matches(number, tol, result.normalized)) accept(number, tol);
+            else fail("display_not_reachable", Reason.READBACK_MISMATCH);
+            return;
+        }
         if (endsTried) {
             if (fresh && matches(number, tol, result.normalized)) {
                 double diff = Math.abs(number - target);
                 if (diff <= StepGrid.EPSILON || confirming || candidate == x) {
-                    result.ok = true;
-                    done.accept(result);
+                    accept(number, tol);
                     return;
                 }
                 if (diff < candidateDiff) {
@@ -321,8 +347,14 @@ public final class DisplaySolver {
             return;
         }
         if (fresh && matches(number, tol, result.normalized)) {
-            result.ok = true;
-            done.accept(result);
+            if (quantity != null && !atEnd(result.normalized)) {
+                // The text may be an end's too (Bitwig shows "200 %" from 0.998 to 1): the end is the exact value.
+                matchedAt = x;
+                checkingEnd = true;
+                probe(x < 0.5 ? 0 : 1);
+                return;
+            }
+            accept(number, tol);
             return;
         }
         if (bottom) {
@@ -424,6 +456,16 @@ public final class DisplaySolver {
                         && !enabledNow.isJsonNull()
                         && enabledNow.getAsBoolean() == result.originalEnabled);
         return valueOk && enabledOk;
+    }
+
+    /** Ends the solve as matched; a display that shows another number than the one asked for says to what precision. */
+    private void accept(double number, double tol) {
+        result.ok = true;
+        if (quantity != null && Math.abs(number - target) > StepGrid.EPSILON) {
+            result.approximate = true;
+            result.precision = Math.round(2 * (tol - 1e-9) * 1e9) / 1e9;
+        }
+        done.accept(result);
     }
 
     private boolean at(JsonElement value, double x) {

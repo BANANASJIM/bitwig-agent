@@ -635,6 +635,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                 result(ref, asked, value, solved.observedDisplay, outcome, solved.ok ? null : solved.reason, how);
         if (outcome == Outcome.APPLIED) provenance.accept(result);
         if (solved.failure != null) result.addProperty("failure", solved.failure);
+        if (solved.approximate) {
+            result.addProperty("approximate", true);
+            result.addProperty("displayPrecision", solved.precision);
+        }
         result.add("displayWrite", solved.json(text, wanted.value));
         op.result.complete(result);
     }

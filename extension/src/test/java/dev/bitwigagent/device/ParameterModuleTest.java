@@ -761,6 +761,43 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void aDisplayMatchedOnlyToTheShownPrecisionSaysSo() {
+        DoubleFunction<String> coarseInTheMiddle =
+                v -> v > .4 && v < .6 ? String.format("%.0f %%", v * 200) : String.format("%.2f %%", v * 200);
+        Fixture f = new Fixture();
+        f.freq.display = coarseInTheMiddle;
+        f.freq.value = .7;
+        JsonObject applied =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("applied", applied.get("outcome").getAsString(), applied.toString());
+        assertTrue(applied.get("approximate").getAsBoolean());
+        assertEquals(1, applied.get("displayPrecision").getAsDouble(), 1e-9);
+        assertTrue(applied.getAsJsonObject("displayWrite").get("approximate").getAsBoolean());
+        f.freq.value = .5;
+        JsonObject kept =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"100.45 %\"}"));
+        assertEquals("already_matched", kept.get("outcome").getAsString(), kept.toString());
+        assertTrue(kept.get("approximate").getAsBoolean());
+        JsonObject exact =
+                f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"150.00 %\"}"));
+        assertEquals("applied", exact.get("outcome").getAsString(), exact.toString());
+        assertFalse(exact.has("approximate") || exact.has("displayPrecision"), exact.toString());
+    }
+
+    @Test
+    void aDisplayAnEndShowsOverARangeIsWrittenAtTheEnd() {
+        for (String end : List.of("0 %", "200 %")) {
+            Fixture f = new Fixture();
+            f.freq.display = v -> v <= .002 ? "0 %" : v >= .998 ? "200 %" : String.format("%.1f %%", v * 200);
+            f.freq.value = .3;
+            JsonObject result =
+                    f.run("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + end + "\"}"));
+            assertEquals("applied", result.get("outcome").getAsString(), result.toString());
+            assertEquals(end.startsWith("0") ? 0 : 1, f.freq.value, 0, end);
+        }
+    }
+
+    @Test
     void anEndTriedAndMissedNeverLeavesTheValueItWrote() {
         for (String target : List.of("-1 %", "110 %", "100.45 %")) {
             Fixture f = new Fixture();
