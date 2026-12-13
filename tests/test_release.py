@@ -136,13 +136,23 @@ def test_dry_run_checks_every_step_and_leaves_the_tree_unchanged(project: Path, 
     assert git(project, "rev-parse", "HEAD") == head
     assert git(project, "tag", "--list", "v0.2.0") == ""
     assert git(project, "branch", "--list", "release-0.2.0") == ""
-    release = project / "build/release/0.2.0"
+    release = project / "build/release/0.2.0.dry-run"
+    assert not (project / "build/release/0.2.0").exists()
     sums = (release / "SHA256SUMS").read_text(encoding="utf-8")
     assert [line.split("  ")[1] for line in sums.splitlines()] == list(names("0.2.0"))
     assert f"build `{head[:7]}-dirty+0123456789ab`" in (release / "notes.md").read_text(encoding="utf-8")
     assert "rebuilds byte-identical" in out
     assert "Dry run complete" in out
     assert "gh release create v0.2.0 --repo owner/bitwig-agent --verify-tag --draft --prerelease" in out
+
+
+def test_dry_run_leaves_an_existing_release_directory_untouched(project: Path) -> None:
+    final = project / "build/release/0.2.0"
+    final.mkdir(parents=True)
+    (final / "keep.txt").write_text("kept", encoding="utf-8")
+    cli.cut(project, options(dry_run=True))
+    assert [path.name for path in final.iterdir()] == ["keep.txt"]
+    assert (final / "keep.txt").read_text(encoding="utf-8") == "kept"
 
 
 def test_cut_commits_tags_and_records_the_built_hashes_without_pushing(

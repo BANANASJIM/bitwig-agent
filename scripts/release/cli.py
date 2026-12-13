@@ -7,8 +7,9 @@
 `release-X.Y.Z` branch, builds the wheel, sdist and extension (BITWIG_HOST_JARS) from that commit, writes SHA256SUMS,
 records the asset hashes in the recipe in a second commit, proves the sdist rebuilds byte-identical from it, tags it
 and writes the release notes. Every step checks its own result and stops on a mismatch. It prints the push and
-`gh release create --draft` commands; `--push` runs them. `--dry-run` does everything but commit, tag and push, and
-restores the edited files. Publishing the draft stays a human step.
+`gh release create --draft` commands; `--push` runs them. `--dry-run` does everything but commit, tag and push, builds
+into `build/release/X.Y.Z.dry-run` (the real output directory is left alone) and restores the edited files.
+Publishing the draft stays a human step.
 """
 
 import argparse
@@ -304,7 +305,8 @@ def cut(root: Path, args: argparse.Namespace) -> None:
     """Steps of `cut` (module docstring); `args` carries version, date, commit, dry_run and push."""
     version, dry_run, push = args.version, args.dry_run, args.push
     previous = preflight(root, version, args.commit, push)
-    out = root / "build/release" / version
+    final = root / "build/release" / version
+    out = final.with_name(f"{version}.dry-run") if dry_run else final
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     slug = repository(root).removeprefix("https://github.com/")
@@ -337,9 +339,12 @@ def cut(root: Path, args: argparse.Namespace) -> None:
     finally:
         if dry_run:
             git(root, "checkout", "HEAD", "--", *PREPARED)
-    commands = publish_commands(root, version, slug, out, notes_file)
+    commands = publish_commands(root, version, slug, final, final / notes_file.relative_to(out))
     if dry_run:
-        report(f"Dry run complete: nothing committed, tagged or pushed; edited files restored. Outputs in {out}")
+        report(
+            "Dry run complete: nothing committed, tagged or pushed; edited files restored;"
+            f" {final} untouched. Outputs in {out}"
+        )
     elif push:
         publish(root, version, slug, commands)
     if not push:

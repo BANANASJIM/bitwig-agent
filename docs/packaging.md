@@ -88,7 +88,7 @@ Releases are built locally against a maintainer's licensed Bitwig JAR; public CI
 
 ```sh
 pixi install --locked
-BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z --dry-run   # 6.1.4.jar, 6.1.7.jar, ... ; changes nothing
+BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z --dry-run   # 6.1.4.jar, 6.1.7.jar, ... ; changes no tracked file and builds into build/release/X.Y.Z.dry-run
 BITWIG_HOST_JARS=/path/to/host-jars pixi run release X.Y.Z
 ```
 
