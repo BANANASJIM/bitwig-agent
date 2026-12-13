@@ -2645,12 +2645,14 @@ Split one arranger clip at each beat of at (arranger time, increasing, each stri
 
 *changes state, not content · host call · rows under `notes` · views `format=grid` · inspect with `clips.get`*
 
-Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: at most 131072 notes, and note JSON of at most 16 MiB less 64 KiB, which notes with many operators reach first; read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact and notes. exact=true: read natively (Bitwig versions in status supportedBitwig), no selection, onsets exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable). 
+Read the notes of one clip: every note of every channel, in the record notes.set and clips.insert take, sorted by beat then pitch; channel is omitted when 0. range ({start, end, pitches?}) only limits the output. Operators and expressions appear only when on or not default. Result: ref, loop, count (notes in the range), complete (false when the response cap cut the list: at most 131072 notes, and note JSON of at most 16 MiB less 64 KiB, which notes with many operators reach first; read the rest by range; on the public path also past the loop end or out of time, with incompleteReason), exact and notes. exact=true: read natively (Bitwig versions in status supportedBitwig), no selection, onsets exact. exact=false: the public note grid, read on the 1/128-beat write grid (onsetResolution 0.0078125), one onset per cell, the clip selected (a failure after that is unknown); expressions are not read (unreadFields). format=grid returns the same notes as a read-only pitch x step text view with off-grid onsets listed exactly; it is never input: write with notes.set. Arranger clip (lane ref): read and written natively in the same record and range rule, nothing selected; Bitwig versions in status supportedBitwig only (else not_applied/native_unavailable).  voice (top|bottom) keeps only that note of each chord (onsets within chordTolerance beats, default 0.125), still in the record notes.set takes: read, change a field, write back, and only those notes change. A pitch tie keeps every tied note; the result adds voice {voice, chordTolerance, chords, ties [{pitch, beats}]}, and count is the notes kept.
 
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
 | `target` | [LauncherClipRef](#launcherclipref) \| [ArrangerClipRef](#arrangerclipref) | yes |  |  | A launcher clip (slot ref) or an arranger clip (lane ref). |
 | `range` | [NoteRange](#noterange) \| string |  |  |  | Limits the notes returned; default the whole clip. "all" (the whole clip, outside the loop too) or {start, end, pitches?}: notes whose onset lies in [start, end) and whose pitch lies in pitches [low, high] (default all). |
+| `voice` | top\|bottom |  |  |  | Only the highest or lowest note of each chord (a chord: onsets within chordTolerance), in the record notes.set takes. A single note is its own top and bottom. Pitch ties are all kept and listed in voice.ties. |
+| `chordTolerance` | number |  |  | > 0, ≤ 4194304 | Needs voice. Beats within which onsets form one chord; default 0.125 (a 32nd). |
 | `timeoutMs` | integer |  | `30000` | ≥ 100, ≤ 60000 |  |
 
 ```json
@@ -2663,6 +2665,10 @@ Read the notes of one clip: every note of every channel, in the record notes.set
 
 ```json
 {"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "lane": "main", "start": 64, "name": "Hook"}}
+```
+
+```json
+{"target": {"kind": "clip", "track": {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}, "slot": {"scene": {"kind": "scene", "index": 33, "name": "Drop"}}, "name": "Hook"}, "voice": "top"}
 ```
 
 ### `notes.set`

@@ -976,13 +976,13 @@ class ClipGainArgs(AnyClipTargetArgs):
         return self
 
 
-class NotesGetHostArgs(AnyClipTargetArgs):
+class NotesGetArgs(AnyClipTargetArgs):
     # Without the native binding a read binds one window per beat (about 0.2 s each).
     timeoutMs: int = long_timeout(LONG_DEFAULT_TIMEOUT_MS)
     range: Range = omitted(description="Limits the notes returned; default the whole clip. " + RANGE_DESCRIPTION)
 
 
-class NotesGetArgs(NotesGetHostArgs):
+class NotesGetVoiceArgs(NotesGetArgs):
     voice: Literal["top", "bottom"] = omitted(
         description="Only the highest or lowest note of each chord (a chord: onsets within chordTolerance), in the "
         "record notes.set takes. A single note is its own top and bottom. Pitch ties are all kept and listed in "
@@ -1743,7 +1743,7 @@ SPECS: dict[str, ToolSpec] = {
         requires=STOPPED,
     ),
     "notes.get": ToolSpec(
-        NotesGetArgs,
+        NotesGetVoiceArgs,
         NOTES_GET_DESCRIPTION,
         False,
         examples=(
@@ -1755,7 +1755,7 @@ SPECS: dict[str, ToolSpec] = {
         annotations=STEER,
         records="notes",
         views=("grid",),
-        wire=NotesGetHostArgs,
+        wire=NotesGetArgs,
         wire_description=NOTES_GET_HOST_DESCRIPTION,
     ),
     "notes.set": ToolSpec(
