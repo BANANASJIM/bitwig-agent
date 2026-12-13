@@ -44,24 +44,36 @@ final class PresetHeader {
         try {
             for (int marker = in.getInt(); marker != 0; marker = in.getInt()) {
                 if (marker != 1) return null;
-                String key = text(in, in.getInt());
+                String key = text(in);
                 byte kind = in.get();
                 if (kind == INT) in.getInt();
-                else if (kind == STRING) values.put(key, text(in, in.getInt()));
-                else if (kind == BLOB) in.position(in.position() + in.getInt());
-                else if (kind == STRING_LIST) for (int n = in.getInt(); n > 0; n--) text(in, in.getInt());
+                else if (kind == STRING) values.put(key, text(in));
+                else if (kind == BLOB) skip(in);
+                else if (kind == STRING_LIST) for (int n = in.getInt(); n > 0; n--) text(in);
                 else return null;
             }
-        } catch (BufferUnderflowException | IllegalArgumentException | NegativeArraySizeException truncated) {
+        } catch (BufferUnderflowException | IllegalArgumentException truncated) {
             return null;
         }
         return values;
     }
 
-    private static String text(ByteBuffer in, int length) {
-        byte[] bytes = new byte[length];
+    /** A length-prefixed run of bytes, its length checked against what is left before anything is allocated. */
+    private static int length(ByteBuffer in) {
+        int n = in.getInt();
+        if (n < 0 || n > in.remaining()) throw new IllegalArgumentException("length beyond the header");
+        return n;
+    }
+
+    private static String text(ByteBuffer in) {
+        byte[] bytes = new byte[length(in)];
         in.get(bytes);
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private static void skip(ByteBuffer in) {
+        int n = length(in);
+        in.position(in.position() + n);
     }
 
     private static int indexOf(byte[] data, byte[] needle, int from, int within) {

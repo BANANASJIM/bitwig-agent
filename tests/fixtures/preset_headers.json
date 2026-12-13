@@ -1,0 +1,72 @@
+[
+ {
+  "name": "no prefix",
+  "header": "QnRXZ21ldGEAAAABAAAAB2NyZWF0b3IIAAAAA0FkYQAAAAA=",
+  "expected": {
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "blob abcd before a string",
+  "header": "QnRXZ21ldGEAAAABAAAAAXgNAAAABGFiY2QAAAABAAAAB2NyZWF0b3IIAAAAA0FkYQAAAAA=",
+  "expected": {
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "zero-filled blob before a string",
+  "header": "QnRXZ21ldGEAAAABAAAAAXgNAAAABAAAAAAAAAABAAAAB2NyZWF0b3IIAAAAA0FkYQAAAAA=",
+  "expected": {
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "consecutive blobs",
+  "header": "QnRXZ21ldGEAAAABAAAAAXgNAAAABGFiY2QAAAABAAAAAXgNAAAACQAAAAAAAAAAAAAAAAEAAAAHY3JlYXRvcggAAAADQWRhAAAAAA==",
+  "expected": {
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "zero-length blob",
+  "header": "QnRXZ21ldGEAAAABAAAAAXgNAAAAAAAAAAEAAAAHY3JlYXRvcggAAAADQWRhAAAAAA==",
+  "expected": {
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "string list keeps later fields",
+  "header": "QnRXZ21ldGEAAAABAAAABHRhZ3MZAAAAAgAAAAR3YXJtAAAABGRhcmsAAAABAAAAB2NyZWF0b3IIAAAAA0FkYQAAAAA=",
+  "expected": {
+   "tags": [
+    "warm",
+    "dark"
+   ],
+   "creator": "Ada"
+  }
+ },
+ {
+  "name": "truncated inside the last field",
+  "header": "QnRXZ21ldGEAAAABAAAAC2RldmljZV9uYW1lCAAAAAdQb2x5bWVyAAAAAQAAAAdjcmVhdG9yCAAA",
+  "expected": {
+   "device_name": "Polymer"
+  },
+  "java": null
+ },
+ {
+  "name": "string length beyond the header",
+  "header": "QnRXZ21ldGEAAAABAAAAC2RldmljZV9uYW1lCAAAAAdQb2x5bWVyAAAAAQAAAAdjcmVhdG9yCH////9BZGE=",
+  "expected": {
+   "device_name": "Polymer"
+  },
+  "java": null
+ },
+ {
+  "name": "blob length beyond the header",
+  "header": "QnRXZ21ldGEAAAABAAAAC2RldmljZV9uYW1lCAAAAAdQb2x5bWVyAAAAAQAAAAF4De5rKABhYmNkAAAAAQAAAAdjcmVhdG9yCAAAAANBZGEAAAAA",
+  "expected": {
+   "device_name": "Polymer"
+  },
+  "java": null
+ }
+]

@@ -46,11 +46,23 @@ def default_roots() -> list[tuple[str, Path]]:
     return [("user", p) for p in user] + [("package", p) for p in packages]
 
 
+def _take(data: bytes, pos: int) -> tuple[bytes, int]:
+    """One length-prefixed run of bytes and the position after it; IndexError when it overruns the header."""
+    (n,) = struct.unpack_from(">I", data, pos)
+    end = pos + 4 + n
+    if end > len(data):
+        raise IndexError(end)
+    return data[pos + 4 : end], end
+
+
 def read_meta(data: bytes) -> dict[str, Any] | None:
-    """Parse the plain `meta` block of a .bwpreset header; None for encrypted or unrecognized files."""
+    """Parse the plain `meta` block of a .bwpreset header; None for encrypted or unrecognized files.
+
+    A header that ends or overruns early keeps the fields parsed before the break.
+    """
     if not data.startswith(b"BtWg"):
         return None
-    at = data.find(b"meta", 0, 128)
+    at = data.find(b"meta", 0, PROBE_BYTES)
     if at < 0:
         return None
     pos = at + 4
@@ -61,26 +73,22 @@ def read_meta(data: bytes) -> dict[str, Any] | None:
             key = data[pos + 8 : pos + 8 + klen]
             if marker != 1 or not _KEY_RE.fullmatch(key):
                 break
-            pos += 8 + klen
-            kind = data[pos]
-            pos += 1
+            kind = data[pos + 8 + klen]
+            pos += 9 + klen
             if kind == _INT:
                 pos += 4
             elif kind == _STRING:
-                (n,) = struct.unpack_from(">I", data, pos)
-                meta[key.decode()] = data[pos + 4 : pos + 4 + n].decode("utf-8", "replace")
-                pos += 4 + n
+                value, pos = _take(data, pos)
+                meta[key.decode()] = value.decode("utf-8", "replace")
             elif kind == _BLOB:
-                (n,) = struct.unpack_from(">I", data, pos)
-                pos += 4 + n
+                _, pos = _take(data, pos)
             elif kind == _STRING_LIST:
                 (count,) = struct.unpack_from(">I", data, pos)
                 pos += 4
                 items = []
                 for _ in range(count):
-                    (n,) = struct.unpack_from(">I", data, pos)
-                    items.append(data[pos + 4 : pos + 4 + n].decode("utf-8", "replace"))
-                    pos += 4 + n
+                    item, pos = _take(data, pos)
+                    items.append(item.decode("utf-8", "replace"))
                 meta[key.decode()] = items
             else:
                 break
@@ -107,20 +115,23 @@ def _entry(source: str, root: Path, path: Path, parts: tuple[str, ...]) -> dict[
         meta = None
     if meta:
         entry["metadataReadable"] = True
-        if meta.get("device_name"):
-            entry["device"] = meta["device_name"]
-        if meta.get("device_type"):
-            entry["deviceType"] = DEVICE_TYPES.get(meta["device_type"], meta["device_type"])
-        if meta.get("preset_category"):
-            entry["category"] = meta["preset_category"]
-        if meta.get("device_category"):
-            entry["deviceCategory"] = meta["device_category"]
-        if meta.get("creator"):
-            entry["creator"] = meta["creator"]
-        if meta.get("comment"):
-            entry["comment"] = meta["comment"][:COMMENT_CHARS]
-        if meta.get("tags"):
-            entry["tags"] = meta["tags"].split()
+        text = {k: v for k, v in meta.items() if isinstance(v, str) and v}
+        if "device_name" in text:
+            entry["device"] = text["device_name"]
+        if "device_type" in text:
+            entry["deviceType"] = DEVICE_TYPES.get(text["device_type"], text["device_type"])
+        if "preset_category" in text:
+            entry["category"] = text["preset_category"]
+        if "device_category" in text:
+            entry["deviceCategory"] = text["device_category"]
+        if "creator" in text:
+            entry["creator"] = text["creator"]
+        if "comment" in text:
+            entry["comment"] = text["comment"][:COMMENT_CHARS]
+        tags = meta.get("tags")
+        tags = tags.split() if isinstance(tags, str) else [t for t in tags or [] if t] if isinstance(tags, list) else []
+        if tags:
+            entry["tags"] = tags
     entry["insert"] = {"kind": "file", "path": str(path)}
     return entry
 
