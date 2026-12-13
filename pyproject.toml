@@ -177,4 +177,5 @@ native-proof = { cmd = "python -m native proof '{{ run }}'", args = [{ arg = "ru
 native-cli = { cmd = "python -m native cli", env = { PYTHONPATH = "scripts" } }
 native-shot = { cmd = "python -m native shot", env = { PYTHONPATH = "scripts" } }
 native-verdict = { cmd = "python -m native verdict", env = { PYTHONPATH = "scripts" } }
+native-scenario = { cmd = "python -m native scenario '{{ file }}'", args = ["file"], env = { PYTHONPATH = "scripts" } }
 native-record = { cmd = "python -m native record {{ run }}", args = ["run"], env = { PYTHONPATH = "scripts" } }
