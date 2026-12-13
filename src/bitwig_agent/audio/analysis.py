@@ -30,12 +30,10 @@ from bitwig_agent.analysis.pitch import SHARP_NAMES as NAMES
 from bitwig_agent.analysis.sections import (
     Bar,
     Bound,
-    ConstantTempo,
-    PiecewiseTempo,
     Section,
-    TempoMap,
     bars,
     sections_from_args,
+    tempo_from_args,
 )
 from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, spectrum, stereo
 from bitwig_agent.audio.source import Signal, WavError, load
@@ -726,10 +724,7 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
     if "reference" in args:
         other = load(args["reference"])
         reference = (other.rate, other.signal(channel))
-    offset = args.get("offsetBeats", 0.0)
-    tempo: TempoMap | None = ConstantTempo(args["bpm"], offset) if "bpm" in args else None
-    if "tempoChanges" in args:
-        tempo = PiecewiseTempo(tuple((float(b), float(bpm)) for b, bpm in args["tempoChanges"]), offset)
+    tempo = tempo_from_args(args)
     metric = REGISTRY[f"audio.{args['mode']}"]
     base: dict[str, Any] = {
         "path": args["path"],
