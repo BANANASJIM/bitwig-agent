@@ -246,7 +246,7 @@ def excerpt(args: Mapping[str, Any]) -> dict[str, Any]:
                 "monitor": monitor.describe(
                     setting,
                     len(heard),
-                    monitor.DUAL_MONO if setting.mono and mode == "stereo" else f"{block.shape[1]} channel(s)",
+                    monitor.layout(setting, block.shape[1], mode == "stereo"),
                 )
                 | {"silent": not written.any()},
                 "peakDbfs": loudness.db(peak),
@@ -469,7 +469,11 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         "channels": out.shape[1],
         "sampleRate": rate,
         "frames": len(out),
-        **({} if setting is None else {"monitor": monitor.describe(setting, len(a.channels), monitor.ONE_CHANNEL)}),
+        **(
+            {}
+            if setting is None
+            else {"monitor": monitor.describe(setting, len(a.channels), monitor.layout(setting, out.shape[1]))}
+        ),
         "peakDbfs": loudness.db(peak),
         "warnings": warnings,
     }
