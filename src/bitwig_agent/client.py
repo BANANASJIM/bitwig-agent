@@ -22,6 +22,7 @@ from bitwig_agent.protocol.limits import (
     RESPONSE_GRACE_MS,
     mebibytes,
 )
+from bitwig_agent.protocol.registry import inspect_for
 from bitwig_agent.protocol.shared import shared
 
 RESPONSE_TOO_LARGE = f"Response exceeds {mebibytes(MAX_MESSAGE_BYTES)}"
@@ -161,7 +162,7 @@ def _parse_response(raw: bytes, request_id: str, method: str) -> dict[str, Any]:
     return response["result"]
 
 
-def _transport_failure(exc: Exception, method: str, dispatched: bool) -> dict[str, Any]:
+def _transport_failure(exc: Exception, method: str, params: dict[str, Any], dispatched: bool) -> dict[str, Any]:
     """A failed write that may have reached the host is an unknown result; anything else changed nothing."""
     reason = "deadline" if isinstance(exc, TimeoutError) else "transport"
     hint = ""
@@ -169,7 +170,7 @@ def _transport_failure(exc: Exception, method: str, dispatched: bool) -> dict[st
         hint = f" The grid.get response exceeded the {mebibytes(MAX_MESSAGE_BYTES)} client cap: lower moduleLimit or set includeParameters=false."
     message = f"{type(exc).__name__}: {exc}.{hint}"
     if dispatched and not TOOLS[method].read_only:
-        return unknown_result(reason, message + " The request was not retried.", TOOLS[method].inspect)
+        return unknown_result(reason, message + " The request was not retried.", inspect_for(method, params))
     raise bridge_error(reason, message) from exc
 
 
@@ -204,7 +205,7 @@ class BridgeClient:
             asyncio.IncompleteReadError,
             asyncio.LimitOverrunError,
         ) as exc:
-            return _transport_failure(exc, method, dispatched)
+            return _transport_failure(exc, method, params, dispatched)
         finally:
             if writer is not None:
                 writer.close()
