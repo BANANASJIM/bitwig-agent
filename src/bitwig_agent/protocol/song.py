@@ -455,8 +455,9 @@ class SongBeatRelayArgs(StatusArgs):
         "project: no host is needed."
     )
     stems: dict[TrackName, str] = omitted(
-        description="Per track name or id, a stem WAV rendered from project beat 0: every run of that track counts "
-        "the onsets audio.analyze mode onsets finds in the run's window."
+        description="Per track (a name only one track has, or a track id), a stem WAV rendered from project beat 0: "
+        "every run of that track counts the onsets audio.analyze finds in the run's window, each onset moved to its "
+        "first sample (hits mode) and counted when that frame lies in the window's frames, start included, end not."
     )
     event: str = omitted(description="Only the finding with this id (ids stay the same across bars, paging and rank).")
     toleranceBeats: float = omitted(
@@ -532,14 +533,15 @@ SONG_BEAT_RELAY_DESCRIPTION = (
     "(endedBy unknown). Runs whose windows overlap are one finding: {id, rank, from, to (bar:beat of the first and last "
     "missed position, beats counted from 1), startBeat, endBeat (the window, half open, holding every missed position), "
     "stopped [{track, ref, missed, steadiness, onsets (note starts in its window), priorOnsetsPerBar (in the lookbackBars "
-    "bars before), runs, clips [{ref, startBeat, endBeat, contentBeat, loopPass}] (what notes.get target=ref reads) or "
-    "emptyStretch {clipBefore, clipAfter} (no clip there: no notes to look for)}] (tracks that broke their own pattern), "
+    "bars before), runs}] (tracks that broke their own pattern), "
     "union [run] (positions no track covered), continued [{track, onsets}], sounding {before (tracks with an onset from "
     "beforeFromBeat, lookbackBars bars before the window, to its start), beforeFromBeat, during (tracks with an onset in "
     "the window)}, steadiness, score, context {everythingStopped (no named track has an onset in the window), resumesAt "
     "(null unless every run resumed), markers [{name, beat, relation: starts at | ends at | inside}], otherTracksSounding}}. "
     "A run is {from, to, startBeat, endBeat (until the next covered expected position, an unknown stretch or the song "
-    "end: endedBy resume | unknown | end), missed, steadiness, resumesAt, missedAt and soundingAt (paged with "
+    "end: endedBy resume | unknown | end), missed, steadiness, resumesAt, clips [{ref, startBeat, endBeat, contentBeat, loopPass}] (what notes.get target=ref "
+    "reads) or emptyStretch {clipBefore, clipAfter} (no clip under the run: no notes to look for; union runs have neither), "
+    "missedAt and soundingAt (paged with "
     "positionLimit and positionOffset; soundingAt: positions with an onset in the window where none was expected, which "
     "tells a shift or a thinner pattern from a stop), audio {startSeconds, endSeconds, onsets, audioEndsAt when the stem "
     "ends inside the window, mappingCaveats (tempo ramps or meter changes the beat-to-seconds map does not follow)} or "

@@ -19,6 +19,7 @@ from bitwig_agent.song import relay, view
 
 FILE_NEEDS = ("tracks.list", "arranger.list", "notes.get")
 STEM_MARGIN_SECONDS = 0.25  # onset detection needs audio on both sides of a window edge
+STEM_REFINE_MS = 10.0  # beyond the onset detector's envelope hop: hits mode moves each onset to its first sample
 MAPPING = ("tempoLane", "timeSignatureLane")
 
 
@@ -78,7 +79,7 @@ def pick(song: Song, wanted: list[str]) -> list[Track]:
     if ambiguous:
         raise bridge_error("ambiguous_name", "Several tracks have this name: give a track id.", candidates=ambiguous)
     if len({t.id for t in found}) < len(found):
-        raise bridge_error("invalid_params", "A track is named more than once in tracks.")
+        raise bridge_error("invalid_params", f"A track is given more than once in {wanted}.")
     return found
 
 
@@ -112,20 +113,34 @@ async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
         )
     except BridgeError as exc:
         return window | {"skipped": exc.error["message"]}
-    inside = [t for t in out["onsets"] if start - relay.EPS <= t < end - relay.EPS]
+    rate, times = out["sampleRate"], out["onsets"]
+    exact = (
+        await pipewire.analyze(
+            {
+                "path": path,
+                "mode": "hits",
+                "hits": [{"seconds": t, "key": i} for i, t in enumerate(times)],
+                "refineMs": STEM_REFINE_MS,
+                "maxHits": len(times),
+            }
+        )
+        if times
+        else {"hits": []}
+    )
+    frames = [round(times[h["key"]] * rate) + round(h["offsetMs"] * rate / 1000) for h in exact["hits"]]
+    first, stop = round(start * rate), round(end * rate)
     return (
         window
-        | {"onsets": None if out["truncated"] else len(inside)}
+        | {"onsets": None if out["truncated"] else sum(1 for f in frames if first <= f < stop)}
         | ({"audioEndsAt": out["durationSeconds"]} if out["durationSeconds"] < end else {})
         | ({"mappingCaveats": caveats} if caveats else {})
     )
 
 
-async def shape(song: Song, finding: dict[str, Any], args: dict[str, Any]) -> None:
+async def shape(song: Song, finding: dict[str, Any], stems: dict[str, str], args: dict[str, Any]) -> None:
     """Page each run's positions and count the stem onsets of each stopped track's runs."""
-    stems = args.get("stems", {})
     for stopped in finding["stopped"]:
-        path = stems.get(stopped["ref"]["id"] if stopped["ref"] else None) or stems.get(stopped["track"])
+        path = stems.get(stopped["ref"]["id"])
         for run in stopped["runs"]:
             if path:
                 run["audio"] = await heard(song, run, path)
@@ -161,6 +176,8 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     song = await read_file(args["file"], timeout_ms) if "file" in args else await acquire.from_host(client, timeout_ms)
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
     tracks = pick(song, args["tracks"])
+    given = args.get("stems", {})
+    stems = {t.id: given[key] for t, key in zip(pick(song, list(given)), given, strict=True)}
     p, grid = params(args), args.get("grid", spec.DEFAULT_RELAY_GRID)
     cells = per_bar(song, p, grid)
     found = relay.find(song, tracks, p, cells)
@@ -176,7 +193,7 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     ranked = relay.ranked(findings)
     shown, cut = page(ranked, args.get("offset", 0), args.get("limit", spec.DEFAULT_RELAY_FINDINGS))
     for finding in shown:
-        await shape(song, finding, args)
+        await shape(song, finding, stems, args)
     return {
         "grid": grid,
         "positionsPerBar": cells,

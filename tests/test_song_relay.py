@@ -100,10 +100,9 @@ def minus(beats, *drop):
 
 
 def stem(tmp_path, name, seconds, length=BARS * 4 * SECONDS_PER_BEAT):
-    """A stem of 10 ms -6 dBFS 997 Hz pulses at the given seconds."""
+    """A stem of 10 ms -6 dBFS 997 Hz pulses starting at the given seconds."""
     signal = 0 * tone(length)
-    for second in seconds:
-        at = round(second * RATE)
+    for at in (round(second * RATE) for second in seconds):
         signal[at : at + 480] = tone(0.01, -6)
     return str(write(tmp_path / f"{name}.wav", signal))
 
@@ -280,6 +279,17 @@ def test_a_stem_pulse_counts_when_it_starts_inside_the_window(tmp_path, second, 
     assert run["audio"] == {"startSeconds": 8.0, "endSeconds": 10.0, "onsets": count}
 
 
+@pytest.mark.parametrize("bpm", [90, 144, 180])
+def test_a_stem_pulse_on_the_window_edge_frames_counts_at_the_start_and_not_at_the_end(tmp_path, bpm):
+    host = BeatHost({"A": [b for b in Q if not 16 <= b < 20]})
+    host.tempo = bpm
+    beat = 60 / bpm
+    for edge, count in ((16, 1), (20, 0)):
+        path = stem(tmp_path, f"a{edge}", [round(edge * beat * RATE) / RATE], length=len(Q) * beat)
+        run = relay(host, stems={"A": path})["findings"][0]["stopped"][0]["runs"][0]
+        assert run["audio"]["onsets"] == count, (bpm, edge)
+
+
 def test_a_stem_shorter_than_the_window_and_a_missing_tempo_are_reported_not_counted_as_silence(tmp_path):
     host = BeatHost({"A": [b for b in Q if not 16 <= b < 20]})
     short = relay(host, stems={"A": stem(tmp_path, "a", [8.0], length=9.0)})
@@ -374,6 +384,37 @@ def test_an_ambiguous_name_is_refused_with_its_candidates_and_an_id_picks_one():
     assert refused(host, tracks=["k1", "k1"])["reason"] == "invalid_params"
 
 
+def same_name(host):
+    for tid in host.refs:
+        host.refs[tid]["name"] = "Dup"
+    return host
+
+
+def test_same_name_tracks_keep_their_own_partial_reads_and_stems(tmp_path):
+    host = same_name(BeatHost({"a": [b for b in Q if not 16 <= b < 20], "b": Q}))
+    path = saved_file(
+        tmp_path,
+        host,
+        lambda reads, _: [
+            e["result"].update(complete=False)
+            for e in reads
+            if e["method"] == "notes.get" and e["target"]["track"]["id"] == "b"
+        ],
+    )
+    out = asyncio.run(invoke("song.beatRelay", {"tracks": ["a"], "file": path}, NoHost()))  # type: ignore[arg-type]
+    assert isinstance(out, Result)
+    assert len(out.result["findings"]) == 1
+    assert "unknownSpans" not in out.result["tracks"][0]
+    both = same_name(BeatHost({"a": [b for b in Q if not 16 <= b < 20], "b": [b for b in Q if not 16 <= b < 20]}))
+    one = stem(tmp_path, "a", [8.0])
+    audio = [
+        [r.get("audio") for r in s["runs"]]
+        for s in relay(both, tracks=["a", "b"], stems={"a": one})["findings"][0]["stopped"]
+    ]
+    assert audio == [[{"startSeconds": 8.0, "endSeconds": 10.0, "onsets": 1}], [None]]
+    assert refused(both, tracks=["a", "b"], stems={"Dup": one})["reason"] == "ambiguous_name"
+
+
 def test_a_grid_that_does_not_divide_the_bar_is_refused_with_the_grids_that_do():
     eighths = [3.5 * bar + i / 2 for bar in range(BARS) for i in range(7)]
     host = BeatHost({"A": [b for b in eighths if not 14 <= b < 17.5]})
@@ -408,7 +449,7 @@ def test_half_a_cell_goes_to_the_later_cell_and_onsets_sharing_a_cell_are_counte
 def test_a_finding_names_the_clip_and_content_beat_to_read():
     host = BeatHost({"A": [b for b in Q if not 16 <= b < 20]})
     stopped = relay(host)["findings"][0]["stopped"][0]
-    assert stopped["clips"] == [
+    assert stopped["runs"][0]["clips"] == [
         {"ref": host.clips["A"][0]["ref"], "startBeat": 16.0, "endBeat": 20.0, "contentBeat": 16.0, "loopPass": 0}
     ]
     assert stopped["ref"] == host.refs["A"]
@@ -418,8 +459,20 @@ def test_a_finding_where_no_clip_plays_is_an_empty_stretch_between_its_neighbour
     host = BeatHost({"A": [b for b in Q if not 32 <= b < 40]})
     ref = host.refs["A"]
     host.clips["A"] = [clip(ref, "one", 0, 32), clip(ref, "two", 40, 24)]
-    stopped = relay(host)["findings"][0]["stopped"][0]
-    assert stopped["emptyStretch"] == {"clipBefore": host.clips["A"][0]["ref"], "clipAfter": host.clips["A"][1]["ref"]}
+    run = relay(host)["findings"][0]["stopped"][0]["runs"][0]
+    assert run["emptyStretch"] == {"clipBefore": host.clips["A"][0]["ref"], "clipAfter": host.clips["A"][1]["ref"]}
+
+
+def test_each_run_points_to_its_own_empty_stretch_or_clip():
+    host = BeatHost({"A": minus(Q, 16, 17, 18, 20, 21), "B": minus(Q, 17, 18, 19, 20)})
+    ref = host.refs["A"]
+    one, two, three = host.clips["A"] = [clip(ref, "one", 0, 16), clip(ref, "two", 19, 1), clip(ref, "three", 22, 42)]
+    runs = relay(host)["findings"][0]["stopped"][0]["runs"]
+    assert [r["emptyStretch"] for r in runs] == [
+        {"clipBefore": one["ref"], "clipAfter": two["ref"]},
+        {"clipBefore": two["ref"], "clipAfter": three["ref"]},
+    ]
+    assert all("clips" not in r for r in runs)
 
 
 def test_a_looped_clip_gives_the_loop_pass_of_the_missed_content():
@@ -427,7 +480,8 @@ def test_a_looped_clip_gives_the_loop_pass_of_the_missed_content():
     host.clips["A"][0] |= {"loopEnabled": True, "loop": {"start": 0, "length": 16}}
     first = min(relay(host)["findings"], key=lambda f: f["startBeat"])
     assert first["from"] == "8:2"
-    assert (first["stopped"][0]["clips"][0]["contentBeat"], first["stopped"][0]["clips"][0]["loopPass"]) == (13.0, 1)
+    placed = first["stopped"][0]["runs"][0]["clips"][0]
+    assert (placed["contentBeat"], placed["loopPass"]) == (13.0, 1)
 
 
 def test_missed_positions_are_paged():

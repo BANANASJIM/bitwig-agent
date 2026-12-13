@@ -113,14 +113,9 @@ class Beat:
 
 def unknown_spans(song: Song, track: Track) -> list[tuple[float, float]]:
     """Where the track's notes are not known: clips whose notes could not be read or were read only in part."""
-    source = song.source
-    spans = [
-        (float(u["startBeat"]), float(u["endBeat"]))
-        for u in source.get("unknown", ())
-        if u.get("element") == "clipNotes" and u.get("track") == track.name
-    ]
-    partial = {float(c["start"]) for c in source.get("partialClips", ()) if c.get("track") == track.name}
-    return spans + [(r.start, r.end) for r in track.regions if r.start in partial]
+    unread = [u["clip"] for u in song.source.get("unknown", ()) if u.get("element") == "clipNotes"]
+    cut = unread + [c["ref"] for c in song.source.get("partialClips", ())]
+    return [(r.start, r.end) for r in track.regions if r.ref in cut]
 
 
 def place(song: Song, track: Track, grid: Grid, p: Params) -> Beat:
@@ -188,8 +183,8 @@ def sounded(track: Track, start: float, end: float, p: Params) -> int:
     return sum(1 for n in track.notes if start <= n.start < end and n.velocity >= p.min_velocity)
 
 
-def run_entry(grid: Grid, run: Run, covered: Covered) -> dict[str, Any]:
-    return {
+def run_entry(grid: Grid, run: Run, covered: Covered, track: Track | None = None) -> dict[str, Any]:
+    entry = {
         "from": grid.label(run.first),
         "to": grid.label(run.missed[-1]),
         "startBeat": grid.beat(run.first),
@@ -201,6 +196,7 @@ def run_entry(grid: Grid, run: Run, covered: Covered) -> dict[str, Any]:
         "missedAt": [grid.label(g) for g in run.missed],
         "soundingAt": [grid.label(g) for g in range(run.first, run.end) if covered[g]],
     }
+    return entry if track is None else entry | clips(track, grid.beat(run.first), grid.beat(run.end))
 
 
 def placement(region: Region, start: float, end: float) -> dict[str, Any]:
@@ -235,8 +231,7 @@ def stopped_entry(grid: Grid, beat: Beat, own: list[Run], p: Params) -> dict[str
         "steadiness": round(fmean(s for r in own for s in r.steady), DECIMALS),
         "onsets": sounded(beat.track, start, end, p),
         "priorOnsetsPerBar": round(sounded(beat.track, prior, start, p) / p.lookback, DECIMALS),
-        "runs": [run_entry(grid, r, beat.covered) for r in own],
-        **clips(beat.track, start, end),
+        "runs": [run_entry(grid, r, beat.covered, beat.track) for r in own],
     }
 
 
