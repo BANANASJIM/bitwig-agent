@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "setup": [{ "method": "project.key.set", "params": { "root": "C", "scale": "Major" } }],
+  "steps": [
+    {
+      "method": "project.key.set",
+      "params": { "root": "G", "scale": "Major" },
+      "capture": { "scale": "result.scale.value" },
+      "expect": [
+        { "path": "result.fields.root.outcome", "op": "equals", "value": "applied" },
+        { "path": "result.root.label", "op": "equals", "value": "G" },
+        { "path": "result.undoLabel", "op": "present" }
+      ]
+    },
+    {
+      "method": "project.key.get",
+      "expect": [
+        { "path": "result.root.value", "op": "equals", "value": 7 },
+        { "path": "result.scaleName", "op": "equals", "value": "major" },
+        { "path": "result.outcome", "op": "absent" }
+      ]
+    },
+    {
+      "method": "project.key.set",
+      "params": { "root": "G", "scale": "${scale}" },
+      "expect": [
+        { "path": "result.fields.root.outcome", "op": "equals", "value": "already_matched" },
+        { "path": "result.fields.scale.outcome", "op": "equals", "value": "already_matched" },
+        { "path": "result.undoLabel", "op": "absent" }
+      ]
+    }
+  ]
+}

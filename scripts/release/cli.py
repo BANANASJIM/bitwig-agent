@@ -208,7 +208,9 @@ def notes(root: Path, version: str, previous: str, out: Path, build_id: str) -> 
     """The release body: the changelog section, the checks this command ran, and SHA256SUMS."""
     repo = repository(root)
     changes = section((root / CHANGELOG).read_text(encoding="utf-8"), version)
-    records = git(root, "diff", "--name-only", "--diff-filter=A", f"{previous}..HEAD", "--", "docs/verification/")
+    records = git(
+        root, "diff", "--name-only", "--diff-filter=A", f"{previous}..HEAD", "--", ":(glob)docs/verification/*.json"
+    )
     native = [f"  - [{Path(path).stem}]({repo}/blob/v{version}/{path})" for path in records.split()] or ["  - none"]
     body = "\n".join([
         changes,
