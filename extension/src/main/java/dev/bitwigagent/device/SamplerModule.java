@@ -269,7 +269,9 @@ public final class SamplerModule implements HostModule {
             Path fileName = Params.absoluteFilePath(params, "file").getFileName();
             String name = fileName == null ? "" : fileName.toString().toLowerCase(Locale.ROOT);
             int dot = name.lastIndexOf('.');
-            if (dot <= 0 || !AUDIO_FILES.contains(name.substring(dot)))
+            if (dot <= 0
+                    || name.substring(0, dot).chars().allMatch(c -> c == '.')
+                    || !AUDIO_FILES.contains(name.substring(dot)))
                 throw Errors.invalid("file must be an audio file (.wav, .aif, .aiff, .flac, .mp3, .ogg).");
         }
         if (method.equals(SET) && !params.has("rootKey") && !params.has("keyTracking") && !params.has("sliceTrigger"))

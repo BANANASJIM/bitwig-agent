@@ -434,6 +434,7 @@ public final class SamplerModuleTest {
         assertRpcError(
                 "invalid_params", run(SamplerModule.LOAD, "file", TestPaths.absolute("samples/vocal.multisample")));
         assertRpcError("invalid_params", run(SamplerModule.LOAD, "file", TestPaths.absolute(".wav")));
+        assertRpcError("invalid_params", run(SamplerModule.LOAD, "file", TestPaths.absolute("samples/..wav")));
         assertRpcError("invalid_target", run(SamplerModule.LOAD, "file", VOCAL));
         fake.audioFiles.add(VOCAL);
         fake.samplers.clear();
