@@ -1185,6 +1185,25 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             throw Errors.targetChanged("The modulator was renamed since it was read.", current);
     }
 
+    /** Bitwig's modulator bay is 3 rows tall (y = 0..2) and wraps horizontally into new columns. */
+    static final int BAY_ROWS = 3;
+
+    private int[] nextSlot(List<Object> members) {
+        if (members.isEmpty()) return new int[] {0, 0};
+        int maxCol = 0;
+        for (Object member : members) {
+            int[] cell = a.cell(member);
+            maxCol = Math.max(maxCol, cell[0] + Math.max(1, cell[2]) - 1);
+        }
+        int bottom = 0;
+        for (Object member : members) {
+            int[] cell = a.cell(member);
+            int right = cell[0] + Math.max(1, cell[2]) - 1;
+            if (right == maxCol) bottom = Math.max(bottom, cell[1] + Math.max(1, cell[3]));
+        }
+        return bottom < BAY_ROWS ? new int[] {maxCol, bottom} : new int[] {maxCol + 1, 0};
+    }
+
     void insert(
             DeviceSources.Owner source,
             JsonObject deviceRef,
@@ -1196,12 +1215,8 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
             Consumer<Throwable> fail) {
         Scope s = new Scope(source, deviceRef, check);
         Type type = a.resolveType(typeId, typeName);
-        int bottom = 0;
-        for (Object member : s.members) {
-            int[] cell = a.cell(member);
-            bottom = Math.max(bottom, cell[1] + Math.max(1, cell[3]));
-        }
-        final int x = 0, y = bottom;
+        int[] slot = nextSlot(s.members);
+        final int x = slot[0], y = slot[1];
         a.requireStructureWritable(s.device, s.collection, s.members, check);
         boolean[] settled = {false};
         Runnable operation = a.prepareInsert(s.collection, type.id, x, y, reason -> {

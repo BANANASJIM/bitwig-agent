@@ -99,7 +99,7 @@ public final class ModulatorEditorTest {
         final UUID id, type;
         String name;
         final List<Object> children = new ArrayList<>();
-        int y;
+        int x, y, height = 2;
         boolean materialized = true;
 
         Modulator(UUID id, UUID type, String name) {
@@ -281,7 +281,8 @@ public final class ModulatorEditorTest {
 
         @Override
         public int[] cell(Object m) {
-            return new int[] {0, ((Modulator) m).y, 1, 2};
+            Modulator mod = (Modulator) m;
+            return new int[] {mod.x, mod.y, 1, mod.height};
         }
 
         @Override
@@ -616,7 +617,9 @@ public final class ModulatorEditorTest {
                     return;
                 }
                 Modulator created = new Modulator(new UUID(7, 9), wrongType ? LFO_TYPE : type, "Random");
+                created.x = x;
                 created.y = y;
+                created.height = 1;
                 created.children.add(new Source("OUT", created));
                 members.add(created);
                 if (insertAlso) members.add(new Modulator(new UUID(7, 10), type, "Random"));
@@ -1244,7 +1247,8 @@ public final class ModulatorEditorTest {
         assertEquals(RANDOM_TYPE.toString(), row.get("typeId").getAsString());
         assertEquals(2, row.get("index").getAsInt());
         assertEquals(3, o.value.get("count").getAsInt());
-        assertEquals(4, o.value.get("requestedY").getAsInt(), "appended below the lowest modulator");
+        assertEquals(1, o.value.get("requestedX").getAsInt(), "wraps to next column once 3-row bay is full");
+        assertEquals(0, o.value.get("requestedY").getAsInt(), "starts at top row of next column");
         assertEquals("Random", o.value.get("typeName").getAsString());
         assertEquals("applied", o.value.get("outcome").getAsString());
         e.f.pendingSettle.accept(null);
@@ -1254,6 +1258,22 @@ public final class ModulatorEditorTest {
                 "target_not_found",
                 () -> e.editor.insert(e.source, e.device, null, "Nope", OK, () -> d[0]++, v -> {}, x -> {}));
         assertEquals(1, d[0]);
+    }
+
+    @Test
+    void insertWrapsAcrossThreeRowModulatorBayColumns() {
+        Env e = new Env();
+        e.f.members.clear();
+        int[][] expected = {{0, 0}, {0, 1}, {0, 2}, {1, 0}, {1, 1}};
+        for (int i = 0; i < expected.length; i++) {
+            Outcome o = new Outcome();
+            e.editor.insert(e.source, e.device, null, "Random", OK, OK, v -> o.value = v, x -> o.error = x);
+            e.f.pendingSettle.accept(null);
+            e.f.run();
+            assertNull(o.error);
+            assertEquals(expected[i][0], o.value.get("requestedX").getAsInt(), "slot " + i + " column");
+            assertEquals(expected[i][1], o.value.get("requestedY").getAsInt(), "slot " + i + " row");
+        }
     }
 
     @Test
