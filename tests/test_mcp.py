@@ -193,7 +193,7 @@ async def test_invalid_domain_edits_are_not_dispatched(core, host, method, param
 
 async def test_mcp_discovery_publishes_the_device_ref_contracts(mcp_session):
     response = await mcp_session.list_tools()
-    tools = {tool.name: tool for tool in response.tools}
+    tools = {tool.name.replace("_", "."): tool for tool in response.tools}
     for method, field in (
         ("devices.list", "target"),
         ("chains.list", "target"),

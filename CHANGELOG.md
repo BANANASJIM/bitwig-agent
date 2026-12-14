@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Breaking changes
+
+- MCP tool names use `_` instead of `.` (`tracks_list`, not `tracks.list`) so clients that reject dots in tool names (Antigravity, GitHub Copilot CLI) see every tool. `batch` method names and `help` topics accept either spelling; results, hints and errors keep the dotted method name. The CLI is unchanged.
+
 ## [0.7.0] - 2026-12-13
 
 ### Breaking changes

@@ -51,6 +51,28 @@ def names() -> list[str]:
     return list(_exposed())
 
 
+def tool_name(method: str) -> str:
+    """The name an MCP client sees: `_` for `.`, so strict clients that reject dots list every tool."""
+    return method.replace(".", "_")
+
+
+def canonical(name: str) -> str:
+    """The method a name stands for, accepting the MCP spelling (`tracks_list`) or the method's own."""
+    if name in TOOLS:
+        return name
+    method = name.replace("_", ".")
+    return method if method in TOOLS else name
+
+
+def _check_tool_names() -> None:
+    clashes = [name for name in TOOLS if "_" in name]
+    if clashes:
+        raise RuntimeError(f"method names with `_` would collide with MCP tool names: {', '.join(clashes)}")
+
+
+_check_tool_names()
+
+
 def exists(name: str) -> bool:
     return name in _exposed()
 
@@ -242,6 +264,7 @@ def instructions() -> str:
 def help(topic: str | None = None) -> dict[str, Any]:
     if topic is None:
         return {"topics": list(TOPICS), "tools": names()}
+    topic = canonical(topic)
     if topic in TOPICS:
         return {"topic": topic, "text": TOPICS[topic]}
     if not exists(topic):

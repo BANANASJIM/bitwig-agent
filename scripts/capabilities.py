@@ -247,7 +247,7 @@ def render(standings: list[Standing], host: str, anchors: set[str]) -> str:
         "docs/verification/; do not edit by hand. -->",
         "",
         "Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods "
-        "that do it. Call the methods as MCP tools by these names, or from the shell as `bitwig-agent <group> <verb>` "
+        "that do it. Call the methods as MCP tools by these names with `_` for `.` (`tracks.list` is the tool `tracks_list`), or from the shell as `bitwig-agent <group> <verb>` "
         "(`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.",
         "",
         f"**Verified on Bitwig {version} ({platform}): {totals[0]} of {len(high)} common tasks "

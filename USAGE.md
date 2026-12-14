@@ -4,7 +4,7 @@ Install and connect using the [quickstart](README.md#quickstart). This guide des
 
 ## Discover the installed interface
 
-MCP clients should inspect their current server's tool list, then load only the input schema needed for the next call. Reuse schemas already read in the session unless the server/version/tool definitions change; live targets, context tokens and safety state still need fresh observations. CLI users can inspect the same Python catalog without contacting Bitwig:
+MCP tool names use `_` where a method has `.` (`tracks_list` is the method `tracks.list`), so clients that reject dots in tool names, such as Antigravity or Copilot CLI, see every tool; `batch` and `help` accept either spelling, and results keep the dotted method name. MCP clients should inspect their current server's tool list, then load only the input schema needed for the next call. Reuse schemas already read in the session unless the server/version/tool definitions change; live targets, context tokens and safety state still need fresh observations. CLI users can inspect the same Python catalog without contacting Bitwig:
 
 ```sh
 bitwig-agent --help
