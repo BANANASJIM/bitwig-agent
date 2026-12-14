@@ -10,6 +10,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 - MCP tool names use `_` instead of `.` (`tracks_list`, not `tracks.list`) so clients that reject dots in tool names (Antigravity, GitHub Copilot CLI) see every tool. `batch` method names and `help` topics accept either spelling; results, hints and errors keep the dotted method name. The CLI is unchanged.
 
+### Added
+
+- Private features on Windows with Bitwig 6.1.10: a Windows name table ships next to the Linux one with the `best-effort` tier, and the extension selects it by the loaded `bitwig.jar`'s SHA-256. `supportedBitwig` still lists each Bitwig version once.
+
 ## [0.7.0] - 2026-12-13
 
 ### Breaking changes

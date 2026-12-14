@@ -96,3 +96,36 @@ def test_each_host_target_is_one_fact():
         assert set(names) == {"classes", "members"}
         assert api["file"] == f"extension-api-{host['apiVersion']}.jar"
         assert f"/{host['apiVersion']}/" in api["url"]
+
+
+_ADAPTER_CLASSES = (
+    "grid.insertion",
+    "grid.loadPolicy",
+    "project",
+    "grid.conversionContext",
+    "grid.module",
+    "grid.loadResult",
+    "async.completion",
+)
+_ADAPTER_MEMBERS = (
+    "grid.insertion.convert",
+    "grid.insertion.convertAlternate",
+    "grid.insertion.convertAlternateBridge",
+    "grid.insertion.convertBridge",
+    "grid.insertion.deliver",
+    "project.load",
+)
+
+
+def test_shared_adapter_names_agree_within_a_version():
+    by_version: dict[str, list[str]] = {}
+    for host in shared("host"):
+        by_version.setdefault(host["version"], []).append(host["names"])
+    for version, tables in by_version.items():
+        first = shared(tables[0])
+        for table_name in tables[1:]:
+            other = shared(table_name)
+            for key in _ADAPTER_CLASSES:
+                assert other["classes"][key] == first["classes"][key], f"{version} {table_name} class {key}"
+            for key in _ADAPTER_MEMBERS:
+                assert other["members"][key] == first["members"][key], f"{version} {table_name} member {key}"
