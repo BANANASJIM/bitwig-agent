@@ -5,12 +5,14 @@ import static dev.bitwigagent.device.DeviceFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonObject;
+import dev.bitwigagent.TestPaths;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -114,6 +116,9 @@ public final class PresetSaveModuleTest {
 
     @Test
     void aReadOnlyFolderIsRefusedBeforeDispatch() {
+        Assumptions.assumeFalse(
+                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win"),
+                "Windows directory read-only attribute does not block creating child files");
         Path locked = folder.resolve("locked");
         assertTrue(locked.toFile().mkdir() && locked.toFile().setWritable(false));
         assertRpcError("invalid_target", run(save(f.device(0, "Polymer"), locked.resolve("sub/New.bwpreset"))));
@@ -178,11 +183,11 @@ public final class PresetSaveModuleTest {
         JsonObject target = Refs.device(f.trackRef, 0, "Polymer");
         for (String bad : new String[] {"relative/A.bwpreset", "/p/A.txt", "/p/.bwpreset", "/p/../A.bwpreset"})
             assertInvalidParams(() -> module.validate("presets.save", params("target", target, "path", bad)));
-        assertInvalidParams(
-                () -> module.validate("presets.save", save(target, Path.of("/p/A.bwpreset"), "tags", " \t ")));
-        JsonObject extra = save(target, Path.of("/p/A.bwpreset"), "overwrite", true);
+        assertInvalidParams(() -> module.validate(
+                "presets.save", save(target, Path.of(TestPaths.absolute("/p/A.bwpreset")), "tags", " \t ")));
+        JsonObject extra = save(target, Path.of(TestPaths.absolute("/p/A.bwpreset")), "overwrite", true);
         assertInvalidParams(() -> module.validate("presets.save", extra));
-        module.validate("presets.save", save(target, Path.of("/p/A.BWPRESET")));
+        module.validate("presets.save", save(target, Path.of(TestPaths.absolute("/p/A.BWPRESET"))));
     }
 
     @Test

@@ -3,6 +3,7 @@ package dev.bitwigagent.project;
 import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
@@ -196,10 +197,18 @@ public final class ProjectModuleTest {
                         .newFolder,
                 "allowAnyPath lifts only the root check");
         Path outside = temp("bwa-outside");
-        Files.createSymbolicLink(root.resolve("link"), outside);
-        assertRpcError(
-                "path_not_allowed",
-                () -> ProjectSaveAsPlan.resolve(root.resolve("link/Song/Song.bwproject"), root, home, false, false));
+        boolean linked = false;
+        try {
+            Files.createSymbolicLink(root.resolve("link"), outside);
+            linked = true;
+        } catch (FileSystemException e) {
+            if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) throw e;
+        }
+        if (linked)
+            assertRpcError(
+                    "path_not_allowed",
+                    () -> ProjectSaveAsPlan.resolve(
+                            root.resolve("link/Song/Song.bwproject"), root, home, false, false));
 
         Path existing = Files.createDirectories(root.resolve("Existing"));
         Files.createFile(existing.resolve(ProjectSaveAsPlan.MARKER));
@@ -390,7 +399,9 @@ public final class ProjectModuleTest {
         assertTrue(
                 sim.dispatches == 1 && sim.dispatched.equals(sim.file) && sim.collected[0] && !sim.collected[1],
                 "one dispatch of the project's own file with the external flag");
-        assertEquals("[\"samples/Song-kick.wav\"]", result.get("copied").toString(), "the copy, not the backup");
+        String expectedCopied =
+                new Gson().toJson(List.of(Path.of("samples", "Song-kick.wav").toString()));
+        assertEquals(expectedCopied, result.get("copied").toString(), "the copy, not the backup");
         assertEquals(
                 "{\"external\":true,\"packaged\":false}", result.get("collect").toString());
         assertTrue(
