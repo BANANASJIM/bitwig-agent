@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.TestPaths;
 import dev.bitwigagent.core.HostOperation;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -138,10 +139,10 @@ public final class MidiExportModuleTest {
         for (String bad : new String[] {"relative/Song.mid", "/p/Song.txt", "/p/Song", "/p/../Song.mid"})
             assertInvalidParams(() -> module.validate("export.midi", params(bad)));
         assertInvalidParams(() -> module.validate("export.midi", new JsonObject()));
-        JsonObject extra = params("/p/Song.mid");
+        JsonObject extra = params(TestPaths.absolute("/p/Song.mid"));
         extra.addProperty("overwrite", true);
         assertInvalidParams(() -> module.validate("export.midi", extra));
-        module.validate("export.midi", params("/p/Song.MID"));
+        module.validate("export.midi", params(TestPaths.absolute("/p/Song.MID")));
     }
 
     @Test

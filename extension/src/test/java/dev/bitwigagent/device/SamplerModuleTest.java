@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.bitwigagent.TestPaths;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.RpcException;
 import org.junit.jupiter.api.Test;
@@ -223,7 +224,7 @@ public final class SamplerModuleTest {
         assertArrayEquals(new double[] {0, 0.5, 1}, starts(result));
     }
 
-    static final String VOCAL = "/samples/vocal.wav";
+    static final String VOCAL = TestPaths.absolute("/samples/vocal.wav");
     private static final SamplerModule.Sample KICK = new SamplerModule.Sample("Kick", 36, false, 0, 0.5);
 
     /** The Sampler plays a two-zone multisample: Kick on 0..47 and a copy on 48..127, both velocities 1..127. */
@@ -325,7 +326,7 @@ public final class SamplerModuleTest {
 
     @Test
     void aKeyTrackedLoadTakesTheRootKeyTheFileGives() {
-        String named = "/samples/tone_C5.wav";
+        String named = TestPaths.absolute("/samples/tone_C5.wav");
         fake.audioFiles.add(named);
         fake.fileRootKeys.put(named, 84);
         JsonObject tracked = assertOutcome("applied", run(SamplerModule.LOAD, "file", named))
