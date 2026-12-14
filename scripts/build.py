@@ -65,11 +65,11 @@ def host_jars(release=False):
     """The host jar of each host.json version to compile its adapter against, each verified by SHA-256.
 
     BITWIG_HOST_JARS names a directory of `<version>.jar` files; otherwise the one BITWIG_API_JAR or installed host jar is
-    used for the version whose hash it has. A release build needs every version's jar.
+    used for the version whose hash it has. A release build needs one jar per version.
     """
-    hosts = {
-        host["version"]: host["jarSha256"] for host in json.loads((SHARED / "host.json").read_text(encoding="utf-8"))
-    }
+    hosts: dict[str, set[str]] = {}
+    for host in json.loads((SHARED / "host.json").read_text(encoding="utf-8")):
+        hosts.setdefault(host["version"], set()).add(host["jarSha256"])
     directory = os.environ.get("BITWIG_HOST_JARS")
     if directory:
         jars = {version: Path(directory, f"{version}.jar") for version in hosts}
@@ -83,13 +83,13 @@ def host_jars(release=False):
                 "or BITWIG_HOST_JARS to a directory of <version>.jar host jars"
             )
         digest = sha256_of(jar)
-        jars = {version: jar.resolve() for version, sha in hosts.items() if sha == digest}
+        jars = {version: jar.resolve() for version, shas in hosts.items() if digest in shas}
         if not jars:
             raise SystemExit(f"{jar} (SHA-256 {digest}) is not a supported host jar in host.json")
     for version, jar in jars.items():
         digest = sha256_of(jar)
-        if digest != hosts[version]:
-            raise SystemExit(f"{jar} (SHA-256 {digest}) is not the Bitwig {version} jar host.json names")
+        if digest not in hosts[version]:
+            raise SystemExit(f"{jar} (SHA-256 {digest}) is not a Bitwig {version} jar host.json names")
     missing = [version for version in hosts if version not in jars]
     if not jars or (release and missing):
         raise SystemExit(f"Missing host jars for Bitwig {', '.join(missing)} in BITWIG_HOST_JARS")

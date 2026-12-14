@@ -8,8 +8,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /** The JSON facts shared with the Python package, bundled from {@code bitwig_agent/shared} at build time. */
 public final class SharedData {
@@ -25,7 +25,7 @@ public final class SharedData {
 
     /** The host versions the bundled native name tables map, in {@code host.json} order: "6.1.4, 6.1.7, 6.1.10". */
     public static String hostVersions() {
-        List<String> versions = new ArrayList<>();
+        Set<String> versions = new LinkedHashSet<>();
         for (JsonElement entry : readArray("host"))
             versions.add(entry.getAsJsonObject().get("version").getAsString());
         return String.join(", ", versions);

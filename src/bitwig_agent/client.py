@@ -54,7 +54,7 @@ def _flag_extension_mismatch(result: dict[str, Any]) -> None:
 
 def supported_bitwig() -> list[str]:
     """The Bitwig versions this package supports, from `shared/host.json`."""
-    return [entry["version"] for entry in shared("host")]
+    return list(dict.fromkeys(entry["version"] for entry in shared("host")))
 
 
 _TIER_NOTE = {

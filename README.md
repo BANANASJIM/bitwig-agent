@@ -110,7 +110,7 @@ Private features (Grid, modulators and other version-gated methods) run only on 
 
 ### Platform support
 
-Features built on Bitwig's public Controller API are supported on Linux, Windows and macOS. Private features (Grid, modulators, routing and sidechains, layer chains, native note writes and the other version-gated methods) are maintained and natively tested on Linux only. Bitwig obfuscates each platform's `bitwig.jar` separately, so Windows and macOS need their own [name tables](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md), which depend on community contributions. Until then, private features there report the native gate as unavailable (`status detail=full`).
+Features built on Bitwig's public Controller API are supported on Linux, Windows and macOS. Private features (Grid, modulators, routing and sidechains, layer chains, native note writes and the other version-gated methods) are maintained and natively tested on Linux only. Bitwig obfuscates each platform's `bitwig.jar` separately, so Windows and macOS need their own [name tables](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md), which depend on community contributions. Windows 6.1.10 has one (best-effort, smoke-tested by its contributor); on other Windows versions and on macOS, private features report the native gate as unavailable (`status detail=full`).
 
 ## Documentation
 
@@ -131,7 +131,7 @@ Features built on Bitwig's public Controller API are supported on Linux, Windows
 
 Issues and pull requests are welcome. Report bugs, missing workflows or Bitwig versions you need in [Issues](https://github.com/BANANASJIM/bitwig-agent/issues); [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md) lists the checks to run before a PR, and [Getting help](https://github.com/BANANASJIM/bitwig-agent/blob/main/SUPPORT.md) says where questions go.
 
-**Help wanted:** if you have Windows or macOS and a licensed Bitwig, a [name table](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) for your platform unlocks the private features there. Contributions never include Bitwig's own files.
+**Help wanted:** if you have macOS, or Windows with a Bitwig version other than 6.1.10, and a licensed Bitwig, a [name table](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) for your platform unlocks the private features there. Contributions never include Bitwig's own files.
 
 ## License
 

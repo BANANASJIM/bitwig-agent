@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capabilities as generator
 
 HASHES = contract_hashes()
-JARS = {entry["version"]: entry["jarSha256"] for entry in shared("host")}
+JARS = {entry["version"]: entry["jarSha256"] for entry in reversed(shared("host"))}
+HOST_JARS = {(entry["version"], entry["jarSha256"]) for entry in shared("host")}
 HEADLINE = headline_host()
 VERSION = HEADLINE.split()[0]
 TITLES = {capability.title: capability.id for capability in TAXONOMY}
@@ -194,7 +195,7 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
             c.capability == capability
             and c.result == "pass"
             and (r.host.version, r.host.platform) == (VERSION, "linux")
-            and JARS.get(r.host.version) == r.host.jarSha256
+            and (r.host.version, r.host.jarSha256) in HOST_JARS
             and all(c.methods.get(name) == HASHES[name] for name in tagged(capability))
             for r in records
             for c in r.checks
