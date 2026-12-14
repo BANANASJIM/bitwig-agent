@@ -19,6 +19,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from tooling import host_paths
 
+from bitwig_agent.core import views
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,12 +117,12 @@ async def exercise(folder: Path, api: Path) -> None:  # noqa: PLR0915
         surface = StdioServerParameters(command=sys.executable, args=["-c", SERVER], env=env)
         async with stdio_client(surface) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            offered = {tool.name for tool in (await session.list_tools()).tools}
+            offered = {views.canonical(tool.name) for tool in (await session.list_tools()).tools}
         exposed = {name for name, spec in TOOLS.items() if spec.expose}
         require(offered == exposed | {"help"}, f"Surface mismatch: {sorted(offered ^ (exposed | {'help'}))}")
         async with stdio_client(server) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
-            names = {tool.name for tool in (await session.list_tools()).tools} - {"help"}
+            names = {views.canonical(tool.name) for tool in (await session.list_tools()).tools} - {"help"}
             response = await session.call_tool("status", {})
             status = payload(response)
             require(not response.is_error, f"Java status fixture failed: {status}")
@@ -145,7 +146,7 @@ async def exercise(folder: Path, api: Path) -> None:  # noqa: PLR0915
                         .host_model.model_validate(params)
                         .model_dump(exclude={"timeoutMs"}, exclude_unset=True, by_alias=True)
                     )
-                    response = await session.call_tool(method, params)
+                    response = await session.call_tool(views.tool_name(method), params)
                     body = payload(response)
                     if method == "parameters.set":
                         require(

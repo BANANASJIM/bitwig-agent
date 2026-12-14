@@ -128,7 +128,7 @@ async def test_mcp_refuses_a_bad_shape_before_the_call_and_a_result_without_reco
 
 
 async def test_mcp_lists_format_on_shapeable_tools_only():
-    tools = {tool.name: tool for tool in (await list_tools(NO_CONTEXT, None)).tools}
+    tools = {views.canonical(tool.name): tool for tool in (await list_tools(NO_CONTEXT, None)).tools}
     assert "grid" in tools["notes.get"].input_schema["properties"]["format"]["enum"]
     assert "timeline" in tools["arranger.list"].input_schema["properties"]["format"]["enum"]
     assert "format" not in tools["status"].input_schema["properties"]

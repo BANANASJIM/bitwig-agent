@@ -58,7 +58,7 @@ async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams |
     return ListToolsResult(
         tools=[
             Tool(
-                name=view.name,
+                name=views.tool_name(view.name),
                 description=view.description,
                 input_schema=view.input_schema,
                 annotations=ToolAnnotations(
@@ -73,22 +73,38 @@ async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams |
     )
 
 
+def spell_methods(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Method names given as tool names (`tracks_set`) in a batch or a help topic become the method's own."""
+    if name == "batch" and isinstance(arguments.get("calls"), list):
+        calls = [
+            {**call, "method": views.canonical(call["method"])}
+            if isinstance(call, dict) and isinstance(call.get("method"), str)
+            else call
+            for call in arguments["calls"]
+        ]
+        return {**arguments, "calls": calls}
+    if name == views.HELP_NAME and isinstance(arguments.get("topic"), str):
+        return {**arguments, "topic": views.canonical(arguments["topic"])}
+    return arguments
+
+
 async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-    arguments = params.arguments or {}
-    if params.name == views.HELP_NAME:
+    name = views.canonical(params.name)
+    arguments = spell_methods(name, params.arguments or {})
+    if name == views.HELP_NAME:
         return envelope_result(ask_help(arguments))
-    if "timeoutMs" in arguments and views.exists(params.name):
-        return envelope_result(refuse_timeout(params.name))
-    if params.name == "batch" and (refused := batch.refuse_call_timeouts(arguments)) is not None:
+    if "timeoutMs" in arguments and views.exists(name):
+        return envelope_result(refuse_timeout(name))
+    if name == "batch" and (refused := batch.refuse_call_timeouts(arguments)) is not None:
         return envelope_result(refused)
     try:
-        arguments, shape = shaping.split(params.name, arguments)
+        arguments, shape = shaping.split(name, arguments)
     except ValueError as exc:
-        return envelope_result(invalid_params(params.name, exc))
-    envelope = await invoke(params.name, arguments)
+        return envelope_result(invalid_params(name, exc))
+    envelope = await invoke(name, arguments)
     if isinstance(envelope, Error) and envelope.error["code"] == "unknown_method":
         raise MCPError(INVALID_PARAMS, envelope.error["message"])
-    return envelope_result(envelope, params.name, shape)
+    return envelope_result(envelope, name, shape)
 
 
 def create_server() -> Server:

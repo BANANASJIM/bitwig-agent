@@ -167,11 +167,11 @@ async def test_mcp_refuses_timeout_ms_but_the_core_still_validates_it(host, monk
 
 async def test_surface_lists_exposed_tools_with_help_and_no_timeout(mcp_session):
     listed = (await mcp_session.list_tools()).tools
-    assert [tool.name for tool in listed] == [*EXPOSED, "help"]
+    assert [tool.name for tool in listed] == [views.tool_name(name) for name in [*EXPOSED, "help"]]
     for tool in listed:
         assert "timeoutMs" not in tool.input_schema["properties"]
         assert "timeoutMs" not in tool.input_schema.get("required", [])
-    by_name = {tool.name: tool for tool in listed}
+    by_name = {views.canonical(tool.name): tool for tool in listed}
     assert by_name["tracks.list"].annotations.read_only_hint is True
     assert by_name["tracks.delete"].annotations.destructive_hint is True
     assert by_name["tracks.delete"].annotations.idempotent_hint is True
@@ -290,3 +290,33 @@ def test_refs_and_values_topics_state_what_the_skill_relies_on():
         assert fact in refs
     for fact in ("0.00 %", "pan 0.5 is centre", "expect is optional", "{display", "{label"):
         assert fact in values
+
+
+TOOL_NAME = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+
+
+async def test_tool_names_are_valid_for_strict_clients_and_map_back_to_the_methods():
+    listed = [tool.name for tool in (await list_tools(NO_CONTEXT, None)).tools]
+    assert len(set(listed)) == len(listed)
+    assert all(TOOL_NAME.fullmatch(name) for name in listed)
+    assert {views.canonical(name) for name in listed} == {*EXPOSED, views.HELP_NAME}
+    assert "tracks_list" in listed
+    assert "tracks.list" not in listed
+
+
+async def test_a_call_through_the_underscore_name_reaches_the_same_handler(core, host):
+    underscore = await call_tool(NO_CONTEXT, CallToolRequestParams(name="tracks_list", arguments={}))
+    dotted = await call_tool(NO_CONTEXT, CallToolRequestParams(name="tracks.list", arguments={}))
+    assert underscore.structured_content == dotted.structured_content
+    assert [r["method"] for r in host.requests[-2:]] == ["tracks.list"] * 2
+
+
+async def test_batch_and_help_accept_either_spelling(core, host):
+    for spelling in ("tracks_list", "tracks.list"):
+        batch = await call_tool(
+            NO_CONTEXT, CallToolRequestParams(name="batch", arguments={"calls": [{"method": spelling}]})
+        )
+        assert "is a read" in batch.structured_content["message"], spelling
+        assert "tracks.list" in batch.structured_content["message"], spelling
+        helped = await call_tool(NO_CONTEXT, CallToolRequestParams(name="help", arguments={"topic": spelling}))
+        assert helped.structured_content["tool"] == "tracks.list"
