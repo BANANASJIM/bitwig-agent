@@ -321,6 +321,10 @@ public final class DeviceModule implements HostModule {
 
     /** Every factory device file under the installation, with category and description read from its localization resources at runtime. */
     static JsonObject catalog(String installation) {
+        return catalog(installation, Path.of("").toAbsolutePath());
+    }
+
+    static JsonObject catalog(String installation, Path base) {
         JsonObject result = new JsonObject();
         result.addProperty("scope", "installed_bitwig_devices_and_plugins");
         Results.readBy(result, Verification.FILE_READBACK);
@@ -333,9 +337,13 @@ public final class DeviceModule implements HostModule {
             return result;
         }
         try {
-            Path root = Path.of(installation);
-            if (!root.isAbsolute()) throw new InvalidPathException(installation, "Installation root is not absolute");
+            Path given = Path.of(installation);
+            Path root = (given.isAbsolute() ? given : base.resolve(given))
+                    .toAbsolutePath()
+                    .normalize();
             Path directory = root.resolve("Library").resolve("devices").normalize();
+            if (!given.isAbsolute() && !Files.isDirectory(directory))
+                throw new InvalidPathException(installation, "Installation root is not absolute");
             DeviceTexts texts = DeviceTexts.read(root.resolve("resources").resolve("localization"));
             java.util.List<Path> files = new java.util.ArrayList<>();
             try (java.util.stream.Stream<Path> stream =

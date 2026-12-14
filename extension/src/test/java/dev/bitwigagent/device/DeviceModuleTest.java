@@ -79,6 +79,35 @@ public final class DeviceModuleTest {
                     missing.get("supported").getAsBoolean()
                             && missing.getAsJsonArray("devices").size() == 0,
                     "missing directory lists nothing");
+            JsonObject dot = DeviceModule.catalog(".", root);
+            assertTrue(
+                    dot.get("supported").getAsBoolean()
+                            && dot.getAsJsonArray("devices").size() == 3
+                            && java.nio.file.Path.of(dot.getAsJsonArray("devices")
+                                            .get(0)
+                                            .getAsJsonObject()
+                                            .getAsJsonObject("insert")
+                                            .get("path")
+                                            .getAsString())
+                                    .isAbsolute(),
+                    "dot installationRoot resolves to absolute device paths when Library/devices exists");
+            JsonObject relative = DeviceModule.catalog("..", root.resolve("bin"));
+            assertTrue(
+                    relative.get("supported").getAsBoolean()
+                            && relative.getAsJsonArray("devices").size() == 3
+                            && java.nio.file.Path.of(relative.getAsJsonArray("devices")
+                                            .get(0)
+                                            .getAsJsonObject()
+                                            .getAsJsonObject("insert")
+                                            .get("path")
+                                            .getAsString())
+                                    .isAbsolute(),
+                    "relative installationRoot resolves to absolute device paths when Library/devices exists");
+            JsonObject badRelative = DeviceModule.catalog("nowhere", root);
+            assertTrue(
+                    !badRelative.get("supported").getAsBoolean()
+                            && badRelative.getAsJsonArray("devices").size() == 0,
+                    "relative installationRoot without Library/devices still fails closed");
         } catch (java.io.IOException error) {
             throw new AssertionError(error);
         }

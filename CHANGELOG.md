@@ -14,6 +14,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 - Private features on Windows with Bitwig 6.1.10: a Windows name table ships next to the Linux one with the `best-effort` tier, and the extension selects it by the loaded `bitwig.jar`'s SHA-256. `supportedBitwig` still lists each Bitwig version once.
 
+### Fixed
+
+- `devices.catalog` on Windows: resolve a relative `installationRoot` JVM property against the host working directory when `Library/devices` exists there, instead of reporting `supported: false`.
+
 ## [0.7.0] - 2026-12-13
 
 ### Breaking changes
