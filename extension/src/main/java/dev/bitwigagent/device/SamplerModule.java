@@ -13,6 +13,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.Verification;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -260,9 +261,17 @@ public final class SamplerModule implements HostModule {
     private static final Map<String, Set<String>> SETTINGS =
             Map.of("divisions", Set.of("divisions"), "beat", Set.of("beats"), "sensitivity", Set.of("onsets", "pitch"));
 
+    private static final Set<String> AUDIO_FILES = Set.of(".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg");
+
     @Override
     public void validate(String method, JsonObject params) {
-        if (method.equals(LOAD)) Params.absoluteFilePath(params, "file");
+        if (method.equals(LOAD)) {
+            Path fileName = Params.absoluteFilePath(params, "file").getFileName();
+            String name = fileName == null ? "" : fileName.toString().toLowerCase(Locale.ROOT);
+            int dot = name.lastIndexOf('.');
+            if (dot <= 0 || !AUDIO_FILES.contains(name.substring(dot)))
+                throw Errors.invalid("file must be an audio file (.wav, .aif, .aiff, .flac, .mp3, .ogg).");
+        }
         if (method.equals(SET) && !params.has("rootKey") && !params.has("keyTracking") && !params.has("sliceTrigger"))
             throw Errors.invalid("Give rootKey, keyTracking or sliceTrigger.");
         if (method.equals(SLICING))
