@@ -125,23 +125,28 @@ def build_properties(classes):
 
 def compile_java(sources, target, classpath, lint="-Xlint:all"):
     target.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [
-            "javac",
-            "--release",
-            "11",
-            lint,
-            "-Werror",
-            "-encoding",
-            "UTF-8",
-            "-cp",
-            os.pathsep.join(map(str, classpath)),
-            "-d",
-            str(target),
-            *map(str, sources),
-        ],
-        check=True,
-    )
+    args_file = target / ".javac-sources.args"
+    args_file.write_text("\n".join(f'"{Path(s).as_posix()}"' for s in sources) + "\n", encoding="utf-8")
+    try:
+        subprocess.run(
+            [
+                "javac",
+                "--release",
+                "11",
+                lint,
+                "-Werror",
+                "-encoding",
+                "UTF-8",
+                "-cp",
+                os.pathsep.join(map(str, classpath)),
+                "-d",
+                str(target),
+                f"@{args_file}",
+            ],
+            check=True,
+        )
+    finally:
+        args_file.unlink(missing_ok=True)
 
 
 def write_resources(directory):
