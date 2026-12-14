@@ -952,7 +952,7 @@ def test_notes_and_pitch_mod_warning():
     assert len(result["notes"]) < 8
 
 
-@pytest.mark.parametrize("version", [host["version"] for host in shared("host")])
+@pytest.mark.parametrize("version", list(dict.fromkeys(host["version"] for host in shared("host"))))
 def test_notes_file_is_value_free_and_covers_catalog_types(version):
     notes = bundled.measured_notes(version)
     assert notes["hostVersion"] == version

@@ -10,7 +10,9 @@ import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.SharedData;
 import dev.bitwigagent.nativehost.NativeHost;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.DoubleUnaryOperator;
 import org.junit.jupiter.api.Test;
 
@@ -39,7 +41,7 @@ public final class SharedDataTest {
 
     @Test
     void hostTarget() {
-        List<String> versions = new ArrayList<>();
+        Set<String> versions = new LinkedHashSet<>();
         for (JsonElement entry : SharedData.readArray("host")) {
             JsonObject host = entry.getAsJsonObject();
             versions.add(host.get("version").getAsString());

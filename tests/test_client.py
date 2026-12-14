@@ -243,6 +243,7 @@ def test_composed_set_matches_handlers():
 
 
 def test_every_host_entry_has_a_known_tier():
+    assert len(supported_bitwig()) == len(set(supported_bitwig()))
     for entry in shared("host"):
         support = bitwig_support({"hostVersion": "x", "nativeJarSha256": entry["jarSha256"]})
         assert support["version"] == entry["version"]
