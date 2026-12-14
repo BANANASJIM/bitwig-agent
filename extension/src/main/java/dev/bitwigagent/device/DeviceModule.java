@@ -342,8 +342,11 @@ public final class DeviceModule implements HostModule {
                     .toAbsolutePath()
                     .normalize();
             Path directory = root.resolve("Library").resolve("devices").normalize();
-            if (!given.isAbsolute() && !Files.isDirectory(directory))
-                throw new InvalidPathException(installation, "Installation root is not absolute");
+            if (!given.isAbsolute() && !Files.isDirectory(directory)) {
+                result.addProperty("supported", false);
+                result.addProperty("reason", "Resolved installationRoot does not contain a Library/devices directory.");
+                return result;
+            }
             DeviceTexts texts = DeviceTexts.read(root.resolve("resources").resolve("localization"));
             java.util.List<Path> files = new java.util.ArrayList<>();
             try (java.util.stream.Stream<Path> stream =

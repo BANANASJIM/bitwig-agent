@@ -106,7 +106,8 @@ public final class DeviceModuleTest {
             JsonObject badRelative = DeviceModule.catalog("nowhere", root);
             assertTrue(
                     !badRelative.get("supported").getAsBoolean()
-                            && badRelative.getAsJsonArray("devices").size() == 0,
+                            && badRelative.getAsJsonArray("devices").size() == 0
+                            && badRelative.get("reason").getAsString().contains("Library/devices"),
                     "relative installationRoot without Library/devices still fails closed");
         } catch (java.io.IOException error) {
             throw new AssertionError(error);
