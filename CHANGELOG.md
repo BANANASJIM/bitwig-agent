@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-14
+
 ### Added
 
 - Private features on Windows with Bitwig 6.1.10: a Windows name table ships next to the Linux one with the `best-effort` tier, and the extension selects it by the loaded `bitwig.jar`'s SHA-256. `supportedBitwig` still lists each Bitwig version once.
@@ -331,7 +333,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.7.1...HEAD
+[0.7.1]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1
 [0.7.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.0
 [0.6.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.6.0
 [0.5.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.5.0
