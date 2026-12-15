@@ -88,6 +88,32 @@ SKIPS: dict[tuple[str, str, str], str] = {
         for m in ("export.audio", "tracks.bounce")
         for f in ("start", "end")
     },
+    **(
+        {
+            (
+                "devices.sampler.load",
+                "file",
+                "minLength",
+            ): "host root plus .wav exceeds minLength=6; rejects and maxLength still run",
+            (
+                "grid.modules.insert",
+                "file",
+                "minLength",
+            ): "host root plus .wt exceeds minLength=4; rejects and maxLength still run",
+            (
+                "grid.modules.insert",
+                "modules.0.file",
+                "minLength",
+            ): "host root plus .wt exceeds minLength=4; rejects and maxLength still run",
+            (
+                "grid.modules.replace",
+                "file",
+                "minLength",
+            ): "host root plus .wt exceeds minLength=4; rejects and maxLength still run",
+        }
+        if len(os.path.abspath(os.sep)) > 1
+        else {}
+    ),
 }
 
 
@@ -348,7 +374,7 @@ def vary(item, i):
     return item
 
 
-def generate(schema, defs):  # noqa: PLR0911
+def generate(schema, defs, min_str=1):  # noqa: PLR0911
     """A minimal valid value for a schema node (cross-field rules are not modelled)."""
     schema = variants(schema, defs)[0]
     if "const" in schema:
@@ -374,7 +400,10 @@ def generate(schema, defs):  # noqa: PLR0911
             if schema["pattern"] not in PATTERN_SAMPLES:
                 raise AssertionError(f"no generator for pattern {schema['pattern']}")
             return PATTERN_SAMPLES[schema["pattern"]]
-        return "a" * max(schema.get("minLength", 0), 1)
+        length = max(schema.get("minLength", 0), min_str)
+        if "maxLength" in schema:
+            length = min(length, schema["maxLength"])
+        return "a" * length
     raise AssertionError(f"no generator for {schema}")
 
 
@@ -723,9 +752,9 @@ def cases(method):
             top_level_gap = len(path) == 1 and path[0] not in example
             if top_level_gap and path[0] in sent:
                 continue  # an example that carries this field covers it
-            if top_level_gap:  # optional field the examples never send
+            if top_level_gap:
                 base, parent, key = edit(example, path, doc, owner)
-                parent[key] = generate(node, defs)
+                parent[key] = generate(node, defs, min_str=len(ROOT) + 12)
                 if (method, name) in FIXUPS:
                     FIXUPS[method, name](base, parent[key])
                 yield f"{method}:{name} optional", base, name, "optional"
@@ -801,7 +830,13 @@ async def run(port):
         for vector in cases(method):
             label, params, field, expect = vector
             key = (label, json.dumps(params, sort_keys=True))
-            if key in seen or SKIPS.get((method, field, expect)) or SKIPS.get((method, field, "all")):
+            bound = label.split(" ", 1)[1].split("=", 1)[0]
+            if (
+                key in seen
+                or SKIPS.get((method, field, expect))
+                or SKIPS.get((method, field, bound))
+                or SKIPS.get((method, field, "all"))
+            ):
                 continue
             seen.add(key)
             py = python_verdict(method, params)

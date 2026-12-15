@@ -3,6 +3,7 @@
 import asyncio
 import os
 import pickle
+import sys
 import time
 
 import numpy as np
@@ -89,7 +90,8 @@ def test_one_task_or_one_cpu_runs_in_this_process(monkeypatch):
 @pytest.mark.skipif(not hasattr(os, "nice"), reason="no process priority on this platform")
 @pytest.mark.usefixtures("two_cpus")
 def test_workers_are_niced_below_the_parent():
-    assert asyncio.run(collect(os.nice, {"a": (0,), "b": (0,)})) == dict.fromkeys("ab", os.nice(0) + pool.NICE)
+    if sys.platform != "win32":
+        assert asyncio.run(collect(os.nice, {"a": (0,), "b": (0,)})) == dict.fromkeys("ab", os.nice(0) + pool.NICE)
 
 
 @pytest.mark.usefixtures("two_cpus")

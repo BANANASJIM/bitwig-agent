@@ -16,6 +16,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- Run-folder locking on Windows (`project.analyzeTree`, `presets.audition`): a second resume of the same run is now refused as `busy` via `msvcrt.locking`, instead of running concurrently without a lock.
 - `devices.catalog` on Windows: resolve a relative `installationRoot` JVM property against the host working directory when `Library/devices` exists there, instead of reporting `supported: false`.
 
 ## [0.7.0] - 2026-12-13

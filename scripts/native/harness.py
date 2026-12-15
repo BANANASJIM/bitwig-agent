@@ -39,9 +39,15 @@ TOKEN = "BWA_NATIVE_RUN"  # the run id native-up prints; down, reset, cli and sh
 REFUSED_CLI = ("allowAudible", "restore")  # audible captures and route restores never go through the harness
 
 
-def account() -> pwd.struct_passwd:
-    """Java reads user.home from passwd, so the sandbox binds over the passwd home, never $HOME."""
-    return pwd.getpwuid(os.getuid())
+if sys.platform != "win32":
+
+    def account() -> pwd.struct_passwd:
+        """Java reads user.home from passwd, so the sandbox binds over the passwd home, never $HOME."""
+        return pwd.getpwuid(os.getuid())
+else:  # pragma: no cover
+
+    def account() -> Any:
+        raise RuntimeError("native harness requires Linux")
 
 
 def java_tmpdir(user: str) -> Path:
@@ -120,6 +126,8 @@ def stop_sandbox(run: Path, session: int, reason: str, display: str) -> bool:
         evidence.update_run(run, abortShot=str(capture(display, run) or "no window"))  # the GUI state before the kill
     except Exception as exc:  # noqa: BLE001 - a missing screenshot tool must not skip the kill
         evidence.update_run(run, abortShot=f"{type(exc).__name__}: {exc}")
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
     for sig in (signal.SIGTERM, signal.SIGKILL):
         if bitwig.session_alive(session):
             with contextlib.suppress(ProcessLookupError):  # the last process exited after the check

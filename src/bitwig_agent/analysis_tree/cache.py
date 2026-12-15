@@ -6,25 +6,47 @@ removing the oldest runs."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import functools
 import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from bitwig_agent.errors import bridge_error
 
-try:
+if sys.platform == "win32":  # pragma: no cover
+    import msvcrt
+
+    def _acquire(stream: IO[bytes]) -> None:
+        stream.seek(0)
+        try:
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EDEADLK):
+                raise BlockingIOError from None
+            raise
+
+    def _release(stream: IO[bytes]) -> None:
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+else:
     import fcntl
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
+
+    def _acquire(stream: IO[bytes]) -> None:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _release(stream: IO[bytes]) -> None:
+        pass
+
 
 CAP_BYTES = 4 << 30
 SCHEMA = 2  # the layout of what is stored
@@ -96,15 +118,17 @@ def write_atomic(path: Path, text: str) -> None:
 def exclusive(folder: Path, follow: str) -> Iterator[None]:
     """The run folder held by this call alone: a second resume of the same run is refused as busy, so one stored write
     or render is never sent twice."""
-    with open(folder / LOCK, "a", encoding="utf-8") as stream:
-        if fcntl is not None:
-            try:
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise bridge_error(
-                    "busy", "Another call is following this run; it was not touched.", f"Wait for it, then {follow}."
-                ) from None
-        yield
+    with open(folder / LOCK, "a+b") as stream:
+        try:
+            _acquire(stream)
+        except BlockingIOError:
+            raise bridge_error(
+                "busy", "Another call is following this run; it was not touched.", f"Wait for it, then {follow}."
+            ) from None
+        try:
+            yield
+        finally:
+            _release(stream)
 
 
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
