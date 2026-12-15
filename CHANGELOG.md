@@ -14,6 +14,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 - Private features on Windows with Bitwig 6.1.10: a Windows name table ships next to the Linux one with the `best-effort` tier, and the extension selects it by the loaded `bitwig.jar`'s SHA-256. `supportedBitwig` still lists each Bitwig version once.
 
+### Fixed
+
+- Run-folder locking on Windows (`project.analyzeTree`, `presets.audition`): a second resume of the same run is now refused as `busy` via `msvcrt.locking`, instead of running concurrently without a lock.
+
 ## [0.7.0] - 2026-12-13
 
 ### Breaking changes

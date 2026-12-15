@@ -14,6 +14,7 @@ import json
 import math
 import os
 import signal
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,8 @@ def _open(path: Path) -> int:
 @contextlib.contextmanager
 def deadline(seconds: float) -> Iterator[None]:
     """Raise TimeoutError in a blocking call that outlasts seconds (math.inf: never)."""
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
 
     def expire(*_: object) -> None:
         raise TimeoutError
@@ -67,6 +70,8 @@ def acquire(wait: float = 0) -> int | None:
 
 def take(path: Path, wait: float = 0) -> int | None:
     """An open descriptor holding the lock at path, or None when it is still held after wait seconds."""
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
     fd = _open(path)
     try:
         if wait:
@@ -82,12 +87,16 @@ def take(path: Path, wait: float = 0) -> int | None:
 
 def hold(path: Path) -> int:
     """A descriptor holding a new lock at path, for the run's sandbox to inherit."""
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     return fd
 
 
 def held(path: Path) -> bool:
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
     fd = _open(path)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -101,6 +110,8 @@ def held(path: Path) -> bool:
 def wait_ended(run: Path) -> None:
     """Block until the run's sandbox is gone and no native-down is closing the run, then keep the closing lock until
     this process exits: a native-down that gets the closing lock knows the monitor is not ending itself."""
+    if sys.platform == "win32":  # pragma: no cover
+        raise RuntimeError("native harness requires Linux")
     sandbox_fd = _open(sandbox_path(run))
     fcntl.flock(sandbox_fd, fcntl.LOCK_EX)
     os.close(sandbox_fd)

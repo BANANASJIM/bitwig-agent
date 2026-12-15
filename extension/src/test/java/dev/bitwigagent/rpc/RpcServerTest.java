@@ -486,13 +486,12 @@ public final class RpcServerTest {
         int port = server.getPort();
         try {
             for (int i = 0; i < 20; i++) {
-                Socket socket = connect(server);
-                sockets.add(socket);
                 try {
+                    Socket socket = connect(server);
+                    sockets.add(socket);
                     socket.getOutputStream()
                             .write(request("busy-" + i, "{}", "10000").getBytes(StandardCharsets.UTF_8));
                 } catch (IOException ignored) {
-                    /* A saturated server may close immediately. */
                 }
             }
             assertTrue(four.await(2, TimeUnit.SECONDS), "Four workers dispatched");
