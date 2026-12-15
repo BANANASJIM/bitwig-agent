@@ -6,16 +6,17 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
-### Breaking changes
-
-- MCP tool names use `_` instead of `.` (`tracks_list`, not `tracks.list`) so clients that reject dots in tool names (Antigravity, GitHub Copilot CLI) see every tool. `batch` method names and `help` topics accept either spelling; results, hints and errors keep the dotted method name. The CLI is unchanged.
-
 ### Added
 
 - Private features on Windows with Bitwig 6.1.10: a Windows name table ships next to the Linux one with the `best-effort` tier, and the extension selects it by the loaded `bitwig.jar`'s SHA-256. `supportedBitwig` still lists each Bitwig version once.
 
+### Changed
+
+- MCP lists tool names with `_` instead of `.` (`tracks_list`, not `tracks.list`) so clients that reject dots in tool names (Antigravity, GitHub Copilot CLI) see every tool. Calls, `batch` method names and `help` topics accept either spelling; results, hints and errors keep the dotted method name. The CLI is unchanged. A client permission list that names tools with dots needs the new names.
+
 ### Fixed
 
+- Inserting a modulator into a device whose bay column is full places it in the next column instead of below the visible bay.
 - Run-folder locking on Windows (`project.analyzeTree`, `presets.audition`): a second resume of the same run is now refused as `busy` via `msvcrt.locking`, instead of running concurrently without a lock.
 - `devices.catalog` on Windows: resolve a relative `installationRoot` JVM property against the host working directory when `Library/devices` exists there, instead of reporting `supported: false`.
 
