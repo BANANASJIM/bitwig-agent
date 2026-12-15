@@ -96,6 +96,7 @@ More in [targeting safely](https://github.com/BANANASJIM/bitwig-agent/blob/main/
 
 | bitwig-agent | Bitwig Studio |
 |---|---|
+| 0.7.1 | 6.1.10, 6.1.7 (maintained); 6.1.4, and 6.1.10 on Windows (best-effort) |
 | 0.7.0 | 6.1.10, 6.1.7 (maintained); 6.1.4 (best-effort) |
 | 0.6.0 | 6.1.10, 6.1.7 (maintained); 6.1.4 (best-effort) |
 | 0.5.0 | 6.1.4, 6.1.7 |
