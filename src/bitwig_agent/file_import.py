@@ -20,6 +20,7 @@ from pathlib import PurePath
 from typing import Any
 
 from bitwig_agent import midi_file
+from bitwig_agent.audio import pipewire
 from bitwig_agent.configured_insert import Call, run
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.errors import NOT_REACHED, bridge_error
@@ -39,13 +40,14 @@ def describe(path: str) -> dict[str, Any]:
 
 
 def seconds(path: str) -> float | None:
+    pipewire.ensure_windows_dll_path()
     try:
-        import soundfile  # noqa: PLC0415 - the optional [audio] extra loads on first use
-    except ImportError:
+        import soundfile  # noqa: PLC0415
+    except (ImportError, OSError):
         return None
     try:
         return float(soundfile.info(path).duration)
-    except (OSError, RuntimeError, ValueError):  # not an audio file soundfile reads, or not readable
+    except (OSError, RuntimeError, ValueError):
         return None
 
 

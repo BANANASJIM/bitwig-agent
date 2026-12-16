@@ -2,6 +2,7 @@
 
 import asyncio
 import math
+import os
 import re
 import struct
 import subprocess
@@ -809,3 +810,35 @@ def test_capture_node_that_never_appears_is_a_job_failure(monkeypatch):
     with pytest.raises(BridgeError) as e:
         asyncio.run(pipewire.wait_for_inputs("node"))
     assert e.value.error["reason"] == "job_failed"
+
+
+def test_ensure_windows_dll_path_prepends_library_bin_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipewire.sys, "prefix", str(tmp_path))
+    monkeypatch.setenv("PATH", "existing")
+    monkeypatch.setattr(pipewire.sys, "platform", "linux")
+    pipewire.ensure_windows_dll_path()
+    assert os.environ["PATH"] == "existing"
+
+    monkeypatch.setattr(pipewire.sys, "platform", "win32")
+    pipewire.ensure_windows_dll_path()
+    assert os.environ["PATH"] == "existing"
+
+    dll_dir = tmp_path / "Library" / "bin"
+    dll_dir.mkdir(parents=True)
+    pipewire.ensure_windows_dll_path()
+    expected = f"{dll_dir}{os.pathsep}existing"
+    assert os.environ["PATH"] == expected
+
+    pipewire.ensure_windows_dll_path()
+    assert os.environ["PATH"] == expected
+
+
+def test_load_audio_module_reports_native_library_oserror_as_unsupported_platform(monkeypatch):
+    def fail(_name):
+        raise OSError("cannot load library 'libsndfile.dll': error 0x7e")
+
+    monkeypatch.setattr(pipewire.importlib, "import_module", fail)
+    with pytest.raises(BridgeError) as e:
+        pipewire.load_audio_module("analysis")
+    assert e.value.error["reason"] == "unsupported_platform"
+    assert "libsndfile.dll" in e.value.error["message"]
