@@ -213,3 +213,20 @@ def test_process_start_of_this_process_is_in_the_past():
     started = diagnostics.process_start(os.getpid())
     assert started is not None
     assert started <= datetime.now()
+
+
+def test_windows_candidates_check_direct_log_before_log_subfolder(tmp_path, monkeypatch):
+    monkeypatch.delenv("BITWIG_LOG_PATH", raising=False)
+    monkeypatch.setattr(diagnostics.sys, "platform", "win32")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    direct = tmp_path / "Bitwig Studio/BitwigStudio.log"
+    nested = tmp_path / "Bitwig Studio/log/BitwigStudio.log"
+    assert diagnostics.candidates() == [direct, nested]
+    direct.parent.mkdir(parents=True)
+    t = NOW - timedelta(seconds=30)
+    direct.write_text(header(t - timedelta(seconds=5)) + line(t, "x", "error", "win-event"), encoding="utf-8")
+    result = run()
+    assert result["logPath"] == str(direct)
+    assert [e["message"] for e in result["events"]] == ["win-event"]
+    monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    assert diagnostics.candidates() == []
