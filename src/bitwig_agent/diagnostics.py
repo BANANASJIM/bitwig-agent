@@ -41,9 +41,13 @@ def candidates() -> list[Path]:
         return [Path(os.environ["BITWIG_LOG_PATH"])]
     if sys.platform == "darwin":  # documented location; not verified natively
         return [Path.home() / "Library/Logs/Bitwig/BitwigStudio.log"]
-    if sys.platform.startswith("win"):  # documented location; not verified natively
+    if sys.platform.startswith("win"):
         base = os.environ.get("LOCALAPPDATA")
-        return [Path(base) / "Bitwig Studio/log/BitwigStudio.log"] if base else []
+        return (
+            [Path(base) / "Bitwig Studio/BitwigStudio.log", Path(base) / "Bitwig Studio/log/BitwigStudio.log"]
+            if base
+            else []
+        )
     return [Path.home() / ".BitwigStudio/log/BitwigStudio.log"]
 
 

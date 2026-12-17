@@ -108,8 +108,23 @@ AUDIO_EXTRA = "pip install 'bitwig-agent[audio]'"
 AUDIO_MODULES = ("numpy", "scipy", "soundfile")
 
 
+def ensure_windows_dll_path() -> None:
+    if sys.platform != "win32":
+        return
+    dll_dir = Path(sys.prefix) / "Library" / "bin"
+    if not dll_dir.is_dir():
+        return
+    text = str(dll_dir)
+    target = os.path.normcase(os.path.normpath(text))
+    current = os.environ.get("PATH", "")
+    entries = current.split(os.pathsep) if current else []
+    if not any(os.path.normcase(os.path.normpath(entry)) == target for entry in entries if entry):
+        os.environ["PATH"] = text + (os.pathsep + current if current else "")
+
+
 def load_audio_module(name: str) -> ModuleType:
     """A module of bitwig_agent.audio whose numpy/scipy/soundfile imports are the optional [audio] extra."""
+    ensure_windows_dll_path()
     try:
         return importlib.import_module(f"bitwig_agent.audio.{name}")
     except ImportError as exc:
@@ -119,6 +134,12 @@ def load_audio_module(name: str) -> ModuleType:
             "unsupported_platform",
             f"Audio analysis needs the optional audio dependencies (numpy, scipy, soundfile); {exc.name} is missing. "
             f"Install them with {AUDIO_EXTRA} (Arch: python-numpy python-scipy python-soundfile).",
+        ) from exc
+    except OSError as exc:
+        raise bridge_error(
+            "unsupported_platform",
+            f"Audio analysis could not load a native audio library ({exc}). "
+            f"Ensure the optional audio dependencies ({AUDIO_EXTRA}) and libsndfile are installed and on PATH.",
         ) from exc
 
 

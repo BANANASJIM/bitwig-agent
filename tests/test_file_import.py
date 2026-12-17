@@ -1,6 +1,8 @@
 """clips.import {to: {track, start}}: a file onto the arranger through an empty slot, copy and delete, step by step."""
 
 import asyncio
+import builtins
+import sys
 import wave
 
 import pytest
@@ -222,6 +224,19 @@ def test_a_file_soundfile_cannot_read_has_no_seconds(tmp_path):
     midi = tmp_path / "riff.mid"
     midi.write_bytes(b"MThd")
     assert file_import.describe(str(midi)) == {"name": "riff", "seconds": None}
+
+
+def test_seconds_returns_none_when_soundfile_native_library_fails(tmp_path, monkeypatch):
+    real_import = builtins.__import__
+
+    def fake_import(name, *args, **kwargs):
+        if name == "soundfile":
+            raise OSError("cannot load library 'libsndfile.dll': error 0x7e")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.delitem(sys.modules, "soundfile", raising=False)
+    monkeypatch.setattr(builtins, "__import__", fake_import)
+    assert file_import.seconds(str(tmp_path / "a.wav")) is None
 
 
 AUDIO = {"events": [{"stretchMode": "raw", "beats": 26.61, "seconds": 13.305, "tempo": 120.0}]}
