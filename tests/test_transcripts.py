@@ -1,6 +1,6 @@
 """Native transcripts without Bitwig: the committed ones, scrubbing, the wire recorder and the replay that serves them."""
 
-import socket
+from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
@@ -87,16 +87,23 @@ async def test_the_recorder_keeps_each_exchange_as_the_replay_served_it(host):
     assert result == recorded.response["result"]
 
 
+async def recorded_response_on_transport_error(port):
+    with transcript.recording(port) as recorder:
+        with pytest.raises(BridgeError) as caught:
+            await BridgeClient(recorder.port).call("status", {})
+        assert caught.value.error["reason"] == "transport"
+        [exchange] = recorder.take()
+        return exchange.response
+
+
 async def test_the_recorder_keeps_text_and_a_missing_answer(host):
     host.reply = lambda request: b"not json\n"
-    with socket.socket() as closed:
-        closed.bind((transcript.LOOPBACK, 0))
-        gone = closed.getsockname()[1]
-        for upstream, response in ((host.port, "not json\n"), (gone, None)):
-            with transcript.recording(upstream) as recorder:
-                with pytest.raises(BridgeError):
-                    await BridgeClient(recorder.port).call("status", {})
-                assert recorder.take()[0].response == response
+    assert await recorded_response_on_transport_error(host.port) == "not json\n"
+
+    with patch.object(transcript, "socket") as upstream:
+        upstream.create_connection.side_effect = ConnectionRefusedError
+        assert await recorded_response_on_transport_error(host.port) is None
+        upstream.create_connection.assert_called_once_with((transcript.LOOPBACK, host.port))
 
 
 @pytest.mark.parametrize(("reply", "expected"), [(b"not json\n", "not json\n"), (None, None)])
