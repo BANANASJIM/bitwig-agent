@@ -731,6 +731,7 @@ class FakePW:
     def __init__(self, links, sink=False):
         self.links = set(links)
         self.sink = sink
+        self.extra_outputs = ""
         self.calls = []
 
     def run(self, args, timeout=5.0):  # noqa: PLR0911
@@ -744,7 +745,11 @@ class FakePW:
                 text += a + "\n" + "".join(f"  |-> {t}\n" for t in targets)
             return 0, text, ""
         if args[:2] == ["pw-link", "-o"]:
-            return 0, "Bitwig Studio:out1\nBitwig Studio:out2\nFirefox:output_FL\nFirefox:output_FR\n", ""
+            return (
+                0,
+                "Bitwig Studio:out1\nBitwig Studio:out2\nFirefox:output_FL\nFirefox:output_FR\n" + self.extra_outputs,
+                "",
+            )
         if args[:2] == ["pw-link", "-i"]:
             return (
                 0,

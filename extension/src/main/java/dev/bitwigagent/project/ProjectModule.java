@@ -261,10 +261,11 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                         op.result.complete(result);
                         return;
                     }
-                    JsonObject result = Errors.unknownResult(
-                            Errors.unknown(
-                                    Reason.NOT_OBSERVED,
-                                    "Save was dispatched once, not retried. A modal dialog (Save As for an untitled project, crash recovery, ...) can block the save and needs GUI/user completion; check projectModified via status before any further action."));
+                    JsonObject result = Errors.unknownResult(Errors.unknown(
+                            Reason.NOT_OBSERVED,
+                            "Save was dispatched once. Bitwig did not confirm completion. A Save As or recovery dialog may need attention.",
+                            "Read status for projectModified and check the intended .bwproject file's modification time. "
+                                    + "Look for the Dashboard even if dialogOpen is false. Do not repeat this save."));
                     result.add("projectModified", Results.modified(projectState.modified()));
                     op.result.complete(result);
                 });

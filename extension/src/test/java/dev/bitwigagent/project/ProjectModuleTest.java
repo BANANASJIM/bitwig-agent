@@ -632,11 +632,12 @@ public final class ProjectModuleTest {
         assertOutcome("already_matched", sim.call("project.activateEngine", 5000));
         works[0] = false;
         sim.fixture.project.child("isModified").emit(true);
-        assertTrue(
-                assertUnknown("not_observed", sim.call("project.save", 150))
-                        .get("projectModified")
-                        .getAsBoolean(),
-                "a save blocked by a dialog is unknown");
+        JsonObject unconfirmed = assertUnknown("not_observed", sim.call("project.save", 150));
+        assertTrue(unconfirmed.get("projectModified").getAsBoolean());
+        String next = unconfirmed.get("next").getAsString();
+        assertTrue(next.contains("status") && next.contains("projectModified"));
+        assertTrue(next.contains(".bwproject") && next.contains("Dashboard") && next.contains("dialogOpen"));
+        assertFalse(unconfirmed.has("dialog"));
         sim.fixture.application.child("hasActiveEngine").emit(false);
         assertTrue(
                 !assertUnknown("not_observed", sim.call("project.activateEngine", 150))

@@ -7,8 +7,9 @@ import contextlib
 import importlib
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import partial
 from types import ModuleType
 from typing import TYPE_CHECKING, Any
 
@@ -168,10 +169,20 @@ async def check_probe_output(allow_audible: bool) -> None:
         await asyncio.to_thread(pipewire.require_silent, allow_audible)
 
 
-def probe_recorder(
+ProbeCapture = Callable[[], Awaitable[dict[str, Any]]]
+
+
+@contextlib.asynccontextmanager
+async def probe_capture(
     bridge: Any, args: dict[str, Any], timeout_ms: int, status: dict[str, Any]
-) -> contextlib.AbstractAsyncContextManager[Recorder | None]:
-    return prepare(bridge, args, timeout_ms, status) if mac is not None else contextlib.nullcontext()
+) -> AsyncIterator[ProbeCapture]:
+    """Check the source before edits. PipeWire checks again at capture, Core Audio holds the prepared tap."""
+    if mac is None:
+        await asyncio.to_thread(pipewire.bitwig_outputs)
+        yield partial(capture, bridge, args, timeout_ms)
+    else:
+        async with prepare(bridge, args, timeout_ms, status) as recorder:
+            yield partial(record, bridge, args, timeout_ms, recorder)
 
 
 @contextlib.asynccontextmanager
