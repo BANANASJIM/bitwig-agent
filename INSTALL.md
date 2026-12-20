@@ -57,13 +57,13 @@ bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension
 bitwig-agent-install --mcp-config
 ```
 
-Do not run this user-extension installation with `sudo`. Repeat the explicit copy after upgrading the system package, then reload/restart the controller; the system asset and already-copied user extension are separate files. Avoid leaving a pipx-installed command ahead of the Arch package on `PATH`; choose one Python installation and regenerate MCP configuration from it.
+Do not run this user-extension installation with `sudo`. Repeat the explicit copy after upgrading the system package, then restart Bitwig to load the new extension; the system asset and already-copied user extension are separate files. Avoid leaving a pipx-installed command ahead of the Arch package on `PATH`; choose one Python installation and regenerate MCP configuration from it.
 
 Bitwig is an optional host dependency, not a forced host upgrade. Installing a newer `bitwig-studio` package does not update your copied extension or relax its private version/hash gate. Keep your licensed, compatible host under your control. See [package design and publication boundaries](docs/packaging.md).
 
 ## Release artifacts and integrity
 
-The [vX.Y.Z release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/vX.Y.Z) supplies:
+Choose the [GitHub release](https://github.com/BANANASJIM/bitwig-agent/releases) matching your Python package. Replace `X.Y.Z` below with the version number from its tag, omitting the leading `v`.
 
 - `bitwig_agent-X.Y.Z-py3-none-any.whl`: Python MCP server, diagnostic CLI and installer.
 - `bitwig_agent-X.Y.Z.tar.gz`: Python source distribution.
@@ -84,7 +84,7 @@ bitwig-agent-install --extension ./BitwigAgent.bwextension
 
 ## Custom location and existing installations
 
-Use the installer destination reported for your platform and compare it with Bitwig's configured extension location. Linux defaults to `~/Bitwig Studio/Extensions/`. To use another directory:
+Use the installer destination reported for your platform and compare it with Bitwig's configured extension location. The default is `~/Bitwig Studio/Extensions/` on Linux and `Documents/Bitwig Studio/Extensions/` under your home directory on Windows and macOS. To use another directory:
 
 ```sh
 bitwig-agent-install --destination "/absolute/path/to/Extensions"
@@ -107,7 +107,7 @@ bitwig-agent-install
 
 `pipx upgrade` respects an existing version pin; change that constraint with `pipx install --force bitwig-agent==X.Y.Z` when selecting that release. To switch an older GitHub-wheel installation to PyPI, use `pipx install --force bitwig-agent`, then run `bitwig-agent-install`. For intentional direct-wheel installations, use `pipx install --force <new-wheel-URL>` instead.
 
-Do not upgrade only the Python half. A restore similarly requires both matching versions; an extension backup alone is not a full rollback. Regenerate MCP configuration after replacing or moving the environment, then reload the controller.
+Do not upgrade only the Python half. A restore similarly requires both matching versions; an extension backup alone is not a full rollback. Regenerate MCP configuration after replacing or moving the environment, then restart Bitwig. Verify the loaded `extension.version` and `extension.build` with `bitwig-agent status` and investigate any `extensionMismatch` before writing.
 
 ## Troubleshooting
 

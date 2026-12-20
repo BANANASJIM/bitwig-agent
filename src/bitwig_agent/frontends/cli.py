@@ -208,7 +208,7 @@ def overview() -> str:
             "  Field names are the protocol's (--dryRun, --timeoutMs). Flags and ARGS merge; a repeat is an error.",
             "  A ref field also takes --<kind>=REF (--track, --clip, --device ...) when REF's own kind matches.",
             "Output: stdout is the result as JSON (indented on a terminal, one line in a pipe).",
-            '  stderr is only an error: {"code","reason","message",...}. No colour, no progress.',
+            "  stderr carries errors and warnings, including unknown_field for missing columns.",
             "  Methods with a record list: --format=jsonl|csv|tsv [--fields=a,b.c] prints only the records, one",
             "  per line; other keys stay in the JSON, the exit code follows the outcome; a running handle or an",
             "  error prints as JSON.",

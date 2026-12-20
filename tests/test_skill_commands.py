@@ -292,6 +292,19 @@ def test_reasons_fields_and_enum_values_in_prose_exist(path: Path):
     assert not reasons + fields, f"unknown reasons or enum values {reasons}, unknown fields {fields}"
 
 
+@pytest.mark.parametrize(
+    ("guide", "fmt", "expected"),
+    [("README.md", "tsv", "ref.id\tname\ntrack-1\tBass\n"), ("USAGE.md", "jsonl", '{"ref.id":"track-1"}\n')],
+)
+def test_track_examples_print_the_id_without_warnings(guide, fmt, expected):
+    text = (ROOT / guide).read_text(encoding="utf-8")
+    (example,) = (cmd for cmd in commands(text) if cmd.startswith(f"bitwig-agent tracks list --format={fmt} "))
+    tracks = Result({"tracks": [{"ref": {"id": "track-1"}, "name": "Bass"}]})
+    with mock.patch.object(cli, "run", return_value=tracks):
+        out = asyncio.run(cli.execute(tokens(example)))
+    assert (out.code, out.stdout, out.stderr) == (0, expected, "")
+
+
 def test_the_skill_names_no_removed_entry_point_or_field():
     text = "\n".join(path.read_text(encoding="utf-8") for path in FILES)
     assert sorted(set(STALE.findall(text))) == []
