@@ -65,7 +65,7 @@ Paste the printed JSON into your client's MCP configuration. The command only pr
 
 ## How it works
 
-A controller extension inside Bitwig listens on `127.0.0.1`. The `bitwig-agent` CLI and MCP server send it structured calls and return each result as JSON. A write reports its outcome: `applied`, `not_applied` (nothing changed) or `unknown` (inspect before doing anything else).
+A controller extension inside Bitwig listens on `127.0.0.1`. The `bitwig-agent` CLI and MCP server send it structured calls and return each result as JSON. Read each [write result](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#target-safely-then-read-the-outcome) before continuing. Even a `not_applied` result can include earlier steps that succeeded.
 
 The toolkit carries out calls; it does not plan music on its own. The rare steps it has no method for are left to your agent's own computer use.
 
@@ -88,7 +88,7 @@ The [portable skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills
 
 - **Local only.** The extension listens on unauthenticated `127.0.0.1:61172`; any local process can control Bitwig through it. Never expose or forward it.
 - **Use a disposable project.** Keep backups of anything you care about.
-- **Never blindly retry.** An `unknown` outcome may mean the edit happened. Inspect, then `ack` before the next write. An error means nothing changed.
+- **Never repeat an unknown write.** Stop and inspect the project. A failed configuration with `created: true` already inserted the object. Keep its `ref` to avoid creating a duplicate.
 
 More in [targeting safely](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#target-safely-then-read-the-outcome).
 

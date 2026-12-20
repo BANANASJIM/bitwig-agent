@@ -133,11 +133,11 @@ Use that JSON rather than a bare executable name: GUI clients may not inherit th
 
 ### Writes refused after an unresolved write
 
-An unknown write leaves a hold that refuses further writes in its domain with `pending` / `unresolved`. `status.holds` lists every hold, and the refusal's `next` names the read to inspect with and the id to release: inspect the project, then `ack <id>` (a Grid device hold is re-checked first). Restarting Bitwig does not settle the pending native work; a replaced `.bwextension` is loaded only by a Bitwig restart. See [recovery](PROTOCOL.md#results-errors-and-recovery).
+An unknown write may leave a hold that blocks further writes in its domain with `pending` / `unresolved`. Inspect the affected state using the read named by `next`. Check `bitwig-agent status` for `holds`. After inspection, release only the relevant hold with `ackable: true` using `bitwig-agent ack --id="$HOLD_ID"`. Restarting Bitwig cannot settle the pending native work. See [recovery](PROTOCOL.md#results-errors-and-recovery).
 
 ### `project.save` returns `unknown` / `not_observed`
 
-An open modal dialog in Bitwig, such as **Recover Projects** after a crash, keeps the save from completing, and the extension cannot see the dialog. Close it in Bitwig, check `projectModified`, then save again.
+Stop and keep the response. Check the current project, `projectModified`, the file on disk and any open dialog, including **Save As** or **Recover Projects**. Check the Dashboard visually even if `dialogOpen` is false. The save may still complete. Never resend it or repeat it through the GUI. If the response contains a running job, follow its `next` instead.
 
 ### Controller missing or connection refused
 

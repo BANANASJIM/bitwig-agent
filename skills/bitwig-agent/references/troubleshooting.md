@@ -41,7 +41,7 @@ For silence, tell apart no notes, no generated signal, no track output, no maste
 
 ## Unknown is not a retry condition
 
-Read every write's `outcome`. An error means nothing changed; `unknown` stops the writer, and a timeout can follow an applied change, so it is `unknown` too. A request id is not an idempotency key. Keep the raw responses, intended targets and partial outputs. Do not retry, Undo, delete, reload, restart or replay through the GUI. Read the state, then `ack` the hold; a long export, bounce or save that outlives its wait returns a running handle (exit code 4, not unknown) with a `job` for `jobs get`, which returns its own result. A read does not itself authorize continuing, and an unreleased hold still refuses writes. Meanings: `bitwig-agent help outcomes`, `bitwig-agent help recovery`.
+Read every write's `outcome`. A preflight refusal changes nothing. Stop on `unknown`. A timeout or internal failure during a write can follow a partial change. A request id is not an idempotency key. Keep the raw responses, intended targets and partial outputs. Do not retry, Undo, delete, reload, restart or replay through the GUI. Read the state, then `ack` any matching releasable hold. A long export, bounce or save that outlives its wait returns a running handle (exit code 4, not unknown) with a `job` for `jobs get`, which returns its own result. A read does not itself authorize continuing, and an unreleased hold still refuses writes. Meanings: `bitwig-agent help outcomes`, `bitwig-agent help recovery`.
 
 ## Escalate with evidence
 

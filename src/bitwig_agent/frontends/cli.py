@@ -69,9 +69,9 @@ EXIT_TABLE = (
     "0  success: a read, or outcome applied | already_matched | sent",
     "1  error other than invalid_params/unknown_method, or outcome not_applied (nothing changed, or not every entry)",
     "2  usage: invalid_params or unknown_method; fix the command",
-    "3  outcome unknown: stop, inspect the real state, then ack; never resend",
-    "4  still running: a long job outlived its wait, not an error; follow it with jobs.get <id>",
-    "130  interrupted (Ctrl-C): if a write was in flight its state is unknown; inspect before retrying",
+    "3  outcome unknown: stop, inspect the real state and never resend",
+    "4  still running: a long job outlived its wait, not an error; follow next (usually jobs get --id=ID)",
+    "130  interrupted (Ctrl-C): if a write was in flight its state is unknown; inspect and never resend",
     "141  stdout closed during batch: no further call was sent; the last result was not delivered",
 )
 
@@ -426,7 +426,7 @@ def interrupted(progress: Progress) -> Output:
     method = progress.inflight
     done = f"; {progress.completed} call(s) finished" if progress.completed else ""
     message = (
-        f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state before retrying{done}"
+        f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state and never resend{done}"
         if method
         else f"Interrupted: no write was in flight, nothing changed{done}"
     )
@@ -465,7 +465,7 @@ def at_line(number: int, error: Error) -> Error:
 def pipe_closed(method: str, number: int) -> Output:
     message = (
         f"stdout closed: no further call was sent; line {number} ({method}) ran but its result was not delivered, "
-        "so its outcome is unknown: inspect the real state before retrying"
+        "so its outcome is unknown: inspect the real state and never resend"
     )
     envelope = stopped(method, "not_observed", message)
     payload = envelope.error if isinstance(envelope, Error) else envelope.result
