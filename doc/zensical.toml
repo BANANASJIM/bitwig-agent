@@ -1,0 +1,50 @@
+[project]
+site_name = "Bitwig Agent"
+site_url = "https://bananasjim.github.io/bitwig-agent/"
+site_description = "Use Bitwig Agent to write, arrange and mix music in Bitwig Studio with the CLI or MCP."
+repo_url = "https://github.com/BANANASJIM/bitwig-agent"
+repo_name = "bitwig-agent"
+extra_css = ["style.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Get started" = [
+    { "Connect to Bitwig" = "start.md" },
+    { "Install and update" = "install.md" },
+    { "Get help" = "support.md" }
+  ] },
+  { "Make music" = [
+    { "Workflows" = "usage.md" },
+    { "Recipes" = "recipes.md" },
+    { "Capability map" = "capabilities.md" }
+  ] },
+  { "Reference" = [
+    { "Method index" = "reference/index.md" },
+    { "Protocol" = "protocol.md" },
+    { "Shared types" = "reference/types.md" },
+    { "All guides" = "guides.md" },
+    { "Release notes" = "changelog.md" }
+  ] },
+  { "Contribute" = [
+    { "Contributor guide" = "contributing.md" },
+    { "Architecture" = "architecture.md" },
+    { "Verification" = "verification.md" },
+    { "Platform support" = "name-tables.md" },
+    { "Packaging" = "packaging.md" },
+    { "Security" = "security.md" }
+  ] }
+]
+
+[project.theme]
+font = false
+icon.logo = "lucide/audio-lines"
+features = ["navigation.tabs", "navigation.top", "navigation.tracking", "content.code.copy", "search.highlight"]
+
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Dark mode"
+
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Light mode"

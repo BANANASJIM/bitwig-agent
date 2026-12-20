@@ -1,0 +1,92 @@
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from doc import build
+
+PROTOCOL = """# Protocol
+<!-- BEGIN METHOD REFERENCE -->
+## Method reference
+
+[Read a track](#tracksget)
+
+### `tracks.get`
+
+*read-only · host call*
+
+Uses [TrackRef](#trackref).
+
+### Shared types
+
+#### `TrackRef`
+
+A track.
+
+<!-- END METHOD REFERENCE -->"""
+
+
+def test_public_site_reads_only_explicit_pages_and_preserves_protocol_links(tmp_path, monkeypatch):
+    public = {
+        "PROTOCOL.md": PROTOCOL,
+        "docs/capabilities.md": "[Track](../PROTOCOL.md#tracksget)",
+        "README.md": "[Guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md#usage)",
+    }
+    seen = set()
+
+    def source(name):
+        seen.add(name)
+        return public.get(name, "Example")
+
+    monkeypatch.setattr(build, "public_file", source)
+    build.stage(tmp_path)
+    assert seen == {*build.PAGES, "doc/home.md", "doc/zensical.toml", "doc/style.css"}
+    pages = tmp_path / "docs"
+    assert (pages / "start.md").read_text(encoding="utf-8") == "[Guide](guides.md#usage)"
+    assert (pages / "capabilities.md").read_text(encoding="utf-8") == "[Track](reference/tracksget.md)"
+    method = (pages / "reference/tracksget.md").read_text(encoding="utf-8")
+    assert "`bitwig-agent tracks get`" in method
+    assert "`tracks_get`" in method
+    assert "bitwig-agent help tracks.get" in method
+    assert "[TrackRef](types.md#trackref)" in method
+
+
+def test_site_keeps_examples_intact_and_links_to_repository_files():
+    code = "```sh\necho '[example](../PROTOCOL.md)'\n```\n"
+    page = code + "[Source](../src/tool.py)"
+    assert build.rewrite(page, "docs/recipes.md", "recipes.md", {}) == code + f"[Source]({build.SOURCE}src/tool.py)"
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        r"pattern `^[A-G](#\|b)?-?\d$`",
+        r"pattern `^[A-G](#\|b)?:[a-z_]+$`",
+        "``example `[guide](README.md)` link``",
+        "  ~~~md\n  [guide](README.md)\n  ~~~",
+        "````md\n```sh\n[guide](README.md)\n```\n````",
+        r"\[guide](README.md)",
+        "plain text ](README.md)",
+    ],
+)
+def test_only_markdown_links_are_rewritten(literal):
+    source = literal + "\n[`status`](#status)"
+    result = build.rewrite(source, "PROTOCOL.md", "protocol.md", {"status": "reference/status.md"})
+    assert result == literal + "\n[`status`](reference/status.md)"
+
+
+def test_site_rejects_ambiguous_generated_anchors():
+    duplicate = PROTOCOL.replace("### Shared types", "### `tracksGet`\n\n*read*\n\nText.\n\n### Shared types")
+    with pytest.raises(ValueError, match="ambiguous"):
+        build.split_reference(duplicate)
+
+
+def test_site_rejects_search_results_outside_the_page_list(tmp_path):
+    (tmp_path / "index.html").write_text("OK", encoding="utf-8")
+    data = {"items": [{"location": ""}, {"location": "other/"}]}
+    (tmp_path / "search.json").write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(ValueError, match="Unexpected pages"):
+        build.check_site(tmp_path, {"index.md"})
