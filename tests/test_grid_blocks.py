@@ -189,6 +189,7 @@ async def test_grid_rename_mcp_preserves_unknown_raw_reset_outcome_without_retry
 
 
 async def test_absent_and_explicit_null_connection_fields_stay_distinct(core, host):
+    host.reply = lambda request: {"id": request["id"], "result": {"outcome": "already_matched"}}
     params = {
         **TARGET,
         "targetModuleId": TRACK,
