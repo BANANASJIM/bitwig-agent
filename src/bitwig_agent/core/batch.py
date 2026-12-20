@@ -80,22 +80,13 @@ def remaining(calls: Sequence[Mapping[str, Any]], stop: int) -> str:
 
 
 def next_hint(calls: Sequence[Mapping[str, Any]], stop: int, stopped: Mapping[str, Any]) -> str:
-    """What to do after the stop: the stopping call's own next when it has one, on the entry or on its kept error (a
-    composed call that already created something says not to repeat it; a stale ref names tracks.list), else fix or inspect it; the calls after it were not run."""
+    """Keep the stopping call's recovery instructions and identify any calls that never ran."""
     method, left = calls[stop]["method"], remaining(calls, stop)
-    unknown = stopped.get("outcome") == Outcome.UNKNOWN
-    never = " Never resend it." if unknown else ""
     own = stopped.get("next") or stopped.get("error", {}).get("next")
-    if own:
-        not_run = (
-            f" {left[0].upper()}{left[1:]} {'was' if left.startswith('call ') else 'were'} not run." if left else ""
-        )
-        return f"Call {stop + 1} ({method}) stopped: {own}{never}{not_run}"
-    if unknown:
-        then = f" Then send only {left}." if left else ""
-        return f"Call {stop + 1} ({method}) is unknown: inspect the real state before any further write.{never}{then}"
-    with_rest = f" with {left}" if left else ""
-    return f"Call {stop + 1} ({method}) was not applied: fix it and send it again{with_rest}; the calls before it are done."
+    advice = own or "Inspect this entry and the current state before any further write."
+    never = " Never resend it." if stopped.get("outcome") == Outcome.UNKNOWN else ""
+    not_run = f" {left.capitalize()} {'was' if left.startswith('call ') else 'were'} not run." if left else ""
+    return f"Call {stop + 1} ({method}) stopped: {advice}{never}{not_run}"
 
 
 def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelope]) -> dict[str, Any]:
