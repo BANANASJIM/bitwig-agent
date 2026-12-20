@@ -26,6 +26,12 @@ Bitwig Agent is an independent community project. It is not affiliated with or e
 
 </div>
 
+<section id="watch" aria-labelledby="watch-title">
+  <h2 id="watch-title">Watch Signal Path</h2>
+  <video controls playsinline preload="none" poster="signal-path-poster.jpg" src="signal-path.mp4" aria-labelledby="watch-title" aria-describedby="watch-summary"></video>
+  <p id="watch-summary">This 30-second instrumental shows a 15-track arrangement in Bitwig Studio on Mac. Follow the signal through a Grid patch, automation and audio analysis with Bitwig Agent. <a href="signal-path.mp4">Open the MP4</a>.</p>
+</section>
+
 ## What would you like to do?
 
 <div class="grid cards" markdown>
