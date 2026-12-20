@@ -1,0 +1,69 @@
+# Homebrew recipe for Apple Silicon
+
+**Maintainer preview.** No Homebrew tap has been published. The pins exercise the official [0.7.1 prerelease](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1). That release has no macOS private bindings. Refresh the pins from a release that includes the macOS table before offering this installation route to users.
+
+## Choosing a channel
+
+- [PyPI with pipx](../../INSTALL.md) or [uv tools](https://docs.astral.sh/uv/guides/tools/) works today in an isolated Python environment. Run `bitwig-agent-install` separately for the matching controller.
+- A [project-maintained tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap) can deliver the CLI, MCP server, audio and harmony analysis, and the matching extension together. It needs a reviewed set of Python wheels for each supported architecture and Python version. The recipe currently targets Apple Silicon, macOS 14 or later and Homebrew Python 3.13.
+- A standalone package for users without Python or Homebrew would also need a bundled runtime, its own update path and [signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). That work is outside this recipe.
+
+## Build and test locally
+
+Use a disposable Mac test environment with a short Homebrew prefix, Python 3.13 and no conflicting commands. The standard Apple Silicon prefix is `/opt/homebrew`. In a long custom prefix, Homebrew can fail to fit the relocated Pillow library ID into its Mach-O header. The recipe has been tested in a short isolated prefix on macOS 15.1.1.
+
+Run from the repository root. Start with a fresh local tap directory. Inspect the generated formula before trusting it. These commands do not create a remote repository.
+
+```sh
+formula=local/bitwig-smoke/bitwig-agent
+tap="$(brew --repository)/Library/Taps/local/homebrew-bitwig-smoke"
+mkdir -p "$(dirname "$tap")"
+mkdir "$tap" &&
+  git -C "$tap" init &&
+  mkdir "$tap/Formula" &&
+  python3.13 scripts/homebrew.py > "$tap/Formula/bitwig-agent.rb" &&
+  cat "$tap/Formula/bitwig-agent.rb"
+```
+
+On Homebrew versions that require [explicit trust](https://docs.brew.sh/Manpage), trust only the reviewed formula in the test environment. Then fetch all pinned resources before building with network access disabled for the formula.
+
+```sh
+brew trust --formula "$formula"
+brew fetch --build-from-source "$formula"
+HOMEBREW_FORMULA_BUILD_NETWORK=deny PIP_NO_INDEX=1 brew install --build-from-source "$formula"
+brew test "$formula"
+prefix="$(brew --prefix "$formula")"
+"$prefix/libexec/bin/python" -I scripts/smoke-package.py --expected-version "$(python3.13 -c 'import json; print(json.load(open("packaging/homebrew/wheels.json"))["version"])')"
+```
+
+Homebrew itself may fetch metadata and its own prerequisites. The formula installs only the fetched wheels, using a private environment and `pip --no-index --no-deps`, then runs `pip check`. The smoke script initializes MCP and lists tools without connecting to a running Bitwig instance. No step above copies a controller into Bitwig.
+
+## Refresh the pins
+
+Refresh after a release is published. Keep this separate from tagging and publishing the upstream package. Use a clean directory and the [GitHub CLI](https://cli.github.com/manual/gh_release_download) on the target Mac. Choose the release tag explicitly.
+
+```sh
+tag=v0.7.1
+work=$(mktemp -d)
+gh release download "$tag" --repo BANANASJIM/bitwig-agent --dir "$work" \
+  --pattern '*.whl' --pattern 'BitwigAgent.bwextension' --pattern SHA256SUMS
+wheel="$work/bitwig_agent-${tag#v}-py3-none-any.whl"
+python3.13 -I -m pip --isolated install --dry-run --ignore-installed --only-binary=:all: \
+  --report "$work/report.json" "${wheel}[audio,analysis]"
+python3.13 scripts/homebrew.py --lock-from "$work" > "$work/wheels.json"
+diff -u packaging/homebrew/wheels.json "$work/wheels.json"
+```
+
+Review every new URL, version, digest and platform tag. The [pip report](https://pip.pypa.io/en/stable/cli/pip_install/#installation-report) stays local. The generator verifies both release assets against `SHA256SUMS`, checks their embedded versions and records only hashes and public wheel URLs. Accept a reviewed update by copying `$work/wheels.json` to `packaging/homebrew/wheels.json`, then repeat the installation checks. For a public tap, submit only the generated formula for review in the tap. Check it in a clean Apple Silicon runner before publishing.
+
+## Updating an existing installation
+
+Check `type -a bitwig-agent` first. A pipx or uv command earlier on PATH can hide the Homebrew version. After upgrading the formula, use the same prefix for the CLI, installer and MCP configuration. The controller copy is an explicit user action.
+
+```sh
+prefix="$(brew --prefix "$formula")"
+"$prefix/bin/bitwig-agent-install" --extension "$prefix/share/bitwig-agent/BitwigAgent.bwextension"
+"$prefix/bin/bitwig-agent-install" --mcp-config
+```
+
+The installer keeps a content-addressed backup outside Extensions and refuses a conflicting backup. Restart Bitwig, then run `"$prefix/bin/bitwig-agent" status --detail=full` and check the loaded extension version and any `extensionMismatch` warning. A rollback needs the matching client and controller together.
