@@ -6,6 +6,7 @@ diff-cover reports changed executable lines (Python and Java together) that no t
 No global percentage; native bindings are excluded because only native E2E can run them.
 
   python scripts/coverage-gate.py [--compare-branch origin/main]
+  python scripts/coverage-gate.py --stage {python,java,report}
 """
 
 import argparse
@@ -18,29 +19,49 @@ THRESHOLD = 90
 EXCLUDE = ("**/nativehost/Native*.java", "extension/src/host/**", "tests/**", "extension/src/test/**")
 BUILD = ROOT / "build"
 OUT = BUILD / "coverage"
+PYTHON_XML = OUT / "python.xml"
+JAVA_XML = OUT / "java.xml"
 
 
 def run(*command: object) -> None:
     subprocess.run([str(part) for part in command], cwd=ROOT, check=True)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--compare-branch", default="origin/main")
-    args = parser.parse_args()
-    OUT.mkdir(parents=True, exist_ok=True)
-    python_xml, java_xml, java_exec = OUT / "python.xml", OUT / "java.xml", OUT / "java.exec"
+def python_coverage() -> None:
+    PYTHON_XML.unlink(missing_ok=True)
+    run(sys.executable, "-m", "pytest", "-q", f"--cov-report=xml:{PYTHON_XML}", "--cov")
+
+
+def java_coverage() -> None:
+    java_exec = OUT / "java.exec"
+    JAVA_XML.unlink(missing_ok=True)
     java_exec.unlink(missing_ok=True)
-    run(sys.executable, "-m", "pytest", "-q", f"--cov-report=xml:{python_xml}", "--cov")
     run(sys.executable, "scripts/test-java.py", "--jacoco", java_exec)
     run(
         "java", "-jar", dependency("jacoco-cli"), "report", java_exec,
         "--classfiles", BUILD / "test-classes", "--sourcefiles", ROOT / "extension/src/main/java",
-        "--xml", java_xml, "--quiet",
+        "--xml", JAVA_XML, "--quiet",
     )  # fmt: skip
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--compare-branch", default="origin/main")
+    parser.add_argument("--stage", choices=("all", "python", "java", "report"), default="all")
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    if args.stage in ("all", "python"):
+        python_coverage()
+    if args.stage in ("all", "java"):
+        java_coverage()
+    if args.stage in ("python", "java"):
+        return 0
+    for report in (PYTHON_XML, JAVA_XML):
+        if not report.is_file() or not report.stat().st_size:
+            parser.error(f"Missing or empty coverage report: {report}")
     return subprocess.run(
         [
-            "diff-cover", str(python_xml), str(java_xml),
+            "diff-cover", str(PYTHON_XML), str(JAVA_XML),
             "--compare-branch", args.compare_branch,
             "--fail-under", str(THRESHOLD),
             "--exclude", *EXCLUDE,
