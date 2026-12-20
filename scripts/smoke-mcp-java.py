@@ -57,6 +57,7 @@ public class McpTransportFixture {
         return failed;
       }
       JsonObject result = new JsonObject();
+      if (!specs.get(method).readOnly) result.addProperty("outcome", "already_matched");
       result.addProperty("fixtureOnly", true);
       result.addProperty("method", method);
       result.add("echo", params);

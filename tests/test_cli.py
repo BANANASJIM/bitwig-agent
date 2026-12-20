@@ -40,7 +40,7 @@ def flags(method, params):
 
 async def test_typed_arguments_forward_without_null_defaults(host, monkeypatch):
     monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
-    result = {"status": "dispatched", "verification": {"verified": False}}
+    result = {"outcome": "applied", "verification": "api_readback"}
     host.reply = lambda request: {"id": request["id"], "result": result}
     payload, code = await execute(
         [
@@ -68,6 +68,7 @@ async def test_nested_note_arguments_and_raw_json_are_equivalent(host, monkeypat
         {"beat": 1, "pitch": 64, "velocity": 70},
     ]
     args = {"target": CLIP_REF, "range": {"start": 0, "end": 4}, "notes": notes}
+    host.reply = lambda request: {"id": request["id"], "result": {"outcome": "already_matched"}}
     typed = flags("notes.set", args)
     for argv in [["notes.set", *typed], ["notes.set", json.dumps(args)]]:
         payload, code = await execute(argv)

@@ -139,6 +139,7 @@ async def test_unknown_action_id_preserves_host_rejection(mcp_session, host):
 
 
 async def test_absent_fields_and_explicit_nullable_fields_remain_distinct_over_mcp(core, host):
+    host.reply = lambda request: {"id": request["id"], "result": {"outcome": "already_matched"}}
     response = await core.call_tool("tracks.set", {"target": TRACK_REF, "mute": True})
     assert not response.is_error
     assert host.requests[-1]["params"] == {"target": TRACK_REF, "mute": True}

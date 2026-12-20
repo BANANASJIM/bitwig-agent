@@ -34,7 +34,7 @@ from bitwig_agent.protocol import (
     transport,
 )
 from bitwig_agent.protocol.annotations import resolve
-from bitwig_agent.protocol.base import ToolSpec
+from bitwig_agent.protocol.base import Outcome, ToolSpec
 from bitwig_agent.protocol.capabilities import CAPABILITIES, PARTIAL, check_capabilities
 from bitwig_agent.protocol.refs import ArrangerClipRef, SceneRef, tag
 
@@ -269,6 +269,33 @@ TOOLS: dict[str, ToolSpec] = _collect()
 CLIENT_SIDE = frozenset(name for name, spec in TOOLS.items() if not spec.host)
 COMPOSED = CLIENT_SIDE | {name for name, spec in TOOLS.items() if spec.wire}
 """Methods the client runs itself: the client-side tools, and the host writes it composes with configure steps."""
+
+
+HOST_WRITES = frozenset(
+    name for name, spec in TOOLS.items() if spec.host and not spec.read_only and name != "notes.get"
+)
+"""Completed host writes carry an outcome. notes.get can select a clip, but its successful result is a read."""
+JOB_WRITES = frozenset({"export.audio", "tracks.bounce", "project.save", "project.saveAs"})
+
+
+def validate_host_outcome(method: str, result: dict[str, Any]) -> None:
+    """Reject an unsettled write unless the host returned a running handle for that call."""
+    if method not in HOST_WRITES:
+        return
+    job = result.get("job")
+    if isinstance(job, dict) and job.get("state") == "running":
+        job_id = job.get("id")
+        if (
+            method in JOB_WRITES
+            and job.get("method") == method
+            and isinstance(job_id, str)
+            and job_id.strip()
+            and "outcome" not in result
+        ):
+            return
+        raise ValueError(f"{method} returned an invalid running job")
+    if result.get("outcome") not in tuple(Outcome):
+        raise ValueError(f"{method} returned a missing or invalid write outcome")
 
 
 MAX_SUGGESTIONS = 3
