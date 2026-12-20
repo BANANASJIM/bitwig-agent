@@ -7,6 +7,7 @@ process start time to the `Starting application` headers.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import json
@@ -17,6 +18,8 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+from bitwig_agent import mac_processes
 
 MAX_READ = 64 * 1024 * 1024
 CHUNK = 1024 * 1024
@@ -198,11 +201,13 @@ def choose_section(
     if started:
         near = [h for h in sections if abs(h[2] - started) <= START_TOLERANCE]
         if near:
+            if sys.platform == "darwin" and len(near) > 1:
+                reasons.append("multiple Bitwig start headers within 120 s of the process start")
             chosen, method = min(near, key=lambda h: abs(h[2] - started)), "pid_start_time"
         else:
             reasons.append("no log start header within 120 s of the instance's process start")
     else:
-        reasons.append(instance_error or "instance start time unavailable (non-Linux or no pid)")
+        reasons.append(instance_error or "instance start time unavailable")
     if chosen is None and sections:
         chosen = sections[-1]
     if chosen is None:
@@ -263,10 +268,15 @@ async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
         }
 
     instance, instance_error = await read_instance(client, timeout_ms)
-    started = process_start(instance.get("pid") if isinstance(instance, dict) else None)
+    identity = instance if isinstance(instance, dict) else {}
+    if sys.platform == "darwin":
+        started, procs = await asyncio.to_thread(mac_processes.snapshot, identity.get("pid"), identity.get("parentPid"))
+    else:
+        started, procs = process_start(identity.get("pid")), bitwig_processes()
 
     size = path.stat().st_size
-    target = started + START_TOLERANCE if started else None
+    threshold = -START_TOLERANCE if sys.platform == "darwin" else START_TOLERANCE
+    target = started + threshold if started else None
 
     def done(view: bytes) -> bool:
         times = [t for t in (header_time(m.group(0)) for m in HEADER.finditer(view)) if t]
@@ -288,9 +298,9 @@ async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
         reasons.append(
             f"{len(later)} later Bitwig start(s) in the same log; their lines may interleave with this instance's"
         )
-    procs = bitwig_processes()
     if procs and procs > 1:
-        reasons.append(f"{procs} Bitwig processes running")
+        label = "instances" if sys.platform == "darwin" else "processes"
+        reasons.append(f"{procs} Bitwig {label} running")
     if capped:
         reasons.append("log larger than the read cap; older sections were not searched")
 
@@ -308,7 +318,7 @@ async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
         "window": window,
         "events": events[-max_events:],
         "summary": summary,
-        "marker": encode_marker(chosen[0], chosen[1], end) if chosen else None,
+        "marker": encode_marker(chosen[0], chosen[1], sec_end) if chosen else None,
         "dialogs": DIALOG_NOTE,
         "attribution": {
             "method": method,
