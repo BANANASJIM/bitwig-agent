@@ -267,6 +267,25 @@ def test_errors_opening_control_and_busy_helper(helper, tmp_path, monkeypatch):
         take(tmp_path)
 
 
+def test_missing_control_socket_refuses_route_and_capture_before_launch(helper, monkeypatch, tmp_path):
+    monkeypatch.delattr(coreaudio.socket, "AF_UNIX")
+    for attempt in (lambda: route("silent"), lambda: take(tmp_path, allowAudible=True)):
+        with pytest.raises(BridgeError) as error:
+            attempt()
+        assert error.value.error["reason"] == "unsupported_platform"
+    assert not helper.launches
+    assert not helper.command
+
+
+def test_missing_user_id_refuses_private_storage_before_creation(monkeypatch, tmp_path):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    path = tmp_path / "audio"
+    with pytest.raises(BridgeError) as error:
+        mac_app._private(path)
+    assert error.value.error["reason"] == "unsupported_platform"
+    assert not path.exists()
+
+
 def test_private_storage(monkeypatch):
     path = MagicMock()
     monkeypatch.setattr(os, "getuid", lambda: 100, raising=False)

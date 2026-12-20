@@ -324,3 +324,9 @@ def test_mac_no_status_pid_never_invokes_ps(monkeypatch):
     monkeypatch.setattr(mac_processes.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected ps"))
     for pid, parent in ((None, None), (101, None), (True, 100), (101, 101)):
         assert mac_processes.snapshot(pid, parent) == (None, None)
+
+
+def test_mac_unavailable_user_id_never_invokes_ps(monkeypatch):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setattr(mac_processes.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected ps"))
+    assert mac_processes.snapshot(101, 100) == (None, None)

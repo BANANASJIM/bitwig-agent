@@ -4,10 +4,16 @@ import os
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from datetime import datetime
 
 STUDIO = ".app/Contents/MacOS/BitwigStudio"
 ELAPSED = re.compile(r"(?:(?:(\d+)-)?(\d+):)?([0-5]\d):([0-5]\d)")
+
+
+def current_user_id() -> int | None:
+    getuid: Callable[[], int] | None = getattr(os, "getuid", None)
+    return getuid() if getuid is not None else None
 
 
 def _elapsed(value: str) -> int:
@@ -22,8 +28,11 @@ def snapshot(pid: object, parent: object) -> tuple[datetime | None, int | None]:
     if type(pid) is not int or type(parent) is not int or pid <= 1 or parent <= 1 or pid == parent:
         return None, None
     try:
+        uid = current_user_id()
+        if uid is None:
+            return None, None
         result = subprocess.run(
-            ["/bin/ps", "-U", str(os.getuid()), "-ww", "-o", "pid=,ppid=,etime=,comm="],
+            ["/bin/ps", "-U", str(uid), "-ww", "-o", "pid=,ppid=,etime=,comm="],
             capture_output=True,
             check=True,
             timeout=2,
