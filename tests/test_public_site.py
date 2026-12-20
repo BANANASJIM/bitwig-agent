@@ -71,6 +71,14 @@ def test_public_site_reads_only_explicit_pages_and_preserves_protocol_links(tmp_
     assert "[TrackRef](types.md#trackref)" in method
 
 
+def test_nested_page_rewrites_linked_image_and_caption_relative_to_page():
+    poster = f"{build.RAW}.github/assets/signal-path.jpg"
+    text = f"[![Watch]({poster}) caption]({build.HOME}#watch)"
+    assert build.rewrite(text, "PROTOCOL.md", "reference/tracksget.md", {}) == (
+        "[![Watch](../signal-path.jpg) caption](../index.md#watch)"
+    )
+
+
 def test_site_keeps_examples_intact_and_links_to_repository_files():
     code = "```sh\necho '[example](../PROTOCOL.md)'\n```\n"
     page = code + "[Source](../src/tool.py)"
@@ -87,6 +95,8 @@ def test_site_keeps_examples_intact_and_links_to_repository_files():
         "````md\n```sh\n[guide](README.md)\n```\n````",
         r"\[guide](README.md)",
         "plain text ](README.md)",
+        "plain text (foo)](README.md)",
+        r"\[![img](a.png)](README.md)",
         f"![Other]({build.RAW}.github/assets/unlisted.jpg)",
     ],
 )

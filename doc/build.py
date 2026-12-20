@@ -23,6 +23,7 @@ MEDIA = (
     ".github/assets/signal-path-poster.jpg",
     ".github/assets/signal-path.mp4",
 )
+SITE_URLS = {HOME: "index.md", **{RAW + asset: Path(asset).name for asset in MEDIA}}
 PAGES = {
     "README.md": "start.md",
     "INSTALL.md": "install.md",
@@ -44,7 +45,8 @@ METHOD = re.compile(r"^### `([A-Za-z0-9.]+)`$", re.MULTILINE)
 MARKDOWN = re.compile(
     r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^[ \t]*(?P=fence)[ \t]*$"
     r"|(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
-    r"|(?P<label>(?<!\\)\[[^\[\]\n]*\]|(?<=\))\])\((?P<path>[^\s)#]*)(?P<fragment>#[^\s)]+)?\)",
+    r"|(?P<label>\\?\[(?:[^\[\]\n]|!\[[^\[\]\n]*\]\([^\s)]*\))*\])"
+    r"\((?P<path>[^\s)#]*)(?P<fragment>#[^\s)]+)?\)",
     flags=re.MULTILINE | re.DOTALL,
 )
 
@@ -90,24 +92,14 @@ def split_reference(text: str) -> tuple[dict[str, str], dict[str, str]]:
     return pages, anchors
 
 
-def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
-    if source == "README.md":
-        first, _, rest = text.partition("\n\n")
-        if rest and first.startswith("<p ") and LOGO in first and first.endswith("</p>"):
-            text = rest
-
-    def resolve(match: re.Match[str]) -> str:
-        if not match["label"]:
-            return match[0]
-        label, path, fragment = match["label"], match["path"], match["fragment"] or ""
-        if path == HOME and fragment:
-            return f"{label}(index.md{fragment})"
-        if path.startswith(RAW) and path.removeprefix(RAW) in MEDIA:
-            return f"{label}({Path(path).name})"
+def destination(path: str, fragment: str, source: str, page: str, anchors: dict[str, str]) -> str:
+    if path in SITE_URLS:
+        dest = SITE_URLS[path] + fragment
+    else:
         if path.startswith(SOURCE):
             target = path.removeprefix(SOURCE)
         elif "://" in path or path.startswith("mailto:"):
-            return match[0]
+            return path + fragment
         elif path:
             target = posixpath.normpath(posixpath.join(posixpath.dirname(source), path))
         else:
@@ -117,8 +109,24 @@ def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
         elif target in PAGES:
             dest = PAGES[target] + fragment
         else:
-            return f"{label}({SOURCE}{target}{fragment})"
-        return f"{label}({posixpath.relpath(dest, posixpath.dirname(page))})"
+            return SOURCE + target + fragment
+    return posixpath.relpath(dest, posixpath.dirname(page))
+
+
+def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
+    if source == "README.md":
+        first, _, rest = text.partition("\n\n")
+        if rest and first.startswith("<p ") and LOGO in first and first.endswith("</p>"):
+            text = rest
+
+    def resolve(match: re.Match[str]) -> str:
+        if not match["label"] or match["label"].startswith("\\"):
+            return match[0]
+        label, path, fragment = match["label"], match["path"], match["fragment"] or ""
+        if "![" in label:
+            label = "[" + MARKDOWN.sub(resolve, label[1:-1]) + "]"
+        dest = destination(path, fragment, source, page, anchors)
+        return f"{label}({dest})"
 
     return MARKDOWN.sub(resolve, text)
 
