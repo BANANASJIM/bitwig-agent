@@ -9,8 +9,12 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** devices.get/set/select/catalog against a simulated host; never evidence of native Bitwig behavior. */
 public final class DeviceModuleTest {
@@ -112,6 +116,31 @@ public final class DeviceModuleTest {
         } catch (java.io.IOException error) {
             throw new AssertionError(error);
         }
+    }
+
+    @Test
+    void catalogUsesTheMacAppBundleForFactoryDevicesAndTexts(@TempDir Path home) throws IOException {
+        Path app = home.resolve("Applications/Bitwig Studio.app");
+        Path resources = app.resolve("Contents/Resources");
+        Path device =
+                Files.createDirectories(resources.resolve("Library/devices")).resolve("Poly Grid.bwdevice");
+        Files.createFile(device);
+        Path texts = Files.createDirectories(resources.resolve("localization"));
+        Files.writeString(
+                texts.resolve("Device-descriptions-resources.properties"),
+                "#the_grid.\ndevice.poly_grid.desc=Modular synth\n");
+        Files.writeString(texts.resolve("Categories-resources.properties"), "The\\ Grid=The Grid\n");
+        JsonObject catalog = DeviceModule.catalog(app.toString());
+        assertTrue(catalog.get("supported").getAsBoolean());
+        assertTrue(catalog.get("textsAvailable").getAsBoolean());
+        JsonArray rows =
+                DeviceModule.filtered(catalog, params("category", "The Grid")).getAsJsonArray("devices");
+        assertEquals(1, rows.size());
+        JsonObject row = rows.get(0).getAsJsonObject();
+        assertEquals("Poly Grid", row.get("name").getAsString());
+        assertEquals("Modular synth", row.get("description").getAsString());
+        assertEquals(
+                device.toString(), row.getAsJsonObject("insert").get("path").getAsString());
     }
 
     @Test

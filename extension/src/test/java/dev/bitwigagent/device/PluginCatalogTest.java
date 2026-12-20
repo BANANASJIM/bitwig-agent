@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Plug-in rows from Bitwig's plug-in caches. The fixtures under tests/fixtures/plugin-settings/cache are records cut
@@ -33,7 +34,7 @@ public final class PluginCatalogTest {
     private static JsonObject read(Path settings) {
         JsonObject result = new JsonObject();
         result.add("devices", new JsonArray());
-        PluginCatalog.addRows(settings, result);
+        new PluginCatalog(settings.resolve("cache"), false).addRows(result);
         return result;
     }
 
@@ -176,21 +177,45 @@ public final class PluginCatalogTest {
     }
 
     @Test
-    void settingsDirectoryFollowsBitwigPerPlatform() {
+    void cacheDirectoryFollowsBitwigPerPlatform() {
         Map<String, String> none = Map.of();
-        assertEquals(Path.of("/h", ".BitwigStudio"), PluginCatalog.settings(none, "Linux", "/h"));
         assertEquals(
-                Path.of("/h", ".BitwigBeta"),
-                PluginCatalog.settings(Map.of("BITWIG_USER_SETTINGS_DIR", "Bitwig Beta"), "Linux", "/h"));
+                Path.of("/h", ".BitwigStudio", "cache"), PluginCatalog.forPlatform(none, "Linux", "amd64", "/h").cache);
         assertEquals(
-                Path.of("/h", ".BitwigStudio"),
-                PluginCatalog.settings(Map.of("BITWIG_USER_SETTINGS_DIR", ""), "Linux", "/h"));
+                Path.of("/h", ".BitwigBeta", "cache"),
+                PluginCatalog.forPlatform(Map.of("BITWIG_USER_SETTINGS_DIR", "Bitwig Beta"), "Linux", "amd64", "/h")
+                        .cache);
         assertEquals(
-                Path.of("/h", "Library", "Application Support", "Bitwig", "Bitwig Studio"),
-                PluginCatalog.settings(none, "Mac OS X", "/h"));
+                Path.of("/h", ".BitwigStudio", "cache"),
+                PluginCatalog.forPlatform(Map.of("BITWIG_USER_SETTINGS_DIR", ""), "Linux", "amd64", "/h").cache);
         assertEquals(
-                Path.of("/local", "Bitwig Studio"),
-                PluginCatalog.settings(Map.of("LOCALAPPDATA", "/local"), "Windows 11", "/h"));
+                Path.of("/local", "Bitwig Studio", "cache"),
+                PluginCatalog.forPlatform(Map.of("LOCALAPPDATA", "/local"), "Windows 11", "amd64", "/h").cache);
+    }
+
+    @Test
+    void macReadsOnlyItsOwnVstArchitectureAndSharesClap(@TempDir Path home) throws IOException {
+        Path cache = Files.createDirectories(home.resolve("Library/Caches/Bitwig"));
+        Path source = SETTINGS.resolve("cache");
+        Files.copy(source.resolve("clap-metadata-13"), cache.resolve("clap-metadata-13"));
+        Files.copy(source.resolve("vst-metadata-27"), cache.resolve("vst-metadata-arm64-27"));
+        Files.copy(source.resolve("vst3-metadata-11"), cache.resolve("vst3-metadata-arm64-11"));
+        Files.createFile(cache.resolve("vst3-metadata-11"));
+        JsonObject factory = new JsonObject();
+        factory.add("devices", new JsonArray());
+        for (String arch : List.of("aarch64", "arm64")) {
+            JsonObject arm = DeviceModule.withPlugins(
+                    factory, PluginCatalog.forPlatform(Map.of(), "Mac OS X", arch, home.toString()));
+            assertEquals(cache.toString(), arm.get("pluginCache").getAsString());
+            assertEquals(5, arm.getAsJsonArray("devices").size());
+            assertFalse(arm.has("pluginCacheUnreadable"));
+        }
+        JsonObject intel = DeviceModule.withPlugins(
+                factory, PluginCatalog.forPlatform(Map.of(), "Mac OS X", "x86_64", home.toString()));
+        assertEquals(2, intel.getAsJsonArray("devices").size());
+        assertEquals(
+                "vst3-metadata-11",
+                intel.getAsJsonArray("pluginCacheUnreadable").get(0).getAsString());
     }
 
     @Test
@@ -203,7 +228,7 @@ public final class PluginCatalogTest {
         delay.addProperty("category", "Delay");
         rows.add(delay);
         factory.add("devices", rows);
-        JsonObject all = DeviceModule.withPlugins(factory, SETTINGS);
+        JsonObject all = DeviceModule.withPlugins(factory, new PluginCatalog(SETTINGS.resolve("cache"), false));
         assertEquals(6, all.getAsJsonArray("devices").size());
         assertEquals(1, factory.getAsJsonArray("devices").size(), "the cached factory catalog is not modified");
         assertEquals(

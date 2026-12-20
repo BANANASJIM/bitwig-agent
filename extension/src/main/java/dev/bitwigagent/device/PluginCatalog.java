@@ -15,33 +15,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * The VST2, VST3 and CLAP plug-ins Bitwig found in its last scan, read from the plug-in metadata caches it keeps in
- * its user settings directory ({@code cache/vst-metadata-27}, {@code vst3-metadata-11}, {@code clap-metadata-13}).
- *
- * <p>The format is Bitwig's own and unpublished. The record layout, the serialization field ids and their names were
- * read from bitwig.jar 6.1.4 and 6.1.7, and the scanned-record branch parses every cache file found on a Linux x64
- * machine. The failed-record branch (scan error string) comes from the jar's reader only; no real file with a failed
- * record has been seen. The file names are the Linux x64 ones: on Apple Silicon Bitwig names the VST caches
- * {@code vst-metadata-arm64-27} and {@code vst3-metadata-arm64-11}, which are not read (only CLAP rows appear there),
- * and the Windows {@code *-dpi-aware-cache} files are not read either. A file whose header version differs from the
- * number in its name is not read.
- *
- * <ul>
- *   <li>file: u32 cache format version, then records to the end of the file;
- *   <li>record: string path, i64 last modified, i64 size, bool failed, then the scan error string when failed, else
- *       a u32-length {@code BtWg} object blob;
- *   <li>string: u32 count; with the high bit set, count UTF-16 big-endian units, else count bytes of one char each;
- *   <li>blob: 44-byte header ({@code BtWg}, 36 hex digits, u32 4), string {@code meta}, u32 0 (no meta entries in
- *       any observed cache), one separator byte, then the root object: u32 class id, fields (u32 id, type byte,
- *       value) up to u32 0.
- * </ul>
- */
 final class PluginCatalog {
-    /** Insert kind, Bitwig's cache file for it and the cache format version in its name and header. */
-    private static final Object[][] CACHES = {
-        {"vst2", "vst-metadata-27", 27}, {"vst3", "vst3-metadata-11", 11}, {"clap", "clap-metadata-13", 13}
-    };
+    final Path cache;
+    private final String vstArch;
 
     private static final int PLUGINS = 4727,
             DEVICE_CATEGORY = 995,
@@ -51,45 +27,49 @@ final class PluginCatalog {
             CLAP_DEVICE_ID = 11972;
     private static final int BLOB_HEADER = 44, LIST_END = 3;
 
-    private PluginCatalog() {}
+    PluginCatalog(Path cache, boolean armVst) {
+        this.cache = cache;
+        vstArch = armVst ? "arm64-" : "";
+    }
 
-    /**
-     * Bitwig's user settings directory, as bitwig.jar resolves it: the name is {@code BITWIG_USER_SETTINGS_DIR} or
-     * "Bitwig Studio", under ~/Library/Application Support/Bitwig on macOS, under Local AppData on Windows (Bitwig
-     * reads the "Local AppData" shell folder from the registry; {@code LOCALAPPDATA} names the same folder), and
-     * ~/.name without spaces on Linux.
-     */
-    static Path settings(Map<String, String> env, String os, String home) {
+    static PluginCatalog forPlatform(Map<String, String> env, String os, String arch, String home) {
+        if (os.startsWith("Mac"))
+            return new PluginCatalog(
+                    Path.of(home, "Library/Caches/Bitwig"), arch.equals("aarch64") || arch.equals("arm64"));
         String name = env.getOrDefault("BITWIG_USER_SETTINGS_DIR", "");
         if (name.isEmpty()) name = "Bitwig Studio";
-        if (os.startsWith("Mac")) return Path.of(home, "Library", "Application Support", "Bitwig", name);
-        if (os.startsWith("Windows")) return Path.of(env.get("LOCALAPPDATA"), name);
-        return Path.of(home, "." + name.replace(" ", ""));
+        Path settings = os.startsWith("Windows")
+                ? Path.of(env.get("LOCALAPPDATA"), name)
+                : Path.of(home, "." + name.replace(" ", ""));
+        return new PluginCatalog(settings.resolve("cache"), false);
     }
 
-    static Path settings() {
-        return settings(System.getenv(), System.getProperty("os.name"), System.getProperty("user.home"));
+    static PluginCatalog current() {
+        return forPlatform(
+                System.getenv(),
+                System.getProperty("os.name"),
+                System.getProperty("os.arch"),
+                System.getProperty("user.home"));
     }
 
-    /**
-     * Adds a row per scanned plug-in to {@code devices} ({@code insert} as devices.insert takes it) and a row without
-     * {@code insert} per file whose scan failed; names the cache files that could not be read in {@code result}.
-     */
-    static void addRows(Path settings, JsonObject result) {
-        Path cache = settings.resolve("cache");
+    void addRows(JsonObject result) {
         result.addProperty("pluginCache", cache.toString());
         JsonArray unreadable = new JsonArray();
-        for (Object[] format : CACHES) {
-            String file = (String) format[1];
-            try {
-                result.getAsJsonArray("devices").addAll(read(cache.resolve(file), (String) format[0], (int) format[2]));
-            } catch (NoSuchFileException error) {
-                // Bitwig has not scanned any plug-in of this format
-            } catch (IOException error) {
-                unreadable.add(file);
-            }
-        }
+        JsonArray rows = result.getAsJsonArray("devices");
+        add(rows, unreadable, "vst2", "vst-metadata-" + vstArch, 27);
+        add(rows, unreadable, "vst3", "vst3-metadata-" + vstArch, 11);
+        add(rows, unreadable, "clap", "clap-metadata-", 13);
         if (unreadable.size() > 0) result.add("pluginCacheUnreadable", unreadable);
+    }
+
+    private void add(JsonArray rows, JsonArray unreadable, String kind, String prefix, int version) {
+        String file = prefix + version;
+        try {
+            rows.addAll(read(cache.resolve(file), kind, version));
+        } catch (NoSuchFileException ignored) {
+        } catch (IOException error) {
+            unreadable.add(file);
+        }
     }
 
     /** Every row of one cache file; nothing from a file that does not read to its end. */
