@@ -18,8 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import capabilities as generator
 
 HASHES = contract_hashes()
-JARS = {entry["version"]: entry["jarSha256"] for entry in reversed(shared("host"))}
-HOST_JARS = {(entry["version"], entry["jarSha256"]) for entry in shared("host")}
+JARS = {(entry["version"], entry["platform"]): entry["jarSha256"] for entry in shared("host")}
 HEADLINE = headline_host()
 VERSION = HEADLINE.split()[0]
 TITLES = {capability.title: capability.id for capability in TAXONOMY}
@@ -34,7 +33,7 @@ def record(checks, *, version=VERSION, platform="linux", jar=None, date="2026-11
         {
             "format": 1,
             "date": date,
-            "host": {"version": version, "jarSha256": jar or JARS[version], "platform": platform},
+            "host": {"version": version, "jarSha256": jar or JARS[version, platform], "platform": platform},
             "extension": {"commit": "2e1bd8c9", "build": "2e1bd8c9+dev"},
             "checks": checks,
             "evidence": "run-1",
@@ -131,15 +130,15 @@ def test_a_verdict_goes_stale_when_a_tagged_methods_contract_changes_or_was_neve
 
 def test_a_verdict_on_a_jar_no_longer_supported_or_another_platform_does_not_count():
     unknown_jar = gap([record([check("project.save")], jar="f" * 64)], "project.save")
-    assert unknown_jar.reason == "stale: host jar not in host.json"
+    assert unknown_jar.reason == "stale: version, platform and jar do not match host.json"
     verdicts = Verdicts(
         [
-            record([check("project.save")], platform="windows"),
+            record([check("project.save")], version="6.1.10", platform="windows"),
             record([check("project.save")], version="6.1.4"),
         ]
     )
     standing = next(s for s in verdicts.standings() if s.capability.id == "project.save")
-    assert standing.verified_on == (f"{VERSION} windows", "6.1.4 linux")
+    assert standing.verified_on == ("6.1.10 windows", "6.1.4 linux")
     assert "project.save" in {g.capability.id for g in verdicts.gaps(HEADLINE)}
 
 
@@ -163,7 +162,7 @@ def test_the_queue_lists_every_available_or_partial_unverified_capability_common
 
 NOT_VERIFIED_ON_HEADLINE = {
     "project.save": record([check("project.save")], version="6.1.4"),
-    "project.save-as": record([check("project.save-as")], platform="windows"),
+    "project.save-as": record([check("project.save-as")], version="6.1.10", platform="windows"),
     "arrange.tracks.group": record([check("arrange.tracks.group")], jar="f" * 64),
     "devices.sidechain": record([check("devices.sidechain", **{"devices.sidechain.set": "sha256:" + "0" * 64})]),
     "project.export-audio": record([check("project.export-audio", "fail")], date="2026-11-28"),
@@ -195,7 +194,7 @@ def test_the_map_never_claims_verified_without_a_current_pass_for_every_tagged_m
             c.capability == capability
             and c.result == "pass"
             and (r.host.version, r.host.platform) == (VERSION, "linux")
-            and (r.host.version, r.host.jarSha256) in HOST_JARS
+            and r.host.jarSha256 == JARS[VERSION, "linux"]
             and all(c.methods.get(name) == HASHES[name] for name in tagged(capability))
             for r in records
             for c in r.checks
@@ -265,3 +264,24 @@ def test_status_cell_names_a_none_row_and_another_platform():
 
     assert cell("none", []) == "○ no"
     assert cell("full", ["6.1.4 macos", "6.1.10 linux"]) == "● 6.1.10 · 6.1.4 macOS"
+
+
+@pytest.mark.parametrize("platform", ["macos", "windows"])
+def test_linux_jar_cannot_be_relabelled(platform):
+    wrong = record([check("project.save")], version="6.1.10", platform=platform, jar=JARS["6.1.10", "linux"])
+    assert not Verdicts([wrong]).passes("project.save", f"6.1.10 {platform}")
+
+
+def test_headline_ignores_newer_versions_on_other_platforms(monkeypatch):
+    hosts = [*shared("host"), {"version": "99.0", "platform": "macos"}]
+    monkeypatch.setattr("bitwig_agent.protocol.verification.shared", lambda _: hosts)
+    assert headline_host() == HEADLINE
+
+
+@pytest.mark.parametrize("platform", ["macos", "windows"])
+def test_native_pass_counts_only_on_its_own_platform(platform):
+    native = record([check("project.save")], version="6.1.10", platform=platform)
+    verdicts = Verdicts([native])
+    assert verdicts.passes("project.save", f"6.1.10 {platform}")
+    assert not verdicts.passes("project.save", HEADLINE)
+    assert f"**Verified on Bitwig {VERSION} (Linux): 0 of" in render([native])
