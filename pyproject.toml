@@ -46,6 +46,7 @@ exclude = [
     "/packaging",
     "/tests/test_aur_workflow.py",
     "/tests/test_coverage_gate.py",
+    "/tests/test_homebrew.py",
     "/tests/test_release.py",
 ]
 
