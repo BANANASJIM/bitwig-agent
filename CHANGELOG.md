@@ -6,8 +6,14 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- Best-effort private features on macOS for Bitwig Studio 6.1.10 only. The extension selects the macOS name table by the exact SHA-256 of the loaded `bitwig.jar`. The 0.7.1 release lacks this table.
+
 ### Fixed
 
+- `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
+- On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
 - On Linux, ambiguous Bitwig output names now stop recording and route changes before any link is touched. An invalid saved route is preserved for inspection, including a row for a different application.
 - `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.
 - Audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` on Windows now prepend `<sys.prefix>\Library\bin` to `PATH` before loading `soundfile` so unactivated conda/pixi MCP launches find `libsndfile.dll`, and report native audio library load errors (`OSError`) as `unsupported_platform` instead of an unhandled MCP internal error.

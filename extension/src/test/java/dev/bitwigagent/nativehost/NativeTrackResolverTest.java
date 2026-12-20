@@ -60,7 +60,8 @@ public final class NativeTrackResolverTest {
         String version = inspected.get("version").getAsString();
         String names = inspected.get("names").getAsString();
         NativeHost runtime = new NativeHost(isolatedHost(jar, names), version, () -> {});
-        assertTrue(runtime.access().gateError() == null, "inspected jar passes the exact version and SHA-256 gate");
+        assertNull(
+                runtime.access().gateError(), "Check that the inspected jar has its sibling jars including libs.jar");
         JsonObject members = SharedData.read(names).getAsJsonObject("members");
         List<String> differ = new ArrayList<>(), compared = new ArrayList<>();
         runtime.onBound((key, descriptor) -> {

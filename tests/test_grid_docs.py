@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -128,6 +129,31 @@ def test_missing_install_is_an_actionable_error(tmp_path, monkeypatch):
     monkeypatch.setenv("BITWIG_INSTALLATION_ROOT", str(tmp_path))
     with pytest.raises(grid_docs.DocsUnavailable, match="installationRoot"):
         grid_docs.get_docs()
+
+
+def test_macos_prefers_the_bundled_version_then_falls_back_to_the_standard_app(tmp_path, monkeypatch):
+    monkeypatch.delenv("BITWIG_INSTALLATION_ROOT")
+    monkeypatch.setattr(grid_docs.sys, "platform", "darwin")
+    monkeypatch.setattr(grid_docs, "MAC_APPLICATIONS", tmp_path)
+    monkeypatch.setattr(grid_docs, "host_version", lambda: "9.8.7")
+    for name in ("Bitwig Studio.app", "Bitwig Studio 9.8.7.app"):
+        for parent in (tmp_path, Path.home() / "Applications"):
+            directory = parent / name / "Contents/Resources/localization"
+            directory.mkdir(parents=True)
+            (directory / "Module-descriptions-resources.properties").touch()
+            assert grid_docs.localization_dir() == directory
+
+
+def test_macos_resource_overrides_take_precedence(root, monkeypatch):
+    app = root / "Custom.app"
+    directory = app / "Contents/Resources/localization"
+    directory.mkdir(parents=True)
+    (directory / "Module-descriptions-resources.properties").touch()
+    monkeypatch.setenv("BITWIG_API_JAR", str(app / "Contents/Java/bitwig.jar"))
+    assert grid_docs.localization_dir(app) == directory
+    assert grid_docs.localization_dir() == root / "resources/localization"
+    monkeypatch.delenv("BITWIG_INSTALLATION_ROOT")
+    assert grid_docs.localization_dir() == directory.resolve()
 
 
 def test_argument_validation():

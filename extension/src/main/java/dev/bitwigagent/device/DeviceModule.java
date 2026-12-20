@@ -85,7 +85,7 @@ public final class DeviceModule implements HostModule {
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         if (method.equals("devices.catalog")) {
-            op.result.complete(filtered(withPlugins(deviceCatalog, PluginCatalog.settings()), p));
+            op.result.complete(filtered(withPlugins(deviceCatalog, PluginCatalog.current()), p));
             return;
         }
         JsonObject target = p.getAsJsonObject("target");
@@ -284,9 +284,9 @@ public final class DeviceModule implements HostModule {
      * The cached factory catalog plus the plug-ins of Bitwig's last scan, read again on every call so a rescan shows
      * up without restarting the extension.
      */
-    static JsonObject withPlugins(JsonObject factory, Path settings) {
+    static JsonObject withPlugins(JsonObject factory, PluginCatalog plugins) {
         JsonObject result = factory.deepCopy();
-        PluginCatalog.addRows(settings, result);
+        plugins.addRows(result);
         return result;
     }
 
@@ -341,13 +341,16 @@ public final class DeviceModule implements HostModule {
             Path root = (given.isAbsolute() ? given : base.resolve(given))
                     .toAbsolutePath()
                     .normalize();
-            Path directory = root.resolve("Library").resolve("devices").normalize();
+            Path bundle = root.resolve("Contents/Resources");
+            boolean bundled = Files.isDirectory(bundle);
+            Path directory = (bundled ? bundle : root).resolve("Library/devices");
             if (!given.isAbsolute() && !Files.isDirectory(directory)) {
                 result.addProperty("supported", false);
                 result.addProperty("reason", "Resolved installationRoot does not contain a Library/devices directory.");
                 return result;
             }
-            DeviceTexts texts = DeviceTexts.read(root.resolve("resources").resolve("localization"));
+            Path resources = bundled ? bundle : root.resolve("resources");
+            DeviceTexts texts = DeviceTexts.read(resources.resolve("localization"));
             java.util.List<Path> files = new java.util.ArrayList<>();
             try (java.util.stream.Stream<Path> stream =
                     Files.isDirectory(directory) ? Files.list(directory) : java.util.stream.Stream.<Path>empty()) {
