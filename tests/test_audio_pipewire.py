@@ -188,9 +188,115 @@ def test_silent_then_restore_relinks_exactly(pw):
 def test_other_applications_are_never_touched(pw):
     route("silent")
     route("restore")
-    touched = [c for c in pw.calls if c[0] == "pw-link" and c[1] != "-l"]
+    touched = [c for c in pw.calls if c[0] == "pw-link" and c[1] not in {"-l", "-o"}]
     assert touched
     assert all(any(p.startswith("Bitwig Studio:") for p in c) for c in touched)
+
+
+@pytest.fixture
+def graph(pw):
+    pw.links = set(SINK_LINKS)
+    return pw
+
+
+def seed(raw):
+    path = pipewire.state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(raw, encoding="utf-8")
+    return path
+
+
+def no_changes(graph):
+    assert graph.links == SINK_LINKS
+    assert all(call in (["pw-link", "-l"], ["pw-link", "-o"]) for call in graph.calls)
+
+
+@pytest.mark.parametrize("mode", ["silent", "restore"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "broken",
+        '{"previous":{"Bitwig Studio:out1":["left:input"],"Other App:out1":["speaker:input"]}}',
+        '{"previous":{"Bitwig Studio:out1":"speaker:left"}}',
+        '{"previous":{"Bitwig Studio:out1":[null]}}',
+        '{"previous":{"Bitwig Studio:out1":[]}}',
+        '{"previous":{"Bitwig Studio:out2":["bwtest:playback_FR"]}}',
+        '{"previous":{"Bitwig Studio:out1":["--output:input"]}}',
+        '{"previous":{"Bitwig Studio:out2":["bad\\nname:input"]}}',
+        '{"previous":{"Bitwig Studio:out1":["a:b"],"Bitwig Studio:out1":["b:c"]}}',
+        '{"previous":[]}',
+    ],
+)
+def test_invalid_saved_routes_are_preserved_without_relinking(graph, raw, mode):
+    path = seed(raw)
+    with pytest.raises(BridgeError) as exc:
+        pipewire.route({"mode": mode})
+    assert exc.value.error["reason"] == "unsafe_state"
+    no_changes(graph)
+    assert path.read_text(encoding="utf-8") == raw
+
+
+def duplicate_outputs(graph, monkeypatch, extra):
+    def run(args, timeout=5.0):
+        code, out, error = graph.run(args, timeout)
+        if args == ["pw-link", "-o"]:
+            out += extra
+        return code, out, error
+
+    monkeypatch.setattr(pipewire, "run", run)
+
+
+@pytest.mark.parametrize("mode", ["silent", "restore"])
+@pytest.mark.parametrize("extra", ["Bitwig Studio:out2\n", "Bitwig Studio:out1\nBitwig Studio:out2\n"])
+def test_duplicate_outputs_rejected_before_saving_or_changing_any_link(graph, monkeypatch, mode, extra):
+    raw = '{"previous":{"Bitwig Studio:out1":["speaker:in"]}}'
+    path = seed(raw)
+    duplicate_outputs(graph, monkeypatch, extra)
+    with pytest.raises(BridgeError) as exc:
+        pipewire.route({"mode": mode})
+    assert exc.value.error["reason"] == "not_isolated"
+    no_changes(graph)
+    assert path.read_text(encoding="utf-8") == raw
+
+
+@pytest.mark.parametrize("audible", [True, False])
+def test_duplicate_capture_refusal_precedes_recorder_and_transport(graph, monkeypatch, tmp_path, audible):
+    duplicate_outputs(graph, monkeypatch, "Bitwig Studio:out1\n")
+    monkeypatch.setattr(pipewire, "spawn", lambda *_: pytest.fail("recording started"))
+    host = FakeBridge()
+    params, timeout = validate_call(
+        "audio.capture", {"seconds": 1, "outPath": str(tmp_path / "take.wav"), "allowAudible": audible}
+    )
+    with pytest.raises(BridgeError) as exc:
+        asyncio.run(composed.run("audio.capture", host, params, timeout))
+    assert exc.value.error["reason"] == "not_isolated"
+    assert host.calls == [("status", {})]
+    no_changes(graph)
+
+
+def test_silent_never_saves_a_route_restore_would_reject(pw):
+    pw.links = {("Bitwig Studio:out1", "-monitor:in"), ("Bitwig Studio:out2", "monitor:right")}
+    before = set(pw.links)
+    with pytest.raises(BridgeError) as exc:
+        route("silent")
+    assert exc.value.error["reason"] == "unsafe_state"
+    assert pw.links == before
+    assert not pw.sink
+    assert not pipewire.state_path().exists()
+    assert all(call in (["pw-link", "-l"], ["pw-link", "-o"]) for call in pw.calls)
+
+
+def test_legacy_route_allows_multiple_valid_targets(graph):
+    previous = {
+        "Bitwig Studio:out1": ["my interface:playback_FL", "headphones:left"],
+        "Bitwig Studio:out2": ["my interface:playback_FR"],
+    }
+    pipewire.save_state(previous)
+    path = pipewire.state_path()
+    result = pipewire.route({"mode": "restore"})
+    assert result["outcome"] == "applied"
+    assert graph.links == {(source, target) for source, targets in previous.items() for target in targets}
+    assert not path.exists()
 
 
 def test_silent_without_bitwig_links_fails(pw):

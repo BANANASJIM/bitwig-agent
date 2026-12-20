@@ -24,6 +24,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from bitwig_agent.client import load_json
 from bitwig_agent.core.jobs import is_running
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
@@ -160,12 +161,27 @@ def state_path() -> Path:
     return Path(base) / "bitwig-agent" / "audio-route.json"
 
 
+def _saved_target(target: object) -> bool:
+    if not isinstance(target, str) or target.startswith("-") or target != target.strip():
+        return False
+    node, _, port = target.partition(":")
+    return bool(node and port and node != SINK and not any(c in target for c in "\0\r\n"))
+
+
 def load_state() -> dict[str, list[str]]:
+    path = state_path()
     try:
-        data = json.loads(state_path().read_text(encoding="utf-8"))
-        return {k: list(v) for k, v in data["previous"].items()}
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        previous = load_json(path.read_text(encoding="utf-8"))["previous"]
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+        raise bridge_error("unsafe_state", f"Cannot read the saved PipeWire route. Inspect {path}.") from exc
+    if not isinstance(previous, dict) or any(
+        out not in OUT_PORTS or not isinstance(targets, list) or not targets or not all(map(_saved_target, targets))
+        for out, targets in previous.items()
+    ):
+        raise bridge_error("unsafe_state", f"Invalid saved PipeWire route. Inspect {path} before changing links.")
+    return previous
 
 
 def save_state(previous: dict[str, list[str]]) -> None:
@@ -261,6 +277,8 @@ def _read_back(confirmed: bool, moved: bool, mode: str) -> dict[str, Any]:
 def _route_silent(links: list[tuple[str, str]], saved: dict[str, list[str]]) -> dict[str, Any]:
     if not links and not saved:
         raise bridge_error("not_ready", f"No '{NODE}' output links in PipeWire; is Bitwig running and playing out?")
+    if any(not _saved_target(target) for _, target in links if not target.startswith(f"{SINK}:")):
+        raise bridge_error("unsafe_state", "Cannot safely restore a current PipeWire target. Inspect pw-link -l.")
     created = ensure_sink()
     previous = {k: list(v) for k, v in saved.items()}
     for out, target in links:
@@ -316,6 +334,8 @@ def route(args: dict[str, Any]) -> dict[str, Any]:
     mode = args["mode"]
     links = current_links()
     saved = load_state()
+    if mode == "silent" or (mode == "restore" and saved):
+        bitwig_outputs()
     if mode == "status":
         return {"mode": "status", **describe(links), "sinkExists": sink_exists(), "savedPrevious": saved}
     if mode == "silent":
@@ -457,14 +477,17 @@ def bitwig_outputs() -> list[str]:
     if code != 0:
         raise bridge_error("job_failed", f"pw-link -o failed: {err.strip() or code}")
     ports = [line.strip() for line in out.splitlines()]
-    wanted = (f"{NODE}:out1", f"{NODE}:out2")
-    found = [p for p in wanted if p in ports]
-    if len(found) != len(wanted):
+    if any(ports.count(port) > 1 for port in OUT_PORTS):
+        raise bridge_error(
+            "not_isolated",
+            "Multiple PipeWire outputs have the same Bitwig port name. Keep only one Bitwig audio engine active.",
+        )
+    if not all(port in ports for port in OUT_PORTS):
         raise bridge_error(
             "not_ready",
             f"Expected '{NODE}:out1' and '{NODE}:out2' in pw-link -o; is Bitwig running with its audio engine on?",
         )
-    return found
+    return list(OUT_PORTS)
 
 
 async def wait_for_inputs(node: str) -> list[str]:

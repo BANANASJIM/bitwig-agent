@@ -213,6 +213,10 @@ bitwig-agent audio route --mode=restore                         # always: re-lin
 
 `grid.probe` does the capture step for one Grid port (`audio.route mode=silent` first): it reroutes `"<module>.<OUT>"` into an Audio Out of the device, records, puts every cable back and returns the analysis, e.g. `grid.probe target="$DEVICE" port="H: lead.OUT" seconds=4 mode=mono_pitch`. If the restore fails it says exactly which inputs are still changed.
 
+### PipeWire refusals on Linux
+
+If `audio.capture` or a route change reports `not_isolated` for duplicate output names, inspect `pw-link -o`. Keep only one active Bitwig engine with `Bitwig Studio:out1` and `Bitwig Studio:out2`. A missing output gives `not_ready`. An `unsafe_state` response for a saved route means the file could not be read or contains invalid entries. Inspect `pw-link -l` and the indicated `audio-route.json` before changing links. Preserve any valid device targets you need for restoration. The previous route is never discarded on a refusal.
+
 ## Host problems the API cannot show (`diagnostics.get`)
 
 ```sh

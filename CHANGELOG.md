@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- On Linux, ambiguous Bitwig output names now stop recording and route changes before any link is touched. An invalid saved route is preserved for inspection, including a row for a different application.
 - `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.
 - Audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` on Windows now prepend `<sys.prefix>\Library\bin` to `PATH` before loading `soundfile` so unactivated conda/pixi MCP launches find `libsndfile.dll`, and report native audio library load errors (`OSError`) as `unsupported_platform` instead of an unhandled MCP internal error.
 
