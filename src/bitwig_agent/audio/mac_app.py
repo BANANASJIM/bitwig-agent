@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import importlib
-import os
 import platform
 import plistlib
 import socket
@@ -17,6 +16,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from bitwig_agent.errors import bridge_error
+from bitwig_agent.mac_processes import current_user_id
 
 MINIMUM = (14, 2)
 TIMEOUT = 5.0
@@ -27,9 +27,12 @@ PERMISSION = (
 
 
 def _private(path: Path) -> Path:
+    uid = current_user_id()
+    if uid is None:
+        raise bridge_error("unsupported_platform", "Core Audio needs a user ID to verify private storage.")
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077:
         raise bridge_error("not_ready", f"Bitwig Agent needs a private directory owned by this user: {path}")
     return path
 

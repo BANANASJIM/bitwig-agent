@@ -8,7 +8,7 @@ import os
 import socket
 import struct
 import tempfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -41,6 +41,15 @@ def check_target(before: dict[str, Any], after: dict[str, Any]) -> None:
         isinstance(old, int) and isinstance(new, int) and new < old
     ):
         raise bridge_error("not_ready", "The Bitwig project changed while setting up audio.")
+
+
+@contextlib.contextmanager
+def _control_socket() -> Iterator[socket.socket]:
+    if not hasattr(socket, "AF_UNIX"):
+        raise bridge_error("unsupported_platform", "Core Audio needs Unix domain sockets to control the helper.")
+    with socket.socket(socket.AF_UNIX) as control:
+        control.settimeout(mac_app.TIMEOUT)
+        yield control
 
 
 def _exchange(control: socket.socket, command: bytes, expected: str) -> list[str]:
@@ -100,8 +109,7 @@ def _restore(control: socket.socket, pid: int, path: Path) -> None:
         if exc.error["reason"] != "not_ready":
             raise
     control.close()
-    with socket.socket(socket.AF_UNIX) as release:
-        release.settimeout(mac_app.TIMEOUT)
+    with _control_socket() as release:
         if not mac_app.connect(release, path):
             raise bridge_error("not_ready", "The Core Audio route disappeared before restore.", RESTORE)
         _change(release, pid, False)
@@ -110,8 +118,7 @@ def _restore(control: socket.socket, pid: int, path: Path) -> None:
 
 
 def _route(pid: int, mode: str) -> dict[str, Any]:
-    with mac_app.locked(pid) as path, socket.socket(socket.AF_UNIX) as control:
-        control.settimeout(mac_app.TIMEOUT)
+    with mac_app.locked(pid) as path, _control_socket() as control:
         active = mac_app.connect(control, path)
         changed = False
         if not active and mode == "silent":
@@ -221,8 +228,7 @@ async def tap(pid: int, path: str, allow_audible: bool) -> AsyncIterator[Recorde
     with contextlib.ExitStack() as stack:
         try:
             endpoint = stack.enter_context(mac_app.locked(pid))
-            control = stack.enter_context(socket.socket(socket.AF_UNIX))
-            control.settimeout(mac_app.TIMEOUT)
+            control = stack.enter_context(_control_socket())
             muted = await asyncio.to_thread(mac_app.connect, control, endpoint)
             if not muted:
                 if not allow_audible:
