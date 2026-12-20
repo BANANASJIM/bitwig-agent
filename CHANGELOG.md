@@ -14,6 +14,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 - The capability map now credits a native check only when the recorded platform, Bitwig version and host JAR fingerprint match the same supported build (#397).
 - `clips.stretch` now returns valid JSON when Bitwig reports a non-finite event tempo or length. Unavailable readings appear as `null`. Incomplete readback after a write keeps the clip on hold with `unknown` and inspection instructions.
+- `automation.points.set` shifts from beat 0 now write one starting value and keep the step that restores the original value at the end. Requests for multiple points at beat 0 are refused before dispatch.
 - `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
 - On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
 - On Linux, ambiguous Bitwig output names now block recording, route changes and Grid probes before playback stops or connections change. An invalid saved route is preserved for inspection, including a row for a different application.

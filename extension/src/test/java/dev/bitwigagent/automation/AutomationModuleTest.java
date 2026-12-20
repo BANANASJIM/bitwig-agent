@@ -422,6 +422,18 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void aStepAtTheOriginIsRefusedBeforeEvenTheFirstPointIsWritten() {
+        Fixture f = new Fixture(false);
+        JsonObject p = set(points(point(0, 0.3, "linear"), point(0.0000001, 0.5, "hold"), point(4, 0.8, "linear")));
+        p.remove("expect");
+        HostOperation refused = f.start("automation.points.set", p);
+        f.drain();
+        assertRpcError("unsupported_scope", refused);
+        assertEquals(0, f.lane.writes);
+        assertTrue(f.host.services.holds.list().isEmpty());
+    }
+
+    @Test
     void aShiftBehindAnAutomationClipIsRefusedLikeARangeWrite() {
         Fixture f = new Fixture(false);
         JsonObject seed = set(points(point(0, 0.5, "linear"), point(16, 0.5, "linear")));

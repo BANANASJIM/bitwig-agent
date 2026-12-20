@@ -20,7 +20,7 @@ final class AutomationShift {
         List<Point> out = new ArrayList<>();
         double left = valueAt(lane, start);
         double first = startOnPoint ? moved[0] : map.applyAsDouble(left);
-        if (first != left) out.add(edge(start, left, true, 0));
+        if (start > 0 && first != left) out.add(edge(start, left, true, 0));
         if (!startOnPoint) out.add(edge(start, first, crossing(lane, start)));
         for (int i = 0; i < moved.length; i++) {
             Point point = inside.get(i);

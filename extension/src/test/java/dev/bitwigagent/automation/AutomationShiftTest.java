@@ -43,6 +43,30 @@ final class AutomationShiftTest {
     }
 
     @Test
+    void aShiftStartingAtZeroHasNoIncomingSegmentButRestoresTheRightEdge() {
+        List<Point> lane = List.of(at(0, -12, true), at(4, -6, false), at(8, -9, true));
+        AutomationPlan.Write write = shift(lane, 0, 4, 3, 1);
+        assertEquals(List.of(at(0, -9, true), at(4, -3, false), at(4, -6, false), at(8, -9, true)), write.desired);
+        assertEquals(2, write.change.update.size());
+        assertEquals(1, write.change.insert.size());
+    }
+
+    @Test
+    void aShiftFromZeroToAnInteriorBeatCreatesOnlyOnePointAtTheOrigin() {
+        List<Point> lane = List.of(at(2, -12, true), at(6, -6, false));
+        AutomationPlan.Write write = shift(lane, 0, 4, 3, 1);
+        assertEquals(
+                List.of(at(0, -9, true), at(2, -9, true), at(4, -6, true), at(4, -9, true), at(6, -6, false)),
+                write.desired);
+    }
+
+    @Test
+    void theFirstPointAfterZeroKeepsItsIncomingValue() {
+        AutomationPlan.Write write = shift(List.of(at(2, -12, true), at(4, -6, false)), 2, 4, 3, 1);
+        assertEquals(List.of(at(2, -12, true), at(2, -9, true), at(4, -3, false), at(4, -6, false)), write.desired);
+    }
+
+    @Test
     void anEdgeInsideAStraightSegmentIsSplitAtTheValueTheLaneHasThere() {
         AutomationPlan.Write write = shift(List.of(at(0, -12, true), at(8, -6, true), at(16, 0, true)), 4, 12, -6, 1);
         assertEquals(
@@ -82,7 +106,7 @@ final class AutomationShiftTest {
     @Test
     void scaleMultipliesTheDisplayedNumberBeforeTheOffset() {
         AutomationPlan.Write write = shift(List.of(at(0, -12, true), at(8, -12, true)), 0, 8, 1, 0.5);
-        assertEquals(List.of(at(0, -12, true), at(0, -5, true), at(8, -5, true), at(8, -12, true)), write.desired);
+        assertEquals(List.of(at(0, -5, true), at(8, -5, true), at(8, -12, true)), write.desired);
     }
 
     @Test
@@ -90,7 +114,7 @@ final class AutomationShiftTest {
         AutomationPlan.Write write = shift(List.of(at(0, -6, true), at(8, 2, true), at(16, -6, true)), 0, 16, 20, 1);
         assertEquals(
                 List.of(1.0, 1.0, 1.0),
-                List.of(write.desired.get(1).value, write.desired.get(2).value, write.desired.get(3).value));
+                List.of(write.desired.get(0).value, write.desired.get(1).value, write.desired.get(2).value));
         assertEquals(3, write.clamped);
         assertEquals(3, write.summary(true).get("clamped").getAsInt());
         assertEquals(0, write.summary(false).get("clamped").getAsInt());
@@ -102,7 +126,7 @@ final class AutomationShiftTest {
         List<Point> lane = List.of(curved, at(8, -6, true), at(16, 0, true));
         assertRpcError("invalid_params", () -> shift(lane, 4, 12, -6, 1));
         AutomationPlan.Write whole = shift(lane, 0, 16, -6, 1);
-        assertEquals(0.5, whole.desired.get(1).curve, "a shifted point keeps its curve");
+        assertEquals(0.5, whole.desired.get(0).curve, "a shifted point keeps its curve");
     }
 
     @Test

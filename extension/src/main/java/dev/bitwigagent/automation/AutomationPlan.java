@@ -85,6 +85,11 @@ public final class AutomationPlan implements Function<Observed, AutomationPlan.W
                     at.add(i);
                 }
             }
+            if (insert.stream().anyMatch(point -> point.beat == 0)
+                    && desired.stream().filter(point -> point.beat == 0).count() > 1)
+                throw Errors.notApplied(
+                        Reason.UNSUPPORTED_SCOPE,
+                        "Bitwig keeps only one automation point at beat 0. Nothing was written.");
             empty = change.isEmpty() || withoutBasePoint(current, desired).equals(desired);
         }
 
