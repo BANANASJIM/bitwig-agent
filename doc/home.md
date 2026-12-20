@@ -11,7 +11,9 @@ hide:
 
 # Bitwig Agent
 
-Write a part, shape its sound and check the mix in Bitwig Studio. Use the command line or connect an MCP client to the same local controller.
+Use the command line or an MCP client to write, arrange and mix in Bitwig Studio on **macOS, Linux and Windows**. Linux is maintained. Private features on Mac and Windows are best-effort for Bitwig Studio 6.1.10 only.
+
+Bitwig Agent is an independent community project. It is not affiliated with or endorsed by Bitwig.
 
 [Check compatibility](start.md#supported-bitwig-versions){ .md-button .md-button--primary }
 [Start here →](start.md#quickstart){ .md-button }

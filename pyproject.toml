@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "bitwig-agent"
 version = "0.7.1"
-description = "Thin stdio MCP adapter for the local Bitwig Controller Extension"
+description = "Independent community CLI and MCP bridge for Bitwig Studio on macOS, Linux and Windows"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
