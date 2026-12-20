@@ -27,6 +27,10 @@ The package declares Python 3.11+, `mcp>=2.3.0,<3`, `pydantic>=2.12,<3` and `wcw
 
 `README.md` is also the PyPI long description. Use absolute public URLs for repository files: relative links resolve beneath the PyPI project page, not GitHub. Changing that embedded description requires a new package version, never replacement files under an existing version.
 
+## macOS distribution preview
+
+The [Homebrew recipe](../packaging/homebrew/README.md) prepares a self-contained formula for testing on Apple Silicon. The tap is unpublished. See the recipe for the pinned release, platform limits and manual controller update steps.
+
 ## Arch/AUR recipe
 
 The reviewed recipe lives in [`packaging/aur`](https://github.com/BANANASJIM/bitwig-agent/tree/main/packaging/aur) and is published through the separate [AUR package repository](https://aur.archlinux.org/packages/bitwig-agent). Review it before executing `makepkg`; build as a normal user. [INSTALL.md](../INSTALL.md#arch-linux-aur) gives helper/manual installation and the explicit user-extension copy.

@@ -1,0 +1,49 @@
+class BitwigAgent < Formula
+  include Language::Python::Virtualenv
+
+  desc "Control Bitwig Studio from the command line or an MCP client"
+  homepage "https://github.com/BANANASJIM/bitwig-agent"
+  url "$wheel_url", using: :nounzip
+  version "$version"
+  sha256 "$wheel_sha"
+  license "MIT"
+
+  depends_on "python@3.13"
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  resource "controller" do
+    url "$extension_url", using: :nounzip
+    sha256 "$extension_sha"
+  end
+
+$resources
+
+  def install
+    resources.each do |resource|
+      resource.stage(resource.name == "controller" ? pkgshare : buildpath)
+    end
+    python = Formula["python@3.13"].opt_bin/"python3.13"
+    virtualenv_create(libexec, python.to_s, system_site_packages: false)
+    pip = [python, "-m", "pip", "--python", libexec/"bin/python"]
+    system(*pip, "install", "--no-index", "--no-deps", "--no-compile", *Dir["*.whl"])
+    system(*pip, "check")
+    bin.install_symlink Dir[libexec/"bin/bitwig-agent*"]
+  end
+
+  def caveats
+    <<~EOS
+      Install the matching controller extension separately as your Bitwig user:
+        #{opt_bin}/bitwig-agent-install --extension #{opt_pkgshare}/BitwigAgent.bwextension
+      Restart Bitwig after an update and check bitwig-agent status --detail=full.
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/bitwig-agent-install --version")
+    assert_match "bitwig_agent.frontends.mcp", shell_output("#{bin}/bitwig-agent-install --mcp-config")
+    system bin/"bitwig-agent", "--help"
+    system libexec/"bin/python", "-I", "-c", "import music21, numpy, scipy, soundfile"
+    assert_path_exists pkgshare/"BitwigAgent.bwextension"
+  end
+end

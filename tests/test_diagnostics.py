@@ -3,12 +3,13 @@
 import asyncio
 import os
 import re
+import subprocess
 import sys
 from datetime import datetime, timedelta
 
 import pytest
 
-from bitwig_agent import diagnostics
+from bitwig_agent import diagnostics, mac_processes
 from bitwig_agent.core import composed
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import CLIENT_SIDE, validate_call
@@ -160,6 +161,7 @@ def test_stale_marker_falls_back(log):
 
 
 def test_attribution_by_process_start(log, monkeypatch):
+    monkeypatch.setattr(diagnostics.sys, "platform", "linux")
     a, b = NOW - timedelta(minutes=30), NOW - timedelta(minutes=10)
     log.write_text(
         header(a)
@@ -175,6 +177,7 @@ def test_attribution_by_process_start(log, monkeypatch):
     assert att["method"] == "pid_start_time"
     assert att["certain"] is False
     assert "later Bitwig start" in att["uncertainty"][0]
+    assert run({"sinceMarker": result["marker"]})["events"] == []
     monkeypatch.setattr(diagnostics, "process_start", lambda pid: b - timedelta(seconds=2))
     result = run({"sinceSeconds": 7200})
     assert [e["message"] for e in result["events"]] == ["from B"]
@@ -230,3 +233,94 @@ def test_windows_candidates_check_direct_log_before_log_subfolder(tmp_path, monk
     assert [e["message"] for e in result["events"]] == ["win-event"]
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
     assert diagnostics.candidates() == []
+
+
+MAC_HOST = "/Applications/Bitwig Studio 6.1.10.app/Contents/MacOS/BitwigStudio"
+MAC_PAIR = f" 100  1  01:18 {MAC_HOST}\n 101 100 01:17 {MAC_HOST}\n"
+
+
+@pytest.fixture
+def mac_ps(monkeypatch):
+    monkeypatch.setattr(diagnostics.sys, "platform", "darwin")
+    monkeypatch.setattr(os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(mac_processes.time, "time", NOW.timestamp)
+    data = [MAC_PAIR]
+
+    def ps(command, *, capture_output, check, timeout):
+        assert command == ["/bin/ps", "-U", "501", "-ww", "-o", "pid=,ppid=,etime=,comm="]
+        assert capture_output
+        assert check
+        assert timeout <= 2
+        if not data:
+            raise subprocess.TimeoutExpired(command, timeout)
+        return subprocess.CompletedProcess(command, 0, "".join(data).encode())
+
+    monkeypatch.setattr(mac_processes.subprocess, "run", ps)
+    return data
+
+
+def test_mac_launcher_and_child_count_once(log, mac_ps):
+    mac_ps.append(" 102 101 01:12 /Applications/Audio Engine.app/Contents/MacOS/BitwigAudioEngine-ARM64-NEON\n")
+    start = NOW - timedelta(seconds=77)
+    log.write_text(header(start) + line(start, "x", "error", "matched"), encoding="utf-8")
+    response = run(bridge=Bridge({"pid": 101, "parentPid": 100}))
+    assert response["attribution"]["certain"] is True
+    assert response["attribution"]["method"] == "pid_start_time"
+    assert response["events"][0]["message"] == "matched"
+    mac_ps.append(MAC_PAIR.replace("100", "200").replace("101", "201").replace("6.1.10", "6.1.7"))
+    att = run(bridge=Bridge({"pid": 101, "parentPid": 100}))["attribution"]
+    assert att["certain"] is False
+    assert att["uncertainty"] == ["2 Bitwig instances running"]
+
+
+def test_mac_close_starts_across_chunks_remain_uncertain(log, mac_ps, monkeypatch):
+    monkeypatch.setattr(diagnostics, "CHUNK", 180)
+    a, b = NOW - timedelta(seconds=77), NOW - timedelta(seconds=10)
+    log.write_text(
+        header(a)
+        + line(a, "x", "error", "from A")
+        + line(a, "x", "info", "filler" * 100)
+        + header(b)
+        + line(b, "x", "error", "from B"),
+        encoding="utf-8",
+    )
+    result = run(bridge=Bridge({"pid": 101, "parentPid": 100}))
+    assert [e["message"] for e in result["events"]] == ["from A"]
+    att = result["attribution"]
+    assert att["method"] == "pid_start_time"
+    assert att["certain"] is False
+    assert any("multiple Bitwig start headers" in reason for reason in att["uncertainty"])
+    delta = run({"sinceMarker": result["marker"]}, Bridge({"pid": 101, "parentPid": 100}))
+    assert delta["window"] == {"sinceMarker": True}
+    assert delta["events"] == []
+
+
+@pytest.mark.parametrize(("age", "seconds"), [("05:17", 317), ("01:00:00", 3600), ("3-02:03:04", 266584)])
+def test_mac_elapsed_time(mac_ps, age, seconds):
+    mac_ps[0] = MAC_PAIR.replace("01:17", age)
+    assert mac_processes.snapshot(101, 100) == (datetime.fromtimestamp(NOW.timestamp() - seconds), 1)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [],
+        [""],
+        [MAC_PAIR.splitlines()[1]],
+        [MAC_PAIR.replace("101 100", "101 199")],
+        [MAC_PAIR.replace("01:17", "??")],
+        [MAC_PAIR.replace("6.1.10", "6.1.7", 1)],
+    ],
+)
+def test_mac_incomplete_identity_uses_uncertain_fallback(log, mac_ps, rows):
+    mac_ps[:] = rows
+    log.write_text(header(NOW), encoding="utf-8")
+    att = run(bridge=Bridge({"pid": 101, "parentPid": 100}))["attribution"]
+    assert att["method"] == "latest_section"
+    assert att["certain"] is False
+
+
+def test_mac_no_status_pid_never_invokes_ps(monkeypatch):
+    monkeypatch.setattr(mac_processes.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected ps"))
+    for pid, parent in ((None, None), (101, None), (True, 100), (101, 101)):
+        assert mac_processes.snapshot(pid, parent) == (None, None)
