@@ -20,6 +20,7 @@ required (the fingerprint must match); a render dispatched without its job seen 
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import shutil
@@ -37,7 +38,7 @@ from bitwig_agent.analysis_tree.pending import Pending
 from bitwig_agent.analysis_tree.plan import Node
 from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import checks, offline
 from bitwig_agent.core import jobs
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
@@ -241,7 +242,7 @@ async def render(host: Host, job: Job, folder: Path, phase: str, held: Pending) 
             raise
         if done.get("outcome") == Outcome.NOT_APPLIED:
             held.abort()
-    files = stems_of(pipewire.require_success("export.audio", done), job)
+    files = stems_of(checks.require_success("export.audio", done), job)
     held.finish(phase, files)
     return files
 
@@ -269,7 +270,7 @@ def analyze_modes(path: str, modes: list[str], requests: Mapping[str, Mapping[st
     """The audio.analyze envelope of each request with its own arguments, as a pool worker measures one file; a request
     is named by its mode, or by `mode:label` where one mode is asked twice."""
     return {
-        mode: pipewire.analyze_sync(
+        mode: offline.analyze_sync(
             audio_compare.analyze_params({**requests[mode], "path": path, "mode": mode.partition(":")[0]})
         )
         for mode in modes
@@ -510,7 +511,7 @@ async def open_run(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[s
         held = Pending.load(found)
         if held is None:
             raise bridge_error("invalid_params", f"Run {args['run']} has no result and no render to follow.")
-        pipewire.load_analysis()
+        await asyncio.to_thread(offline.load_analysis)
         paging_args = {k: v for k, v in args.items() if k != "run"}
         return await analyze(client, {**held.data["args"], **paging_args}, timeout_ms, held)
 
@@ -518,7 +519,7 @@ async def open_run(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[s
 async def analyze_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     if "run" in args:
         return await open_run(client, args, timeout_ms)
-    pipewire.load_analysis()
+    await asyncio.to_thread(offline.load_analysis)
     return await analyze(client, args, timeout_ms, None)
 
 

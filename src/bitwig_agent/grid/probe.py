@@ -8,14 +8,13 @@ Nothing is retried; a restore that cannot finish is reported cable by cable.
 from __future__ import annotations
 
 import asyncio
-import os
 import shutil
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.audio import live, pipewire
+from bitwig_agent.audio import checks, live, offline
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.grid.read import GridCall, device_target, host_call, module_names, read_graph
 from bitwig_agent.grid.safety import RECORDING_FLAGS
@@ -84,7 +83,7 @@ class _Rewire:
 
     async def _set(self, edits: list[dict[str, Any]]) -> None:
         result = await self.write("grid.connections.set", {"connections": edits})
-        pipewire.require_success("grid.connections.set", result)
+        checks.require_success("grid.connections.set", result)
 
     async def _current(self) -> dict[Input, Source]:
         return _incoming((await read_graph(self.read)).cables, set(self.original))
@@ -136,10 +135,7 @@ def _checked_keep_path(args: dict[str, Any]) -> str | None:
     """The wav to keep, refused before any cable is touched."""
     keep: str | None = args.get("outPath")
     if keep:
-        if os.path.exists(keep) and not args.get("overwrite", False):
-            raise bridge_error("target_exists", f"{keep} exists; pass overwrite:true to replace it")
-        if not os.path.isdir(os.path.dirname(keep)):
-            raise bridge_error("invalid_params", f"Directory does not exist: {os.path.dirname(keep)}")
+        checks.check_capture_target(keep, args.get("overwrite", False))
     return keep
 
 
@@ -200,7 +196,7 @@ async def _capture(rewire: _Rewire, capture: live.ProbeCapture) -> tuple[dict[st
     try:
         if rewire.edits:
             await rewire.listen()
-        captured = pipewire.require_success("audio.capture", await capture())
+        captured = checks.require_success("audio.capture", await capture())
     except BaseException as exc:
         error = exc
         raise
@@ -236,12 +232,12 @@ async def _put_back(rewire: _Rewire, capture_error: BaseException | None) -> dic
 
 
 async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    live.check_platform()
+    backend = await live.preflight()
     allow_audible = args.get("allowAudible", False)
     module, port_key = _parse_port(args["port"])
-    await live.check_probe_output(allow_audible)
+    await backend.check_probe_output(allow_audible)
     keep = _checked_keep_path(args)
-    status = await pipewire.require_ready(client, timeout_ms)
+    status = await checks.require_ready(client, timeout_ms)
     short = min(timeout_ms, MAX_TIMEOUT_MS)  # only topology edits may wait longer
     await _playing(client, short)
     target = device_target(args)
@@ -261,10 +257,10 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         "overwrite": args.get("overwrite", False),
     }
     try:
-        async with live.probe_capture(client, capture_args, short, status) as capture:
+        async with backend.probe_capture(client, capture_args, short, status) as capture:
             playing = await _playing(client, short)
             if playing:
-                pipewire.require_success("transport.set", await client.call("transport.set", {"playing": False}, short))
+                checks.require_success("transport.set", await client.call("transport.set", {"playing": False}, short))
             try:
                 captured, restored = await _capture(rewire, capture)
                 analysis_args = {
@@ -272,7 +268,7 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
                     "mode": args["mode"],
                     **{k: args[k] for k in PASS_THROUGH if k in args},
                 }
-                analysis = await pipewire.analyze(analysis_args)
+                analysis = await offline.analyze(analysis_args)
             except BridgeError as exc:
                 if not (playing or rewire.edits):
                     raise

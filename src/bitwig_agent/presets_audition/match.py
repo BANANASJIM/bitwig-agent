@@ -2,20 +2,18 @@
 
 from __future__ import annotations
 
-import importlib
 from collections.abc import Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import offline
 
 SUFFIX = "-matched"
 
 
 def gain_module() -> ModuleType:
-    pipewire.load_analysis()
-    return importlib.import_module("bitwig_agent.audio.gain")
+    return offline.load_audio_module("gain")
 
 
 def target_lufs(rows: Sequence[dict[str, Any]]) -> float | None:

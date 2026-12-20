@@ -16,11 +16,12 @@ left behind is named in next.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import PurePath
 from typing import Any
 
 from bitwig_agent import midi_file
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import offline
 from bitwig_agent.configured_insert import Call, run
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.errors import NOT_REACHED, bridge_error
@@ -36,19 +37,7 @@ def within(method: str, timeout_ms: int) -> int:
 
 def describe(path: str) -> dict[str, Any]:
     """What a clip made from the file is called, and the audio's length in seconds (None for MIDI or unreadable)."""
-    return {"name": PurePath(path).stem, "seconds": seconds(path)}
-
-
-def seconds(path: str) -> float | None:
-    pipewire.ensure_windows_dll_path()
-    try:
-        import soundfile  # noqa: PLC0415
-    except (ImportError, OSError):
-        return None
-    try:
-        return float(soundfile.info(path).duration)
-    except (OSError, RuntimeError, ValueError):
-        return None
+    return {"name": PurePath(path).stem, "seconds": offline.duration_seconds(path)}
 
 
 async def empty_slot(client: Any, track: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -213,7 +202,7 @@ async def clips_import(client: Any, args: dict[str, Any], timeout_ms: int) -> di
     to = args["to"]
     if "kind" in to:  # a slot: the host's own import
         return dict(await client.call("clips.import", args, timeout_ms))
-    file = describe(args["path"])
+    file = await asyncio.to_thread(describe, args["path"])
     await refuse_covered_start(client, to, timeout_ms)
     slot = await empty_slot(client, to["track"], timeout_ms)
     # an error from the import changed nothing: it stays the call's error

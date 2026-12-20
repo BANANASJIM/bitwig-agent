@@ -14,7 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from bitwig_agent.audio import mac_app
+from bitwig_agent.audio import checks, mac_app
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol.base import Outcome, Verification
 
@@ -205,13 +205,25 @@ class Recorder:
 
 
 @contextlib.asynccontextmanager
-async def prepare(pid: int, path: str, allow_audible: bool) -> AsyncIterator[Recorder]:
+async def prepare(
+    bridge: Any, args: dict[str, Any], timeout_ms: int, before: dict[str, Any] | None
+) -> AsyncIterator[Recorder]:
+    status = await checks.require_ready(bridge, timeout_ms)
+    if before is not None:
+        check_target(before, status)
+    async with tap(host_pid(status), args["outPath"], args.get("allowAudible", False)) as recorder:
+        check_target(status, await checks.require_ready(bridge, timeout_ms))
+        yield recorder
+
+
+@contextlib.asynccontextmanager
+async def tap(pid: int, path: str, allow_audible: bool) -> AsyncIterator[Recorder]:
     with contextlib.ExitStack() as stack:
         try:
             endpoint = stack.enter_context(mac_app.locked(pid))
             control = stack.enter_context(socket.socket(socket.AF_UNIX))
             control.settimeout(mac_app.TIMEOUT)
-            muted = mac_app.connect(control, endpoint)
+            muted = await asyncio.to_thread(mac_app.connect, control, endpoint)
             if not muted:
                 if not allow_audible:
                     raise bridge_error("not_isolated", "Run audio.route mode=silent first or pass allowAudible:true.")

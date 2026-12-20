@@ -14,7 +14,7 @@ from typing import Any
 from bitwig_agent.analysis_tree import compare
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.reference import Reference, Stat
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import offline
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import invalid_params_message, validate_call
 from bitwig_agent.protocol.audio import METER_MODES, needs_grid
@@ -38,7 +38,7 @@ async def _measure(path: str, modes: Sequence[str], analyze_args: Mapping[str, A
     for mode in modes:
         own = {"hits": mode == "hits", "beatsPerBar": mode in METER_MODES}
         shared = {k: v for k, v in analyze_args.items() if own.get(k, True)}
-        results[mode] = await pipewire.analyze(analyze_params({**shared, "path": path, "mode": mode}))
+        results[mode] = await offline.analyze(analyze_params({**shared, "path": path, "mode": mode}))
     return compare.measurements(results)
 
 

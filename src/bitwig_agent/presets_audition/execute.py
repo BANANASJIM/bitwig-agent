@@ -10,6 +10,7 @@ follows that job, deletes, measures and presents, and never inserts or renders a
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from typing import Any
 from bitwig_agent.analysis import paging
 from bitwig_agent.analysis_tree import cache
 from bitwig_agent.analysis_tree.execute import Host, export_params, files_by_source, measure_stems, tempo_args
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import checks, offline
 from bitwig_agent.core import jobs
 from bitwig_agent.errors import NOT_REACHED, BridgeError, HostChanged, bridge_error, not_applied, unknown_result
 from bitwig_agent.presets_audition import blind, deliver, match, measure, phrase, plan, steps
@@ -315,7 +316,7 @@ async def render_and_finish(
     manifest.stage(DISPATCHING)
     host.manifest = manifest
     try:
-        done = pipewire.require_success("export.audio", await host.call("export.audio", params, host.remaining_ms()))
+        done = checks.require_success("export.audio", await host.call("export.audio", params, host.remaining_ms()))
     except HostChanged as stop:
         if jobs.is_running(stop.result) or "job" in data:
             data["cost"] = accumulated(data.get("cost"), host, started)
@@ -357,7 +358,7 @@ async def start(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         args = {**args, "phrase": phrase_notes}
     line = plan.timeline(args, song.meter.beat_of(2) - song.meter.beat_of(1), phrase_beats)
     refuse_unplayable(line)
-    await pipewire.require_ready(host, timeout_ms, "audition")
+    await checks.require_ready(host, timeout_ms, "audition")
     transport = await host.call("transport.get", {}, timeout_ms)
     if transport.get("playing"):
         raise bridge_error(
@@ -509,5 +510,5 @@ async def resume_locked(client: Any, args: dict[str, Any], timeout_ms: int, foun
 
 
 async def audition(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    pipewire.load_analysis()
+    await asyncio.to_thread(offline.load_analysis)
     return await (resume if "run" in args else start)(client, args, timeout_ms)

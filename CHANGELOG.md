@@ -18,6 +18,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
 - On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
 - On Linux, ambiguous Bitwig output names now block recording, route changes and Grid probes before playback stops or connections change. An invalid saved route is preserved for inspection, including a row for a different application.
+- On Linux, `audio.capture` and `grid.probe` keep the event loop responsive while PipeWire commands run. A cancelled recording waits for pending setup before cleaning up its process and links (#398).
 - When the host omits a write outcome or returns an invalid one, the client now reports `unknown`, names the read to inspect and stops the batch before the next call (#396).
 - A toolkit failure during a validated write now returns `unknown` with reason `internal` when the edit may have happened. A batch preserves earlier results, stops at that call and no longer suggests replaying it (#376).
 - `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.

@@ -9,7 +9,7 @@ from typing import Any
 
 from bitwig_agent.analysis.paging import page
 from bitwig_agent.analysis.sections import ConstantMeter
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import offline
 from bitwig_agent.client import load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
@@ -127,7 +127,7 @@ async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
     window = {"startSeconds": round(start, 3), "endSeconds": round(end, 3)}
     caveats = [u["reason"] for u in song.source.get("unknown", ()) if u.get("element") in MAPPING]
     try:
-        out = await pipewire.analyze(
+        out = await offline.analyze(
             {
                 "path": path,
                 "mode": "onsets",
@@ -139,7 +139,7 @@ async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
         return window | {"skipped": exc.error["message"]}
     rate, times = out["sampleRate"], out["onsets"]
     exact = (
-        await pipewire.analyze(
+        await offline.analyze(
             {
                 "path": path,
                 "mode": "hits",

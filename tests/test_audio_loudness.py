@@ -9,7 +9,7 @@ from audio_golden import sine as golden_sine
 from audio_golden import write
 from scipy.signal import freqz_sos
 
-from bitwig_agent.audio import loudness, pipewire
+from bitwig_agent.audio import loudness, offline
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
@@ -27,7 +27,7 @@ def sine(db, hz, seconds, rate=RATE, phase=0.0):
 
 def analyze(path, **args):
     params, _ = validate_call("audio.analyze", {"path": str(path), "mode": "loudness", **args})
-    return asyncio.run(pipewire.analyze(params))
+    return asyncio.run(offline.analyze(params))
 
 
 def gain_db(rate, hz):
