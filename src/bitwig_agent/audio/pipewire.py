@@ -17,7 +17,6 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,7 +24,7 @@ from types import ModuleType
 from typing import Any
 
 from bitwig_agent.core.jobs import is_running
-from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
+from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
 
 NODE = "Bitwig Studio"
@@ -60,17 +59,17 @@ def require_success(method: str, result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _failure(exc: BridgeError | HostChanged) -> dict[str, Any]:
+def failure(exc: BridgeError | HostChanged) -> dict[str, Any]:
     """The unknown result for a cleanup step that failed after the main flow was done."""
     if isinstance(exc, HostChanged):
         return exc.result
     return unknown_result(exc.error["reason"], exc.error["message"])
 
 
-async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -> None:
+async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -> dict[str, Any]:
     """Fail fast when status observes a render running or the audio engine inactive: a capture would be corrupted or
     only record silence."""
-    status = await bridge.call("status", {}, min(timeout_ms, 5000))
+    status: dict[str, Any] = await bridge.call("status", {}, min(timeout_ms, 5000))
     rendering = next((h for h in status.get("holds", ()) if h["id"] in RENDER_HOLDS), None)
     if rendering is not None:
         raise bridge_error(
@@ -84,6 +83,7 @@ async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -
             "The audio engine is not active for this project (status.engineActive=false), so playback would be silent. "
             "Run project.activateEngine, confirm engineActive=true, then retry. Nothing changed.",
         )
+    return status
 
 
 # Seams for tests: no real subprocess or sleeping there.
@@ -149,7 +149,9 @@ def load_analysis() -> ModuleType:
 
 def check_platform() -> None:
     if not sys.platform.startswith("linux"):
-        raise bridge_error("unsupported_platform", "audio.route and audio.capture need Linux with PipeWire")
+        raise bridge_error(
+            "unsupported_platform", "Live audio needs Linux with PipeWire or macOS 14.2+ with Core Audio."
+        )
     missing = [t for t in TOOLS_NEEDED if shutil.which(t) is None]
     if missing:
         raise bridge_error("unsupported_platform", f"Missing PipeWire/PulseAudio tools: {', '.join(missing)}")
@@ -226,7 +228,7 @@ def link(args: list[str], what: str) -> None:
     try:
         code, _, err = run(["pw-link", *args])
     except BridgeError as exc:
-        raise HostChanged(_failure(exc)) from exc
+        raise HostChanged(failure(exc)) from exc
     if code != 0 and "exists" not in err.lower():
         raise HostChanged(
             unknown_result(
@@ -323,134 +325,6 @@ def route(args: dict[str, Any]) -> dict[str, Any]:
     return _route_restore(links, saved)
 
 
-async def playing_tracks(bridge: Any, timeout_ms: int) -> list[dict[str, Any]] | None:
-    """Tracks with a playing launcher clip as [{ref, name}] (one context.get), or None when it cannot be read."""
-    try:
-        ctx = await bridge.call("context.get", {}, timeout_ms)
-    except BridgeError:
-        return None
-    return [
-        {"ref": t.get("ref", {}), "name": t.get("name", "")}
-        for t in ctx.get("tracks") or []
-        if any(s.get("playing") for s in t.get("launcherSlots") or [])
-    ]
-
-
-async def isolate(bridge: Any, args: dict[str, Any], timeout_ms: int, stopped: list[str]) -> dict[str, Any]:
-    """Which other tracks would end up in the recording; optionally refuse, or stop them (appended to `stopped`)."""
-    solo, stop_others = args.get("soloTrack"), args.get("stopOthers", False)
-    playing = await playing_tracks(bridge, timeout_ms)
-    if playing is None:
-        return {
-            "warnings": [
-                "could not read which tracks are playing (context.get failed): the recording may mix several tracks"
-            ]
-        }
-    others = [t for t in playing if t["ref"].get("id") != (solo or {}).get("id")]
-    if stop_others and solo:
-        for t in others:
-            require_success("launcher.stop", await bridge.call("launcher.stop", {"target": t["ref"]}, timeout_ms))
-            stopped.append(t["name"])
-        others = []
-    if (
-        solo and others
-    ):  # the solo track itself may sound without a launcher clip (a Poly Grid, a held note): the real solo covers that
-        raise bridge_error(
-            "not_isolated",
-            f"soloTrack {solo['name']} is not the only playing track (other tracks are playing: {[t['name'] for t in others]}); "
-            "stop the others or pass stopOthers:true",
-            otherTracksPlaying=[t["name"] for t in others],
-        )
-    out: dict[str, Any] = {"otherTracksPlaying": [t["name"] for t in others]}
-    if stopped:
-        out["stoppedTracks"] = stopped
-    if others:
-        out["warnings"] = [
-            f"launcher clips are playing on {out['otherTracksPlaying']}: they may be in the recording; "
-            "pass soloTrack (and stopOthers) to record one track"
-        ]
-    return out
-
-
-@dataclass(frozen=True)
-class SoloStates:
-    """The track refs of the bank by track id, and each track's solo state before a capture changes any."""
-
-    refs: dict[str, dict[str, Any]]
-    solo: dict[str, bool]
-
-
-async def read_solo_states(bridge: Any, timeout_ms: int) -> SoloStates:
-    """Every track's solo state (tracks.list + tracks.get); not_ready when any state cannot be read."""
-    listed = await bridge.call("tracks.list", {}, timeout_ms)
-    refs: dict[str, dict[str, Any]] = {}
-    solo: dict[str, bool] = {}
-    for row in listed.get("tracks") or []:
-        ref = row["ref"]
-        got = await bridge.call("tracks.get", {"target": ref}, timeout_ms)
-        if not isinstance(got.get("solo"), bool):
-            raise bridge_error(
-                "not_ready",
-                f"Cannot read the solo state of track {ref['name']}; refusing to change solos it could not restore.",
-            )
-        refs[ref["id"]] = ref
-        solo[ref["id"]] = got["solo"]
-    return SoloStates(refs, solo)
-
-
-async def restore_solo(bridge: Any, previous: SoloStates, changed: list[str], timeout_ms: int) -> dict[str, Any]:
-    """Put back the solo state of every track this capture changed, in reverse order; failures are reported, not raised."""
-    restored, failed = [], []
-    for tid in reversed(changed):
-        ref, was = previous.refs[tid], previous.solo[tid]
-        try:
-            put_back = await bridge.call("tracks.set", {"target": ref, "solo": was}, timeout_ms)
-            require_success("tracks.set", put_back)
-            restored.append({"ref": ref, "solo": was})
-        except (BridgeError, HostChanged) as exc:
-            failed.append({"ref": ref, "solo": was, "error": str(exc)})
-    return {"restored": restored, **({"restoreFailed": failed} if failed else {})}
-
-
-async def solo_states(bridge: Any, solo: dict[str, Any], timeout_ms: int) -> SoloStates:
-    """Every track's solo state, refusing a solo target outside the bank; reads only."""
-    previous = await read_solo_states(bridge, timeout_ms)
-    if solo["id"] not in previous.solo:
-        raise bridge_error("target_not_found", f"soloTrack {solo['name']} is not in the track bank (tracks.list)")
-    return previous
-
-
-async def apply_solo(
-    bridge: Any, solo: dict[str, Any], previous: SoloStates, timeout_ms: int, writes: _Writes
-) -> tuple[list[str], dict[str, Any]]:
-    """Solo `solo` exclusively (the host has no exclusive-solo write): set it on the target and clear every other soloed track.
-
-    Returns (tracks changed so far, result block); a failure part-way restores what was changed.
-    """
-    target = solo["id"]
-    block: dict[str, Any] = {
-        "soloed": previous.refs[target],
-        "previousSolo": [previous.refs[t] for t, v in previous.solo.items() if v],
-        "unsoloed": [],
-    }
-    changed: list[str] = []
-    try:
-        for tid in [target, *[t for t in previous.solo if t != target]]:  # the target first, then every other soloed
-            want = tid == target
-            if previous.solo[tid] != want:
-                changed.append(tid)
-                require_success(
-                    "tracks.set",
-                    await bridge.call("tracks.set", {"target": previous.refs[tid], "solo": want}, timeout_ms),
-                )
-                if tid != target:
-                    block["unsoloed"].append(previous.refs[tid])
-    except BaseException:
-        writes.restore_failed = (await restore_solo(bridge, previous, changed, timeout_ms)).get("restoreFailed", [])
-        raise
-    return changed, block
-
-
 def bitwig_outputs() -> list[str]:
     """Bitwig's own output ports (out1, out2), from `pw-link -o`."""
     code, out, err = run(["pw-link", "-o"])
@@ -477,11 +351,14 @@ async def wait_for_inputs(node: str) -> list[str]:
     raise bridge_error("job_failed", f"The capture node {node} did not appear in PipeWire")
 
 
-def check_capture_target(path: str, overwrite: bool, allow_audible: bool) -> None:
+def check_capture_target(path: str, overwrite: bool) -> None:
     if os.path.exists(path) and not overwrite:
         raise bridge_error("target_exists", f"{path} exists; pass overwrite:true to replace it")
     if not os.path.isdir(os.path.dirname(path)):
         raise bridge_error("invalid_params", f"Directory does not exist: {os.path.dirname(path)}")
+
+
+def require_silent(allow_audible: bool) -> None:
     if not allow_audible:
         state = describe(current_links())
         if not state["silent"]:
@@ -504,133 +381,50 @@ async def stop_recorder(proc: Any) -> None:
         proc.wait()
 
 
-async def capture(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    check_platform()
-    load_analysis()  # a capture reports its levels: refuse before recording when analysis cannot run
-    check_capture_target(args["outPath"], args.get("overwrite", False), args.get("allowAudible", False))
-    await require_ready(bridge, timeout_ms)
-    solo = args.get("soloTrack")
-    previous_solo = await solo_states(bridge, solo, timeout_ms) if solo else None
-    writes = _Writes()
-    try:
-        return await _record(bridge, args, timeout_ms, previous_solo, writes)
-    except BridgeError as exc:
-        if not (writes.stopped or writes.transport or writes.restore_failed):
-            raise
-        changed = changed_before(exc, stoppedTracks=writes.stopped, transportStopped=writes.transport)
-        if writes.restore_failed:
-            changed.result.update(
-                outcome="unknown",
-                restoreFailed=writes.restore_failed,
-                next="Inspect tracks.list and restore the listed solo states with tracks.set.",
-            )
-        raise changed from exc
-
-
 @dataclass
-class _Writes:
-    """The host writes a capture made so far, for a refusal that comes after them."""
+class Recorder:
+    path: str
+    sources: list[str]
+    audible: bool
+    node: str = field(default_factory=capture_node)
+    proc: Any = None
+    created: list[tuple[str, str]] = field(default_factory=list)
 
-    stopped: list[str] = field(default_factory=list)
-    transport: bool = False
-    restore_failed: list[dict[str, Any]] = field(default_factory=list)
+    @property
+    def source(self) -> dict[str, Any]:
+        return {"ports": self.sources, "node": self.node}
 
-
-async def _record(
-    bridge: Any, args: dict[str, Any], timeout_ms: int, previous_solo: SoloStates | None, writes: _Writes
-) -> dict[str, Any]:
-    """Isolate, solo, record and put everything back."""
-    seconds, path = args["seconds"], args["outPath"]
-    allow_audible = args.get("allowAudible", False)
-    sources = bitwig_outputs()
-    isolation = await isolate(bridge, args, timeout_ms, writes.stopped)
-    solo = args.get("soloTrack")
-    changed: list[str] = []
-    solo_block: dict[str, Any] = {}
-    if solo and previous_solo:
-        changed, solo_block = await apply_solo(bridge, solo, previous_solo, timeout_ms, writes)
-    from_start = args.get("fromStart", True)
-    transport_started = False
-    unsettled: dict[str, Any] = {}
-    node = capture_node()
-    created: list[tuple[str, str]] = []
-    proc = None
-    try:
-        proc = spawn(
+    async def start(self) -> None:
+        self.proc = spawn(
             [
                 "pw-record",
                 "-P",
-                f"{{ node.name={node} node.autoconnect=false }}",
+                f"{{ node.name={self.node} node.autoconnect=false }}",
                 "--rate",
                 str(RATE),
                 "--channels",
                 "2",
                 "--format",
                 "s32",
-                path,
+                self.path,
             ]
         )
-        inputs = await wait_for_inputs(node)
-        if proc.poll() is not None:
-            err = (proc.stderr.read() or b"").decode(errors="replace").strip() if proc.stderr else ""
-            raise bridge_error("job_failed", f"pw-record exited early: {err or proc.returncode}")
-        # only links this capture creates; the user's links are never changed
-        for src, dst in zip(sources, inputs, strict=False):
+        inputs = await wait_for_inputs(self.node)
+        if self.proc.poll() is not None:
+            err = (self.proc.stderr.read() or b"").decode(errors="replace").strip() if self.proc.stderr else ""
+            raise bridge_error("job_failed", f"pw-record exited early: {err or self.proc.returncode}")
+        for src, dst in zip(self.sources, inputs, strict=False):
             link([src, dst], "connect")
-            created.append((src, dst))
-        if from_start:
-            transport_started = writes.transport = True
-            for change in ({"playing": False}, {"position": 0}, {"playing": True}):
-                require_success("transport.set", await bridge.call("transport.set", change, timeout_ms))
-        started = time.monotonic()
-        await sleep(seconds)
-        elapsed = time.monotonic() - started
-    finally:
-        if transport_started:
-            try:
-                require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
-            except (BridgeError, HostChanged) as exc:  # the main flow's error is more useful; reported below
-                unsettled = _failure(exc)
-        await stop_recorder(proc)
-        for src, dst in created:
+            self.created.append((src, dst))
+
+    async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
+        return await analyze({"path": self.path, "mode": "level", "windowSeconds": 60, "channel": "left"})
+
+    async def stop(self) -> None:
+        await stop_recorder(self.proc)
+        for src, dst in self.created:
             with contextlib.suppress(BridgeError):
                 run(["pw-link", "-d", src, dst])
-        if previous_solo:
-            solo_block.update(await restore_solo(bridge, previous_solo, changed, timeout_ms))
-            writes.restore_failed = solo_block.get("restoreFailed", [])
-    analysis = load_analysis()
-    stats = await asyncio.to_thread(
-        analysis.analyze, {"path": path, "mode": "level", "windowSeconds": 60, "channel": "left"}
-    )
-    if solo_block.get("restoreFailed") and not unsettled:
-        unsettled = unknown_result(
-            "job_failed",
-            "A solo state this capture changed could not be put back (restoreFailed).",
-            "Inspect tracks.list and restore the listed solo states with tracks.set.",
-        )
-    return {
-        "outcome": "applied",
-        "verification": Verification.FILE_READBACK,
-        "path": path,
-        "requestedSeconds": seconds,
-        "elapsedSeconds": round(elapsed, 3),
-        "durationSeconds": stats["durationSeconds"],
-        "sampleRate": stats["sampleRate"],
-        "channels": stats["channels"],
-        "peak": stats["peak"],
-        "peakDb": stats["peakDb"],
-        "rms": stats["rms"],
-        "rmsDb": stats["rmsDb"],
-        "clipping": stats["clipping"],
-        "silent": stats["peak"] < analysis.SILENT_PEAK,
-        "fromStart": from_start,
-        "audible": allow_audible,
-        "transportStopped": transport_started,
-        "source": {"ports": sources, "node": node},
-        **isolation,
-        **solo_block,
-        **unsettled,
-    }
 
 
 def analyze_sync(args: dict[str, Any]) -> dict[str, Any]:

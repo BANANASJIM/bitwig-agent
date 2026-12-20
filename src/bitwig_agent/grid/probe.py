@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import live, pipewire
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.grid.read import GridCall, device_target, host_call, module_names, read_graph
 from bitwig_agent.grid.safety import RECORDING_FLAGS
@@ -32,6 +32,7 @@ CAPTURE_FIELDS = (
     "rmsDb",
     "clipping",
     "silent",
+    "allZero",
     "audible",
     "transportStopped",
 )
@@ -131,19 +132,6 @@ def _parse_port(port: str) -> tuple[str, str]:
     return module, port_key
 
 
-async def _require_silent(allow_audible: bool) -> None:
-    if allow_audible:
-        return
-    state = pipewire.describe(await asyncio.to_thread(pipewire.current_links))
-    if not state["silent"]:
-        raise bridge_error(
-            "not_isolated",
-            "Bitwig output is not routed to the silent sink; call audio.route mode=silent first, "
-            "or pass allowAudible:true (the probed signal is then audible)",
-            **state,
-        )
-
-
 def _checked_keep_path(args: dict[str, Any]) -> str | None:
     """The wav to keep, refused before any cable is touched."""
     keep: str | None = args.get("outPath")
@@ -208,14 +196,24 @@ def _plan_rewire(
 
 
 async def _capture(
-    client: Any, rewire: _Rewire, capture_args: dict[str, Any], timeout_ms: int
-) -> tuple[dict[str, Any] | None, BaseException | None]:
+    client: Any, rewire: _Rewire, capture_args: dict[str, Any], timeout_ms: int, recorder: live.Recorder | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    error: BaseException | None = None
     try:
-        if rewire.edits:  # even a failed batch may have applied entries: restore reads the real state
+        if rewire.edits:
             await rewire.listen()
-        return pipewire.require_success("audio.capture", await pipewire.capture(client, capture_args, timeout_ms)), None
-    except (BridgeError, HostChanged, asyncio.CancelledError) as exc:
-        return None, exc
+        take = (
+            await live.capture(client, capture_args, timeout_ms)
+            if recorder is None
+            else await live.record(client, capture_args, timeout_ms, recorder)
+        )
+        captured = pipewire.require_success("audio.capture", take)
+    except BaseException as exc:
+        error = exc
+        raise
+    finally:
+        restored = await _put_back(rewire, error)
+    return captured, restored
 
 
 def _error_of(error: BaseException | None) -> dict[str, Any] | None:
@@ -245,13 +243,12 @@ async def _put_back(rewire: _Rewire, capture_error: BaseException | None) -> dic
 
 
 async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    pipewire.check_platform()
-    pipewire.load_analysis()  # the probe analyzes its take: refuse before any cable is rewired
+    live.check_platform()
     allow_audible = args.get("allowAudible", False)
     module, port_key = _parse_port(args["port"])
-    await _require_silent(allow_audible)
+    await live.check_probe_output(allow_audible)
     keep = _checked_keep_path(args)
-    await pipewire.require_ready(client, timeout_ms)  # before any cable is touched
+    status = await pipewire.require_ready(client, timeout_ms)
     short = min(timeout_ms, MAX_TIMEOUT_MS)  # only topology edits may wait longer
     playing = await _playing(client, short)
     target = device_target(args)
@@ -261,8 +258,6 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     source = _source_row(rows, names, duplicates, module, port_key)
     chosen, original, probing = _plan_rewire(rows, cables, source, port_key)
     rewire = _Rewire(read, host_call(client, target, timeout_ms), names, original, probing)
-    if playing:  # rewiring is a structural write; audio.capture stops the transport again afterwards
-        pipewire.require_success("transport.set", await client.call("transport.set", {"playing": False}, short))
     workdir = Path(tempfile.mkdtemp(prefix="bitwig-probe-"))
     wav = keep or str(workdir / "probe.wav")
     capture_args = {
@@ -270,37 +265,45 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         "outPath": wav,
         "allowAudible": allow_audible,
         "fromStart": True,
-        "overwrite": bool(keep),
+        "overwrite": args.get("overwrite", False),
     }
     try:
-        captured, capture_error = await _capture(client, rewire, capture_args, short)
-        restored = await _put_back(rewire, capture_error)
-        if capture_error is not None:
-            raise capture_error
-        assert captured is not None
-        analysis_args = {"path": wav, "mode": args["mode"], **{k: args[k] for k in PASS_THROUGH if k in args}}
-        analysis = await pipewire.analyze(analysis_args)
-    except BridgeError as exc:
-        if not (playing or rewire.edits):
-            raise
-        raise changed_before(exc, transportStopped=playing, cablesChanged=len(rewire.edits), restored=True) from exc
-    except HostChanged as exc:
-        exc.result.setdefault("transportStopped", playing)
-        raise
+        async with live.probe_recorder(client, capture_args, short, status) as recorder:
+            if recorder is not None:
+                playing = await _playing(client, short)
+            if playing:
+                pipewire.require_success("transport.set", await client.call("transport.set", {"playing": False}, short))
+            try:
+                captured, restored = await _capture(client, rewire, capture_args, short, recorder)
+                analysis_args = {
+                    "path": capture_args["outPath"],
+                    "mode": args["mode"],
+                    **{k: args[k] for k in PASS_THROUGH if k in args},
+                }
+                analysis = await pipewire.analyze(analysis_args)
+            except BridgeError as exc:
+                if not (playing or rewire.edits):
+                    raise
+                raise changed_before(
+                    exc, transportStopped=playing, cablesChanged=len(rewire.edits), restored=True
+                ) from exc
+            except HostChanged as exc:
+                exc.result.setdefault("transportStopped", playing)
+                raise
+            analysis.pop("path", None)
+            return {
+                "outcome": "applied",
+                "verification": Verification.FILE_READBACK,
+                "port": args["port"],
+                "mode": args["mode"],
+                "audioOut": names[chosen["instanceId"]],
+                "cablesChanged": len(rewire.edits),
+                "restored": True,
+                **({"wavPath": keep} if keep else {}),
+                **({"changedMeanwhile": restored["changedMeanwhile"]} if restored["changedMeanwhile"] else {}),
+                "capture": {k: captured[k] for k in CAPTURE_FIELDS if k in captured},
+                "analysis": analysis,
+                "transportStopped": True,
+            }
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
-    analysis.pop("path", None)
-    return {
-        "outcome": "applied",
-        "verification": Verification.FILE_READBACK,
-        "port": args["port"],
-        "mode": args["mode"],
-        "audioOut": names[chosen["instanceId"]],
-        "cablesChanged": len(rewire.edits),
-        "restored": True,
-        **({"wavPath": keep} if keep else {}),
-        **({"changedMeanwhile": restored["changedMeanwhile"]} if restored["changedMeanwhile"] else {}),
-        "capture": {k: captured[k] for k in CAPTURE_FIELDS},
-        "analysis": analysis,
-        "transportStopped": True,
-    }

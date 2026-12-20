@@ -18,6 +18,10 @@ The Python package and the Java extension are released as a matched pair: update
 - Audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` on Windows now prepend `<sys.prefix>\Library\bin` to `PATH` before loading `soundfile` so unactivated conda/pixi MCP launches find `libsndfile.dll`, and report native audio library load errors (`OSError`) as `unsupported_platform` instead of an unhandled MCP internal error.
 - CLI help now explains field warnings. Track table examples use `ref.id`, and the row count excludes the header.
 
+### Changed
+
+- `audio.route`, `audio.capture` and `grid.probe` support a single stereo Bitwig audio engine on macOS 14.2+ through Core Audio. See [setup and permissions](USAGE.md#verify-output-silently).
+
 ## [0.7.1] - 2026-12-14
 
 ### Added
