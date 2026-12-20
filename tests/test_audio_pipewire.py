@@ -239,22 +239,12 @@ def test_invalid_saved_routes_are_preserved_without_relinking(graph, raw, mode):
     assert path.read_text(encoding="utf-8") == raw
 
 
-def duplicate_outputs(graph, monkeypatch, extra):
-    def run(args, timeout=5.0):
-        code, out, error = graph.run(args, timeout)
-        if args == ["pw-link", "-o"]:
-            out += extra
-        return code, out, error
-
-    monkeypatch.setattr(pipewire, "run", run)
-
-
 @pytest.mark.parametrize("mode", ["silent", "restore"])
 @pytest.mark.parametrize("extra", ["Bitwig Studio:out2\n", "Bitwig Studio:out1\nBitwig Studio:out2\n"])
-def test_duplicate_outputs_rejected_before_saving_or_changing_any_link(graph, monkeypatch, mode, extra):
+def test_duplicate_outputs_rejected_before_saving_or_changing_any_link(graph, mode, extra):
     raw = '{"previous":{"Bitwig Studio:out1":["speaker:in"]}}'
     path = seed(raw)
-    duplicate_outputs(graph, monkeypatch, extra)
+    graph.extra_outputs = extra
     with pytest.raises(BridgeError) as exc:
         pipewire.route({"mode": mode})
     assert exc.value.error["reason"] == "not_isolated"
@@ -264,7 +254,7 @@ def test_duplicate_outputs_rejected_before_saving_or_changing_any_link(graph, mo
 
 @pytest.mark.parametrize("audible", [True, False])
 def test_duplicate_capture_refusal_precedes_recorder_and_transport(graph, monkeypatch, tmp_path, audible):
-    duplicate_outputs(graph, monkeypatch, "Bitwig Studio:out1\n")
+    graph.extra_outputs = "Bitwig Studio:out1\n"
     monkeypatch.setattr(pipewire, "spawn", lambda *_: pytest.fail("recording started"))
     host = FakeBridge()
     params, timeout = validate_call(

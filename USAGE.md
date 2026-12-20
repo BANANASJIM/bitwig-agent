@@ -238,7 +238,7 @@ On both platforms, `soloTrack=<track ref>` solos that track for the take and res
 
 ### PipeWire refusals on Linux
 
-If `audio.capture` or a route change reports `not_isolated` for duplicate output names, inspect `pw-link -o`. Keep only one active Bitwig engine with `Bitwig Studio:out1` and `Bitwig Studio:out2`. A missing output gives `not_ready`. An `unsafe_state` response for a saved route means the file could not be read or contains invalid entries. Inspect `pw-link -l` and the indicated `audio-route.json` before changing links. Preserve any valid device targets you need for restoration. The previous route is never discarded on a refusal.
+If `audio.capture`, `grid.probe` or a route change reports `not_isolated` for duplicate output names, inspect `pw-link -o`. Keep only one active Bitwig engine with `Bitwig Studio:out1` and `Bitwig Studio:out2`. A probe checks port names before stopping playback or touching cables and again before recording. A missing output gives `not_ready`. An `unsafe_state` response for a saved route means the file could not be read or contains invalid entries. Inspect `pw-link -l` and the indicated `audio-route.json` before changing links. Preserve any valid device targets you need for restoration. The previous route is never discarded on a refusal.
 
 ## Host problems the API cannot show (`diagnostics.get`)
 

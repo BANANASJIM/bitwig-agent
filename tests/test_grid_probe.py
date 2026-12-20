@@ -51,7 +51,7 @@ class ProbeGrid(FakeGrid):
             return {**self.transport}
         if method == "status":  # engine pre-check
             self.calls.append((method, params))
-            return {"engineActive": self.engine, "holds": self.holds}
+            return {"engineActive": self.engine, "holds": self.holds, "instance": {"pid": 222}}
         if method == "context.get":  # audio.capture's isolation pre-check
             self.calls.append((method, params))
             return {"tracks": []}
@@ -355,13 +355,6 @@ def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_pat
 
     host, _ = rig
     monkeypatch.setattr(live, "mac", coreaudio)
-    call = host.call
-
-    async def instance(method, args, timeout_ms):
-        result = await call(method, args, timeout_ms)
-        if method == "status":
-            result["instance"] = {"pid": 222}
-        return result
 
     @asynccontextmanager
     async def prepare(pid, path, allow_audible):
@@ -373,7 +366,6 @@ def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_pat
             raise pipewire.bridge_error("job_failed", "permission denied")
         yield pipewire.Recorder(path, pipewire.bitwig_outputs(), allow_audible)
 
-    monkeypatch.setattr(host, "call", instance)
     monkeypatch.setattr(coreaudio, "prepare", prepare)
     if refused:
         with pytest.raises(BridgeError, match="permission denied"):
@@ -398,3 +390,50 @@ def test_unexpected_recorder_failure_still_puts_cables_back(rig, monkeypatch):
         probe(host)
     assert len(host.sets()) == 2
     assert host.conns == host.original
+
+
+@pytest.mark.parametrize("backend", ["pipewire", "coreaudio"])
+@pytest.mark.parametrize("audible", [False, True])
+def test_ambiguous_probe_source_refused_before_transport_or_wiring(rig, monkeypatch, backend, audible):
+    host, graph = rig
+    graph.extra_outputs = "Bitwig Studio:out1\nBitwig Studio:out2\n"
+    if backend == "coreaudio":
+        monkeypatch.setattr(live, "mac", coreaudio)
+
+        def refuse(pid, path, allow_audible):
+            assert pid == 222
+            assert allow_audible == audible
+            raise pipewire.bridge_error("not_ready", "no unique engine")
+
+        monkeypatch.setattr(coreaudio, "prepare", refuse)
+
+    with pytest.raises(BridgeError) as exc:
+        probe(host, allowAudible=audible)
+    assert exc.value.error["reason"] == ("not_ready" if backend == "coreaudio" else "not_isolated")
+    assert host.wires_during_capture is None
+    assert host.transport["playing"]
+    assert not host.sets()
+    assert not any(name == "transport.set" for name, _ in host.calls)
+    assert host.conns == host.original
+    if backend == "coreaudio":
+        assert not graph.calls
+    else:
+        assert ["pw-link", "-o"] in graph.calls
+        assert all(args in (["pw-link", "-l"], ["pw-link", "-o"]) for args in graph.calls)
+
+
+def test_duplicate_output_appearing_after_rewire_still_blocks_capture_and_restores(rig):
+    host, graph = rig
+    apply = host.h_connections_set
+
+    def change(params):
+        graph.extra_outputs = "Bitwig Studio:out2\n"
+        return apply(params)
+
+    host.h_connections_set = change
+    with pytest.raises(HostChanged) as error:
+        probe(host)
+    assert error.value.result["reason"] == "not_isolated"
+    assert error.value.result["restored"]
+    assert host.conns == host.original
+    assert host.wires_during_capture is None
