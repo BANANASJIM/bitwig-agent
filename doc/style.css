@@ -1,0 +1,119 @@
+:root {
+  --md-text-font: system-ui, sans-serif;
+  --md-code-font: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #115e57;
+  --md-accent-fg-color: #a53c09;
+  --md-typeset-a-color: #0a635a;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #7ce0c7;
+  --md-accent-fg-color: #ffad79;
+  --md-typeset-a-color: #89e2d1;
+}
+
+.md-typeset :is(h1, h2, h3) {
+  font-weight: 680;
+  letter-spacing: -.03em;
+}
+
+.md-typeset :is(td, th, code) {
+  overflow-wrap: anywhere;
+}
+
+.md-typeset .studio {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: clamp(1rem, 5vw, 4rem);
+  align-items: center;
+  padding: clamp(1rem, 4vw, 3rem);
+  margin-top: 1.2rem;
+  border-radius: .85rem;
+  color: #d9edec;
+  background: linear-gradient(115deg, #122527, #102022 58%, #15383a);
+}
+
+.md-typeset .studio h1 {
+  color: #fff;
+  font-size: clamp(1.7rem, 5.4vw, 3rem);
+  letter-spacing: -.055em;
+  line-height: 1.05;
+  margin: 0;
+}
+
+.md-typeset .studio-copy p {
+  max-width: 52ch;
+  margin-bottom: 0;
+}
+
+.md-typeset .studio .md-button {
+  color: #fff;
+  border: 1px solid transparent;
+  padding: .5rem .8rem;
+  margin-top: .3rem;
+  border-radius: .4rem;
+}
+
+.md-typeset .studio .md-button--primary {
+  background: #a7f4db;
+  color: #0c2524;
+}
+
+.md-typeset .studio .md-button:is(:hover, :focus-visible) {
+  background: #ffac78;
+  color: #132122;
+}
+
+.piano-roll {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border: 1px solid #79ffe42b;
+  border-radius: .4rem;
+  background:
+    linear-gradient(90deg, #ffffff18 1px, transparent 1px) 0 0 / 6.25% 100%,
+    linear-gradient(#ffffff12 1px, transparent 1px) 0 0 / 100% 10%,
+    #0f1d1f;
+}
+
+.piano-roll span {
+  position: absolute;
+  inset: 51% auto auto 2%;
+  width: 19%;
+  height: 8%;
+  border-radius: .1rem;
+  background: #ff9d65;
+}
+
+.piano-roll span:nth-child(2) { left: 25.5%; top: 31%; width: 12%; }
+.piano-roll span:nth-child(3) { left: 38%; top: 11%; width: 24%; }
+.piano-roll span:nth-child(4) { left: 63%; top: 21%; width: 28%; }
+
+.piano-roll span::after {
+  content: "";
+  position: absolute;
+  inset: 240% 0 -240%;
+  border-radius: inherit;
+  background: #8ce0c9;
+  box-shadow: 0 .9em #61b7bb;
+}
+
+.piano-roll::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 73%;
+  border-left: 2px solid #faffef;
+}
+
+.md-typeset .grid.cards > ul > li {
+  border-radius: .6rem;
+  padding: 1rem;
+}
+
+@media (max-width: 44em) {
+  .md-typeset .studio { grid-template-columns: 1fr; }
+  .piano-roll { aspect-ratio: 3; }
+  .piano-roll span::after { box-shadow: none; }
+}
