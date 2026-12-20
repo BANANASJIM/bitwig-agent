@@ -26,5 +26,12 @@
     "jarSha256": "7095e738b5b6e7dcf15c160f271d1ad6a729c0f189318329ad7df27c60fa4cb3",
     "names": "names_6_1_10_windows",
     "tier": "best-effort"
+  },
+  {
+    "version": "6.1.10",
+    "apiVersion": 25,
+    "jarSha256": "813083ba09c3fa86f7d75062987413bac824d7a8544fc2ccebba6d53b534298e",
+    "names": "names_6_1_10_macos",
+    "tier": "best-effort"
   }
 ]

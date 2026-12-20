@@ -1,7 +1,7 @@
 """Client-side `grid.describe`: Bitwig's own Grid module documentation, read at runtime from the local install.
 
 Nothing from Bitwig's resource files is copied into this package; they are parsed on demand from
-`<installationRoot>/resources/localization/`.
+`<installationRoot>/resources/localization/` or a Mac app's `Contents/Resources/localization/`.
 """
 
 from __future__ import annotations
@@ -15,12 +15,13 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from bitwig_agent.grid import raw_scales
-from bitwig_agent.grid.bundled import bundled_schema
+from bitwig_agent.grid.bundled import bundled_schema, host_version
 from bitwig_agent.grid.display import SECONDS_PARAMS
 from bitwig_agent.grid.names import resolve
 from bitwig_agent.protocol.base import InputError
 
 DEFAULT_ROOTS = ("/opt/bitwig-studio",)
+MAC_APPLICATIONS = Path("/Applications")
 LANGS = ("en", "de", "es", "fr", "ja", "ko", "zh")
 _ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "f": "\f"}
 
@@ -143,27 +144,32 @@ def load_localized(directory: Path, stem: str, lang: str) -> dict[str, str]:
     return merged
 
 
-def localization_dir(root: str | os.PathLike[str] | None = None) -> Path:
+def _installation_roots(root: str | os.PathLike[str] | None) -> list[Path]:
     """Explicit root, else BITWIG_INSTALLATION_ROOT, else the install holding BITWIG_API_JAR, else known defaults."""
-    candidates: list[Path] = []
-    if root:
-        candidates.append(Path(root))
-    elif os.environ.get("BITWIG_INSTALLATION_ROOT"):
-        candidates.append(Path(os.environ["BITWIG_INSTALLATION_ROOT"]))
-    else:
-        jar = os.environ.get("BITWIG_API_JAR")
-        if jar:
-            candidates.append(Path(jar).resolve().parent.parent)  # <root>/bin/bitwig.jar
-        candidates += [Path(p) for p in DEFAULT_ROOTS]
-        if sys.platform == "darwin":
-            candidates.append(Path("/Applications/Bitwig Studio.app/Contents/Resources"))
-    for path in candidates:
-        for directory in (path / "resources" / "localization", path / "localization"):
+    explicit = root or os.environ.get("BITWIG_INSTALLATION_ROOT")
+    if explicit:
+        return [Path(explicit)]
+    jar = os.environ.get("BITWIG_API_JAR")
+    candidates = [Path(jar).resolve().parent.parent] if jar else []
+    if sys.platform == "darwin":
+        candidates.extend(
+            parent / name
+            for name in (f"Bitwig Studio {host_version()}.app", "Bitwig Studio.app")
+            for parent in (Path.home() / "Applications", MAC_APPLICATIONS)
+        )
+    return [*candidates, *map(Path, DEFAULT_ROOTS)]
+
+
+def localization_dir(root: str | os.PathLike[str] | None = None) -> Path:
+    for install in _installation_roots(root):
+        path = install / "Contents" if install.suffix == ".app" else install
+        resources = "Resources" if path.name == "Contents" else "resources"
+        for directory in (path / resources / "localization", path / "localization"):
             if (directory / "Module-descriptions-resources.properties").is_file():
                 return directory
     raise DocsUnavailable(
         "Bitwig localization resources not found; pass installationRoot or set BITWIG_INSTALLATION_ROOT "
-        "(the Bitwig install directory that contains resources/localization)"
+        "(the Bitwig install directory that contains resources/localization or the macOS .app)"
     )
 
 

@@ -119,7 +119,7 @@ For security-sensitive issues, use the private route in [SECURITY.md](SECURITY.m
 
 ## Contributing a platform name table
 
-Private features are natively tested on Linux only, and each platform's `bitwig.jar` is obfuscated separately, so Windows and macOS support needs a name table made from that platform's jar. The [name table guide](docs/name-tables.md) covers the steps (built on [Mapping a new Bitwig release](#mapping-a-new-bitwig-release)), what to submit, how it is reviewed and a prompt for your coding agent.
+The native test harness runs on Linux. Each platform's `bitwig.jar` is obfuscated separately, so Windows and macOS support needs a name table made from that platform's jar. See [macOS smoke tests](VERIFICATION.md#macos-smoke-tests) for the manual checks. The [name table guide](docs/name-tables.md) covers the steps (built on [Mapping a new Bitwig release](#mapping-a-new-bitwig-release)), what to submit, how it is reviewed and a prompt for your coding agent.
 
 ## Releases
 

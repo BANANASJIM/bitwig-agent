@@ -39,7 +39,7 @@ DIALOG_NOTE = (
 def candidates() -> list[Path]:
     if os.environ.get("BITWIG_LOG_PATH"):
         return [Path(os.environ["BITWIG_LOG_PATH"])]
-    if sys.platform == "darwin":  # documented location; not verified natively
+    if sys.platform == "darwin":
         return [Path.home() / "Library/Logs/Bitwig/BitwigStudio.log"]
     if sys.platform.startswith("win"):
         base = os.environ.get("LOCALAPPDATA")
