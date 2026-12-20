@@ -1273,8 +1273,10 @@ CLIPS_QUANTIZE_DESCRIPTION = (
     "Quantize the notes of every channel of one launcher clip: amount >0..1 morphs note starts between original (0) and the "
     "host's own quantize grid (1), a Bitwig setting not settable here. Selects the clip. Same loop limits as "
     "clips.transpose. Verified by unchanged onset count, pitches and loop length with at least one cell moved "
-    "(sub-cell positions are not observable); amount 1 with no visible movement is unknown/not_observed (idempotent, "
-    "no hold). Below amount 1 an unobserved outcome holds the slot; never retry. Arranger clip: verified by native "
+    "(this comparison cannot see moves within a cell). At amount 1, no visible movement is unknown/not_observed "
+    "without a hold. Compare notes.get beats before and after a single edit when both reads have exact=true. "
+    "A single read cannot prove movement. Below amount 1 an unobserved outcome holds the slot. Never retry an "
+    "unknown edit. Arranger clip: verified by native "
     "readback (same notes by channel, pitch, velocity and duration, at least one start moved); amount 1 with nothing "
     "moved is unknown/not_observed without a hold (compared {notesBefore, notesAfter}); "
     + ARRANGER_CURSOR

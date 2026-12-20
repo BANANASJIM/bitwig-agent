@@ -793,6 +793,8 @@ public final class ClipEditTest {
         JsonObject r = f.call("clips.quantize", params("target", f.clip(0), "amount", 1));
         assertEquals("unknown", r.get("outcome").getAsString());
         assertEquals("not_observed", r.get("reason").getAsString());
+        assertEquals("notes.get " + params("target", f.clip(0)), r.get("next").getAsString());
+        assertTrue(r.get("note").getAsString().contains("exact"));
         assertTrue(f.services.holds.list().isEmpty(), "idempotent, so no hold");
         assertEquals(1, f.quantizes);
     }
