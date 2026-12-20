@@ -15,6 +15,10 @@ pixi run install
 
 `install` builds `build/BitwigAgent.bwextension` and copies it into your Bitwig Extensions directory. The extension build compiles against your installed host JAR, `/opt/bitwig-studio/bin/bitwig.jar` unless `BITWIG_API_JAR` names another; that JAR must be one `src/bitwig_agent/shared/host.json` lists by SHA-256, and only that version's Grid insertion adapter is built. A release build (`python scripts/build.py --release`) needs every listed version: set `BITWIG_HOST_JARS` to a directory of `<version>.jar` files (one `<version>.jar` per Bitwig version in `host.json`, for example `6.1.4.jar`, `6.1.7.jar`, `6.1.10.jar`; a version with entries for several platforms takes any one of its listed JARs); each adapter is compiled against its own JAR after a SHA-256 check. The build downloads and verifies pinned Gson on first use. The proprietary host JAR is not bundled. Installation does not enable the controller: follow [the enable/connect steps](README.md#2-enable-in-bitwig). The checkout's CLI and MCP server run from its editable pixi environment (`pixi run bitwig-agent --help`). For a checkout-based MCP configuration, run `pixi run bitwig-agent-install --mcp-config`; keep the checkout's `.pixi` environment available to the client. Pixi cannot install PyPI-only applications globally, so there is no pixi equivalent of a tool install.
 
+## Documentation
+
+Edit the guides in the repository root or `docs/`. Stage your changes before you [preview the site locally](doc/README.md). The preview uses the Git index.
+
 ## Development checks
 
 Everything runs through pixi tasks; the default environment includes the optional audio-analysis dependencies, so the offline suite exercises its PCM checks rather than skipping them.
