@@ -104,7 +104,7 @@ def decode(line: bytes) -> Any:
         return None
     try:
         message = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return line.decode("utf-8", "replace")
     if isinstance(message, dict):
         message.pop("id", None)
@@ -123,8 +123,8 @@ class _Relay(socketserver.StreamRequestHandler):
                 answer = upstream.makefile("rb").readline(MAX_MESSAGE_BYTES + 1)
         except OSError:
             answer = b""
-        self.wfile.write(answer)
         self.server.add(start, line, answer)
+        self.wfile.write(answer)
 
 
 class Recorder(socketserver.ThreadingTCPServer):

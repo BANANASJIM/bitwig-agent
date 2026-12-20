@@ -48,6 +48,14 @@ def test_scrubbing_replaces_paths_and_the_user_and_blanks_licence_fields():
     }
 
 
+def test_reply_too_deep_for_the_json_parser_is_still_recorded_as_text(monkeypatch):
+    def too_deep(line):
+        raise RecursionError
+
+    monkeypatch.setattr(transcript.json, "loads", too_deep)
+    assert transcript.decode(b"[[[]]]\n") == "[[[]]]\n"
+
+
 def exchanges(replay: Replay) -> list[transcript.Exchange]:
     return [exchange for call in replay.transcript.calls for exchange in call.exchanges]
 
@@ -84,11 +92,35 @@ async def test_the_recorder_keeps_text_and_a_missing_answer(host):
     with socket.socket() as closed:
         closed.bind((transcript.LOOPBACK, 0))
         gone = closed.getsockname()[1]
-    for upstream, response in ((host.port, "not json\n"), (gone, None)):
-        with transcript.recording(upstream) as recorder:
-            with pytest.raises(BridgeError):
-                await BridgeClient(recorder.port).call("status", {})
-            assert recorder.take()[0].response == response
+        for upstream, response in ((host.port, "not json\n"), (gone, None)):
+            with transcript.recording(upstream) as recorder:
+                with pytest.raises(BridgeError):
+                    await BridgeClient(recorder.port).call("status", {})
+                assert recorder.take()[0].response == response
+
+
+@pytest.mark.parametrize(("reply", "expected"), [(b"not json\n", "not json\n"), (None, None)])
+async def test_exchange_is_available_before_the_relay_forwards_the_answer(host, monkeypatch, reply, expected):
+    host.reply = lambda request: reply
+    visible: list[transcript.Exchange] = []
+    setup = transcript._Relay.setup
+
+    def observe(handler):
+        setup(handler)
+        forward = handler.wfile.write
+
+        def write(data):
+            visible.extend(handler.server.take())
+            return forward(data)
+
+        handler.wfile.write = write
+
+    monkeypatch.setattr(transcript._Relay, "setup", observe)
+    with transcript.recording(host.port) as recorder:
+        with pytest.raises(BridgeError):
+            await BridgeClient(recorder.port).call("status", {})
+        assert [exchange.response for exchange in visible] == [expected]
+        assert recorder.take() == []
 
 
 async def test_a_replay_on_a_port_serves_text_and_no_answer_as_recorded(monkeypatch):
