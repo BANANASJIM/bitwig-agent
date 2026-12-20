@@ -24,6 +24,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `audio.route`, `audio.capture` and `grid.probe` support a single stereo Bitwig audio engine on macOS 14.2+ through Core Audio. See [setup and permissions](USAGE.md#verify-output-silently).
 - `project.save` now points to the project’s modified flag, file timestamp and Dashboard when Bitwig does not confirm a save. The Dashboard can be open with `dialogOpen=false`.
 - When a full Launcher `clips.quantize` shows no change in the note grid, the response now points to `notes.get` for that clip and explains how to compare exact beats.
+- `devices.move` now includes a track-specific `devices.list` check when names and types cannot distinguish devices. The hint explains when prior parameter readings can help.
 
 ## [0.7.1] - 2026-12-14
 

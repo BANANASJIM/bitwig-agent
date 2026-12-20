@@ -636,7 +636,10 @@ public final class DeviceChainModuleTest {
         JsonObject r = twins.call(twins.chains(), "devices.move", move(twins.twin(0), after(twins.twin(1))));
         assertEquals("unknown", r.get("outcome").getAsString());
         assertEquals("readback_mismatch", r.get("reason").getAsString());
-        assertTrue(r.has("hint"));
+        assertEquals(
+                "devices.list " + params("target", twins.trackRef),
+                r.get("next").getAsString());
+        assertTrue(r.get("hint").getAsString().contains("parameters.list"));
         assertEquals(1, twins.top.points.size());
 
         DeviceFixture silent = abc();
