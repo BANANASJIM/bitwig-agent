@@ -57,7 +57,9 @@ bitwig-agent-install
 
 This installs the CLI and MCP server, then downloads, verifies and copies the matching extension into your Bitwig Extensions directory. For `audio.capture`, `grid.probe` or file analysis, use `pipx install 'bitwig-agent[audio]'` on first install. Add harmony analysis with `'bitwig-agent[audio,analysis]'`. For an existing installation, see [upgrades and optional dependencies](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#custom-location-and-existing-installations).
 
-**Homebrew on Apple Silicon** (macOS 14+) includes audio and harmony analysis. Install from the [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent), then copy the bundled controller as your normal user.
+**Homebrew on Apple Silicon** (macOS 14+) includes audio and harmony analysis. With Homebrew installed, [review and run `Install.command`](https://github.com/BANANASJIM/homebrew-bitwig-agent#quick-install) to install or upgrade Bitwig Agent and copy the controller. Restart Bitwig. For steps 2 and 3, use the status command and MCP configuration printed by the installer.
+
+To install manually from the [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent), run these commands as your normal user.
 
 ```sh
 brew install bananasjim/bitwig-agent/bitwig-agent
