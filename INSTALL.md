@@ -14,9 +14,9 @@ bitwig-agent-install
 bitwig-agent-install --mcp-config
 ```
 
-Install the `audio` extra with `pipx install 'bitwig-agent[audio]'` or add its dependencies to an existing installation with `pipx inject bitwig-agent numpy scipy soundfile`. These dependencies are required for `audio capture`, `grid probe`, `project analyzeTree`, `presets audition` and the offline tools `audio analyze`, `audio compare`, `audio exportReference`, `audio excerpt` and `audio ab`. Without them, those commands report `unsupported_platform`.
+On first install, use `pipx install 'bitwig-agent[audio]'` for the `audio` extra. Its dependencies are required for `audio capture`, `grid probe`, `project analyzeTree`, `presets audition` and the offline tools `audio analyze`, `audio compare`, `audio exportReference`, `audio excerpt` and `audio ab`. Without them, those commands report `unsupported_platform`.
 
-The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21: `pipx install 'bitwig-agent[analysis]'`. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both combine as `'bitwig-agent[audio,analysis]'`.
+The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21. Use `pipx install 'bitwig-agent[analysis]'` on first install. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both extras combine as `'bitwig-agent[audio,analysis]'`. To [add extras to an existing installation](#custom-location-and-existing-installations), include every extra you want to keep.
 
 The first installer command changes your user extension directory; run it only when you intend to install/replace that extension. The second only prints MCP configuration. Neither starts Bitwig or enables the controller.
 
@@ -60,7 +60,12 @@ After `brew upgrade bananasjim/bitwig-agent/bitwig-agent`, repeat the controller
 
 ### pipx or source checkout
 
-For a [pipx installation](#persistent-pipx-installation-and-one-off-runs) with live capture and Grid probes, run `pipx install 'bitwig-agent[audio]>=0.8.0'` followed by `bitwig-agent-install`.
+For live capture and Grid probes, choose the [pipx](#persistent-pipx-installation-and-one-off-runs) command that fits your installation. To keep or add harmony analysis, replace `[audio]` with `[audio,analysis]` in either command.
+
+- **New installation** — `pipx install 'bitwig-agent[audio]>=0.8.0'`
+- **Existing PyPI installation missing audio or older than 0.8.0** — `pipx install --force 'bitwig-agent[audio]>=0.8.0'`. This replaces the saved package specification. If you pin a version, [review the pin](#custom-location-and-existing-installations) first.
+
+After the command succeeds, run `bitwig-agent-install` to install the matching controller. Restart Bitwig after an upgrade.
 
 To build from source, use a [source checkout with Pixi](CONTRIBUTING.md#source-setup). Run these commands from the repository root, adjusting the app path to your installation. The last command installs the extension in your user account.
 
@@ -153,7 +158,7 @@ pipx upgrade bitwig-agent
 bitwig-agent-install
 ```
 
-`pipx upgrade` respects an existing version pin; change that constraint with `pipx install --force bitwig-agent==X.Y.Z` when selecting that release. To switch an older GitHub-wheel installation to PyPI, use `pipx install --force bitwig-agent`, then run `bitwig-agent-install`. For intentional direct-wheel installations, use `pipx install --force <new-wheel-URL>` instead.
+`pipx upgrade` respects an existing version pin. To change the pin or add extras, specify the version and all extras you want to keep. For example, `pipx install --force 'bitwig-agent[audio,analysis]==X.Y.Z'` selects both extras at a reviewed version. To switch an older GitHub-wheel installation to PyPI, use `pipx install --force bitwig-agent` with your chosen extras. For intentional direct-wheel installations, use `pipx install --force <new-wheel-URL>`. Run `bitwig-agent-install` after a successful change.
 
 Do not upgrade only the Python half. A restore similarly requires both matching versions; an extension backup alone is not a full rollback. Regenerate MCP configuration after replacing or moving the environment, then restart Bitwig. Verify the loaded `extension.version` and `extension.build` with `bitwig-agent status` and investigate any `extensionMismatch` before writing.
 

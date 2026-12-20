@@ -55,7 +55,7 @@ pipx install bitwig-agent
 bitwig-agent-install
 ```
 
-This installs the CLI and MCP server, then downloads, verifies and copies the matching extension into your Bitwig Extensions directory. For `audio.capture`, `grid.probe` or file analysis, use `pipx install 'bitwig-agent[audio]'` in the first step. Add harmony analysis with `'bitwig-agent[audio,analysis]'`.
+This installs the CLI and MCP server, then downloads, verifies and copies the matching extension into your Bitwig Extensions directory. For `audio.capture`, `grid.probe` or file analysis, use `pipx install 'bitwig-agent[audio]'` on first install. Add harmony analysis with `'bitwig-agent[audio,analysis]'`. For an existing installation, see [upgrades and optional dependencies](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#custom-location-and-existing-installations).
 
 **Homebrew on Apple Silicon** (macOS 14+) includes audio and harmony analysis. Install from the [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent), then copy the bundled controller as your normal user.
 
@@ -65,7 +65,7 @@ prefix="$(brew --prefix bananasjim/bitwig-agent/bitwig-agent)"
 "$prefix/bin/bitwig-agent-install" --extension "$prefix/share/bitwig-agent/BitwigAgent.bwextension"
 ```
 
-If you also use pipx or uv, [check which installation is on your PATH](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#live-capture-and-grid-probes).
+Keep this terminal open for steps 2 and 3. Using `$prefix` selects the Homebrew installation even if [pipx or uv comes first on PATH](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#live-capture-and-grid-probes).
 
 On **Arch Linux**, install the AUR package with `yay -S bitwig-agent`, then run `bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension` without `sudo`.
 
@@ -73,19 +73,17 @@ See [installation details](https://github.com/BANANASJIM/bitwig-agent/blob/main/
 
 ### 2. Enable in Bitwig
 
-Open **Settings → Controllers → Add controller** and pick **Bitwig Agent → Local API bridge** (no MIDI ports). Open a disposable project, then check the connection:
+Open **Settings → Controllers → Add controller** and pick **Bitwig Agent → Local API bridge** (no MIDI ports). Open a disposable project and check the connection using your installation method.
 
-```sh
-bitwig-agent status
-```
+- **pipx or Arch Linux** — `bitwig-agent status`
+- **Homebrew** — `"$prefix/bin/bitwig-agent" status --detail=full`
 
 Controller missing? See [troubleshooting](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#troubleshooting).
 
 ### 3. Connect your MCP client
 
-```sh
-bitwig-agent-install --mcp-config
-```
+- **pipx or Arch Linux** — `bitwig-agent-install --mcp-config`
+- **Homebrew** — `"$prefix/bin/bitwig-agent-install" --mcp-config`
 
 Paste the printed JSON into your client's MCP configuration. The command only prints; it changes no settings. Agents that use a shell can call `bitwig-agent` directly.
 
