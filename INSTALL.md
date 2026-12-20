@@ -38,6 +38,10 @@ Private features require Bitwig Studio **6.1.10** and a matching client and exte
 
 On macOS 14 or later, the [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) installs Python 3.13, the CLI, the MCP server and both audio and harmony analysis dependencies. Review the [formula](https://github.com/BANANASJIM/homebrew-bitwig-agent/blob/main/Formula/bitwig-agent.rb) before installing.
 
+**Quick install.** With [Homebrew](https://brew.sh/) installed, [review and run `Install.command`](https://github.com/BANANASJIM/homebrew-bitwig-agent#quick-install). It installs or upgrades the formula, then verifies and copies the matching controller. Restart Bitwig after installation. On first use, [enable the controller](README.md#2-enable-in-bitwig). Run the printed status command. If you use MCP, paste the installer's separate JSON configuration into your client.
+
+**Manual install.** Use these commands if you prefer the terminal or macOS blocks the shortcut.
+
 ```sh
 brew install bananasjim/bitwig-agent/bitwig-agent
 ```
