@@ -63,7 +63,7 @@ def comma_fields(text: str) -> tuple[str, ...]:
     """The CLI spelling of fields: comma-separated names."""
     names = tuple(item.strip() for item in text.split(","))
     if not all(names):
-        raise ValueError("fields takes comma-separated field names: --fields=trackId,name")
+        raise ValueError("fields takes comma-separated field names: --fields=ref.id,name")
     return names
 
 

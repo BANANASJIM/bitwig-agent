@@ -22,7 +22,7 @@ Spec syntax, value forms, units and limits are in `bitwig-agent help grid.apply`
 - **Write values the way the spec allows, never by guess.** Which parameters accept `{display}` and which need a raw value is in `grid apply --help` (per-parameter `rawScale`). Raw numbers are not seconds, hertz or decibels, and enum values are option values, not list positions. Never clamp: an `unsupported_unit` error means write the raw value.
 - **Stored cables are not the active graph.** A readable graph does not prove sound; a moving meter does not prove the intended sound.
 - **Do not stop at the first working patch.** Build the smallest signal path (see [sound-design](sound-design.md#grid-build-the-smallest-signal-path)) and audition it before adding modules.
-- **A failed or `unknown` apply stops.** Inspect with `grid export`, fix the cause, apply again; a topology hold on a device is released with `ack` after inspection.
+- **Stop on an `unknown` apply.** Inspect with `grid export` and never replay the patch. Release any matching topology hold with `ack` only after inspection. A validation refusal can be corrected before applying.
 - **Transport: inserting, deleting, renaming, moving or rewiring modules needs a stopped transport; changing parameter values, step arrays, voicing or partial entries works while playing.** Recording and automation write must be off for both.
 
 ## Controls without ports: device modulators

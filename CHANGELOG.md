@@ -14,9 +14,15 @@ The Python package and the Java extension are released as a matched pair: update
 
 - `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
 - On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
-- On macOS, `diagnostics.get` now matches the connected Bitwig process to its log section. The launcher and host count as one instance. Ambiguous matches stay uncertain.
+- A toolkit failure during a validated write now returns `unknown` with reason `internal` when the edit may have happened. A batch preserves earlier results, stops at that call and no longer suggests replaying it (#376).
 - `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.
+- On macOS, `diagnostics.get` now matches the connected Bitwig process to its log section. The launcher and host count as one instance. Ambiguous matches stay uncertain.
 - Audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` on Windows now prepend `<sys.prefix>\Library\bin` to `PATH` before loading `soundfile` so unactivated conda/pixi MCP launches find `libsndfile.dll`, and report native audio library load errors (`OSError`) as `unsupported_platform` instead of an unhandled MCP internal error.
+- CLI help now explains field warnings. Track table examples use `ref.id`, and the row count excludes the header.
+
+### Changed
+
+- `audio.route`, `audio.capture` and `grid.probe` support a single stereo Bitwig audio engine on macOS 14.2+ through Core Audio. See [setup and permissions](USAGE.md#verify-output-silently).
 
 ## [0.7.1] - 2026-12-14
 

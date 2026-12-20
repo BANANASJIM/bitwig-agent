@@ -20,7 +20,7 @@ Your agent plans; bitwig-agent gives it structured control of the running DAW an
 
 ## What an agent can do
 
-- **Read the whole project in one call.** `project.read` returns tracks, clips, notes and devices together; `song.view` shows the song as bars, sections, chords and layers.
+- **Read the project.** `project.read` returns tracks, clips, notes and devices together, with [coverage and paging](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#discover-the-installed-interface). `song.view` shows the song as bars, sections, chords and layers.
 - **Write music.** Create and edit clips and notes, arrange the timeline, add markers and scenes, draw automation.
 - **Shape sound.** Insert native devices, plug-ins and presets, set parameters, add and map modulators, and build The Grid patches from a spec.
 - **Mix and render.** Volume, pan, sends, routing and sidechains; export audio and bounce tracks.
@@ -65,7 +65,7 @@ Paste the printed JSON into your client's MCP configuration. The command only pr
 
 ## How it works
 
-A controller extension inside Bitwig listens on `127.0.0.1`. The `bitwig-agent` CLI and MCP server send it structured calls and return each result as JSON. A write reports its outcome: `applied`, `not_applied` (nothing changed) or `unknown` (inspect before doing anything else).
+A controller extension inside Bitwig listens on `127.0.0.1`. The `bitwig-agent` CLI and MCP server send it structured calls and return each result as JSON. Read each [write result](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#target-safely-then-read-the-outcome) before continuing. Even a `not_applied` result can include earlier steps that succeeded.
 
 The toolkit carries out calls; it does not plan music on its own. The rare steps it has no method for are left to your agent's own computer use.
 
@@ -75,10 +75,10 @@ The toolkit carries out calls; it does not plan music on its own. The rare steps
 bitwig-agent --help
 bitwig-agent help notes.set
 bitwig-agent song view
-bitwig-agent tracks list --format=tsv --fields=trackId,name | cut -f2
+bitwig-agent tracks list --format=tsv --fields=ref.id,name
 ```
 
-The CLI prints JSON on stdout, errors on stderr and stable exit codes, so it composes with `jq`, `cut` and other shell tools. See the [command line guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#the-command-line).
+The last command prints a table of track IDs and names. The CLI defaults to JSON on stdout, sends errors and warnings to stderr and uses stable exit codes. See the [command line guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#the-command-line).
 
 ## Agent skill
 
@@ -88,7 +88,7 @@ The [portable skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills
 
 - **Local only.** The extension listens on unauthenticated `127.0.0.1:61172`; any local process can control Bitwig through it. Never expose or forward it.
 - **Use a disposable project.** Keep backups of anything you care about.
-- **Never blindly retry.** An `unknown` outcome may mean the edit happened. Inspect, then `ack` before the next write. An error means nothing changed.
+- **Never repeat an unknown write.** Stop and inspect the project. A failed configuration with `created: true` already inserted the object. Keep its `ref` to avoid creating a duplicate.
 
 More in [targeting safely](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#target-safely-then-read-the-outcome).
 

@@ -2,14 +2,17 @@
 
 import asyncio
 import itertools
+import json
 from typing import Any
 
 import pytest
 from composed_support import ANSWERS, FILTER, NEW_DEVICE, WRITE, BatchHost, ConfiguredHost
+from mcp.types import CallToolRequestParams
 
 from bitwig_agent.core import batch
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import bridge_error
+from bitwig_agent.frontends import cli, mcp
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import SUCCEEDED, Outcome, leaf_rule_holds, shared_verification, worst
 from bitwig_agent.protocol.tracks import EXAMPLE_TRACK
@@ -113,20 +116,52 @@ def test_the_next_hint_names_what_is_done_and_what_is_left():
         return asyncio.run(run(script))[2].result["next"]
 
     assert hint(["native", "not_applied", "native", "native"]) == (
-        "Call 2 (transport.set) was not applied: fix it and send it again with calls 3-4; the calls before it are done."
+        "Call 2 (transport.set) stopped: Inspect this entry and the current state before any further write. Calls 3-4 were not run."
     )
     assert hint(["unknown", "native"]) == (
         "Call 1 (transport.set) stopped: Inspect with transport.get. Never resend it. Call 2 was not run."
     )
-    assert hint(["error"]).endswith("fix it and send it again; the calls before it are done.")
+    assert "Inspect this entry" in hint(["error"])
 
 
 def test_an_unknown_call_without_its_own_next_is_inspected_and_never_resent():
     result = batch.report([WRITE, WRITE, WRITE], [batch.call_path.Result({"outcome": "unknown", "reason": "deadline"})])
     assert result["next"] == (
-        "Call 1 (transport.set) is unknown: inspect the real state before any further write. Never resend it. "
-        "Then send only calls 2-3."
+        "Call 1 (transport.set) stopped: Inspect this entry and the current state before any further write. Never resend it. "
+        "Calls 2-3 were not run."
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [ValueError, RuntimeError, KeyError, OSError])
+async def test_internal_failure_during_a_write_stops_cli_and_mcp_without_replay(monkeypatch, failure):
+    insert = {"method": "tracks.insert", "params": {"type": "instrument", "name": "Sketch"}}
+    calls = [WRITE, insert, WRITE]
+    host = ConfiguredHost(**{"transport.set": ANSWERS["native"], "tracks.insert": failure("broken handler")})
+    monkeypatch.setattr(batch.call_path, "BridgeClient", lambda port: host)
+
+    out = await cli.execute(["batch"], stdin=lambda: "\n".join(map(json.dumps, calls)))
+    assert (out.code, out.stderr) == (3, "")
+    rows = [json.loads(line) for line in out.stdout.splitlines()]
+    assert rows[0] == ANSWERS["native"]
+    assert rows[2] == NOT_REACHED
+    assert (rows[1]["outcome"], rows[1]["reason"], rows[1]["next"]) == ("unknown", "internal", "tracks.list")
+    assert "broken handler" in rows[1]["message"]
+    assert "alternatives" not in rows[1]
+    assert [name for name, _ in host.calls] == ["transport.set", "tracks.insert"]
+
+    host.calls.clear()
+    context: Any = None
+    response = await mcp.call_tool(context, CallToolRequestParams(name="batch", arguments={"calls": calls}))
+    assert response.is_error
+    result = response.structured_content
+    assert result["entries"] == rows
+    assert (result["outcome"], result["reason"]) == ("unknown", "internal")
+    assert "Never resend" in result["next"]
+    assert "send it again" not in result["next"]
+    assert "tracks.list" in result["next"]
+    assert "Call 3 was not run" in result["next"]
+    assert [name for name, _ in host.calls] == ["transport.set", "tracks.insert"]
 
 
 def test_a_stopping_error_with_its_own_next_gives_it_in_the_hint():
