@@ -13,7 +13,7 @@ The public [installation guide](https://github.com/BANANASJIM/bitwig-agent/blob/
 - The Arch package puts the extension and this skill under `/usr/share/bitwig-agent/`; each user then installs the extension themselves, without sudo, with `bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension`, and restarts Bitwig; check `status.extension.build` afterwards.
 - Keep the unauthenticated endpoint on loopback; never forward the port. Do not upgrade the proprietary host or bypass a version gate to work around missing tools.
 
-## Isolated native runs
+## Isolated native runs on Linux
 
 Native tests can run on a headless display (`weston --backend=headless --xwayland`, `DISPLAY=:1`) so the user's desktop is untouched. Check with `ps` that no other Bitwig is running first: the extension port is shared, so the test instance may talk to the user's desktop instance, or lose the port. `status.instance` (`pid`, `parentPid`, `display`, `waylandDisplay`) says which process answered; the launcher forks the child that hosts the extension, so match on `display` or `parentPid` and stop if it is not yours. Display isolation is not audio or profile isolation.
 

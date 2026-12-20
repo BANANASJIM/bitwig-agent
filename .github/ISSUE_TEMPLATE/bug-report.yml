@@ -11,7 +11,7 @@ body:
     attributes:
       label: Bitwig Studio version
       description: As shown in Bitwig's About dialog.
-      placeholder: "6.1.7"
+      placeholder: "6.1.10"
     validations:
       required: true
   - type: dropdown
@@ -28,7 +28,7 @@ body:
     id: agent-version
     attributes:
       label: bitwig-agent version and install route
-      placeholder: "0.7.1 from pipx / AUR / source checkout at <commit>"
+      placeholder: "0.8.0 from pipx / AUR / source checkout at <commit>"
     validations:
       required: true
   - type: textarea

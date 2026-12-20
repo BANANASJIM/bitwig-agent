@@ -18,13 +18,15 @@ Trace the real path: notes, instrument, device chain, track output or group, mas
 
 Meters and peak readings are observations, not loudness, tonal balance or hearing safety. Gain-match A/B with a measured loudness, not fader positions.
 
-## Check the sound without the user hearing it (Linux, PipeWire)
+## Check live audio with the output muted
 
-1. `bitwig-agent audio route --mode=silent` moves Bitwig's outputs to a null sink.
-2. Build or edit. Module and cable edits need a stopped transport; plain value writes do not.
-3. `bitwig-agent audio capture` records only Bitwig's own outputs; `soloTrack` isolates one track.
-4. `bitwig-agent audio analyze` the file; `audio analyze --help` lists the modes (silence and clipping, onsets, pitch, loudness, spectrum, a scope for logic or CV signals). Pick the mode that answers your question.
-5. `bitwig-agent audio route --mode=restore` when finished, or Bitwig stays muted for the user.
+Both `audio.capture` and `grid.probe` require the audio extra (`bitwig-agent[audio]`). On Linux this uses PipeWire. On macOS 14.2+ it uses a private Core Audio tap on one stereo Bitwig engine. The Mac needs Xcode Command Line Tools with a macOS 14.2+ SDK and the user’s system audio recording permission for Bitwig Agent Audio.app. See [setup and recovery](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#verify-output-silently).
+
+1. Confirm permission for playback and capture. Keep physical volume low and check `bitwig-agent audio route --mode=status`. Note whether Bitwig is already muted.
+2. If needed, use `bitwig-agent audio route --mode=silent`. Check status again before playback and after any engine restart. On Linux this moves the outputs to a null sink. On Mac it mutes the selected engine through the tap.
+3. `bitwig-agent audio capture` records Bitwig’s outputs. By default it plays from the start, then stops. Use `soloTrack` to isolate a track.
+4. Measure the file with `bitwig-agent audio analyze`. Check `audio analyze --help` for levels, onsets, pitch, loudness, spectrum and other modes. A quiet left channel can trigger the silence threshold even when the file contains audio.
+5. If you changed the route, run `bitwig-agent audio route --mode=restore` and verify status. On any unknown result, stop and inspect the route and transport before continuing.
 
 To check an effect over time (does the sidechain duck on every beat?), capture the same span with and without it and compare: `audio analyze --mode=level --bpm=128 --windowBeats=1 --reference=/tmp/dry.wav` gives each beat's `deltaDb` and a `summary`. Skip warm-up with `skipSeconds`. Pitch analysis is for monophonic, fundamental-dominant material only; an empty `silent` result usually means the route or signal path, not the analysis. Analysis is measurement: it cannot say a sound is good, so report "No audio audition performed" unless someone listened.
 

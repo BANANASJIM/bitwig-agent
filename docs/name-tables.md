@@ -8,9 +8,9 @@ Private features (Grid, modulators, routing and sidechains, layer chains, native
 |---|---|---|---|
 | 6.1.4 (best-effort) | public + private | public; private welcome | public; private welcome |
 | 6.1.7 (maintained) | public + private | public; private welcome | public; private welcome |
-| 6.1.10 (maintained) | public + private | public + private (best-effort) | public + private (best-effort, unreleased) |
+| 6.1.10 (maintained) | public + private | public + private (best-effort) | public + private (best-effort, 0.8.0) |
 
-"Public" covers Bitwig's Controller API. "Private" covers version-gated native features. The macOS table for Bitwig Studio 6.1.10 is unreleased and has [limited M4 smoke coverage](../VERIFICATION.md#macos-smoke-tests). The 0.7.1 release supports only the public API on macOS.
+"Public" covers Bitwig's Controller API. "Private" covers version-gated native features. The 0.8.0 macOS table targets Bitwig Studio 6.1.10 and has [limited M4 smoke coverage](../VERIFICATION.md#macos-smoke-tests). The 0.7.1 release supports only the public API on macOS.
 
 ## Start with your coding agent
 

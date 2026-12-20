@@ -1,22 +1,26 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/BANANASJIM/bitwig-agent/main/.github/assets/bitwig-agent.png" width="208" height="208" alt="Bitwig Agent logo">
+</p>
+
 # Bitwig Agent
 
 [![CI](https://github.com/BANANASJIM/bitwig-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BANANASJIM/bitwig-agent/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/bitwig-agent)](https://pypi.org/project/bitwig-agent/)
 [![AUR version](https://img.shields.io/aur/version/bitwig-agent)](https://aur.archlinux.org/packages/bitwig-agent)
-[![Bitwig 6.1.10 | 6.1.7 maintained, 6.1.4 best-effort](https://img.shields.io/badge/Bitwig-6.1.10%20%7C%206.1.7%20maintained%20%C2%B7%206.1.4%20best--effort-orange)](#supported-bitwig-versions)
+[![Bitwig Studio 6.1.10, 6.1.7 and 6.1.4](https://img.shields.io/badge/Bitwig-6.1.10%20%7C%206.1.7%20%7C%206.1.4-orange)](#supported-bitwig-versions)
 [![MIT license](https://img.shields.io/github/license/BANANASJIM/bitwig-agent)](https://github.com/BANANASJIM/bitwig-agent/blob/main/LICENSE)
 
-**Let an AI agent work inside Bitwig Studio: write and arrange parts, design sounds with native devices and The Grid, mix, render and listen back, through MCP or the command line.**
+**Write and arrange music, patch The Grid and listen back in Bitwig Studio.** Connect an AI agent through MCP or use the command line. Each edit reports what Bitwig confirmed and what still needs checking.
 
-Your agent plans; bitwig-agent gives it structured control of the running DAW and reports what actually happened.
+[Quickstart](#quickstart) · [Platform support](#platform-support) · [Documentation](https://bananasjim.github.io/bitwig-agent/) · [Capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Roadmap](https://github.com/BANANASJIM/bitwig-agent/issues/369)
+
+**Linux** is maintained on Bitwig Studio 6.1.10 and 6.1.7. Private features on **Windows** and **macOS** target 6.1.10 only (best-effort). The [0.7.1 release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1) supports Windows and the public Controller API on Mac. Private Mac features start with 0.8.0. If your package source still offers only 0.7.1, [build from source](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#macos).
+
+> **Experimental.** Work in a disposable project and keep backups.
 
 [![Demo: an agent rebuilds the instrumental of DEMON'S SHOT in Bitwig through bitwig-agent](https://img.youtube.com/vi/gNSSVgI3Syc/maxresdefault.jpg)](https://youtu.be/gNSSVgI3Syc)
 
 *Demo: the instrumental of DEMON'S SHOT by Aiobahn +81 feat. DEMONDICE, rebuilt in Bitwig from start to finish by an agent (Astra 6.3) through bitwig-agent.*
-
-[Quickstart](#quickstart) · [What it can do](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Documentation](https://bananasjim.github.io/bitwig-agent/) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
-
-> **Experimental.** Work in a disposable project and keep backups.
 
 ## What an agent can do
 
@@ -30,7 +34,7 @@ Every method works from an MCP client or from the shell. Which tasks are verifie
 
 ## Quickstart
 
-You need your own Bitwig Studio ([supported versions](#supported-bitwig-versions)) and Python 3.11+. No JDK is needed.
+You need your own Bitwig Studio ([supported versions](#supported-bitwig-versions)) and Python 3.11+. Released packages include a prebuilt controller or download one for you. For private features on a Mac, [check for a matching 0.8.0 or later release](https://github.com/BANANASJIM/bitwig-agent/blob/main/INSTALL.md#macos).
 
 ### 1. Install
 
@@ -39,7 +43,7 @@ pipx install bitwig-agent
 bitwig-agent-install
 ```
 
-This installs the CLI and MCP server, then downloads, verifies and copies the matching extension into your Bitwig Extensions directory. For the audio and harmony analysis tools, install `'bitwig-agent[audio,analysis]'` instead.
+This installs the CLI and MCP server, then downloads, verifies and copies the matching extension into your Bitwig Extensions directory. For `audio.capture`, `grid.probe` or file analysis, use `pipx install 'bitwig-agent[audio]'` in the first step. Add harmony analysis with `'bitwig-agent[audio,analysis]'`.
 
 On Arch Linux, use the AUR package instead: `yay -S bitwig-agent`, then `bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension` as your own user (not with sudo).
 
@@ -96,15 +100,15 @@ More in [targeting safely](https://github.com/BANANASJIM/bitwig-agent/blob/main/
 
 | bitwig-agent | Bitwig Studio |
 |---|---|
-| Unreleased | Same as 0.7.1, plus Bitwig Studio 6.1.10 on macOS (best-effort) |
-| 0.7.1 | 6.1.10, 6.1.7 (maintained); 6.1.4, and 6.1.10 on Windows (best-effort) |
+| 0.8.0 | Linux 6.1.10 and 6.1.7 (maintained), Linux 6.1.4 and Windows/macOS 6.1.10 (best-effort) |
+| 0.7.1 | Linux 6.1.10 and 6.1.7 (maintained), Linux 6.1.4 and Windows 6.1.10 (best-effort) |
 | 0.7.0 | 6.1.10, 6.1.7 (maintained); 6.1.4 (best-effort) |
 | 0.6.0 | 6.1.10, 6.1.7 (maintained); 6.1.4 (best-effort) |
 | 0.5.0 | 6.1.4, 6.1.7 |
 | 0.2.0 – 0.4.0 | 6.1.4 |
 | 0.1.0 – 0.1.2 | 6.1.3 |
 
-- **Maintained**: the latest Bitwig version and the one before it. Tested and extended.
+- **Maintained** versions receive ongoing testing and development on Linux.
 - **Best-effort** covers older versions and additional platforms with a name table and limited testing.
 - **Untested**: a name table generated right after a Bitwig release and not yet natively verified. Private features may misbehave until it is verified and promoted; please report problems in an [issue](https://github.com/BANANASJIM/bitwig-agent/issues).
 
@@ -112,11 +116,13 @@ Private features (Grid, modulators and other version-gated methods) run only on 
 
 ### Platform support
 
-Bitwig's public Controller API works on Linux, Windows and macOS. Private features such as Grid editing, routing and native note writes require a [name table](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) for the exact platform build. Linux is the maintained platform. The 0.7.1 release adds best-effort support for Bitwig Studio 6.1.10 on Windows.
+Bitwig’s public Controller API works on Linux, Windows and macOS. Private features such as Grid editing, routing and native note writes require a [name table](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/name-tables.md) for the exact platform build. Check the active host with `bitwig-agent status --detail=full`.
 
-**macOS (unreleased)** — This checkout adds best-effort private access for Bitwig Studio 6.1.10 only. The 0.7.1 release lacks the macOS name table. Build both the client and extension from this checkout and run `bitwig-agent status --detail=full` to check `bitwigSupport`. [Smoke tests on an M4 Mac](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md#macos-smoke-tests) covered Grid edits, notes and automation. The capability map's verification totals cover Linux.
+- **Linux** supplies the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) results. Live output capture uses PipeWire.
+- **Windows** supports private features on 6.1.10 starting with 0.7.1. For audio analysis, render to a file first.
+- **macOS** requires 0.8.0 or later for private features on 6.1.10. [M4 tests](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md#macos-smoke-tests) covered notes, automation, Grid edits, saving a copy and MIDI and audio export. [Live capture and Grid probes](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#verify-output-silently) use Core Audio on macOS 14.2+ with a single stereo Bitwig engine, the `audio` extra, Xcode Command Line Tools with a macOS 14.2+ SDK and system audio recording permission.
 
-With multiple installs, Grid and modulator help prefer `Bitwig Studio 6.1.10.app` in `~/Applications` or `/Applications` before trying `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to the desired app bundle to override discovery.
+With multiple Mac installs, Grid and modulator help prefer `Bitwig Studio 6.1.10.app` in `~/Applications` or `/Applications` before trying `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to the desired app bundle to override discovery.
 
 ## Documentation
 

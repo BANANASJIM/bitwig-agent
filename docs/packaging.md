@@ -29,7 +29,7 @@ The package declares Python 3.11+, `mcp>=2.3.0,<3`, `pydantic>=2.12,<3` and `wcw
 
 ## macOS distribution preview
 
-The [Homebrew recipe](../packaging/homebrew/README.md) prepares a self-contained formula for testing on Apple Silicon. The tap is unpublished. See the recipe for the pinned release, platform limits and manual controller update steps.
+The [Homebrew recipe](../packaging/homebrew/README.md) prepares a self-contained formula for testing on Apple Silicon. The tap is unpublished and its 0.7.1 pins lack the macOS name table. The formula targets macOS 14+. Live capture requires 0.8.0 or later and macOS 14.2+ with the [Core Audio prerequisites](../INSTALL.md#macos).
 
 ## Arch/AUR recipe
 
@@ -47,7 +47,7 @@ The package is named `bitwig-agent`, not `bitwig-agent-bin`: its Python componen
 - Never write into user homes from a privileged package install. Each user explicitly copies the packaged extension with `bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension` and enables it in Bitwig.
 - Keep Bitwig as an optional host dependency. Do not force installation or upgrade of the proprietary host, or imply that its AUR version is natively accepted here.
 
-The Python sdist excludes downstream `packaging/` so that the AUR recipe can record the sdist's real checksum without recursively changing that same sdist. The public repository remains the source of the downstream recipe and `.SRCINFO`. For the same reason the sdist excludes the tests of repository-only files (`tests/test_aur_workflow.py`, `tests/test_release.py`), and `check()` ignores those files so a recipe also passes for an sdist that still contains it (0.7.0, published as `pkgrel=2` for this: its sdist reads neither). Any new test that reads a path outside `src/`, `tests/`, `docs/`, `skills/`, `scripts/` or `examples/` must be excluded the same way. The `tests/test_song_view.py` cases that need music21 skip without it (Arch's `python-music21` is older than the 10.5 the analysis extra needs). The [release-tag workflow](#release-procedure) runs `check()`'s pytest on a fresh sdist outside the checkout and fails the tag if one slips through.
+The Python sdist excludes downstream `packaging/` so that the AUR recipe can record the sdist's real checksum without recursively changing that same sdist. The public repository remains the source of the downstream recipe and `.SRCINFO`. For the same reason the sdist excludes the tests of repository-only files (`tests/test_aur_workflow.py`, `tests/test_coverage_gate.py`, `tests/test_homebrew.py`, `tests/test_release.py`), and `check()` explicitly ignores the AUR workflow and release tests for older source distributions that still included them. Any new test that reads a path outside `src/`, `tests/`, `docs/`, `skills/`, `scripts/` or `examples/` must be excluded the same way. The `tests/test_song_view.py` cases that need music21 skip without it (Arch's `python-music21` is older than the 10.5 the analysis extra needs). The [release-tag workflow](#release-procedure) runs `check()`'s pytest on a fresh sdist outside the checkout and fails the tag if one slips through.
 
 ### Maintaining the recipe
 
@@ -64,14 +64,14 @@ Changes to the system package do not update an already-copied user extension. Us
 
 The separate [`aur.yml` workflow](https://github.com/BANANASJIM/bitwig-agent/blob/main/.github/workflows/aur.yml) runs on a published GitHub release or explicit manual dispatch, **not** on each main-branch push: its immutable release sources must already exist. It checks tag/Python/recipe version agreement, then builds and rebuilds as an unprivileged user inside a digest-pinned disposable official Arch container. It checks `.SRCINFO`, rejects namcap errors, installs with documentation extraction enabled, verifies owned files and exercises the matching installed Python/MCP consumer plus the explicit user-extension copy. The release run verifies real published downloads; updating main afterward cannot repair a stale recipe in an existing tag. It never uploads to AUR, installs Bitwig or changes a real user's extension directory. Consult actual workflow output; configured checks are not proof of success. The job installs the recipe's dependencies from `.SRCINFO`; to re-validate an existing release with the current workflow, run it manually from `main` with the `tag` input (for example `v0.6.0`), which checks out that tag's recipe.
 
-Version `0.7.1` maps the exact Bitwig 6.1.4, 6.1.7 and 6.1.10 bindings ([supported versions](../README.md#supported-bitwig-versions)). Older artifacts and pinned recipes remain unchanged. Never replace their bytes or relax the loaded-JAR gate to accommodate a host upgrade.
+The 0.8.0 extension maps three Bitwig versions on Linux (6.1.4, 6.1.7 and 6.1.10) and a separate 6.1.10 build on each of Windows and macOS. See [supported versions](../README.md#supported-bitwig-versions). Older artifacts and pinned recipes remain unchanged. Never replace their bytes or relax the loaded-JAR gate to accommodate a host upgrade.
 
 ## Build once, promote the same artifacts
 
 The maintainer builds the Python wheel, Python sdist and Java extension from one reviewed source/version snapshot. Java building requires the maintainer's own licensed host JAR (pixi supplies JDK 25); public CI is not supplied with the proprietary JAR. The extension targets Java 11 bytecode but its Bitwig loader superclass requires JDK 25 to read during building/checking.
 
 1. Merge the version-scoped edits and native records, resolve the lockfile, and run the applicable [verification layers](../VERIFICATION.md). Record which layers actually ran.
-2. Run the [release command](#release-procedure): it builds the wheel, sdist and extension (with every supported host JAR) from one commit, records `SHA256SUMS` and the Arch recipe's hashes from those same bytes, and tags the source and recipe. The recipe's exclusion from the sdist avoids checksum recursion.
+2. Run the [release command](#release-procedure): it builds the wheel, sdist and extension (against one registered JAR per Bitwig version) from one commit, records `SHA256SUMS` and the Arch recipe's hashes from those same bytes, and tags the source and recipe. The recipe's exclusion from the sdist avoids checksum recursion.
 3. Inspect packaged contents and licenses. Do not include the host JAR, proprietary factory assets, credentials, private diagnostics or machine configuration.
 4. Publish all four unchanged assets on the matching `vX.Y.Z` GitHub release.
 5. Consume the real downloaded artifacts in isolated environments outside the checkout and confirm the release-triggered Arch workflow checks that version. Extension download/copy checks must use an isolated destination, not a user's native controller directory. Package/MCP startup checks do not authorize or establish native DAW behavior.
@@ -79,7 +79,7 @@ The maintainer builds the Python wheel, Python sdist and Java extension from one
 
 ## Release procedure
 
-Releases are built locally against a maintainer's licensed Bitwig JAR; public CI does not have that dependency.
+A local release build needs one licensed JAR per Bitwig version in `host.json`. For 6.1.10 any one of the registered platform builds can compile the shared adapter. The extension bundles all platform name tables and selects one at runtime by the loaded JAR’s hash. Public CI has no access to the proprietary JARs.
 
 **Before the command**, in an ordinary pull request merged to `main`:
 
