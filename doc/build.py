@@ -14,7 +14,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/BANANASJIM/bitwig-agent"
 SOURCE = REPO + "/blob/main/"
+RAW = "https://raw.githubusercontent.com/BANANASJIM/bitwig-agent/main/"
+HOME = "https://bananasjim.github.io/bitwig-agent/"
 LOGO = ".github/assets/bitwig-agent-mark.png"
+MEDIA = (
+    LOGO,
+    ".github/assets/signal-path.jpg",
+    ".github/assets/signal-path-poster.jpg",
+    ".github/assets/signal-path.mp4",
+)
 PAGES = {
     "README.md": "start.md",
     "INSTALL.md": "install.md",
@@ -36,7 +44,7 @@ METHOD = re.compile(r"^### `([A-Za-z0-9.]+)`$", re.MULTILINE)
 MARKDOWN = re.compile(
     r"^[ \t]*(?P<fence>`{3,}|~{3,})[^\n]*\n.*?^[ \t]*(?P=fence)[ \t]*$"
     r"|(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`)"
-    r"|(?P<label>(?<!\\)\[[^\[\]\n]*\])\((?P<path>[^\s)#]*)(?P<fragment>#[^\s)]+)?\)",
+    r"|(?P<label>(?<!\\)\[[^\[\]\n]*\]|(?<=\))\])\((?P<path>[^\s)#]*)(?P<fragment>#[^\s)]+)?\)",
     flags=re.MULTILINE | re.DOTALL,
 )
 
@@ -92,6 +100,10 @@ def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
         if not match["label"]:
             return match[0]
         label, path, fragment = match["label"], match["path"], match["fragment"] or ""
+        if path == HOME and fragment:
+            return f"{label}(index.md{fragment})"
+        if path.startswith(RAW) and path.removeprefix(RAW) in MEDIA:
+            return f"{label}({Path(path).name})"
         if path.startswith(SOURCE):
             target = path.removeprefix(SOURCE)
         elif "://" in path or path.startswith("mailto:"):
@@ -122,7 +134,8 @@ def stage(folder: Path) -> set[str]:
     pages["index.md"] = public_file("doc/home.md")
     for dest, content in pages.items():
         (docs / dest).write_text(content, encoding="utf-8")
-    (docs / Path(LOGO).name).write_bytes(public_blob(LOGO))
+    for asset in MEDIA:
+        (docs / Path(asset).name).write_bytes(public_blob(asset))
     (docs / "style.css").write_text(public_file("doc/style.css"), encoding="utf-8")
     (folder / "zensical.toml").write_text(public_file("doc/zensical.toml"), encoding="utf-8")
     return set(pages)
@@ -138,6 +151,9 @@ def check_site(site: Path, pages: set[str]) -> None:
         locations.remove(path)
     if locations:
         raise ValueError(f"Unexpected pages in the public search index: {sorted(locations)}")
+    for asset in MEDIA:
+        if not (site / Path(asset).name).is_file():
+            raise ValueError(f"Missing media asset for {asset}")
 
 
 def main() -> None:

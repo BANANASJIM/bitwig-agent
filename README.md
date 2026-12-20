@@ -4,6 +4,10 @@
 
 # Bitwig Agent
 
+[![macOS](https://img.shields.io/badge/macOS-333333?logo=apple&logoColor=white)](#supported-bitwig-versions)
+[![Windows](https://custom-icon-badges.demolab.com/badge/Windows-1263C0?logo=windows11&logoColor=white)](#supported-bitwig-versions)
+[![Linux](https://img.shields.io/badge/Linux-116B63?logo=linux&logoColor=white)](#supported-bitwig-versions)
+
 [![CI](https://github.com/BANANASJIM/bitwig-agent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/BANANASJIM/bitwig-agent/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/bitwig-agent)](https://pypi.org/project/bitwig-agent/)
 [![AUR version](https://img.shields.io/aur/version/bitwig-agent)](https://aur.archlinux.org/packages/bitwig-agent)
@@ -20,9 +24,11 @@ Bitwig Agent is an independent community project. It is not affiliated with or e
 
 > **Experimental.** Work in a disposable project and keep backups.
 
-[![Demo: an agent rebuilds the instrumental of DEMON'S SHOT in Bitwig through bitwig-agent](https://img.youtube.com/vi/gNSSVgI3Syc/maxresdefault.jpg)](https://youtu.be/gNSSVgI3Syc)
+Found a problem? [Open an issue](https://github.com/BANANASJIM/bitwig-agent/issues/new/choose). We welcome [contributions](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md), from documentation fixes to new workflows.
 
-*Demo: the instrumental of DEMON'S SHOT by Aiobahn +81 feat. DEMONDICE, rebuilt in Bitwig from start to finish by an agent (Astra 6.3) through bitwig-agent.*
+[![Watch Signal Path, a 30-second Bitwig Agent demo on macOS](https://raw.githubusercontent.com/BANANASJIM/bitwig-agent/main/.github/assets/signal-path.jpg)](https://bananasjim.github.io/bitwig-agent/#watch)
+
+[Watch **Signal Path**](https://bananasjim.github.io/bitwig-agent/#watch) · See an original 15-track arrangement, a Grid patch and automation in Bitwig Studio on Mac.
 
 ## What an agent can do
 
@@ -33,6 +39,8 @@ Bitwig Agent is an independent community project. It is not affiliated with or e
 - **Listen back.** `audio.analyze` measures a render; `project.analyzeTree` renders and measures the mix, every group and every track in one pass; `presets.audition` plays the same phrase through several presets or tracks and measures each one.
 
 Every method works from an MCP client or from the shell. Which tasks are verified on a real Bitwig, version by version, is in the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md).
+
+Earlier demo · [Rebuilding the instrumental of DEMON'S SHOT](https://youtu.be/gNSSVgI3Syc) by Aiobahn +81 feat. DEMONDICE with Astra 6.3 and Bitwig Agent.
 
 ## Quickstart
 

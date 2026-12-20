@@ -31,12 +31,20 @@ A track.
 
 def test_public_site_reads_only_explicit_pages_and_preserves_protocol_links(tmp_path, monkeypatch):
     logo = ".github/assets/bitwig-agent-mark.png"
-    png = b"\x89PNG\r\n\x1a\n"
+    poster = ".github/assets/signal-path.jpg"
+    media = {
+        logo: b"\x89PNG\r\n\x1a\n",
+        poster: b"\xff\xd8\xff\xe0",
+        ".github/assets/signal-path-poster.jpg": b"\xff\xd8\xff\xe1",
+        ".github/assets/signal-path.mp4": b"\x00\x00\x00\x18ftypmp42",
+    }
     public = {
         "PROTOCOL.md": PROTOCOL,
         "docs/capabilities.md": "[Track](../PROTOCOL.md#tracksget)",
         "README.md": (
             f'<p align="center">\n  <img src="https://example.org/{logo}" alt="Project logo">\n</p>\n\n'
+            f"[![Watch]({build.RAW}{poster})]({build.HOME}#watch)\n"
+            f"[Watch demo]({build.HOME}#watch)\n"
             "[Guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md#usage)"
         ),
     }
@@ -44,14 +52,17 @@ def test_public_site_reads_only_explicit_pages_and_preserves_protocol_links(tmp_
 
     def source(name):
         seen.add(name)
-        return png if name == logo else public.get(name, "Example").encode()
+        return media[name] if name in media else public.get(name, "Example").encode()
 
     monkeypatch.setattr(build, "public_blob", source)
     build.stage(tmp_path)
-    assert seen == {*build.PAGES, logo, "doc/home.md", "doc/zensical.toml", "doc/style.css"}
+    assert seen == {*build.PAGES, *media, "doc/home.md", "doc/zensical.toml", "doc/style.css"}
     pages = tmp_path / "docs"
-    assert (pages / "bitwig-agent-mark.png").read_bytes() == png
-    assert (pages / "start.md").read_text(encoding="utf-8") == "[Guide](guides.md#usage)"
+    for asset, content in media.items():
+        assert (pages / Path(asset).name).read_bytes() == content
+    assert (pages / "start.md").read_text(encoding="utf-8") == (
+        "[![Watch](signal-path.jpg)](index.md#watch)\n[Watch demo](index.md#watch)\n[Guide](guides.md#usage)"
+    )
     assert (pages / "capabilities.md").read_text(encoding="utf-8") == "[Track](reference/tracksget.md)"
     method = (pages / "reference/tracksget.md").read_text(encoding="utf-8")
     assert "`bitwig-agent tracks get`" in method
@@ -76,6 +87,7 @@ def test_site_keeps_examples_intact_and_links_to_repository_files():
         "````md\n```sh\n[guide](README.md)\n```\n````",
         r"\[guide](README.md)",
         "plain text ](README.md)",
+        f"![Other]({build.RAW}.github/assets/unlisted.jpg)",
     ],
 )
 def test_only_markdown_links_are_rewritten(literal):
@@ -96,3 +108,13 @@ def test_site_rejects_search_results_outside_the_page_list(tmp_path):
     (tmp_path / "search.json").write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="Unexpected pages"):
         build.check_site(tmp_path, {"index.md"})
+
+
+def test_site_requires_all_public_media(tmp_path):
+    (tmp_path / "index.html").write_text("OK", encoding="utf-8")
+    (tmp_path / "search.json").write_text(json.dumps({"items": [{"location": ""}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing media asset"):
+        build.check_site(tmp_path, {"index.md"})
+    for asset in build.MEDIA:
+        (tmp_path / Path(asset).name).write_bytes(b"fake")
+    build.check_site(tmp_path, {"index.md"})
