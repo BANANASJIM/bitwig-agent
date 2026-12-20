@@ -3,12 +3,13 @@
 import asyncio
 import math
 import re
+from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
 from fakes import NODES, SINK_LINKS, TARGET, FakeGrid, FakeProc, FakePW, spawn_dead
 
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import coreaudio, live, pipewire
 from bitwig_agent.audio.analysis import FFT_SIZE, spectral_peaks
 from bitwig_agent.errors import BridgeError, HostChanged, unknown_result
 from bitwig_agent.grid import probe as grid_probe
@@ -73,6 +74,7 @@ class ProbeGrid(FakeGrid):
 def rig(tmp_path, monkeypatch):
     pw = FakePW(SINK_LINKS, sink=True)
     monkeypatch.setattr(pipewire, "run", pw.run)
+    monkeypatch.setattr(live, "mac", None)
     monkeypatch.setattr(pipewire, "check_platform", lambda: None)
     host = ProbeGrid()
     host.wires_during_capture = None
@@ -346,3 +348,53 @@ def test_failed_restore_after_a_capture_error_reports_both(rig, monkeypatch):
         probe(host)
     assert e.value.result["probeError"]["reason"] == "job_failed"
     assert e.value.result["restoreError"]["reason"] == "deadline"
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_path):
+
+    host, _ = rig
+    monkeypatch.setattr(live, "mac", coreaudio)
+    call = host.call
+
+    async def instance(method, args, timeout_ms):
+        result = await call(method, args, timeout_ms)
+        if method == "status":
+            result["instance"] = {"pid": 222}
+        return result
+
+    @asynccontextmanager
+    async def prepare(pid, path, allow_audible):
+        assert pid == 222
+        assert not allow_audible
+        assert host.transport["playing"]
+        assert not host.sets()
+        if refused:
+            raise pipewire.bridge_error("job_failed", "permission denied")
+        yield pipewire.Recorder(path, pipewire.bitwig_outputs(), allow_audible)
+
+    monkeypatch.setattr(host, "call", instance)
+    monkeypatch.setattr(coreaudio, "prepare", prepare)
+    if refused:
+        with pytest.raises(BridgeError, match="permission denied"):
+            probe(host)
+        assert not host.sets()
+        assert host.transport["playing"]
+    else:
+        out = probe(host, outPath=str(tmp_path / "probe.wav"))
+        assert out["restored"]
+        assert len(host.sets()) == 2
+        assert host.conns == host.original
+
+
+def test_unexpected_recorder_failure_still_puts_cables_back(rig, monkeypatch):
+    host, _ = rig
+
+    async def crash(*_):
+        raise RuntimeError("recorder failed")
+
+    monkeypatch.setattr(live, "record", crash)
+    with pytest.raises(RuntimeError, match="recorder failed"):
+        probe(host)
+    assert len(host.sets()) == 2
+    assert host.conns == host.original

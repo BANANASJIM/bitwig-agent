@@ -196,20 +196,26 @@ Standard output is a compact JSON summary with owned track IDs, `reportPath`/`ca
 For explicit GUI follow-up, select the actual owned Launcher clip and verify its inspector before choosing its context-menu **Bounce...**; selection/Action dispatch alone does not establish that context. Observe the dialog and result separately. For looping bounces, inspect the full audio-event/file extent as well as the repeating loop region: they need not match. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results); this is not an automatic rendering/fallback promise.
 
 
-## Verify output silently (Linux/PipeWire)
+## Verify output silently
 
-Hear nothing, still observe what Bitwig plays. `grid.probe` rewires cables, which needs a stopped transport, and `audio.capture` leaves it stopped. Grid value writes (parameters, voicing, remote pages, modulator parameters) work while playing.
+On Linux with PipeWire or macOS 14.2+ with Core Audio, route Bitwig to silence before recording. `grid.probe` rewires cables, which needs a stopped transport, and `audio.capture` leaves it stopped. Grid value writes (parameters, voicing, remote pages, modulator parameters) work while playing.
 
 ```sh
-bitwig-agent audio route --mode=silent                          # Bitwig out1/out2 -> null sink "bwtest"
+bitwig-agent audio route --mode=silent                          # mute this Bitwig output
 bitwig-agent audio capture --seconds=8 --outPath=/tmp/take.wav   # stop, seek 0, record, play, stop
 bitwig-agent audio analyze --path=/tmp/take.wav --mode=mono_pitch --bpm=120 --skipSeconds=2
-bitwig-agent audio route --mode=restore                         # always: re-link the speakers
+bitwig-agent audio route --mode=restore                         # release the silent route
 ```
 
-`audio.capture` records only Bitwig's own out1/out2 through a dedicated PipeWire node (other applications never end up in the file); `soloTrack=<track ref>` really solos that track for the take and restores every solo afterwards (`stopOthers=true` also stops other launcher clips).
+On **macOS**, install [Apple Command Line Tools](INSTALL.md) and use one stereo output device. `audio route --mode=silent` finds the single active Bitwig Audio Engine belonging to the connected Bitwig Studio process. A local helper holds a private [muted process tap](https://developer.apple.com/documentation/coreaudio/catapmutebehavior) until you restore the route or the engine exits. The system default device and other apps keep their settings. `audio route --mode=status` reports only the mute held by Bitwig Agent. Check `silent` again after any engine restart. A busy route means another capture, probe or route operation is using this instance.
 
-`analyze` has more modes than the four below (`loudness`, `bands`, `stereo`, `pump`, `dynamics`, `spectrum`, `hits`; see `bitwig-agent audio analyze --help`): `level` (peak/rms/silence; `--bpm=128 --windowBeats=1` makes beat-aligned windows, `--reference=/tmp/dry.wav` adds each window's `deltaDb` against another take and a `summary`, e.g. to see whether ducking follows the kick), `onsets` and `mono_pitch` (spectral-flux onsets by default, which count overlapping notes with long decays; `method=envelope` is the old amplitude-envelope detector) (monophonic only), `probe` (10 ms means: route a logic/CV signal to Audio Out to read it as a scope). Analysis (and the level report of `capture`) needs the optional audio extra: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile); it reads `.wav` and `.flac`. `audio.route status` shows the current links; the previous targets live in `~/.cache/bitwig-agent/audio-route.json` until `restore`. Only Bitwig's own links are touched.
+Allow **system audio recording** for **Bitwig Agent Audio.app** when macOS asks. Check **System Settings → Privacy & Security → Screen & System Audio Recording** if the capture fails or is unexpectedly silent. The helper uses only the Bitwig process tap and requests no microphone or screen input. Bitwig itself may play monitored audio inputs. Bitwig Agent waits up to 120 seconds for the recorder to become ready. If this times out, finish the system prompt and inspect `audio route --mode=status` before proceeding. Both `audio.capture` and `grid.probe` report `silent` when the measured left-channel peak falls below 0.01 (around −40 dBFS). On macOS, `allZero` separately reports whether every sample in both channels equals zero. A quiet signal can therefore give `silent=true` and `allZero=false`. An all-zero file alone cannot confirm permission. The WAV is stereo 32-bit PCM at the tap's reported sample rate. Keep physical volume down until you have checked the route. If a result is `unknown`, inspect the route and transport before taking any further action. If the client disconnects while the route is silent, reconnect to the same Bitwig instance to restore.
+
+On **Linux**, `audio.capture` records only Bitwig's own out1/out2 through a dedicated PipeWire node. `audio.route status` shows the current links. Previous targets live in `~/.cache/bitwig-agent/audio-route.json` until `restore`.
+
+On both platforms, `soloTrack=<track ref>` solos that track for the take and restores each changed solo afterwards. `stopOthers=true` also stops other launcher clips.
+
+`analyze` has more modes than the four below (`loudness`, `bands`, `stereo`, `pump`, `dynamics`, `spectrum`, `hits`; see `bitwig-agent audio analyze --help`): `level` (peak/rms/silence; `--bpm=128 --windowBeats=1` makes beat-aligned windows, `--reference=/tmp/dry.wav` adds each window's `deltaDb` against another take and a `summary`, e.g. to see whether ducking follows the kick), `onsets` and `mono_pitch` (spectral-flux onsets by default, which count overlapping notes with long decays; `method=envelope` is the old amplitude-envelope detector) (monophonic only), `probe` (10 ms means: route a logic/CV signal to Audio Out to read it as a scope). Analysis (and the level report of `capture`) needs the optional audio extra: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile); it reads `.wav` and `.flac`.
 
 `grid.probe` does the capture step for one Grid port (`audio.route mode=silent` first): it reroutes `"<module>.<OUT>"` into an Audio Out of the device, records, puts every cable back and returns the analysis, e.g. `grid.probe target="$DEVICE" port="H: lead.OUT" seconds=4 mode=mono_pitch`. If the restore fails it says exactly which inputs are still changed.
 

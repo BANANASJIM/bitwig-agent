@@ -7,7 +7,7 @@ from typing import Any
 
 from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, notes_voice, presets
 from bitwig_agent.analysis_tree import audio_compare, execute
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import live, pipewire
 from bitwig_agent.core import batch, jobs
 from bitwig_agent.diagnostics import diagnostics
 from bitwig_agent.errors import bridge_error
@@ -26,10 +26,6 @@ from bitwig_agent.song import view as song_view
 async def batch_calls(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     # looked up per call: batch runs each call through invoke, which imports this module
     return await batch.handle(client, args, timeout_ms)
-
-
-async def audio_route(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return await asyncio.to_thread(pipewire.route, args)
 
 
 async def audio_analyze(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -80,8 +76,8 @@ HANDLERS = {
     "grid.describe": grid_describe,
     "grid.render": grid_render,
     "jobs.get": jobs.get,
-    "audio.route": audio_route,
-    "audio.capture": pipewire.capture,
+    "audio.route": live.route,
+    "audio.capture": live.capture,
     "audio.analyze": audio_analyze,
     "audio.excerpt": audio_excerpt,
     "audio.ab": audio_ab,

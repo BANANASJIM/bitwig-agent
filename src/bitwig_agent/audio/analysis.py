@@ -18,6 +18,7 @@ from statistics import fmean, median
 from typing import Any
 
 import numpy as np
+import soundfile as sf
 from numpy.lib.stride_tricks import sliding_window_view
 from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import median_filter
@@ -738,3 +739,36 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         return clip, {} if section is None else span_fields(section, clip)
 
     return evaluate(metric, base, sections_from_args(args), piece, args)
+
+
+def capture_levels(path: str) -> dict[str, Any]:
+    """Check a finalized Core Audio WAV in blocks, including long takes above the analysis file size limit."""
+    peak = power = 0.0
+    all_zero = True
+    frames = 0
+    try:
+        with sf.SoundFile(path) as take:
+            if take.format not in {"WAV", "WAVEX"} or take.subtype != "PCM_32":
+                raise WavError("Expected a 32-bit PCM WAV.")
+            for block in take.blocks(blocksize=65536, dtype="float64", always_2d=True):
+                all_zero = all_zero and not np.any(block)
+                signal = block[:, 0]
+                peak = max(peak, _peak(signal))
+                power += float(np.sum(signal * signal))
+                frames += len(signal)
+            if not frames or frames != take.frames:
+                raise WavError("Incomplete recording.")
+            rms = math.sqrt(power / frames)
+            return {
+                "durationSeconds": round(frames / take.samplerate, 3),
+                "sampleRate": take.samplerate,
+                "allZero": all_zero,
+                "channels": take.channels,
+                "peak": round(peak, 4),
+                "peakDb": loudness.db(peak),
+                "rms": round(rms, 4),
+                "rmsDb": loudness.db(rms),
+                "clipping": peak >= CLIP_LEVEL,
+            }
+    except (OSError, sf.SoundFileError) as exc:
+        raise WavError("Cannot decode the recorded WAV.") from exc

@@ -14,7 +14,7 @@ from audio_golden import key, run_all, sine, write
 from reference_libraries import reference
 
 import bitwig_agent.audio
-from bitwig_agent.audio import analysis, loudness, pipewire, source
+from bitwig_agent.audio import analysis, live, loudness, pipewire, source
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
@@ -196,10 +196,11 @@ def test_missing_audio_extra_names_the_install_command(monkeypatch, tmp_path):
     assert error.value.error["reason"] == "unsupported_platform"
     assert "pip install 'bitwig-agent[audio]'" in error.value.error["message"]
     assert "numpy" in error.value.error["message"]
+    monkeypatch.setattr(live, "mac", None)
     monkeypatch.setattr(pipewire, "check_platform", lambda: None)
     capture, _ = validate_call("audio.capture", {"seconds": 1, "outPath": str(tmp_path / "c.wav")})
     with pytest.raises(BridgeError, match=r"bitwig-agent\[audio\]"):
-        asyncio.run(pipewire.capture(None, capture, 1000))
+        asyncio.run(live.capture(None, capture, 1000))
     assert not (tmp_path / "c.wav").exists()
 
 

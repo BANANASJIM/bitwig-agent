@@ -12,6 +12,7 @@ This guide describes the public Python/Java implementation. [PROTOCOL.md](../PRO
 | MCP client to Python adapter | MCP over stdio | Client launches `bitwig-agent-mcp`; adapter exposes the shared catalog and returns structured/text envelopes |
 | CLI to Python client | `bitwig-agent` | Same catalog/validation, with offline help and host-facing calls; stdout data, stderr error, exit code from the outcome |
 | Python to Java extension | One newline-delimited JSON request/response per loopback TCP connection | Correlation, bounds, deadlines and error/outcome preservation; no replay |
+| Python to Core Audio on macOS | Private per-instance Unix socket and local helper | `audio/live.py` shares transport and solo handling across backends. `audio/mac_app.py` builds, signs and launches the bundled `coreaudio.m` and serializes operations. `audio/coreaudio.py` checks the selected host and publishes verified files. The helper selects one child engine, owns a private process tap and starts a tap-only aggregate device during capture. |
 | Network handler to controller host | Scheduled domain operation | Java validates and schedules; network threads do not operate the host model |
 | Controller/private native model | Public Controller API or exact-version native adapters | Domain-specific target checks, observation and write admission; Bitwig remains the state authority |
 | User to extension installation | `bitwig-agent-install` | Separate filesystem operation, matching release assets, checksum check and backup; not a DAW operation |
