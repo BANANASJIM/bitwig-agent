@@ -1,6 +1,6 @@
 # Installation details
 
-Start with the [three-step quickstart](README.md#quickstart). Choose an isolated [pipx](https://pipx.pypa.io/) environment from [PyPI](https://pypi.org/project/bitwig-agent/) or the [Arch/AUR package](#arch-linux-aur). Both use a prebuilt controller extension matched to your Python package. Check the [platform and Bitwig version](README.md#supported-bitwig-versions) before installing. Private features require an exact match to the running host’s loaded JAR.
+Start with the [three-step quickstart](README.md#quickstart). Choose [pipx](https://pipx.pypa.io/) with [PyPI](https://pypi.org/project/bitwig-agent/), [Homebrew on Apple Silicon](#homebrew-on-apple-silicon) or the [Arch/AUR package](#arch-linux-aur). Each uses a prebuilt controller extension matched to your Python package. Check the [platform and Bitwig version](README.md#supported-bitwig-versions) before installing. Private features require an exact match to the running host’s loaded JAR.
 
 Bitwig documents its platform extension directories and manual controller registration in its [official controller-extension installation guide](https://www.bitwig.com/support/technical_support/how-do-i-add-a-controller-extension-or-script-17/).
 
@@ -32,11 +32,37 @@ For a reproducible installation, pin a reviewed version with `pipx install bitwi
 
 ## macOS
 
-Private features require Bitwig Studio **6.1.10** and a matching client and extension starting at **0.8.0**. Support is best-effort. The published 0.7.1 package provides only the public Controller API on Mac.
+Private features require Bitwig Studio **6.1.10** and a matching client and extension starting at **0.8.0**. Support is best-effort. [Live capture and Grid probes](#live-capture-and-grid-probes) require macOS 14.2 or later.
 
-Check the [available releases](https://github.com/BANANASJIM/bitwig-agent/releases). If PyPI offers a compatible version, use the [pipx steps above](#persistent-pipx-installation-and-one-off-runs). For live capture and Grid probes, run `pipx install 'bitwig-agent[audio]>=0.8.0'` and then run `bitwig-agent-install`. The [Homebrew recipe](https://github.com/BANANASJIM/bitwig-agent/blob/main/packaging/homebrew/README.md) is a maintainer preview for Apple Silicon on macOS 14+. Its current 0.7.1 pins lack private Mac features.
+### Homebrew on Apple Silicon
 
-If your package source only offers an older version, use a [source checkout with Pixi](CONTRIBUTING.md#source-setup). Run these commands from the repository root, adjusting the app path to your installation. The last command installs the extension in your user account.
+On macOS 14 or later, the [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) installs Python 3.13, the CLI, the MCP server and both audio and harmony analysis dependencies. Review the [formula](https://github.com/BANANASJIM/homebrew-bitwig-agent/blob/main/Formula/bitwig-agent.rb) before installing.
+
+```sh
+brew install bananasjim/bitwig-agent/bitwig-agent
+```
+
+Homebrew keeps the matching controller in its own directory. Copy it into your Bitwig Extensions directory as your normal user. Use the same Homebrew prefix for all commands, especially if `type -a bitwig-agent` lists a pipx or uv installation first.
+
+```sh
+prefix="$(brew --prefix bananasjim/bitwig-agent/bitwig-agent)"
+"$prefix/bin/bitwig-agent-install" --extension "$prefix/share/bitwig-agent/BitwigAgent.bwextension"
+```
+
+Restart Bitwig and [enable the controller](README.md#2-enable-in-bitwig). Check the loaded version and print your MCP configuration.
+
+```sh
+"$prefix/bin/bitwig-agent" status --detail=full
+"$prefix/bin/bitwig-agent-install" --mcp-config
+```
+
+After `brew upgrade bananasjim/bitwig-agent/bitwig-agent`, repeat the controller copy and restart Bitwig. Refresh your MCP configuration if the Python path changed.
+
+### pipx or source checkout
+
+For a [pipx installation](#persistent-pipx-installation-and-one-off-runs) with live capture and Grid probes, run `pipx install 'bitwig-agent[audio]>=0.8.0'` followed by `bitwig-agent-install`.
+
+To build from source, use a [source checkout with Pixi](CONTRIBUTING.md#source-setup). Run these commands from the repository root, adjusting the app path to your installation. The last command installs the extension in your user account.
 
 ```sh
 pixi install --locked
@@ -45,6 +71,8 @@ BITWIG_API_JAR="$JAR" pixi run install
 ```
 
 [Enable the controller](README.md#2-enable-in-bitwig) or restart Bitwig after an update. Run `pixi run bitwig-agent status --detail=full` from the same checkout and inspect `bitwigSupport`. For MCP, run `pixi run bitwig-agent-install --mcp-config` and keep the checkout available to the client.
+
+### Live capture and Grid probes
 
 Live capture and Grid probes require the `audio` dependencies, macOS 14.2 or later and a single active stereo Bitwig audio engine. They use Apple's [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Install Xcode Command Line Tools (`xcode-select --install`) or Xcode. Either installation must include a macOS 14.2+ SDK. The first silent route or audible recording builds and ad hoc signs **Bitwig Agent Audio.app** under `~/Library/Caches/bitwig-agent/audio/` from the bundled Objective-C source. No developer account is needed. LaunchServices opens the helper in the logged-in user's desktop session. The first capture may prompt for system audio recording permission for this helper. A helper update may require a new grant. See [silent output verification](USAGE.md#verify-output-silently) for permissions, supported outputs and recovery.
 

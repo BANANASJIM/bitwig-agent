@@ -9,13 +9,13 @@ These guides describe the public implementation and supported user workflows. Th
 | See what Bitwig Agent can do and what is natively verified | [Capability map](capabilities.md) |
 | Reach a goal another way when a method is partial or refuses | [Recipes](recipes.md) |
 | Install the released Python tools and matching extension | [Quickstart](../README.md#quickstart), then [installation details](../INSTALL.md) |
-| Choose persistent pipx, one-off pipx run or Arch/AUR installation | [pipx alternatives](../INSTALL.md#persistent-pipx-installation-and-one-off-runs) · [Arch/AUR](../INSTALL.md#arch-linux-aur) |
+| Choose an installation method | [pipx](../INSTALL.md#persistent-pipx-installation-and-one-off-runs) · [Homebrew on Apple Silicon](../INSTALL.md#homebrew-on-apple-silicon) · [Arch/AUR](../INSTALL.md#arch-linux-aur) |
 | Connect an MCP client without changing global settings automatically | [MCP connection](../README.md#3-connect-your-mcp-client) |
 | Operate tracks/devices/MIDI/Grid safely | [Usage and safety](../USAGE.md) |
 | Get production guidance, diagnosis and controlled A/B | [Portable agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) |
 | Understand interfaces, state ownership and failure boundaries | [Architecture](architecture.md) |
 | Look up exact schemas, bounds and side effects | [Protocol](../PROTOCOL.md) |
-| Understand package contents, AUR maintenance and PyPI promotion | [Packaging and releases](packaging.md) |
+| Understand package contents, Homebrew and AUR maintenance, and PyPI promotion | [Packaging and releases](packaging.md) |
 | Build from source or contribute | [Contributing](../CONTRIBUTING.md) |
 | Add private support for a new platform or Bitwig version | [Name tables](name-tables.md) |
 | See what changed in each version | [Changelog](../CHANGELOG.md) |
@@ -29,6 +29,6 @@ These guides describe the public implementation and supported user workflows. Th
 - A successful package install or MCP handshake does not establish a Bitwig connection.
 - A host response may establish dispatch or bounded model readback, not audio, a GUI effect or persistence.
 - Private access in 0.8.0 requires an exact loaded JAR on Linux (Bitwig Studio 6.1.4, 6.1.7 or 6.1.10), Windows or macOS (6.1.10 only). Check [platform support](../README.md#platform-support) and [Mac setup](../INSTALL.md#macos). The [verification guide](../VERIFICATION.md) distinguishes Linux harness results, manual checks on Mac and public SDK tests.
-- GitHub release availability, AUR publication and PyPI publication are separate facts. Use the explicit installation source documented for the release.
+- GitHub, Homebrew, AUR and PyPI update separately. Check the version available from your installation source.
 
 The architecture guide links implementation ownership rather than reproducing every schema. The packaging guide separates end-user installation from maintainer release/account operations. Native recipe and bounce caveats remain in [usage](../USAGE.md#make-grid-instruments-without-preset-files) and [verification](../VERIFICATION.md#coverage-limits-and-unresolved-results), where they can be read in context.

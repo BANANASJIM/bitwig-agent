@@ -6,7 +6,7 @@ This guide separates **building/installing a package**, **publishing reviewed re
 
 The package version is `version` in `pyproject.toml`; this guide writes it as `X.Y.Z`. The project remains experimental/Alpha, and the GitHub release retains its prerelease badge; packaging work does not promote native maturity.
 
-Distribution channels are [PyPI](https://pypi.org/project/bitwig-agent/), [GitHub release assets](https://github.com/BANANASJIM/bitwig-agent/releases) and the [AUR package `bitwig-agent`](https://aur.archlinux.org/packages/bitwig-agent), maintained by `bananasjim`. Registry publication is separate from a GitHub release; confirm the exact version on each registry before announcing its availability.
+Distribution channels are [PyPI](https://pypi.org/project/bitwig-agent/), [GitHub release assets](https://github.com/BANANASJIM/bitwig-agent/releases), the [project Homebrew tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) and the [AUR package `bitwig-agent`](https://aur.archlinux.org/packages/bitwig-agent), maintained by `bananasjim`. Check the version available from each channel separately before announcing a release there.
 
 Python and Java are a matched release pair. The installer derives the GitHub release tag from its installed Python package version. Keep package metadata, MCP server version, extension definition and release links aligned. Never replace the contents of an existing release with a different build under the same version; make a new version for changed artifacts.
 
@@ -27,9 +27,11 @@ The package declares Python 3.11+, `mcp>=2.3.0,<3`, `pydantic>=2.12,<3` and `wcw
 
 `README.md` is also the PyPI long description. Use absolute public URLs for repository files: relative links resolve beneath the PyPI project page, not GitHub. Changing that embedded description requires a new package version, never replacement files under an existing version.
 
-## macOS distribution preview
+## Homebrew tap for Apple Silicon
 
-The [Homebrew recipe](../packaging/homebrew/README.md) prepares a self-contained formula for testing on Apple Silicon. The tap is unpublished and its 0.7.1 pins lack the macOS name table. The formula targets macOS 14+. Live capture requires 0.8.0 or later and macOS 14.2+ with the [Core Audio prerequisites](../INSTALL.md#macos).
+The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets macOS 14+ on Apple Silicon. The formula pins the released wheel, its audio and analysis dependencies and the matching controller. Users [copy the controller separately](../INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../INSTALL.md#live-capture-and-grid-probes).
+
+After publishing a GitHub release, [refresh the pins and test the generated formula](../packaging/homebrew/README.md) before updating the tap.
 
 ## Arch/AUR recipe
 
