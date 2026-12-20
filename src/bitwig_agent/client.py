@@ -22,7 +22,7 @@ from bitwig_agent.protocol.limits import (
     RESPONSE_GRACE_MS,
     mebibytes,
 )
-from bitwig_agent.protocol.registry import inspect_for
+from bitwig_agent.protocol.registry import inspect_for, validate_host_outcome
 from bitwig_agent.protocol.shared import shared
 
 RESPONSE_TOO_LARGE = f"Response exceeds {mebibytes(MAX_MESSAGE_BYTES)}"
@@ -155,6 +155,7 @@ def _parse_response(raw: bytes, request_id: str, method: str) -> dict[str, Any]:
         raise BridgeError(error)
     if not isinstance(response["result"], dict):
         raise ValueError("Host result must be an object")
+    validate_host_outcome(method, response["result"])
     if method == "status":
         _flag_extension_mismatch(response["result"])
         response["result"]["supportedBitwig"] = supported_bitwig()
