@@ -447,7 +447,8 @@ public final class DeviceChainModule implements HostModule {
     }
 
     private void move(HostOperation op, JsonObject p) {
-        DeviceSources.Source device = sources.device(p.getAsJsonObject("target"), true);
+        JsonObject target = p.getAsJsonObject("target");
+        DeviceSources.Source device = sources.device(target, true);
         Parent parent = parentOf(device);
         if (p.has("to") && !sameParent(parent, p.getAsJsonObject("to")))
             throw Errors.notApplied(
@@ -484,7 +485,11 @@ public final class DeviceChainModule implements HostModule {
         point.moveDevices(device.device);
         if (plan.indistinguishable()) {
             edit.extra.addProperty(
-                    "hint", "Same names and types in the same order: the host cannot show whether anything moved.");
+                    "hint",
+                    "Names and types cannot distinguish these devices. Use parameters.list with fresh device refs "
+                            + "to compare any settings recorded before the move. Identical settings cannot prove order. "
+                            + "Do not repeat the move.");
+            Results.inspectTarget(edit.extra, Refs.read(target), target.getAsJsonObject("track"));
             finishEdit(op, edit, DeviceChainEdit.Observation.AMBIGUOUS);
             return;
         }

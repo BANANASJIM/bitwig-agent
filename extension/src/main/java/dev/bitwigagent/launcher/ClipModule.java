@@ -1714,7 +1714,10 @@ public final class ClipModule implements HostModule {
                     out.addProperty("reason", Reason.NOT_OBSERVED.wire());
                     out.addProperty(
                             "note",
-                            "no onset cell moved: already on the host quantize grid, or the move stays inside a cell");
+                            "No onset cell moved. Notes may already be on the grid or may have moved within a cell. "
+                                    + "Compare beats with a prior notes.get if both reads have exact=true. "
+                                    + "A single read cannot prove movement. Do not repeat the edit.");
+                    Results.inspectTarget(out, "notes.get", out.getAsJsonObject("ref"));
                     out.add("slot", state.slotJson(target));
                     state.addClipMetadata(out);
                     state.finishMutation();

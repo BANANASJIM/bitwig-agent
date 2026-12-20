@@ -50,6 +50,12 @@ public final class Results {
         return bare(result, Outcome.NOT_APPLIED);
     }
 
+    public static void inspectTarget(JsonObject result, String method, JsonObject target) {
+        JsonObject params = new JsonObject();
+        params.add("target", target);
+        result.addProperty("next", method + " " + params);
+    }
+
     public static JsonObject unknown() {
         return unknown(new JsonObject());
     }
