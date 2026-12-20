@@ -83,7 +83,6 @@ def split_reference(text: str) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
-    # The site header already shows the project logo. Keep the README title and article.
     if source == "README.md":
         first, _, rest = text.partition("\n\n")
         if rest and first.startswith("<p ") and LOGO in first and first.endswith("</p>"):
