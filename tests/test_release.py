@@ -10,6 +10,7 @@ import sys
 import tarfile
 import tomllib
 import zipfile
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,8 @@ from release import ReleaseError, cli
 from release.artifacts import EXTENSION, names, sdist_version, wheel_version
 from release.changelog import released, section
 from release.recipe import Recipe
+
+from bitwig_agent.protocol.shared import shared
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATE = "2026-12-24"
@@ -573,3 +576,32 @@ def test_artifact_metadata_checks(tmp_path: Path) -> None:
         archive.writestr("other-1.0.dist-info/METADATA", "Name: other\nVersion: 1.0\n")
     with pytest.raises(ReleaseError, match="is not one bitwig-agent distribution"):
         wheel_version(wheel)
+
+
+def test_installed_macos_assets_follow_the_host_table(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bitwig_agent.protocol.shared.shared", shared.__wrapped__)
+    check = runpy.run_path(str(REPO_ROOT / "scripts/smoke-package.py"))["check_macos_assets"]
+    monkeypatch.setattr(resources, "files", lambda _: tmp_path)
+    data = tmp_path / "shared"
+    data.mkdir()
+    hosts = data / "host.json"
+    hosts.write_text('[{"names":"names_1_0_0"}]', encoding="utf-8")
+    check()
+
+    hosts.write_text('[{"platform":"macos","names":"names_1_0_1_macos"}]', encoding="utf-8")
+    source = tmp_path / "audio/coreaudio.m"
+    source.parent.mkdir()
+    with pytest.raises(RuntimeError, match=r"coreaudio\.m"):
+        check()
+    source.write_bytes(b"  ")
+    with pytest.raises(RuntimeError, match=r"coreaudio\.m"):
+        check()
+    source.write_bytes(b"int main(void) { return 0; }\n")
+    with pytest.raises(FileNotFoundError, match="names_1_0_1_macos"):
+        check()
+    table = data / "names_1_0_1_macos.json"
+    table.write_text('{"classes":{"A":"a"},"members":{}}', encoding="utf-8")
+    with pytest.raises(RuntimeError, match="names_1_0_1_macos"):
+        check()
+    table.write_text('{"classes":{"A":"a"},"members":{"A.b":{"owner":"A","name":"b"}}}', encoding="utf-8")
+    check()
