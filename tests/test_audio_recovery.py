@@ -95,7 +95,7 @@ async def test_failed_route_verification_stops_batch_and_keeps_previous_links(
     monkeypatch, tmp_path, mode, failed_read, writes
 ):
     graph = interrupt_links(monkeypatch, tmp_path, mode, failed_read)
-    host = FakeBridge()
+    host: Any = FakeBridge()
     calls = [{"method": "audio.route", "params": {"mode": mode}}, {"method": "transport.set", "params": PLAY}]
     response = await invoke.invoke("batch", {"calls": calls}, host)
     assert isinstance(response, invoke.Result)
@@ -114,7 +114,8 @@ async def test_failed_route_verification_stops_batch_and_keeps_previous_links(
 @pytest.mark.parametrize("failed_read", [1, 2])
 async def test_failed_read_without_any_route_change_remains_a_refusal(monkeypatch, tmp_path, failed_read):
     graph = interrupt_links(monkeypatch, tmp_path, "silent", failed_read, silent=True)
-    response = await invoke.invoke("audio.route", {"mode": "silent"}, FakeBridge())
+    host: Any = FakeBridge()
+    response = await invoke.invoke("audio.route", {"mode": "silent"}, host)
     assert isinstance(response, invoke.Error)
     assert response.error["reason"] == "job_failed"
     assert not changes(graph)
