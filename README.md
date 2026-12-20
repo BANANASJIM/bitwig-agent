@@ -14,7 +14,7 @@ Your agent plans; bitwig-agent gives it structured control of the running DAW an
 
 *Demo: the instrumental of DEMON'S SHOT by Aiobahn +81 feat. DEMONDICE, rebuilt in Bitwig from start to finish by an agent (Astra 6.3) through bitwig-agent.*
 
-[Quickstart](#quickstart) · [What it can do](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Documentation](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
+[Quickstart](#quickstart) · [What it can do](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Documentation](https://bananasjim.github.io/bitwig-agent/) · [Agent skill](https://github.com/BANANASJIM/bitwig-agent/tree/main/skills/bitwig-agent) · [Contributing](https://github.com/BANANASJIM/bitwig-agent/blob/main/CONTRIBUTING.md)
 
 > **Experimental.** Work in a disposable project and keep backups.
 
