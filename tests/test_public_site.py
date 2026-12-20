@@ -30,21 +30,27 @@ A track.
 
 
 def test_public_site_reads_only_explicit_pages_and_preserves_protocol_links(tmp_path, monkeypatch):
+    logo = ".github/assets/bitwig-agent-mark.png"
+    png = b"\x89PNG\r\n\x1a\n"
     public = {
         "PROTOCOL.md": PROTOCOL,
         "docs/capabilities.md": "[Track](../PROTOCOL.md#tracksget)",
-        "README.md": "[Guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md#usage)",
+        "README.md": (
+            f'<p align="center">\n  <img src="https://example.org/{logo}" alt="Project logo">\n</p>\n\n'
+            "[Guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/README.md#usage)"
+        ),
     }
     seen = set()
 
     def source(name):
         seen.add(name)
-        return public.get(name, "Example")
+        return png if name == logo else public.get(name, "Example").encode()
 
-    monkeypatch.setattr(build, "public_file", source)
+    monkeypatch.setattr(build, "public_blob", source)
     build.stage(tmp_path)
-    assert seen == {*build.PAGES, "doc/home.md", "doc/zensical.toml", "doc/style.css"}
+    assert seen == {*build.PAGES, logo, "doc/home.md", "doc/zensical.toml", "doc/style.css"}
     pages = tmp_path / "docs"
+    assert (pages / "bitwig-agent-mark.png").read_bytes() == png
     assert (pages / "start.md").read_text(encoding="utf-8") == "[Guide](guides.md#usage)"
     assert (pages / "capabilities.md").read_text(encoding="utf-8") == "[Track](reference/tracksget.md)"
     method = (pages / "reference/tracksget.md").read_text(encoding="utf-8")

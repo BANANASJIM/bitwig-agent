@@ -15,6 +15,24 @@
   --md-typeset-a-color: #89e2d1;
 }
 
+.md-header__button.md-logo {
+  display: block;
+  padding: .25rem;
+}
+
+.md-header__button.md-logo img {
+  height: 1.6rem;
+}
+
+@media (max-width: 76.234375em) {
+  .md-header__button[for="__drawer"] { order: -1; }
+  .md-header__button.md-logo { margin: 0; }
+  .md-header__title {
+    font-size: clamp(.75rem, 4.6vw, .9rem);
+    margin-inline-start: .3rem;
+  }
+}
+
 .md-typeset :is(h1, h2, h3) {
   font-weight: 680;
   letter-spacing: -.03em;
