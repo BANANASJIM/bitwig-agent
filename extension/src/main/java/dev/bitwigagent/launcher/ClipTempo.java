@@ -2,7 +2,6 @@ package dev.bitwigagent.launcher;
 
 import com.bitwig.extension.controller.api.Transport;
 import com.google.gson.JsonArray;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerModule;
 import dev.bitwigagent.core.Batch;
@@ -46,28 +45,34 @@ public final class ClipTempo {
         boolean admit(boolean audio, double tempo);
     }
 
-    /**
-     * The clip's audio events in order: each one's tempo (beats per minute) and length (beats), and whether it plays
-     * its audio linearly (a warp map of exactly two anchors), so that its tempo is a fixed tempo.
-     */
     public static final class Events {
-        public final double[] tempo, length;
-        public final boolean[] linear;
+        private final Double[] tempo, length;
 
         public Events(double[] tempo, double[] length, boolean[] linear) {
-            this.tempo = tempo;
-            this.length = length;
-            this.linear = linear;
+            this.tempo = new Double[tempo.length];
+            this.length = new Double[tempo.length];
+            for (int i = 0; i < tempo.length; i++) {
+                this.tempo[i] = linear[i] && Double.isFinite(tempo[i]) ? tempo[i] : null;
+                this.length[i] = Double.isFinite(length[i]) ? length[i] : null;
+            }
         }
     }
 
-    /** The clip's audio events before and after Set Event Tempo. */
     public static final class Stretched {
-        public final Events before, after;
+        private final Events before, after;
 
         public Stretched(Events before, Events after) {
             this.before = before;
             this.after = after;
+        }
+
+        private boolean matches(double tempo) {
+            if (after.tempo.length != before.tempo.length) return false;
+            for (int i = 0; i < after.tempo.length; i++) {
+                Double observed = after.tempo[i];
+                if (observed == null || after.length[i] == null || Math.abs(observed - tempo) > EPS) return false;
+            }
+            return true;
         }
     }
 
@@ -94,7 +99,6 @@ public final class ClipTempo {
         transport.isPlaying().markInterested();
     }
 
-    /** clips.stretch with a tempo in BPM: Set Event Tempo on the target clip. */
     public void stretch(HostOperation op, JsonObject p, Consumer<JsonObject> done) {
         double tempo = p.get("tempo").getAsDouble();
         boolean keepEnd = !p.has("keepEnd") || p.get("keepEnd").getAsBoolean();
@@ -111,17 +115,17 @@ public final class ClipTempo {
                 }),
                 (step, write, stretched) -> {
                     JsonObject out;
-                    if (matches(stretched.after, tempo)) {
+                    if (stretched.matches(tempo)) {
                         write.settle();
                         out = Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK);
                     } else
                         out = write.unresolved(
                                 Reason.READBACK_MISMATCH,
-                                "Set Event Tempo was sent but the audio events did not read back at " + tempo
-                                        + " BPM.");
+                                "Set Event Tempo was sent. Readback could not confirm a length and a tempo of " + tempo
+                                        + " BPM for every audio event.");
                     out.addProperty("tempo", tempo);
                     out.addProperty("keepEnd", keepEnd);
-                    out.add("eventTempo", tempos(stretched.before, stretched.after));
+                    out.add("eventTempo", compared(stretched.before.tempo, stretched.after.tempo));
                     out.add("eventLength", compared(stretched.before.length, stretched.after.length));
                     out.add("ref", p.getAsJsonObject("target"));
                     step.result.complete(out);
@@ -205,39 +209,16 @@ public final class ClipTempo {
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "The clip has no audio events; nothing was sent.");
     }
 
-    /** Every event plays linearly at {@code tempo}: Set Event Tempo leaves each event at a fixed tempo. */
-    static boolean matches(Events events, double tempo) {
-        for (int i = 0; i < events.tempo.length; i++)
-            if (!events.linear[i] || Math.abs(events.tempo[i] - tempo) > EPS) return false;
-        return true;
-    }
-
-    /** Each event's fixed tempo before and after; null for a warped event, which has no one tempo. */
-    private static JsonObject tempos(Events before, Events after) {
-        JsonObject out = new JsonObject();
-        out.add("before", fixed(before));
-        out.add("after", fixed(after));
-        return out;
-    }
-
-    private static JsonArray fixed(Events events) {
-        JsonArray out = new JsonArray();
-        for (int i = 0; i < events.tempo.length; i++)
-            if (events.linear[i]) out.add(events.tempo[i]);
-            else out.add(JsonNull.INSTANCE);
-        return out;
-    }
-
-    private static JsonObject compared(double[] before, double[] after) {
+    private static JsonObject compared(Double[] before, Double[] after) {
         JsonObject out = new JsonObject();
         out.add("before", array(before));
         out.add("after", array(after));
         return out;
     }
 
-    private static JsonArray array(double[] values) {
+    private static JsonArray array(Double[] values) {
         JsonArray out = new JsonArray();
-        for (double v : values) out.add(v);
+        for (Double value : values) out.add(value);
         return out;
     }
 }

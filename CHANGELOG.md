@@ -12,6 +12,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Fixed
 
+- `clips.stretch` now returns valid JSON when Bitwig reports a non-finite event tempo or length. Unavailable readings appear as `null`. Incomplete readback after a write keeps the clip on hold with `unknown` and inspection instructions.
 - `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
 - On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
 - `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.
