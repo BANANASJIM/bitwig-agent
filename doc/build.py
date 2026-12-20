@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "https://github.com/BANANASJIM/bitwig-agent"
 SOURCE = REPO + "/blob/main/"
+LOGO = ".github/assets/bitwig-agent-mark.png"
 PAGES = {
     "README.md": "start.md",
     "INSTALL.md": "install.md",
@@ -40,8 +41,12 @@ MARKDOWN = re.compile(
 )
 
 
+def public_blob(name: str) -> bytes:
+    return subprocess.check_output(["git", "show", f":{name}"], cwd=ROOT)
+
+
 def public_file(name: str) -> str:
-    return subprocess.check_output(["git", "show", f":{name}"], cwd=ROOT).decode("utf-8")
+    return public_blob(name).decode("utf-8")
 
 
 def split_reference(text: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -78,6 +83,12 @@ def split_reference(text: str) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def rewrite(text: str, source: str, page: str, anchors: dict[str, str]) -> str:
+    # The site header already shows the project logo. Keep the README title and article.
+    if source == "README.md":
+        first, _, rest = text.partition("\n\n")
+        if rest and first.startswith("<p ") and LOGO in first and first.endswith("</p>"):
+            text = rest
+
     def resolve(match: re.Match[str]) -> str:
         if not match["label"]:
             return match[0]
@@ -112,6 +123,7 @@ def stage(folder: Path) -> set[str]:
     pages["index.md"] = public_file("doc/home.md")
     for dest, content in pages.items():
         (docs / dest).write_text(content, encoding="utf-8")
+    (docs / Path(LOGO).name).write_bytes(public_blob(LOGO))
     (docs / "style.css").write_text(public_file("doc/style.css"), encoding="utf-8")
     (folder / "zensical.toml").write_text(public_file("doc/zensical.toml"), encoding="utf-8")
     return set(pages)

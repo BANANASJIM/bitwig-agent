@@ -1,7 +1,7 @@
 [project]
 site_name = "Bitwig Agent"
 site_url = "https://bananasjim.github.io/bitwig-agent/"
-site_description = "Use Bitwig Agent to write, arrange and mix music in Bitwig Studio with the CLI or MCP."
+site_description = "Bitwig Agent is an independent community CLI and MCP project for Bitwig Studio on macOS, Linux and Windows. Support varies by platform."
 repo_url = "https://github.com/BANANASJIM/bitwig-agent"
 repo_name = "bitwig-agent"
 extra_css = ["style.css"]
@@ -36,7 +36,8 @@ nav = [
 
 [project.theme]
 font = false
-icon.logo = "lucide/audio-lines"
+logo = "bitwig-agent-mark.png"
+favicon = "bitwig-agent-mark.png"
 features = ["navigation.tabs", "navigation.top", "navigation.tracking", "content.code.copy", "search.highlight"]
 
 [[project.theme.palette]]
