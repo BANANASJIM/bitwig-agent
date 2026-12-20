@@ -14,7 +14,9 @@ bitwig-agent help grid.apply --schema   # the full JSON schema
 bitwig-agent help recipes               # a working Poly Grid bass
 ```
 
-Then call `status` (its `extension:{version,build}` identifies the loaded build; the client flags `extensionMismatch`; `detail=full` adds the implemented methods, windows, units and binding availability) against the running extension; use `status detail=full` (its `grid` section) before private Grid work. Invalid-argument errors name the closest valid field. Offline schema discovery does not prove host availability. Use schemas from the installed version and keep its extension matched; do not copy example UUIDs or infer argument names from a different Bitwig integration.
+Then call `status` (its `extension:{version,build}` identifies the loaded build; the client flags `extensionMismatch`; `detail=full` adds the implemented methods, windows, units and binding availability) against the running extension; check the `grid` section of `bitwig-agent status --detail=full` before private Grid work. Invalid-argument errors name the closest valid field. Offline schema discovery does not prove host availability. Use schemas from the installed version and keep its extension matched; do not copy example UUIDs or infer argument names from a different Bitwig integration.
+
+Use `bitwig-agent project read` for a snapshot. Each page covers up to 50 tracks by default. Add `--includeMuted` for notes on muted tracks. Check `coverage` for skipped or failed reads and keep each page. If the reply contains `truncated.nextOffset`, pass that number as `--offset` on the next call. See [project.read](PROTOCOL.md#projectread).
 
 For a current-clip MIDI task, use the skill's [clip workflow](skills/bitwig-agent/references/midi-and-clips.md#edit-the-clip-the-user-just-recorded): `context get`, then `notes get` on its `cursorClip`. Prefer an applicable already connected interface over setup or Grid research. Parallelize only independent side-effect-free reads, serialize writes and selection-changing reads, and inspect outcomes before dependent edits.
 
@@ -40,7 +42,7 @@ The skill supports guidance, delegated production and troubleshooting. Its short
 | Tracks | Ref-addressed mix/name/mute/solo/arm, volume/pan as the 0–1 value a read returned or `{display}` text (pan 0.5 is centre), send level/enable/pre-post mode writes (`tracks.sends.set`), VU peak/RMS windows (`meters.get`), selection, audio/instrument/effect insertion at a position, or an instrument track with a Sampler made from an audio file (`tracks.insert {file}`) duplication (`tracks.duplicate`), name-guarded deletion of a track or a whole group (`tracks.delete`; one Undo restores the track with its UUID, so stepping through Undo also undoes deletes), and version-gated convert to hybrid/audio/instrument (`tracks.convert`) and ungroup (`tracks.ungroup`), each one Undo step with the user's track selection put back |
 | Devices and parameters | Bypass, selection, native/plug-in/preset insertion at a chain position or in a layer chain, device delete/move/duplicate, a sample dropped on a chain as a new Sampler (`devices.insert` with an audio file), replacing a device in place with a preset, another device or a Sampler holding another sample (`devices.replace`), a new empty layer, Selector chain or Drum Machine pad chain, optionally filled in the same call (`chains.insert {insert}`: a pad's sample), a chain's volume/pan/mute/solo and a Selector's active chain (`chains.set`, volume/pan also as `{display}`), offline preset search (`presets.search`), eight Remote Controls per root device, named Grid macro pages (`devices.remote.define`/`delete`); initial values in the insert call (`devices.insert {params}`, by parameter name); direct parameters of root devices and of devices inside chains, written by ref with a normalized value or a numeric display (`{display:"800 Hz"}`, stopped transport) |
 | Launcher/MIDI | Empty-slot clip creation (optionally with notes), scene append, local audio/clip-file import into a slot or onto the arranger at a beat (`clips.import {to: {track, start}}`), launch/stop, whole-clip note reads and range writes |
-| Analysis and audition | `project.read` (the whole project in one job; `include` adds the mixer, devices, every device's parameters and automation), `song.view`/`song.diff`, `project.analyze`, `project.analyzeTree` (renders the mix, groups and tracks in one job and measures each stem; one row per node with its values), `audio.analyze`/`audio.compare`, and `presets.audition`: presets or copies of your own tracks played on the same phrase (notes or a note clip) and key sweep, rendered in one job on temporary tracks it then deletes, optionally blind; it measures, you choose |
+| Analysis and audition | `project.read` (one page of tracks per job, `include` adds the mixer, devices, every device's parameters and automation), `song.view`/`song.diff`, `project.analyze`, `project.analyzeTree` (renders the mix, groups and tracks in one job and measures each stem; one row per node with its values), `audio.analyze`/`audio.compare`, and `presets.audition`: presets or copies of your own tracks played on the same phrase (notes or a note clip) and key sweep, rendered in one job on temporary tracks it then deletes, optionally blind; it measures, you choose |
 | Grid | Native catalog, bounded graph/metadata/footprint and parameter-context reads; guarded raw scalar and coupled boolean-panel writes; known-catalog insertion, move/delete, raw custom-name CAS and single-input cable CAS |
 | Modulators | `modulators.describe` (offline help and type list), `modulators.list`/`get` (parameters, string panels, outputs, mappings), insert (optionally with initial control values and mappings, `modulators.insert {params, map}`), delete, control writes through `parameters.set`, and an upsert `modulators.map`/`unmap` of an output to the device's own parameters or Grid module or modulator controls on the same device |
 
@@ -101,10 +103,10 @@ For New Project, a launcher-clip Bounce, export options beyond `export.audio`, o
 |---|---|
 | `--name=text` | A string field is literal; any other field is strict JSON (`--volume=0.5`, `--notes='[...]'`). `--name text` also works unless the value starts with `-`. |
 | `--dryRun` | A bare boolean flag is true; write `--mute=false` for false. |
-| `--spec=@file`, `--spec=-` | A non-string value may come from a file or stdin (one `-` per command). |
+| `--notes=@file`, `--notes=-` | A non-string value may come from a file or stdin (one `-` per command). |
 | `ARGS` | One JSON object, inline, `@file` or `-`; it merges with the flags and a repeated field is an error. |
 
-`stdout` is the result object only (indented on a terminal, one line in a pipe); `stderr` is only an error, `{"code","reason","message","next"?}`. There is no colour, progress or prompt. Exit codes:
+The CLI prints results on stdout and errors or warnings on stderr. Default JSON is indented on a terminal and compact in a pipe. A requested field absent from every row yields an `unknown_field` warning on a nonempty page. Check stderr even when a read exits successfully.
 
 | Exit | Meaning |
 |---|---|
@@ -132,7 +134,8 @@ PROTOCOL.md "Result shaping" and the two sections give the exact rules.
 Ctrl-C prints no traceback: one stderr line says whether a write was in flight (its outcome is then unknown, inspect before retrying) and the exit code is 130.
 
 ```sh
-bitwig-agent tracks list --format=tsv --fields=trackId,name | cut -f1 | wc -l
+# Count rows in the current track window. JSON Lines has no header.
+bitwig-agent tracks list --format=jsonl --fields=ref.id | wc -l
 # DEVICE: a device ref as JSON, copied from devices.list
 bitwig-agent grid export --target="$DEVICE" | jq .spec | bitwig-agent grid apply - --dryRun
 ```
@@ -143,7 +146,7 @@ bitwig-agent grid export --target="$DEVICE" | jq .spec | bitwig-agent grid apply
 
 ```sh
 bitwig-agent grid describe --type="Select In"
-bitwig-agent grid describe --query="random trigger" [--lang=de] [--limit=10]
+bitwig-agent grid describe --query="random trigger" --lang=de --limit=10
 ```
 
 The install is found from `--installationRoot`, `$BITWIG_INSTALLATION_ROOT`, the install of `$BITWIG_API_JAR`, then `/opt/bitwig-studio`. See [PROTOCOL](PROTOCOL.md#griddescribe).
@@ -216,8 +219,10 @@ bitwig-agent audio route --mode=restore                         # always: re-lin
 ## Host problems the API cannot show (`diagnostics.get`)
 
 ```sh
-bitwig-agent diagnostics get                         # last 300 s of this instance's Bitwig log, classified
-bitwig-agent diagnostics get --sinceMarker=<marker>  # only what happened since the previous call's `marker`
+# Keep the marker from the last 300 seconds of this instance's log.
+MARKER=$(bitwig-agent diagnostics get | jq -er '.marker')
+# After the next operation, check for new events with that marker.
+bitwig-agent diagnostics get --sinceMarker="$MARKER"
 ```
 
 This read-only client command looks for `BitwigStudio.log` in `~/.BitwigStudio/log` on Linux, `~/Library/Logs/Bitwig` on macOS and `%LOCALAPPDATA%\Bitwig Studio` or its `log` subdirectory on Windows. Set `BITWIG_LOG_PATH` to override the file path. Events are `grid_rejected` (a Grid device silently dropped from the audio network: it just goes silent), `engine` (`isEngineReady` flips), `extension`, `exception`, `dialog` (logged notifications only), `other`. After Grid topology writes, check `diagnostics.get` for `grid_rejected`. Modal dialogs (Dashboard, Save Project?, Recover Projects) are not in the log: use a screenshot. The log is shared by all instances: read `attribution.certain` and `uncertainty`.
