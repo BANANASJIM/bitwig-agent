@@ -13,8 +13,11 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 /**
  * Plug-in rows from Bitwig's plug-in caches. The fixtures under tests/fixtures/plugin-settings/cache are records cut
@@ -216,6 +219,36 @@ public final class PluginCatalogTest {
         assertEquals(
                 "vst3-metadata-11",
                 intel.getAsJsonArray("pluginCacheUnreadable").get(0).getAsString());
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    void catalogDispatchReadsAnUpdatedAppleSiliconCacheWithoutReloadingTheController(@TempDir Path home)
+            throws IOException {
+        Path app = home.resolve("Bitwig Studio.app");
+        Path devices = Files.createDirectories(app.resolve("Contents/Resources/Library/devices"));
+        Files.createFile(devices.resolve("Poly Grid.bwdevice"));
+        Path cache = Files.createDirectories(home.resolve("Library/Caches/Bitwig"));
+        Properties original = System.getProperties();
+        Properties mac = new Properties();
+        mac.putAll(original);
+        mac.setProperty("os.name", "Mac OS X");
+        mac.setProperty("os.arch", "aarch64");
+        mac.setProperty("user.home", home.toString());
+        mac.setProperty("installationRoot", app.toString());
+        try {
+            System.setProperties(mac);
+            DeviceFixture host = DeviceFixture.twins();
+            DeviceModule module = host.device();
+            JsonObject before = host.call(module, "devices.catalog", new JsonObject());
+            assertEquals(cache.toString(), before.get("pluginCache").getAsString());
+            assertEquals(List.of("Poly Grid"), List.copyOf(byName(before).keySet()));
+            Files.copy(SETTINGS.resolve("cache/vst3-metadata-11"), cache.resolve("vst3-metadata-arm64-11"));
+            JsonObject after = host.call(module, "devices.catalog", params("query", "Modartt"));
+            assertEquals(List.of("Pianoteq 9"), List.copyOf(byName(after).keySet()));
+        } finally {
+            System.setProperties(original);
+        }
     }
 
     @Test
