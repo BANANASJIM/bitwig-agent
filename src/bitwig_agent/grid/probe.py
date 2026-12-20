@@ -195,19 +195,12 @@ def _plan_rewire(
     return chosen, original, probing
 
 
-async def _capture(
-    client: Any, rewire: _Rewire, capture_args: dict[str, Any], timeout_ms: int, recorder: live.Recorder | None
-) -> tuple[dict[str, Any], dict[str, Any]]:
+async def _capture(rewire: _Rewire, capture: live.ProbeCapture) -> tuple[dict[str, Any], dict[str, Any]]:
     error: BaseException | None = None
     try:
         if rewire.edits:
             await rewire.listen()
-        take = (
-            await live.capture(client, capture_args, timeout_ms)
-            if recorder is None
-            else await live.record(client, capture_args, timeout_ms, recorder)
-        )
-        captured = pipewire.require_success("audio.capture", take)
+        captured = pipewire.require_success("audio.capture", await capture())
     except BaseException as exc:
         error = exc
         raise
@@ -250,7 +243,7 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     keep = _checked_keep_path(args)
     status = await pipewire.require_ready(client, timeout_ms)
     short = min(timeout_ms, MAX_TIMEOUT_MS)  # only topology edits may wait longer
-    playing = await _playing(client, short)
+    await _playing(client, short)
     target = device_target(args)
     read = host_call(client, target, short)
     rows, cables = await read_graph(read)
@@ -268,13 +261,12 @@ async def probe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         "overwrite": args.get("overwrite", False),
     }
     try:
-        async with live.probe_recorder(client, capture_args, short, status) as recorder:
-            if recorder is not None:
-                playing = await _playing(client, short)
+        async with live.probe_capture(client, capture_args, short, status) as capture:
+            playing = await _playing(client, short)
             if playing:
                 pipewire.require_success("transport.set", await client.call("transport.set", {"playing": False}, short))
             try:
-                captured, restored = await _capture(client, rewire, capture_args, short, recorder)
+                captured, restored = await _capture(rewire, capture)
                 analysis_args = {
                     "path": capture_args["outPath"],
                     "mode": args["mode"],
