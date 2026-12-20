@@ -4,7 +4,7 @@ Keep four versions apart: the running Bitwig and platform (observe the applicati
 
 ## Changes that affect production guidance
 
-Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releases/) lists Bitwig Studio 6.1.10 (2026-11-25) as the newest release, after 6.1.9 (2026-11-20), 6.1.8 (2026-11-17) and 6.1.7 (2026-11-05). Release 0.7.1 of the bridge supports 6.1.4, 6.1.7 and 6.1.10 (all API 25), each with the exact loaded-JAR gate; 6.1.5, 6.1.6, 6.1.8 and 6.1.9 are not supported. The [6.1.10 release notes](https://www.bitwig.com/dl/Bitwig%20Studio/6.1.10/release_notes/) mention no Controller API version change. Recheck the archive before answering a later "latest version" question. The online user guide still identifies as 5.3, so it supplies concepts while newer release notes override changed controls and names.
+Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releases/) lists Bitwig Studio 6.1.10 (2026-11-25) as the newest release, after 6.1.9 (2026-11-20), 6.1.8 (2026-11-17) and 6.1.7 (2026-11-05). The [6.1.10 release notes](https://www.bitwig.com/dl/Bitwig%20Studio/6.1.10/release_notes/) mention no Controller API version change. Recheck the archive before answering a later "latest version" question. The online user guide still identifies as 5.3, so it supplies concepts while newer release notes override changed controls and names.
 
 | Release | Changes | Consequence |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Checked 2026-12-02: the [release archive](https://www.bitwig.com/previous_releas
 | 6.1.4 | Maintenance fixes; rekordbox integration on Windows and macOS | No rekordbox on Linux. A host update alone does not adapt the bridge's private bindings. |
 | 6.1.5 to 6.1.7 | Plug-in, Sampler, modulator and PipeWire/Wayland fixes; macOS multitouch (not validated by this bridge) | 6.1.7 is supported with its own exact-JAR gate; on 6.1.5 and 6.1.6 private Grid/modulator access stays unavailable. |
 
-Private Grid and modulator access is gated to an exact host version and loaded JAR. A mismatch means the capability is unavailable; do not bypass it, because a wrong obfuscated binding can corrupt the project. For a known gap, use the GUI yourself if you can within the user's permission, or tell the user. Upgrade the Python package and extension together.
+Check the host version and support tier with `bitwig-agent status --detail=full` before using private Grid or modulator features. Version 0.8.0 maps Linux builds of 6.1.4, 6.1.7 and 6.1.10, plus 6.1.10 only on Windows and macOS (best-effort). The 0.7.1 release has no macOS table. All mapped builds use API 25 and require an exact match to the loaded host JAR. A mismatch means the capability is unavailable; do not bypass it, because a wrong obfuscated binding can corrupt the project. For a known gap, use the GUI yourself if you can within the user's permission, or tell the user. Upgrade the Python package and extension together.
 
 ## Source order
 

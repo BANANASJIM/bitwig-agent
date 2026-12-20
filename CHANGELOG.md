@@ -8,31 +8,30 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
-- Best-effort private features on macOS for Bitwig Studio 6.1.10 only. The extension selects the macOS name table by the exact SHA-256 of the loaded `bitwig.jar`. The 0.7.1 release lacks this table.
-
-### Fixed
-
-- The capability map now credits a native check only when the recorded platform, Bitwig version and host JAR fingerprint match the same supported build (#397).
-- `clips.stretch` now returns valid JSON when Bitwig reports a non-finite event tempo or length. Unavailable readings appear as `null`. Incomplete readback after a write keeps the clip on hold with `unknown` and inspection instructions.
-- `automation.points.set` shifts from beat 0 now write one starting value and keep the step that restores the original value at the end. Requests for multiple points at beat 0 are refused before dispatch.
-- `devices.catalog` on macOS now finds factory devices and descriptions under the app bundle's `Contents/Resources`. It reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
-- On macOS, Grid and modulator help now looks for the latest supported version's named app in `~/Applications` and `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
-- On Linux, ambiguous Bitwig output names now block recording, route changes and Grid probes before playback stops or connections change. An invalid saved route is preserved for inspection, including a row for a different application.
-- On Linux, `audio.capture` and `grid.probe` keep the event loop responsive while PipeWire commands run. A cancelled recording waits for pending setup before cleaning up its process and links (#398).
-- When the host omits a write outcome or returns an invalid one, the client now reports `unknown`, names the read to inspect and stops the batch before the next call (#396).
-- A toolkit failure during a validated write now returns `unknown` with reason `internal` when the edit may have happened. A batch preserves earlier results, stops at that call and no longer suggests replaying it (#376).
-- `diagnostics.get` on Windows now checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` (where Bitwig Studio 6.1.10 writes its log) before falling back to `...\log\BitwigStudio.log`.
-- On macOS, `diagnostics.get` now matches the connected Bitwig process to its log section. The launcher and host count as one instance. Ambiguous matches stay uncertain.
-- Audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` on Windows now prepend `<sys.prefix>\Library\bin` to `PATH` before loading `soundfile` so unactivated conda/pixi MCP launches find `libsndfile.dll`, and report native audio library load errors (`OSError`) as `unsupported_platform` instead of an unhandled MCP internal error.
-- A failed initial stop or seek during `audio.capture` no longer triggers another stop. If a PipeWire route changes and verification fails, `audio.route` returns `unknown`, keeps the saved links and directs callers to inspect status (#394).
-- CLI help now explains field warnings. Track table examples use `ref.id`, and the row count excludes the header.
+- Private features on macOS for Bitwig Studio 6.1.10 only (best-effort). The extension selects the macOS name table by the exact SHA-256 of the loaded `bitwig.jar`. Upgrade the client and extension together. The 0.7.1 release lacks this table.
+- `audio.route`, `audio.capture` and `grid.probe` support one stereo Bitwig audio engine on macOS 14.2+ through Core Audio. See [setup and permissions](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#verify-output-silently).
+- The [searchable documentation](https://bananasjim.github.io/bitwig-agent/) includes a method reference with CLI and MCP names.
 
 ### Changed
 
-- `audio.route`, `audio.capture` and `grid.probe` support a single stereo Bitwig audio engine on macOS 14.2+ through Core Audio. See [setup and permissions](USAGE.md#verify-output-silently).
-- `project.save` now points to the project’s modified flag, file timestamp and Dashboard when Bitwig does not confirm a save. The Dashboard can be open with `dialogOpen=false`.
-- When a full Launcher `clips.quantize` shows no change in the note grid, the response now points to `notes.get` for that clip and explains how to compare exact beats.
-- `devices.move` now includes a track-specific `devices.list` check when names and types cannot distinguish devices. The hint explains when prior parameter readings can help.
+- `project.save` points to the project’s modified flag, file timestamp and Dashboard when Bitwig does not confirm a save. The Dashboard can be open with `dialogOpen=false`.
+- When a full Launcher `clips.quantize` shows no change in the note grid, the response points to `notes.get` for that clip and explains how to compare exact beats.
+- `devices.move` includes a track-specific `devices.list` check when names and types cannot distinguish devices. The hint explains when prior parameter readings can help.
+
+### Fixed
+
+- `automation.points.set` shifts from beat 0 now write one starting value and keep the step that restores the original value at the end. Requests for multiple points at beat 0 are refused before dispatch.
+- `clips.stretch` returns valid JSON when Bitwig reports a non-finite event tempo or length. Unavailable readings appear as `null`. Incomplete readback after a write keeps the clip on hold with `unknown` and inspection instructions.
+- If a tool fails after a possible edit or the host omits a required write outcome or returns an invalid one, the client reports `unknown` with inspection steps. A batch preserves earlier results and stops before the next call (#376, #396).
+- A failed initial stop or seek during `audio.capture` no longer triggers another stop. If a PipeWire route changes and verification fails, `audio.route` returns `unknown`, keeps the saved links and directs callers to inspect status (#394).
+- On Linux, ambiguous Bitwig output names block recording, route changes and Grid probes before playback stops or connections change. Invalid saved routes are preserved for inspection, including entries for a different application.
+- On Linux, `audio.capture` and `grid.probe` keep the event loop responsive while PipeWire commands run. A cancelled recording waits for pending setup before cleaning up its process and links (#398).
+- On macOS, `devices.catalog` finds factory devices and descriptions under the app bundle’s `Contents/Resources` and reads plug-in caches from `~/Library/Caches/Bitwig`, including VST3 and CLAP on Apple Silicon.
+- On macOS, Grid and modulator help prefer the latest supported version’s named app in `~/Applications` or `/Applications` before falling back to `Bitwig Studio.app`. Set `BITWIG_INSTALLATION_ROOT` to an app bundle to choose another install.
+- On macOS, `diagnostics.get` matches the connected Bitwig process to its log section, treating the launcher and host as one instance. Ambiguous matches stay uncertain. On Windows, it checks `%LOCALAPPDATA%\Bitwig Studio\BitwigStudio.log` before falling back to `...\log\BitwigStudio.log`.
+- On Windows, audio analysis (`audio.analyze`, `project.analyzeTree`, `presets.audition`) and `clips.import` find `libsndfile.dll` in `<sys.prefix>\Library\bin` even when an MCP client launches outside an activated conda or Pixi environment. Native audio library load errors now return `unsupported_platform`.
+- The capability map credits a native check only when the recorded platform, Bitwig version and host JAR fingerprint match the same supported build (#397).
+- CLI help explains field warnings. Track table examples use `ref.id`, and the row count excludes the header.
 
 ## [0.7.1] - 2026-12-14
 

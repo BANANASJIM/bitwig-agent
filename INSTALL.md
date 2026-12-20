@@ -1,6 +1,6 @@
 # Installation details
 
-Start with the [three-step quickstart](README.md#quickstart). Choose an isolated [pipx](https://pipx.pypa.io/) environment from [PyPI](https://pypi.org/project/bitwig-agent/), or the [Arch/AUR package](#arch-linux-aur). Both supply the same-version prebuilt controller extension without a Java compiler. Version **`0.7.1` supports Bitwig 6.1.4, 6.1.7 and 6.1.10, each with its exact loaded host JAR, for private Grid/modulator access**; older releases keep their own boundary ([supported versions](README.md#supported-bitwig-versions)). Native evidence is bounded to Linux / API 25; platform-specific installer defaults do not establish macOS or Windows host support.
+Start with the [three-step quickstart](README.md#quickstart). Choose an isolated [pipx](https://pipx.pypa.io/) environment from [PyPI](https://pypi.org/project/bitwig-agent/) or the [Arch/AUR package](#arch-linux-aur). Both use a prebuilt controller extension matched to your Python package. Check the [platform and Bitwig version](README.md#supported-bitwig-versions) before installing. Private features require an exact match to the running host’s loaded JAR.
 
 Bitwig documents its platform extension directories and manual controller registration in its [official controller-extension installation guide](https://www.bitwig.com/support/technical_support/how-do-i-add-a-controller-extension-or-script-17/).
 
@@ -14,9 +14,9 @@ bitwig-agent-install
 bitwig-agent-install --mcp-config
 ```
 
-`audio analyze`, `audio compare`, `audio exportReference`, `project analyzeTree` and `presets audition` (and the level report of `audio capture` / `grid probe`) need the optional `audio` extra, numpy + scipy + soundfile: `pipx install 'bitwig-agent[audio]'` (or `pipx inject bitwig-agent numpy scipy soundfile` for an existing installation). Without it those tools answer `unsupported_platform` naming the install command; everything else works. The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21: `pipx install 'bitwig-agent[analysis]'`. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both combine as `'bitwig-agent[audio,analysis]'`.
+Install the `audio` extra with `pipx install 'bitwig-agent[audio]'` or add its dependencies to an existing installation with `pipx inject bitwig-agent numpy scipy soundfile`. These dependencies are required for `audio capture`, `grid probe`, `project analyzeTree`, `presets audition` and the offline tools `audio analyze`, `audio compare`, `audio exportReference`, `audio excerpt` and `audio ab`. Without them, those commands report `unsupported_platform`.
 
-On macOS 14.2 or later, live audio uses Apple's [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Install Xcode Command Line Tools (`xcode-select --install`) or Xcode with a macOS 14.2+ SDK. The first silent route or audible recording builds and ad hoc signs **Bitwig Agent Audio.app** under `~/Library/Caches/bitwig-agent/audio/` from the bundled Objective-C source. No developer account is needed. LaunchServices opens the helper in the logged-in user's desktop session. The first capture may prompt for system audio recording permission for this helper. A helper update may require a new grant. See [silent output verification](USAGE.md#verify-output-silently) for permissions, supported outputs and recovery.
+The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21: `pipx install 'bitwig-agent[analysis]'`. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both combine as `'bitwig-agent[audio,analysis]'`.
 
 The first installer command changes your user extension directory; run it only when you intend to install/replace that extension. The second only prints MCP configuration. Neither starts Bitwig or enables the controller.
 
@@ -29,6 +29,24 @@ pipx run --spec bitwig-agent==X.Y.Z bitwig-agent --help
 Here `--spec` identifies the distribution; `bitwig-agent` identifies the entrypoint (the MCP server is `bitwig-agent-mcp`). Do not assume a generated absolute interpreter path inside an ephemeral cache is durable MCP configuration; prefer the persistent installation above.
 
 For a reproducible installation, pin a reviewed version with `pipx install bitwig-agent==X.Y.Z`. The Python tools come from [this PyPI project](https://pypi.org/project/bitwig-agent/); the matching controller extension is downloaded separately from GitHub by the installer.
+
+## macOS
+
+Private features require Bitwig Studio **6.1.10** and a matching client and extension starting at **0.8.0**. Support is best-effort. The published 0.7.1 package provides only the public Controller API on Mac.
+
+Check the [available releases](https://github.com/BANANASJIM/bitwig-agent/releases). If PyPI offers a compatible version, use the [pipx steps above](#persistent-pipx-installation-and-one-off-runs). For live capture and Grid probes, run `pipx install 'bitwig-agent[audio]>=0.8.0'` and then run `bitwig-agent-install`. The [Homebrew recipe](https://github.com/BANANASJIM/bitwig-agent/blob/main/packaging/homebrew/README.md) is a maintainer preview for Apple Silicon on macOS 14+. Its current 0.7.1 pins lack private Mac features.
+
+If your package source only offers an older version, use a [source checkout with Pixi](CONTRIBUTING.md#source-setup). Run these commands from the repository root, adjusting the app path to your installation. The last command installs the extension in your user account.
+
+```sh
+pixi install --locked
+JAR="/Applications/Bitwig Studio 6.1.10.app/Contents/Java/bitwig.jar"
+BITWIG_API_JAR="$JAR" pixi run install
+```
+
+[Enable the controller](README.md#2-enable-in-bitwig) or restart Bitwig after an update. Run `pixi run bitwig-agent status --detail=full` from the same checkout and inspect `bitwigSupport`. For MCP, run `pixi run bitwig-agent-install --mcp-config` and keep the checkout available to the client.
+
+Live capture and Grid probes require the `audio` dependencies, macOS 14.2 or later and a single active stereo Bitwig audio engine. They use Apple's [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Install Xcode Command Line Tools (`xcode-select --install`) or Xcode. Either installation must include a macOS 14.2+ SDK. The first silent route or audible recording builds and ad hoc signs **Bitwig Agent Audio.app** under `~/Library/Caches/bitwig-agent/audio/` from the bundled Objective-C source. No developer account is needed. LaunchServices opens the helper in the logged-in user's desktop session. The first capture may prompt for system audio recording permission for this helper. A helper update may require a new grant. See [silent output verification](USAGE.md#verify-output-silently) for permissions, supported outputs and recovery.
 
 ## Arch Linux (AUR)
 
@@ -46,7 +64,7 @@ cd bitwig-agent
 makepkg -si
 ```
 
-This builds the Python component from release source and packages the matching prebuilt Java extension. Runtime dependencies come from pacman; there is no runtime pipx/private-venv requirement. For `audio analyze` and the tools that measure through it (`audio compare`, `project analyzeTree`, `presets audition`) install the optional dependencies `python-numpy python-scipy python-soundfile`. `makepkg` may request privilege for dependency/package installation through pacman; **never run makepkg itself as root**.
+This builds the Python component from release source and packages the matching prebuilt Java extension. Runtime dependencies come from pacman; there is no runtime pipx/private-venv requirement. For `audio capture`, `grid probe` and the other audio tools listed above, install `python-numpy python-scipy python-soundfile`. `makepkg` may request privilege for dependency/package installation through pacman; **never run makepkg itself as root**.
 
 Maintainers can also build the mirrored recipe in the source repository's [`packaging/aur`](https://github.com/BANANASJIM/bitwig-agent/tree/main/packaging/aur) directory. The published AUR repository contains only the recipe, generated metadata and license.
 

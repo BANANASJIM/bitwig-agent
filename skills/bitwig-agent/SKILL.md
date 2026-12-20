@@ -17,7 +17,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 1. Run `bitwig-agent --help` and follow the loop it prints.
 2. Dots become spaces: method `tracks.sends.set` is the command `bitwig-agent tracks sends set`, and MCP tools use underscores in place of dots (tracks_sends_set), and the dotted name is accepted too.
 3. Details come from `bitwig-agent <resource> <verb> --help` and `bitwig-agent help <topic|method>` (`bitwig-agent help` lists the topics). With MCP only, the `help` tool takes `topic=<topic or tool>`. Do not guess fields or copy them from memory.
-4. Which tasks are natively verified, per Bitwig version, is in the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md). A method can exist without being verified on a real Bitwig: for a task marked partial or not yet verified, read the result closely and tell the user.
+4. The [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) reports native checks per Bitwig version on Linux. See [Mac checks](https://github.com/BANANASJIM/bitwig-agent/blob/main/VERIFICATION.md#macos-smoke-tests) for the smaller set tested on Apple Silicon. For partial or unverified tasks, inspect the result and tell the user what you observed.
 
 ## Working mode
 
@@ -61,8 +61,8 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Compare a render with reference ranges or a previous render | `audio.compare` (references from `audio.exportReference`) | comparing `audio.analyze` numbers by hand |
 | Files of chosen tracks over a range, offline, project unchanged | `export.audio` | `audio.capture` |
 | Replace or add audio in the project | `tracks.bounce` | `export.audio` |
-| Record what Bitwig plays (Linux/PipeWire) | `audio.capture` | `export.audio` when offline is enough |
-| Listen to one Grid output port | `grid.probe` | none |
+| Record what Bitwig plays (Linux with PipeWire or macOS 14.2+ with Core Audio) | `audio.capture` with the audio extra | `export.audio` when offline is enough |
+| Listen to one Grid output port | `grid.probe` with the audio extra | none |
 | Which lanes carry automation | `automation.lanes.list`, then `automation.points.get` with a lane's target | probing parameters one by one |
 
 ## Judgment

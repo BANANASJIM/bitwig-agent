@@ -43,6 +43,7 @@ analysis = ["music21>=10.5,<11"]
 [tool.hatch.build.targets.sdist]
 # Downstream recipes contain the released sdist's checksum, not source inputs; these tests read repository-only files.
 exclude = [
+    "/.github/assets",
     "/packaging",
     "/tests/test_aur_workflow.py",
     "/tests/test_coverage_gate.py",
