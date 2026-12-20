@@ -5,24 +5,93 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import importlib
-import sys
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from functools import partial
+from sys import platform
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import Any, Protocol
 
-from bitwig_agent.audio import pipewire
-from bitwig_agent.audio.pipewire import require_success
+from bitwig_agent.audio import checks, offline
+from bitwig_agent.audio.checks import require_success
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, changed_before, unknown_result
 from bitwig_agent.protocol.base import Verification
 
-mac: ModuleType | None = importlib.import_module("bitwig_agent.audio.coreaudio") if sys.platform == "darwin" else None
-if TYPE_CHECKING:
-    from bitwig_agent.audio import coreaudio
+sleep = asyncio.sleep
 
-    Recorder = pipewire.Recorder | coreaudio.Recorder
+ProbeCapture = Callable[[], Awaitable[dict[str, Any]]]
+
+
+class Recorder(Protocol):
+    @property
+    def audible(self) -> bool: ...
+
+    @property
+    def source(self) -> dict[str, Any]: ...
+
+    async def start(self) -> None: ...
+    async def stop(self) -> None: ...
+    async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class Backend:
+    route: Callable[[Any, dict[str, Any], int], Awaitable[dict[str, Any]]]
+    prepare: Callable[
+        [Any, dict[str, Any], int, dict[str, Any] | None], contextlib.AbstractAsyncContextManager[Recorder]
+    ]
+    _check_output: Callable[[bool], None] | None = None
+    _check_source: Callable[[], object] | None = None
+
+    async def check_probe_output(self, allow_audible: bool) -> None:
+        if self._check_output:
+            await asyncio.to_thread(self._check_output, allow_audible)
+
+    async def capture(self, bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        checks.check_capture_target(args["outPath"], args.get("overwrite", False))
+        async with self.prepare(bridge, args, timeout_ms, None) as recorder:
+            return await record(bridge, args, timeout_ms, recorder)
+
+    @contextlib.asynccontextmanager
+    async def probe_capture(
+        self, bridge: Any, args: dict[str, Any], timeout_ms: int, status: dict[str, Any]
+    ) -> AsyncIterator[ProbeCapture]:
+        """Check the source before edits. Recheck at capture or hold a prepared recorder across the edits."""
+        if self._check_source:
+            await asyncio.to_thread(self._check_source)
+            yield partial(self.capture, bridge, args, timeout_ms)
+        else:
+            checks.check_capture_target(args["outPath"], args.get("overwrite", False))
+            async with self.prepare(bridge, args, timeout_ms, status) as recorder:
+                yield partial(record, bridge, args, timeout_ms, recorder)
+
+
+def _backend() -> Backend:
+    if platform == "darwin":
+        mac = importlib.import_module("bitwig_agent.audio.coreaudio")
+        return Backend(mac.route, mac.prepare)
+    if platform.startswith("linux"):
+        linux = importlib.import_module("bitwig_agent.audio.pipewire")
+        linux.check_tools()
+        return Backend(linux.route, linux.prepare, linux.require_silent, linux.bitwig_outputs)
+    raise bridge_error("unsupported_platform", "Live audio needs Linux with PipeWire or macOS 14.2+ with Core Audio.")
+
+
+async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    backend = await asyncio.to_thread(_backend)
+    return await backend.route(bridge, args, timeout_ms)
+
+
+async def preflight() -> Backend:
+    backend = await asyncio.to_thread(_backend)
+    await asyncio.to_thread(offline.load_analysis)
+    return backend
+
+
+async def capture(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    backend = await preflight()
+    return await backend.capture(bridge, args, timeout_ms)
 
 
 async def playing_tracks(bridge: Any, timeout_ms: int) -> list[dict[str, Any]] | None:
@@ -151,66 +220,6 @@ async def apply_solo(
     return changed, block
 
 
-async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    if mac is not None:
-        response: dict[str, Any] = await mac.route(bridge, args, timeout_ms)
-        return response
-    return await asyncio.to_thread(pipewire.route, args)
-
-
-def check_platform() -> None:
-    if mac is None:
-        pipewire.check_platform()
-    pipewire.load_analysis()
-
-
-async def check_probe_output(allow_audible: bool) -> None:
-    if mac is None:
-        await asyncio.to_thread(pipewire.require_silent, allow_audible)
-
-
-ProbeCapture = Callable[[], Awaitable[dict[str, Any]]]
-
-
-@contextlib.asynccontextmanager
-async def probe_capture(
-    bridge: Any, args: dict[str, Any], timeout_ms: int, status: dict[str, Any]
-) -> AsyncIterator[ProbeCapture]:
-    """Check the source before edits. PipeWire checks again at capture, Core Audio holds the prepared tap."""
-    if mac is None:
-        await asyncio.to_thread(pipewire.bitwig_outputs)
-        yield partial(capture, bridge, args, timeout_ms)
-    else:
-        async with prepare(bridge, args, timeout_ms, status) as recorder:
-            yield partial(record, bridge, args, timeout_ms, recorder)
-
-
-@contextlib.asynccontextmanager
-async def prepare(
-    bridge: Any, args: dict[str, Any], timeout_ms: int, before: dict[str, Any] | None = None
-) -> AsyncIterator[Recorder]:
-    path = args["outPath"]
-    allow_audible = args.get("allowAudible", False)
-    pipewire.check_capture_target(path, args.get("overwrite", False))
-    if mac is None:
-        pipewire.require_silent(allow_audible)
-    status = await pipewire.require_ready(bridge, timeout_ms)
-    if mac is not None:
-        if before is not None:
-            mac.check_target(before, status)
-        async with mac.prepare(mac.host_pid(status), path, allow_audible) as recorder:
-            mac.check_target(status, await pipewire.require_ready(bridge, timeout_ms))
-            yield recorder
-    else:
-        yield pipewire.Recorder(path, pipewire.bitwig_outputs(), allow_audible)
-
-
-async def capture(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    check_platform()
-    async with prepare(bridge, args, timeout_ms) as recorder:
-        return await record(bridge, args, timeout_ms, recorder)
-
-
 async def record(bridge: Any, args: dict[str, Any], timeout_ms: int, recorder: Recorder) -> dict[str, Any]:
     writes = _Writes()
     try:
@@ -282,7 +291,7 @@ async def _record(
         if from_start:
             await _play_from_start(bridge, timeout_ms, writes)
         started = time.monotonic()
-        await pipewire.sleep(seconds)
+        await sleep(seconds)
         elapsed = time.monotonic() - started
         completed = True
     finally:
@@ -290,7 +299,7 @@ async def _record(
             try:
                 require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
             except (BridgeError, HostChanged) as exc:
-                writes.unsettled = pipewire.failure(exc)
+                writes.unsettled = checks.failure(exc)
                 writes.unsettled["outcome"] = "unknown"
                 writes.unsettled.setdefault("next", _INSPECT_TRANSPORT)
         try:
@@ -336,7 +345,7 @@ async def _record(
 
 
 async def _readback(recorder: Recorder, args: dict[str, Any], isolation: dict[str, Any]) -> dict[str, Any]:
-    analysis = pipewire.load_analysis()
+    analysis = offline.load_analysis()
     stats = await recorder.readback(args, analysis)
     if "allZero" in stats:
         isolation["allZero"] = stats["allZero"]

@@ -1,13 +1,11 @@
 """audio.* against synthetic WAVs and a fake PipeWire (no real subprocess, no Bitwig)."""
 
 import asyncio
-import importlib
 import math
-import os
 import re
 import struct
 import subprocess
-import sys
+import threading
 import wave
 
 import pytest
@@ -29,7 +27,7 @@ from fakes import (
     execute_cli as execute,
 )
 
-from bitwig_agent.audio import live, pipewire
+from bitwig_agent.audio import checks, live, offline, pipewire
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
@@ -40,7 +38,7 @@ REAL_RUN = pipewire.run
 
 def run_analyze(path, **args):
     params, _ = validate_call("audio.analyze", {"path": str(path), **args})
-    return asyncio.run(pipewire.analyze(params))
+    return asyncio.run(offline.analyze(params))
 
 
 def test_level_reports_peak_rms_and_silence(tmp_path):
@@ -160,14 +158,14 @@ def pw(tmp_path, monkeypatch):
         {("Bitwig Studio:out1", "alsa_output.pci:playback_FL"), ("Bitwig Studio:out2", "alsa_output.pci:playback_FR")}
     )
     monkeypatch.setattr(pipewire, "run", fake.run)
-    monkeypatch.setattr(live, "mac", None)
-    monkeypatch.setattr(pipewire, "check_platform", lambda: None)
+    monkeypatch.setattr(live, "platform", "linux")
+    monkeypatch.setattr(pipewire, "check_tools", lambda: None)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     return fake
 
 
 def route(mode):
-    return pipewire.route(validate_call("audio.route", {"mode": mode})[0])
+    return asyncio.run(live.route(None, *validate_call("audio.route", {"mode": mode})))
 
 
 def test_silent_then_restore_relinks_exactly(pw):
@@ -233,7 +231,7 @@ def no_changes(graph):
 def test_invalid_saved_routes_are_preserved_without_relinking(graph, raw, mode):
     path = seed(raw)
     with pytest.raises(BridgeError) as exc:
-        pipewire.route({"mode": mode})
+        route(mode)
     assert exc.value.error["reason"] == "unsafe_state"
     no_changes(graph)
     assert path.read_text(encoding="utf-8") == raw
@@ -246,7 +244,7 @@ def test_duplicate_outputs_rejected_before_saving_or_changing_any_link(graph, mo
     path = seed(raw)
     graph.extra_outputs = extra
     with pytest.raises(BridgeError) as exc:
-        pipewire.route({"mode": mode})
+        route(mode)
     assert exc.value.error["reason"] == "not_isolated"
     no_changes(graph)
     assert path.read_text(encoding="utf-8") == raw
@@ -286,7 +284,7 @@ def test_legacy_route_allows_multiple_valid_targets(graph):
     }
     pipewire.save_state(previous)
     path = pipewire.state_path()
-    result = pipewire.route({"mode": "restore"})
+    result = route("restore")
     assert result["outcome"] == "applied"
     assert graph.links == {(source, target) for source, targets in previous.items() for target in targets}
     assert not path.exists()
@@ -300,7 +298,7 @@ def test_silent_without_bitwig_links_fails(pw):
 
 
 def test_unsupported_platform(monkeypatch):
-    monkeypatch.setattr(pipewire.sys, "platform", "darwin")
+    monkeypatch.setattr(live, "platform", "win32")
     with pytest.raises(BridgeError) as e:
         route("status")
     assert e.value.error["reason"] == "unsupported_platform"
@@ -319,7 +317,7 @@ def capture(tmp_path, monkeypatch, playing=(), solo=None, **extra):
         return None
 
     monkeypatch.setattr(pipewire, "spawn", spawn)
-    monkeypatch.setattr(pipewire, "sleep", no_sleep)
+    monkeypatch.setattr(live, "sleep", no_sleep)
     params, timeout = validate_call("audio.capture", {"seconds": 1, "outPath": str(tmp_path / "out.wav"), **extra})
     return FakeBridge(playing, solo=solo), spawned, params, timeout
 
@@ -685,7 +683,7 @@ def test_capture_ignores_holds_that_are_not_a_running_render(tmp_path, monkeypat
 def test_a_running_handle_is_not_rewritten_as_unknown_by_require_success():
     handle = {"job": {"id": "render:1", "method": "export.audio", "state": "running"}, "next": "Follow it."}
     with pytest.raises(HostChanged) as stopped:
-        pipewire.require_success("export.audio", handle)
+        checks.require_success("export.audio", handle)
     assert stopped.value.result == {**handle, "message": "export.audio is still running"}
     assert "outcome" not in stopped.value.result
 
@@ -915,38 +913,6 @@ def test_capture_node_that_never_appears_is_a_job_failure(monkeypatch):
     assert e.value.error["reason"] == "job_failed"
 
 
-def test_ensure_windows_dll_path_prepends_library_bin_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipewire.sys, "prefix", str(tmp_path))
-    monkeypatch.setenv("PATH", "existing")
-    monkeypatch.setattr(pipewire.sys, "platform", "linux")
-    pipewire.ensure_windows_dll_path()
-    assert os.environ["PATH"] == "existing"
-
-    monkeypatch.setattr(pipewire.sys, "platform", "win32")
-    pipewire.ensure_windows_dll_path()
-    assert os.environ["PATH"] == "existing"
-
-    dll_dir = tmp_path / "Library" / "bin"
-    dll_dir.mkdir(parents=True)
-    pipewire.ensure_windows_dll_path()
-    expected = f"{dll_dir}{os.pathsep}existing"
-    assert os.environ["PATH"] == expected
-
-    pipewire.ensure_windows_dll_path()
-    assert os.environ["PATH"] == expected
-
-
-def test_load_audio_module_reports_native_library_oserror_as_unsupported_platform(monkeypatch):
-    def fail(_name):
-        raise OSError("cannot load library 'libsndfile.dll': error 0x7e")
-
-    monkeypatch.setattr(pipewire.importlib, "import_module", fail)
-    with pytest.raises(BridgeError) as e:
-        pipewire.load_audio_module("analysis")
-    assert e.value.error["reason"] == "unsupported_platform"
-    assert "libsndfile.dll" in e.value.error["message"]
-
-
 def test_linux_route_entrypoint_needs_no_host_and_restores_every_link(pw):
     original = set(pw.links)
     for mode, silent in (("status", False), ("silent", True), ("status", True), ("restore", False)):
@@ -957,13 +923,72 @@ def test_linux_route_entrypoint_needs_no_host_and_restores_every_link(pw):
     assert pw.links == original
 
 
-def test_linux_import_and_default_dispatch_without_macos_modules(monkeypatch):
+@pytest.mark.anyio
+async def test_commands_run_off_the_event_loop(pw, monkeypatch, tmp_path):
+    loop_thread = threading.get_ident()
+    bridge, _, args, timeout = capture(tmp_path, monkeypatch)
+    spawn = pipewire.spawn
 
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.setitem(sys.modules, "bitwig_agent.audio.coreaudio", None)
-    monkeypatch.setitem(sys.modules, "bitwig_agent.audio.mac_app", None)
-    monkeypatch.delitem(sys.modules, "bitwig_agent.audio.live")
-    monkeypatch.setattr(sys.modules["bitwig_agent.audio"], "live", None)
-    selected = importlib.import_module("bitwig_agent.audio.live")
-    assert selected.mac is None
-    assert selected.pipewire is pipewire
+    def run(command):
+        assert threading.get_ident() != loop_thread
+        return pw.run(command)
+
+    def start(command):
+        assert threading.get_ident() != loop_thread
+        return spawn(command)
+
+    monkeypatch.setattr(pipewire, "run", run)
+    monkeypatch.setattr(pipewire, "spawn", start)
+    await live.route(None, {"mode": "silent"}, timeout)
+    await live.capture(bridge, args, timeout)
+    assert pw.links == SINK_LINKS
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage", ["spawn", "connect", "failed_connect"])
+async def test_cancel_during_recorder_setup_settles_before_cleanup(pw, monkeypatch, tmp_path, stage):
+    pw.links = SINK_LINKS.copy()
+    host, _, args, timeout = capture(tmp_path, monkeypatch)
+    proc = FakeProc(args["outPath"])
+    started, release = threading.Event(), threading.Event()
+
+    def pause():
+        started.set()
+        assert release.wait(5)
+
+    def spawn(command):
+        NODES.append(command[2].split("node.name=")[1].split()[0])
+        if stage == "spawn":
+            pause()
+        return proc
+
+    def run(command):
+        if command[1] == "Bitwig Studio:out2" and stage != "spawn":
+            pause()
+            if stage == "failed_connect":
+                raise bridge_error("job_failed", "Unavailable")
+        return pw.run(command)
+
+    monkeypatch.setattr(pipewire, "spawn", spawn)
+    monkeypatch.setattr(pipewire, "run", run)
+    stop = pipewire.Recorder.stop
+
+    async def cleanup(recorder):
+        assert release.is_set()
+        await stop(recorder)
+
+    monkeypatch.setattr(pipewire.Recorder, "stop", cleanup)
+    task = asyncio.create_task(live.capture(host, args, timeout))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        for _ in range(1 if stage == "failed_connect" else 2):
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(proc.signals) == 1
+    assert pw.links == SINK_LINKS
+    assert not any(method == "transport.set" for method, _ in host.calls)

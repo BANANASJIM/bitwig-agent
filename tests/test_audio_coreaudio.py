@@ -17,7 +17,7 @@ import pytest
 import soundfile as sf
 from fakes import FakeBridge, track_ref
 
-from bitwig_agent.audio import coreaudio, live, mac_app, pipewire
+from bitwig_agent.audio import coreaudio, live, mac_app, offline
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError, HostChanged
 from bitwig_agent.protocol import validate_call
@@ -101,13 +101,13 @@ def helper(monkeypatch, tmp_path):
     monkeypatch.setattr(coreaudio, "socket", SimpleNamespace(socket=state.socket, AF_UNIX=1))
     monkeypatch.setattr(mac_app, "_private", lambda _: tmp_path)
     monkeypatch.setattr(mac_app, "launch", state.launch)
-    monkeypatch.setattr(live, "mac", coreaudio)
+    monkeypatch.setattr(live, "platform", "darwin")
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(flock=lambda *_: None, LOCK_EX=1, LOCK_NB=2))
 
     async def no_sleep(_seconds):
         return
 
-    monkeypatch.setattr(pipewire, "sleep", no_sleep)
+    monkeypatch.setattr(live, "sleep", no_sleep)
     return state
 
 
@@ -376,7 +376,7 @@ def test_multi_block_capture_readback_matches_left_channel_level(tmp_path):
     data[70000:, 0] = 0.6
     data[:, 1] = 0.8
     sf.write(path, data, 44100, subtype="PCM_32")
-    analysis = pipewire.load_analysis()
+    analysis = offline.load_analysis()
     stats = analysis.capture_levels(str(path))
     expected = analysis.analyze({"path": str(path), "mode": "level", "windowSeconds": 60, "channel": "left"})
     assert not stats.pop("allZero")
@@ -384,7 +384,7 @@ def test_multi_block_capture_readback_matches_left_channel_level(tmp_path):
 
 
 def test_mac_readback_requires_nonempty_pcm32(tmp_path):
-    analysis = pipewire.load_analysis()
+    analysis = offline.load_analysis()
     path = tmp_path / "take.wav"
     sf.write(path, np.zeros((1000, 2)), 48000)
     with pytest.raises(analysis.WavError, match="32-bit"):

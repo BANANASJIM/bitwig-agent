@@ -757,7 +757,7 @@ def test_the_audio_extra_missing_is_refused_before_anything_is_read(tmp_path, mo
     def missing():
         raise bridge_error("unsupported_platform", "needs numpy")
 
-    monkeypatch.setattr(execute.pipewire, "load_analysis", missing)
+    monkeypatch.setattr(execute.offline, "load_analysis", missing)
     host = TreeHost(tmp_path)
     with pytest.raises(BridgeError):
         run(tmp_path, host)

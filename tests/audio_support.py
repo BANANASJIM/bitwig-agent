@@ -6,7 +6,7 @@ import math
 import numpy as np
 import soundfile as sf
 
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import offline
 from bitwig_agent.protocol import validate_call
 
 RATE = 48000
@@ -25,7 +25,7 @@ def write(path, *channels, rate=RATE):
 
 def run(path, **args):
     params, _ = validate_call("audio.analyze", {"path": str(path), **args})
-    return asyncio.run(pipewire.analyze(params))
+    return asyncio.run(offline.analyze(params))
 
 
 def steps(*levels, seconds=2.0):

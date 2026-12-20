@@ -1,4 +1,4 @@
-"""Client-side audio tools: silent PipeWire routing, capture and analysis (Linux/PipeWire only).
+"""Silent routing and recording on Linux with PipeWire.
 
 Composed from the pw-link/pactl/pw-record CLIs with explicit argument lists and timeouts. Only the
 links of the 'Bitwig Studio' output ports are ever touched; a capture only adds (and later removes) its own links.
@@ -8,25 +8,24 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import importlib
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import uuid
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from bitwig_agent.audio import checks, offline
 from bitwig_agent.client import load_json
-from bitwig_agent.core.jobs import is_running
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
-from bitwig_agent.protocol.base import SUCCEEDED, Outcome, Verification
+from bitwig_agent.protocol.base import Outcome, Verification
 
 NODE = "Bitwig Studio"
 SINK = "bwtest"
@@ -35,7 +34,6 @@ CAPTURE_PREFIX = "bwagent-capture-"
 TOOLS_NEEDED = ("pw-link", "pactl", "pw-record")
 RUN_TIMEOUT = 5.0
 RATE = 48000
-RENDER_HOLDS = ("render.job", "render.abandoned")
 
 
 def capture_node() -> str:
@@ -48,46 +46,6 @@ def is_capture_node(name: str) -> bool:
     return re.fullmatch(rf"{CAPTURE_PREFIX}\d+-[0-9a-f]{{8}}", name) is not None
 
 
-def require_success(method: str, result: dict[str, Any]) -> dict[str, Any]:
-    """A host write that ended anything but a success stops the composed call with that result."""
-    if is_running(result):
-        raise HostChanged({**result, "message": f"{method} is still running"})
-    outcome = result.get("outcome")
-    if outcome not in SUCCEEDED:
-        raise HostChanged(
-            {**result, "outcome": outcome or "unknown", "message": result.get("message", f"{method} ended {outcome}")}
-        )
-    return result
-
-
-def failure(exc: BridgeError | HostChanged) -> dict[str, Any]:
-    """The unknown result for a cleanup step that failed after the main flow was done."""
-    if isinstance(exc, HostChanged):
-        return exc.result
-    return unknown_result(exc.error["reason"], exc.error["message"])
-
-
-async def require_ready(bridge: Any, timeout_ms: int, action: str = "capture") -> dict[str, Any]:
-    """Fail fast when status observes a render running or the audio engine inactive: a capture would be corrupted or
-    only record silence."""
-    status: dict[str, Any] = await bridge.call("status", {}, min(timeout_ms, 5000))
-    rendering = next((h for h in status.get("holds", ()) if h["id"] in RENDER_HOLDS), None)
-    if rendering is not None:
-        raise bridge_error(
-            "busy",
-            f"{rendering['description']} No {action} was started.",
-            f"Follow the job with jobs.get, then {action} again.",
-        )
-    if status.get("engineActive") is False:
-        raise bridge_error(
-            "engine_inactive",
-            "The audio engine is not active for this project (status.engineActive=false), so playback would be silent. "
-            "Run project.activateEngine, confirm engineActive=true, then retry. Nothing changed.",
-        )
-    return status
-
-
-# Seams for tests: no real subprocess or sleeping there.
 def run(args: list[str], timeout: float = RUN_TIMEOUT) -> tuple[int, str, str]:
     try:
         done = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=False)
@@ -105,54 +63,7 @@ def spawn(args: list[str]) -> subprocess.Popen[bytes]:
 sleep = asyncio.sleep
 
 
-AUDIO_EXTRA = "pip install 'bitwig-agent[audio]'"
-AUDIO_MODULES = ("numpy", "scipy", "soundfile")
-
-
-def ensure_windows_dll_path() -> None:
-    if sys.platform != "win32":
-        return
-    dll_dir = Path(sys.prefix) / "Library" / "bin"
-    if not dll_dir.is_dir():
-        return
-    text = str(dll_dir)
-    target = os.path.normcase(os.path.normpath(text))
-    current = os.environ.get("PATH", "")
-    entries = current.split(os.pathsep) if current else []
-    if not any(os.path.normcase(os.path.normpath(entry)) == target for entry in entries if entry):
-        os.environ["PATH"] = text + (os.pathsep + current if current else "")
-
-
-def load_audio_module(name: str) -> ModuleType:
-    """A module of bitwig_agent.audio whose numpy/scipy/soundfile imports are the optional [audio] extra."""
-    ensure_windows_dll_path()
-    try:
-        return importlib.import_module(f"bitwig_agent.audio.{name}")
-    except ImportError as exc:
-        if (exc.name or "").partition(".")[0] not in AUDIO_MODULES:
-            raise
-        raise bridge_error(
-            "unsupported_platform",
-            f"Audio analysis needs the optional audio dependencies (numpy, scipy, soundfile); {exc.name} is missing. "
-            f"Install them with {AUDIO_EXTRA} (Arch: python-numpy python-scipy python-soundfile).",
-        ) from exc
-    except OSError as exc:
-        raise bridge_error(
-            "unsupported_platform",
-            f"Audio analysis could not load a native audio library ({exc}). "
-            f"Ensure the optional audio dependencies ({AUDIO_EXTRA}) and libsndfile are installed and on PATH.",
-        ) from exc
-
-
-def load_analysis() -> ModuleType:
-    return load_audio_module("analysis")
-
-
-def check_platform() -> None:
-    if not sys.platform.startswith("linux"):
-        raise bridge_error(
-            "unsupported_platform", "Live audio needs Linux with PipeWire or macOS 14.2+ with Core Audio."
-        )
+def check_tools() -> None:
     missing = [t for t in TOOLS_NEEDED if shutil.which(t) is None]
     if missing:
         raise bridge_error("unsupported_platform", f"Missing PipeWire/PulseAudio tools: {', '.join(missing)}")
@@ -346,8 +257,11 @@ def _route_restore(links: list[tuple[str, str]], saved: dict[str, list[str]]) ->
     return {**_read_back(confirmed, True, "restore"), "mode": "restore", "restored": restored, **describe(now)}
 
 
-def route(args: dict[str, Any]) -> dict[str, Any]:
-    check_platform()
+async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    return await asyncio.to_thread(_route, args)
+
+
+def _route(args: dict[str, Any]) -> dict[str, Any]:
     mode = args["mode"]
     links = current_links()
     saved = load_state()
@@ -382,18 +296,11 @@ def bitwig_outputs() -> list[str]:
 async def wait_for_inputs(node: str) -> list[str]:
     wanted = [f"{node}:input_FL", f"{node}:input_FR"]
     for _ in range(40):
-        code, out, _ = run(["pw-link", "-i"])
+        code, out, _ = await asyncio.to_thread(run, ["pw-link", "-i"])
         if code == 0 and set(wanted) <= {line.strip() for line in out.splitlines()}:
             return wanted
         await sleep(0.05)
     raise bridge_error("job_failed", f"The capture node {node} did not appear in PipeWire")
-
-
-def check_capture_target(path: str, overwrite: bool) -> None:
-    if os.path.exists(path) and not overwrite:
-        raise bridge_error("target_exists", f"{path} exists; pass overwrite:true to replace it")
-    if not os.path.isdir(os.path.dirname(path)):
-        raise bridge_error("invalid_params", f"Directory does not exist: {os.path.dirname(path)}")
 
 
 def require_silent(allow_audible: bool) -> None:
@@ -408,15 +315,38 @@ def require_silent(allow_audible: bool) -> None:
             )
 
 
-async def stop_recorder(proc: Any) -> None:
+@contextlib.asynccontextmanager
+async def prepare(
+    bridge: Any, args: dict[str, Any], timeout_ms: int, before: dict[str, Any] | None
+) -> AsyncIterator[Recorder]:
+    audible = args.get("allowAudible", False)
+    await asyncio.to_thread(require_silent, audible)
+    await checks.require_ready(bridge, timeout_ms)
+    yield Recorder(args["outPath"], await asyncio.to_thread(bitwig_outputs), audible)
+
+
+def stop_recorder(proc: Any) -> None:
     if proc is None or proc.poll() is not None:
         return
-    proc.send_signal(signal.SIGINT)  # lets pw-record finalize the WAV header
+    proc.send_signal(signal.SIGINT)
     try:
-        await asyncio.to_thread(proc.wait, 3)
+        proc.wait(3)
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
+
+
+async def _complete(operation: Callable[..., None], *args: Any) -> None:
+    """Settle a recorder mutation before cancellation can race its cleanup."""
+    task = asyncio.create_task(asyncio.to_thread(operation, *args))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        settled = asyncio.gather(task, return_exceptions=True)
+        while not settled.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(settled)
+        raise
 
 
 @dataclass
@@ -433,6 +363,11 @@ class Recorder:
         return {"ports": self.sources, "node": self.node}
 
     async def start(self) -> None:
+        await _complete(self._spawn)
+        inputs = await wait_for_inputs(self.node)
+        await _complete(self._connect, inputs)
+
+    def _spawn(self) -> None:
         self.proc = spawn(
             [
                 "pw-record",
@@ -447,7 +382,8 @@ class Recorder:
                 self.path,
             ]
         )
-        inputs = await wait_for_inputs(self.node)
+
+    def _connect(self, inputs: list[str]) -> None:
         if self.proc.poll() is not None:
             err = (self.proc.stderr.read() or b"").decode(errors="replace").strip() if self.proc.stderr else ""
             raise bridge_error("job_failed", f"pw-record exited early: {err or self.proc.returncode}")
@@ -456,23 +392,13 @@ class Recorder:
             self.created.append((src, dst))
 
     async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
-        return await analyze({"path": self.path, "mode": "level", "windowSeconds": 60, "channel": "left"})
+        return await offline.analyze({"path": self.path, "mode": "level", "windowSeconds": 60, "channel": "left"})
 
     async def stop(self) -> None:
-        await stop_recorder(self.proc)
+        await _complete(self._stop)
+
+    def _stop(self) -> None:
+        stop_recorder(self.proc)
         for src, dst in self.created:
             with contextlib.suppress(BridgeError):
                 run(["pw-link", "-d", src, dst])
-
-
-def analyze_sync(args: dict[str, Any]) -> dict[str, Any]:
-    analysis = load_analysis()
-    try:
-        result: dict[str, Any] = analysis.analyze(args)
-        return result
-    except analysis.WavError as exc:
-        raise bridge_error("invalid_params", str(exc)) from exc
-
-
-async def analyze(args: dict[str, Any]) -> dict[str, Any]:
-    return await asyncio.to_thread(analyze_sync, args)

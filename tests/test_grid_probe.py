@@ -4,14 +4,16 @@ import asyncio
 import math
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
-from fakes import NODES, SINK_LINKS, TARGET, FakeGrid, FakeProc, FakePW, spawn_dead
+from fakes import NODES, SINK_LINKS, TARGET, FakeGrid, FakeProc, FakePW, notes, spawn_dead, write_wav
 
-from bitwig_agent.audio import coreaudio, live, pipewire
+from bitwig_agent.audio import coreaudio, live, offline, pipewire
 from bitwig_agent.audio.analysis import FFT_SIZE, spectral_peaks
-from bitwig_agent.errors import BridgeError, HostChanged, unknown_result
+from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.grid import probe as grid_probe
 from bitwig_agent.protocol import CLIENT_SIDE, validate_call
 from bitwig_agent.protocol.base import leaf_rule_holds
@@ -74,8 +76,8 @@ class ProbeGrid(FakeGrid):
 def rig(tmp_path, monkeypatch):
     pw = FakePW(SINK_LINKS, sink=True)
     monkeypatch.setattr(pipewire, "run", pw.run)
-    monkeypatch.setattr(live, "mac", None)
-    monkeypatch.setattr(pipewire, "check_platform", lambda: None)
+    monkeypatch.setattr(live, "platform", "linux")
+    monkeypatch.setattr(pipewire, "check_tools", lambda: None)
     host = ProbeGrid()
     host.wires_during_capture = None
     host.after_spawn = None
@@ -91,7 +93,7 @@ def rig(tmp_path, monkeypatch):
         return None
 
     monkeypatch.setattr(pipewire, "spawn", spawn)
-    monkeypatch.setattr(pipewire, "sleep", no_sleep)
+    monkeypatch.setattr(live, "sleep", no_sleep)
     return host, pw
 
 
@@ -115,9 +117,12 @@ def test_registered_client_side_and_validated():
     )
 
 
-def test_probe_reroutes_records_and_restores_exactly(rig):
+def test_probe_reroutes_records_and_restores_exactly(rig, monkeypatch):
     host, _ = rig
+    select = Mock(wraps=live._backend)
+    monkeypatch.setattr(live, "_backend", select)
     out = probe(host)
+    select.assert_called_once_with()
     assert host.conns == host.original
     assert host.transport["playing"] is False
     assert host.wires_during_capture == {
@@ -286,9 +291,9 @@ def test_missing_audio_extra_refuses_before_any_cable_is_touched(rig, monkeypatc
     host, _ = rig
 
     def missing():
-        raise pipewire.bridge_error("unsupported_platform", f"numpy is missing: {pipewire.AUDIO_EXTRA}")
+        raise bridge_error("unsupported_platform", f"numpy is missing: {offline.AUDIO_EXTRA}")
 
-    monkeypatch.setattr(pipewire, "load_analysis", missing)
+    monkeypatch.setattr(offline, "load_analysis", missing)
     with pytest.raises(BridgeError) as e:
         probe(host)
     assert e.value.error["reason"] == "unsupported_platform"
@@ -353,8 +358,8 @@ def test_failed_restore_after_a_capture_error_reports_both(rig, monkeypatch):
 @pytest.mark.parametrize("refused", [True, False])
 def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_path):
 
-    host, _ = rig
-    monkeypatch.setattr(live, "mac", coreaudio)
+    host, graph = rig
+    monkeypatch.setattr(live, "platform", "darwin")
 
     @asynccontextmanager
     async def prepare(pid, path, allow_audible):
@@ -363,10 +368,13 @@ def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_pat
         assert host.transport["playing"]
         assert not host.sets()
         if refused:
-            raise pipewire.bridge_error("job_failed", "permission denied")
-        yield pipewire.Recorder(path, pipewire.bitwig_outputs(), allow_audible)
+            raise bridge_error("job_failed", "permission denied")
+        write_wav(Path(path), notes([60, 62]))
+        recorder = AsyncMock(audible=allow_audible, source={})
+        recorder.readback.return_value = await offline.analyze({"path": path, "mode": "level", "windowSeconds": 60})
+        yield recorder
 
-    monkeypatch.setattr(coreaudio, "prepare", prepare)
+    monkeypatch.setattr(coreaudio, "tap", prepare)
     if refused:
         with pytest.raises(BridgeError, match="permission denied"):
             probe(host)
@@ -377,6 +385,7 @@ def test_core_audio_ready_before_probe_writes(rig, monkeypatch, refused, tmp_pat
         assert out["restored"]
         assert len(host.sets()) == 2
         assert host.conns == host.original
+    assert not graph.calls
 
 
 def test_unexpected_recorder_failure_still_puts_cables_back(rig, monkeypatch):
@@ -398,14 +407,14 @@ def test_ambiguous_probe_source_refused_before_transport_or_wiring(rig, monkeypa
     host, graph = rig
     graph.extra_outputs = "Bitwig Studio:out1\nBitwig Studio:out2\n"
     if backend == "coreaudio":
-        monkeypatch.setattr(live, "mac", coreaudio)
+        monkeypatch.setattr(live, "platform", "darwin")
 
         def refuse(pid, path, allow_audible):
             assert pid == 222
             assert allow_audible == audible
-            raise pipewire.bridge_error("not_ready", "no unique engine")
+            raise bridge_error("not_ready", "no unique engine")
 
-        monkeypatch.setattr(coreaudio, "prepare", refuse)
+        monkeypatch.setattr(coreaudio, "tap", refuse)
 
     with pytest.raises(BridgeError) as exc:
         probe(host, allowAudible=audible)

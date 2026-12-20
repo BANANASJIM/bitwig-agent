@@ -6,10 +6,10 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from fakes import FakeBridge, FakePW
+from fakes import SINK_LINKS, FakeBridge, FakePW
 from mcp.types import CallToolRequestParams
 
-from bitwig_agent.audio import live, pipewire
+from bitwig_agent.audio import coreaudio, live, pipewire
 from bitwig_agent.core import invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
 from bitwig_agent.frontends import cli, mcp
@@ -32,7 +32,54 @@ class InterruptedHost(FakeBridge):
                 if isinstance(self.failure, Exception):
                     raise self.failure
                 return self.failure
-        return await super().call(method, params, timeout_ms)
+        result = await super().call(method, params, timeout_ms)
+        if method == "status":
+            result["instance"] = {"pid": 123}
+        return result
+
+
+@pytest.fixture(params=["linux", "darwin"])
+def recorder(request, monkeypatch):
+    recorder = AsyncMock()
+    monkeypatch.setattr(live, "platform", request.param)
+    monkeypatch.setattr(live, "sleep", AsyncMock())
+    if request.param == "linux":
+        monkeypatch.setattr(pipewire, "check_tools", lambda: None)
+        monkeypatch.setattr(pipewire, "run", FakePW(SINK_LINKS).run)
+        monkeypatch.setattr(pipewire, "Recorder", lambda *_: recorder)
+    else:
+        monkeypatch.setattr(coreaudio, "tap", lambda *_: contextlib.nullcontext(recorder))
+    return recorder
+
+
+@pytest.fixture
+def take(tmp_path):
+    return {"seconds": 1, "outPath": str(tmp_path / "capture.wav")}
+
+
+@pytest.mark.anyio
+async def test_inactive_engine_never_starts_a_recorder_or_writes(recorder, take):
+    host = FakeBridge(engine=False)
+    with pytest.raises(BridgeError) as error:
+        await live.capture(host, take, 1000)
+    assert error.value.error["reason"] == "engine_inactive"
+    assert host.calls == [("status", {})]
+    recorder.start.assert_not_awaited()
+
+
+@pytest.mark.anyio
+async def test_failed_final_stop_and_recorder_cleanup_preserve_both_errors(recorder, take):
+    host = InterruptedHost(4, bridge_error("deadline", "Lost stop"))
+    recorder.stop.side_effect = bridge_error("job_failed", "Lost recording")
+    with pytest.raises(HostChanged) as error:
+        await live.capture(host, take, 1000)
+    result = error.value.result
+    assert (result["outcome"], result["reason"]) == ("unknown", "deadline")
+    assert "transport.get" in result["next"]
+    assert result["captureError"]["reason"] == "job_failed"
+    assert host.writes == [STOP, SEEK, PLAY, STOP]
+    recorder.stop.assert_awaited_once()
+    recorder.readback.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -40,11 +87,10 @@ class InterruptedHost(FakeBridge):
     ("turn", "expected"),
     [(1, [STOP]), (2, [STOP, SEEK]), (3, [STOP, SEEK, PLAY, STOP])],
 )
-async def test_only_a_possible_playback_needs_a_cleanup_stop(turn, expected):
+async def test_only_a_possible_playback_needs_a_cleanup_stop(recorder, take, turn, expected):
     host = InterruptedHost(turn, {"outcome": "unknown", "reason": "deadline"})
-    recorder = AsyncMock()
     with pytest.raises(HostChanged) as caught:
-        await live.record(host, {"seconds": 1, "outPath": "/unused.wav"}, 1000, recorder)
+        await live.capture(host, take, 1000)
     assert host.writes == expected
     recorder.stop.assert_awaited_once()
     assert caught.value.result["outcome"] == "unknown"
@@ -53,17 +99,18 @@ async def test_only_a_possible_playback_needs_a_cleanup_stop(turn, expected):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("turn", [1, 3])
-async def test_refused_transport_dispatch_needs_no_cleanup_stop(turn):
+async def test_refused_transport_dispatch_needs_no_cleanup_stop(recorder, take, turn):
     host = InterruptedHost(turn, bridge_error("not_ready", "Offline"))
     with pytest.raises(BridgeError if turn == 1 else HostChanged):
-        await live.record(host, {"seconds": 1, "outPath": "/unused.wav"}, 1000, AsyncMock())
+        await live.capture(host, take, 1000)
+    recorder.stop.assert_awaited_once()
     assert host.writes == [STOP, SEEK, PLAY][:turn]
 
 
 def interrupt_links(monkeypatch, tmp_path, mode, failed_read, *, silent=False):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    monkeypatch.setattr(live, "mac", None)
-    monkeypatch.setattr(pipewire, "check_platform", lambda: None)
+    monkeypatch.setattr(live, "platform", "linux")
+    monkeypatch.setattr(pipewire, "check_tools", lambda: None)
     graph = FakePW({(OUT, SINK if mode == "restore" or silent else SPEAKER)}, sink=True)
     if mode == "restore":
         pipewire.save_state({OUT: [SPEAKER]})
@@ -128,8 +175,7 @@ async def test_interrupted_audio_recovery_hint_survives_clients(monkeypatch, tmp
     host = InterruptedHost(1, {"outcome": "unknown", "reason": "deadline"})
     monkeypatch.setattr(invoke, "BridgeClient", lambda port: host)
     graph = interrupt_links(monkeypatch, tmp_path, "silent", 2)
-    monkeypatch.setattr(live, "check_platform", lambda: None)
-    monkeypatch.setattr(live, "prepare", lambda *_: contextlib.nullcontext(AsyncMock()))
+    monkeypatch.setattr(pipewire, "prepare", lambda *_: contextlib.nullcontext(AsyncMock()))
     args = {"mode": "silent"} if command == "route" else {"seconds": 1, "outPath": str(tmp_path / "out.wav")}
     if frontend == "cli":
         out = await cli.execute(["audio", command, *(f"--{k}={v}" for k, v in args.items())], stdin=lambda: "")

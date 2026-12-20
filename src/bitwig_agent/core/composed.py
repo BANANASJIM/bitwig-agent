@@ -7,7 +7,7 @@ from typing import Any
 
 from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, notes_voice, presets
 from bitwig_agent.analysis_tree import audio_compare, execute
-from bitwig_agent.audio import live, pipewire
+from bitwig_agent.audio import live, offline
 from bitwig_agent.core import batch, jobs
 from bitwig_agent.diagnostics import diagnostics
 from bitwig_agent.errors import bridge_error
@@ -29,11 +29,11 @@ async def batch_calls(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
 
 
 async def audio_analyze(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return await pipewire.analyze(args)
+    return await offline.analyze(args)
 
 
 async def audio_listen(method: str, args: dict[str, Any]) -> dict[str, Any]:
-    listen = pipewire.load_audio_module("listen")
+    listen = await asyncio.to_thread(offline.load_audio_module, "listen")
     try:
         result: dict[str, Any] = await asyncio.to_thread(getattr(listen, method), args)
         return result
