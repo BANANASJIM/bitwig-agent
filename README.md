@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/BANANASJIM/bitwig-agent/main/.github/assets/bitwig-agent.png" width="208" height="208" alt="Bitwig Agent logo">
+  <img src="https://raw.githubusercontent.com/BANANASJIM/bitwig-agent/main/.github/assets/bitwig-agent-mark.png" width="208" height="208" alt="Bitwig Agent logo">
 </p>
 
 # Bitwig Agent
@@ -10,7 +10,9 @@
 [![Bitwig Studio 6.1.10, 6.1.7 and 6.1.4](https://img.shields.io/badge/Bitwig-6.1.10%20%7C%206.1.7%20%7C%206.1.4-orange)](#supported-bitwig-versions)
 [![MIT license](https://img.shields.io/github/license/BANANASJIM/bitwig-agent)](https://github.com/BANANASJIM/bitwig-agent/blob/main/LICENSE)
 
-**Write and arrange music, patch The Grid and listen back in Bitwig Studio.** Connect an AI agent through MCP or use the command line. Each edit reports what Bitwig confirmed and what still needs checking.
+Write music, build Grid patches and check your mix in Bitwig Studio on **macOS, Linux and Windows**. Connect an AI agent through MCP or use the command line.
+
+Bitwig Agent is an independent community project. It is not affiliated with or endorsed by Bitwig.
 
 [Quickstart](#quickstart) · [Platform support](#platform-support) · [Documentation](https://bananasjim.github.io/bitwig-agent/) · [Capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md) · [Roadmap](https://github.com/BANANASJIM/bitwig-agent/issues/369)
 
