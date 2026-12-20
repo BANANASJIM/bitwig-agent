@@ -1,5 +1,6 @@
 package dev.bitwigagent.automation;
 
+import static dev.bitwigagent.RpcAssert.assertRpcError;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.google.gson.JsonArray;
@@ -286,6 +287,10 @@ final class AutomationRangePropertyTest {
         double[] range = AutomationModule.range(p);
         AutomationPlan plan = new AutomationPlan(null, listed, range);
         List<Native> before = AutomationFake.natives(lane);
+        if (listed.stream().filter(r -> r.beat == 0).count() > 1) {
+            assertRpcError("unsupported_scope", () -> plan.apply(observed(before, List.of())));
+            return;
+        }
         List<Native> after = AutomationFake.execute(before, plan.apply(observed(before, List.of())));
         assertTrue(plan.apply(observed(after, List.of())).change.isEmpty());
     }
