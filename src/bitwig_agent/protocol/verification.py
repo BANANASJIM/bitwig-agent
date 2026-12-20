@@ -124,7 +124,8 @@ def host_label(version: str, platform: str) -> str:
 
 def headline_host() -> str:
     """The newest supported Bitwig version on the headline platform."""
-    return host_label(max((entry["version"] for entry in shared("host")), key=_version), HEADLINE_PLATFORM)
+    versions = (entry["version"] for entry in shared("host") if entry["platform"] == HEADLINE_PLATFORM)
+    return host_label(max(versions, key=_version), HEADLINE_PLATFORM)
 
 
 def tagged(capability: str) -> tuple[str, ...]:
@@ -137,7 +138,10 @@ class Verdicts:
 
     def __init__(self, records: list[Record]) -> None:
         self.hashes = contract_hashes()
-        self.jars = {(entry["version"], entry["jarSha256"]) for entry in shared("host")}
+        self.hosts = {
+            Host(version=entry["version"], platform=entry["platform"], jarSha256=entry["jarSha256"])
+            for entry in shared("host")
+        }
         self.checks = [(record, check) for record in records for check in record.checks]
 
     def stale(self, check: Check) -> tuple[str, ...]:
@@ -152,7 +156,7 @@ class Verdicts:
         ]
 
     def _supported(self, record: Record) -> bool:
-        return (record.host.version, record.host.jarSha256) in self.jars
+        return record.host in self.hosts
 
     def newest(self, capability: str, host: str) -> tuple[Record, Check] | None:
         """The newest current check of capability on host (a failure wins a tie), if any."""
@@ -165,8 +169,12 @@ class Verdicts:
 
     def standings(self) -> list[Standing]:
         hosts = sorted(
-            {host_label(record.host.version, record.host.platform) for record, _ in self.checks},
-            key=lambda label: _version(label.split()[0]),
+            {
+                host_label(record.host.version, record.host.platform)
+                for record, _ in self.checks
+                if self._supported(record)
+            },
+            key=lambda label: (_version(label.split()[0]), label),
             reverse=True,
         )
         return [
@@ -197,6 +205,6 @@ class Verdicts:
             return standing.methods, "never verified"
         record, check = max(on_host, key=lambda pair: pair[0].date)
         if not self._supported(record):
-            return standing.methods, "stale: host jar not in host.json"
+            return standing.methods, "stale: version, platform and jar do not match host.json"
         stale = self.stale(check)
         return stale, f"stale: contract changed ({', '.join(stale)})"
