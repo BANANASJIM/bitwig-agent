@@ -225,8 +225,31 @@ class _Writes:
 
     stopped: list[str] = field(default_factory=list)
     transport: bool = False
+    stop_needed: bool = False
     unsettled: dict[str, Any] = field(default_factory=dict)
     restore_failed: list[dict[str, Any]] = field(default_factory=list)
+
+
+_INSPECT_TRANSPORT = "Inspect playback with transport.get before another change."
+
+
+async def _play_from_start(bridge: Any, timeout_ms: int, writes: _Writes) -> None:
+    """Only a dispatched play can require a compensating stop, including when its reply was lost."""
+    try:
+        require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
+        writes.transport = True
+        require_success("transport.set", await bridge.call("transport.set", {"position": 0}, timeout_ms))
+        writes.stop_needed = True
+        require_success("transport.set", await bridge.call("transport.set", {"playing": True}, timeout_ms))
+    except BridgeError:
+        writes.stop_needed = False
+        raise
+    except HostChanged as exc:
+        if exc.result.get("outcome") == "not_applied":
+            writes.stop_needed = False
+        elif exc.result.get("outcome") == "unknown":
+            exc.result.setdefault("next", _INSPECT_TRANSPORT)
+        raise
 
 
 async def _record(
@@ -242,24 +265,23 @@ async def _record(
     if solo and previous_solo:
         changed, solo_block = await apply_solo(bridge, solo, previous_solo, timeout_ms, writes)
     from_start = args.get("fromStart", True)
-    transport_started = False
     completed = False
     try:
         await recorder.start()
         if from_start:
-            transport_started = writes.transport = True
-            for change in ({"playing": False}, {"position": 0}, {"playing": True}):
-                require_success("transport.set", await bridge.call("transport.set", change, timeout_ms))
+            await _play_from_start(bridge, timeout_ms, writes)
         started = time.monotonic()
         await pipewire.sleep(seconds)
         elapsed = time.monotonic() - started
         completed = True
     finally:
-        if transport_started:
+        if writes.stop_needed:
             try:
                 require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
             except (BridgeError, HostChanged) as exc:
                 writes.unsettled = pipewire.failure(exc)
+                writes.unsettled["outcome"] = "unknown"
+                writes.unsettled.setdefault("next", _INSPECT_TRANSPORT)
         try:
             await recorder.stop()
         except BridgeError:
@@ -294,7 +316,7 @@ async def _record(
         "silent": stats["silent"],
         "fromStart": from_start,
         "audible": recorder.audible,
-        "transportStopped": transport_started,
+        "transportStopped": writes.transport,
         "source": recorder.source,
         **isolation,
         **solo_block,

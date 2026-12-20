@@ -223,18 +223,31 @@ def ensure_sink() -> bool:
     return True
 
 
+_INSPECT_ROUTE = "Inspect the links with audio.route mode=status before another change."
+
+
+def _verify_links(moved: bool) -> list[tuple[str, str]]:
+    """A failed read is a refusal only if the graph is still untouched."""
+    try:
+        return current_links()
+    except BridgeError as exc:
+        if not moved:
+            raise
+        raise HostChanged(unknown_result(exc.error["reason"], exc.error["message"], _INSPECT_ROUTE)) from exc
+
+
 def link(args: list[str], what: str) -> None:
     """A pw-link that fails or times out may follow links that already changed: the result is unknown, not an error."""
     try:
         code, _, err = run(["pw-link", *args])
     except BridgeError as exc:
-        raise HostChanged(failure(exc)) from exc
+        raise HostChanged(unknown_result(exc.error["reason"], exc.error["message"], _INSPECT_ROUTE)) from exc
     if code != 0 and "exists" not in err.lower():
         raise HostChanged(
             unknown_result(
                 "job_failed",
                 f"pw-link {what} failed: {err.strip() or code}",
-                "Inspect the links with audio.route mode=status before another change.",
+                _INSPECT_ROUTE,
             )
         )
 
@@ -252,7 +265,7 @@ def _read_back(confirmed: bool, moved: bool, mode: str) -> dict[str, Any]:
         return unknown_result(
             "readback_mismatch",
             f"The PipeWire links read back after {mode} are not the requested ones.",
-            "Inspect the links with audio.route mode=status before another change.",
+            _INSPECT_ROUTE,
         )
     return {
         "outcome": Outcome.APPLIED if moved else Outcome.ALREADY_MATCHED,
@@ -278,7 +291,7 @@ def _route_silent(links: list[tuple[str, str]], saved: dict[str, list[str]]) -> 
         if out in previous and (out, sink_port) not in links:
             link([out, sink_port], "connect")
             moved = True
-    now = current_links()
+    now = _verify_links(moved)
     confirmed = describe(now)["silent"] and all((out, OUT_PORTS[out]) in now for out in previous if out in OUT_PORTS)
     return {
         **_read_back(confirmed, moved, "silent"),
@@ -303,10 +316,12 @@ def _route_restore(links: list[tuple[str, str]], saved: dict[str, list[str]]) ->
         for target in targets:
             link([out, target], "reconnect")
             restored.append({"from": out, "to": target})
-    for out, target in current_links():
+    moved = bool(restored)
+    for out, target in _verify_links(moved):
         if target.startswith(f"{SINK}:"):
             link(["-d", out, target], "disconnect")
-    now = current_links()
+            moved = True
+    now = _verify_links(moved)
     confirmed = all((r["from"], r["to"]) in now for r in restored) and not any(t.startswith(f"{SINK}:") for _, t in now)
     if confirmed:  # an unconfirmed restore keeps what it saved, so it can run again after inspection
         save_state({})
