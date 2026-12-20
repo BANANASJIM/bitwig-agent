@@ -823,6 +823,7 @@ def test_capture_stops_on_a_write_that_did_not_succeed(tmp_path, monkeypatch, pw
         asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert e.value.result["outcome"] == "not_applied"
     assert "transport.set ended" in e.value.result["message"]
+    assert [p for m, p in bridge.calls if m == "transport.set"] == [{"playing": False}, {"position": 0}]
 
 
 def test_capture_reports_a_transport_that_could_not_be_stopped(tmp_path, monkeypatch, pw):
@@ -844,7 +845,8 @@ def test_capture_reports_a_transport_that_could_not_be_stopped(tmp_path, monkeyp
     assert result["path"]
 
 
-def test_capture_stop_that_did_not_succeed_is_reported_unknown(tmp_path, monkeypatch, pw):
+@pytest.mark.parametrize("failure", ["unknown", "not_applied"])
+def test_capture_stop_that_did_not_succeed_is_reported_unknown(tmp_path, monkeypatch, pw, failure):
     route("silent")
     bridge, _spawned, params, timeout = capture(tmp_path, monkeypatch)
     inner = bridge.call
@@ -854,12 +856,14 @@ def test_capture_stop_that_did_not_succeed_is_reported_unknown(tmp_path, monkeyp
         if method == "transport.set" and p == {"playing": False}:
             stops["n"] += 1
             if stops["n"] == 2:
-                return {"outcome": "unknown", "reason": "deadline", "message": "slow"}
+                return {"outcome": failure, "reason": "deadline", "message": "slow"}
         return await inner(method, p, t)
 
     bridge.call = refused
     result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
     assert (result["outcome"], result["reason"]) == ("unknown", "deadline")
+    assert "transport.get" in result["next"]
+    assert stops["n"] == 2
 
 
 def test_subprocess_failures_are_errors(monkeypatch):
