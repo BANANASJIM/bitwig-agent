@@ -14,7 +14,9 @@ bitwig-agent help grid.apply --schema   # the full JSON schema
 bitwig-agent help recipes               # a working Poly Grid bass
 ```
 
-Then call `status` (its `extension:{version,build}` identifies the loaded build; the client flags `extensionMismatch`; `detail=full` adds the implemented methods, windows, units and binding availability) against the running extension; use `status detail=full` (its `grid` section) before private Grid work. Invalid-argument errors name the closest valid field. Offline schema discovery does not prove host availability. Use schemas from the installed version and keep its extension matched; do not copy example UUIDs or infer argument names from a different Bitwig integration.
+Then call `status` (its `extension:{version,build}` identifies the loaded build; the client flags `extensionMismatch`; `detail=full` adds the implemented methods, windows, units and binding availability) against the running extension; check the `grid` section of `bitwig-agent status --detail=full` before private Grid work. Invalid-argument errors name the closest valid field. Offline schema discovery does not prove host availability. Use schemas from the installed version and keep its extension matched; do not copy example UUIDs or infer argument names from a different Bitwig integration.
+
+Use `bitwig-agent project read` for a snapshot. Each page covers up to 50 tracks by default. Add `--includeMuted` for notes on muted tracks. Check `coverage` for skipped or failed reads and keep each page. If the reply contains `truncated.nextOffset`, pass that number as `--offset` on the next call. See [project.read](PROTOCOL.md#projectread).
 
 For a current-clip MIDI task, use the skill's [clip workflow](skills/bitwig-agent/references/midi-and-clips.md#edit-the-clip-the-user-just-recorded): `context get`, then `notes get` on its `cursorClip`. Prefer an applicable already connected interface over setup or Grid research. Parallelize only independent side-effect-free reads, serialize writes and selection-changing reads, and inspect outcomes before dependent edits.
 
@@ -40,7 +42,7 @@ The skill supports guidance, delegated production and troubleshooting. Its short
 | Tracks | Ref-addressed mix/name/mute/solo/arm, volume/pan as the 0–1 value a read returned or `{display}` text (pan 0.5 is centre), send level/enable/pre-post mode writes (`tracks.sends.set`), VU peak/RMS windows (`meters.get`), selection, audio/instrument/effect insertion at a position, or an instrument track with a Sampler made from an audio file (`tracks.insert {file}`) duplication (`tracks.duplicate`), name-guarded deletion of a track or a whole group (`tracks.delete`; one Undo restores the track with its UUID, so stepping through Undo also undoes deletes), and version-gated convert to hybrid/audio/instrument (`tracks.convert`) and ungroup (`tracks.ungroup`), each one Undo step with the user's track selection put back |
 | Devices and parameters | Bypass, selection, native/plug-in/preset insertion at a chain position or in a layer chain, device delete/move/duplicate, a sample dropped on a chain as a new Sampler (`devices.insert` with an audio file), replacing a device in place with a preset, another device or a Sampler holding another sample (`devices.replace`), a new empty layer, Selector chain or Drum Machine pad chain, optionally filled in the same call (`chains.insert {insert}`: a pad's sample), a chain's volume/pan/mute/solo and a Selector's active chain (`chains.set`, volume/pan also as `{display}`), offline preset search (`presets.search`), eight Remote Controls per root device, named Grid macro pages (`devices.remote.define`/`delete`); initial values in the insert call (`devices.insert {params}`, by parameter name); direct parameters of root devices and of devices inside chains, written by ref with a normalized value or a numeric display (`{display:"800 Hz"}`, stopped transport) |
 | Launcher/MIDI | Empty-slot clip creation (optionally with notes), scene append, local audio/clip-file import into a slot or onto the arranger at a beat (`clips.import {to: {track, start}}`), launch/stop, whole-clip note reads and range writes |
-| Analysis and audition | `project.read` (the whole project in one job; `include` adds the mixer, devices, every device's parameters and automation), `song.view`/`song.diff`, `project.analyze`, `project.analyzeTree` (renders the mix, groups and tracks in one job and measures each stem; one row per node with its values), `audio.analyze`/`audio.compare`, and `presets.audition`: presets or copies of your own tracks played on the same phrase (notes or a note clip) and key sweep, rendered in one job on temporary tracks it then deletes, optionally blind; it measures, you choose |
+| Analysis and audition | `project.read` (one page of tracks per job, `include` adds the mixer, devices, every device's parameters and automation), `song.view`/`song.diff`, `project.analyze`, `project.analyzeTree` (renders the mix, groups and tracks in one job and measures each stem; one row per node with its values), `audio.analyze`/`audio.compare`, and `presets.audition`: presets or copies of your own tracks played on the same phrase (notes or a note clip) and key sweep, rendered in one job on temporary tracks it then deletes, optionally blind; it measures, you choose |
 | Grid | Native catalog, bounded graph/metadata/footprint and parameter-context reads; guarded raw scalar and coupled boolean-panel writes; known-catalog insertion, move/delete, raw custom-name CAS and single-input cable CAS |
 | Modulators | `modulators.describe` (offline help and type list), `modulators.list`/`get` (parameters, string panels, outputs, mappings), insert (optionally with initial control values and mappings, `modulators.insert {params, map}`), delete, control writes through `parameters.set`, and an upsert `modulators.map`/`unmap` of an output to the device's own parameters or Grid module or modulator controls on the same device |
 
@@ -65,7 +67,21 @@ Read-like operations can still have side effects: agent `clips.insert` calls (an
 
 Names, context tokens and module UUIDs are not persistent physical identities. Module/modulator UUIDs changed on actual reopening; reacquire them. `window.complete` is page coverage, not proof of whole-Grid completeness. Stored cables are not a proven active signal graph. MIDI settling is explicitly scheduled but unacknowledged.
 
-**Never blindly retry an uncertain write.** Timeout or a dropped response may mean it happened (the client reports it as `outcome: unknown`); later matching readback is not a write acknowledgement. An error means nothing changed; `outcome: unknown` stops the workflow. Stop the writer, preserve the full response and partial ownership, and use only appropriately authorized inspection to reconcile the actual state. Then release the hold the refusal's `next` (or `status.holds`) names with `ack <id>`: it records that you inspected, it is not rollback. Do not perform cleanup, undo, reload, a GUI replay or a second mutation as an automatic recovery. A fresh plan may resume only after the uncertainty is explicitly addressed and the applicable permission/guards hold. Follow a long render or save with `jobs.get <job>`, never a second call. Readback does not establish audio output, saved persistence or one-call/one-Undo grouping. Actions/selection may be dispatch-only and need separate completion observation.
+**Read the full reply before the next write.** MCP sets `isError` for errors and for both `not_applied` and `unknown`. A nonzero CLI exit may still carry a result on stdout.
+
+```text
+Write reply
+├─ running job           → Follow next. Leave the original job running.
+├─ error                 → Check the reason. Correct a known refusal only.
+└─ outcome
+   ├─ applied            → Check what the verification established.
+   ├─ already_matched    → No change was needed.
+   ├─ sent               → Observe the effect separately.
+   ├─ not_applied        → Check entries, created and ref for partial changes.
+   └─ unknown            → Stop. Inspect state. Never resend the write.
+```
+
+A timeout, lost response or internal failure during a write can leave its effect unknown. Preserve the response and any created objects. Inspect the affected state using the read named by `next`. A later match cannot confirm the original write. Never repeat it through the GUI, undo it or clean up automatically. After inspection, release a matching hold only if `status.holds` lists it as `ackable: true`. Use `bitwig-agent ack --id="$HOLD_ID"` to record that inspection. Resume only with a fresh plan and the required permissions. See [results and recovery](PROTOCOL.md#results-errors-and-recovery).
 
 ## Project safety and clips
 
@@ -87,7 +103,7 @@ Names, context tokens and module UUIDs are not persistent physical identities. M
 - Automation points (version-gated): `automation.points.get` reads a track's arranger lane for a parameter ref (a track's `volume`/`pan` from `tracks.get`, a device parameter from `parameters.list` on the track or inside its chains, a Grid float control, or a MIDI CC/pitch bend/pressure lane `midi/<channel>/...` from `tracks.get` `midiLanes`), a transport lane (`owner:{kind:"transport"}`, id `tempo`, `timeSignature`, `rootKey` or `scale`; values like `{display:"128 bpm"}`, `{display:"7/8"}`, `{display:"D"}`), or with `scope:{clip}` the launcher automation clip under a launcher clip (`lane.count` + `lane.pointsHash` cover the lane; each point has `value`, `display`, `interpolation`, `curve`); `automation.points.set` writes only the listed points without `range` (nothing removed), or makes a beat range (`range:{start,end}`) or the whole lane (`range:"all"`) exactly the listed points; optionally guarded by `expect.pointsHash`, values normalized 0..1 or `{display:"800 Hz"}` as the parameter shows it (else `unsupported_unit`), `linear`/`hold` (omitted: linear with `range` or for a new point, kept for an updated one without `range`), `curve` -1..1 (omitted: 0 with `range` or for a new point, kept for an updated one without `range`). Stopped transport for writes. Details: [PROTOCOL.md](PROTOCOL.md#automationpointsset).
 - Routing and sidechain (version-gated; `tracks.routing.set` needs a stopped transport, `devices.sidechain.set` only recording and automation write off (`Requires:` in help); natively verified on 6.1.4 and 6.1.7 per the [capability map](docs/capabilities.md), except a sidechain change while the transport plays): `tracks.routing.get` reads a track's output chooser and, on audio/instrument/hybrid tracks, its input chooser (`includeChoices` lists every bank-track entry with Bitwig's own cycle check as `accepted`); `tracks.routing.set` changes either, optionally guarded by `expect.output`/`expect.input` copied from that read. `devices.sidechain.get/set` do the same for a device's sidechain choosers (native devices, their modulators, plug-ins), the set addressed by the sidechain ref the get returned. Entries name window tracks by track ref (`{kind, track}`), so an entry a read returned goes into the write unchanged; an audio input bus (`hardware_audio_input`, PipeWire/JACK with configured buses) or a controller's note input (`hardware_note_input`) is an input entry by `id` that `includeChoices` lists (with `hardwareInputs` saying why one kind is absent); device outputs and hardware outputs read as kind `other` and are not settable yet. Audio vs note mismatches and cycles are refused before any write. Details: [PROTOCOL.md](PROTOCOL.md#tracksroutingget).
 
-An unresolved write leaves a hold that refuses further writes in its domain; `status.holds` lists them and each refusal names the read to inspect with and the id to `ack`. A Grid topology hold covers only the failed device: inspect with `grid.export`, then `ack` it. Loading a replaced `.bwextension` needs a Bitwig restart (the Settings toggle does not load it): confirm `status.extension.build`.
+An unresolved write may leave a hold that refuses further writes in its domain; `status.holds` lists them and each refusal names the read to inspect with and the id to `ack`. A Grid topology hold covers only the failed device: inspect with `grid.export`, then `ack` it. Loading a replaced `.bwextension` needs a Bitwig restart (the Settings toggle does not load it): confirm `status.extension.build`.
 
 For New Project, a launcher-clip Bounce, export options beyond `export.audio`, or an unexposed control, use explicit Computer Use only when separately authorized and after confirming the actual target/dialog, then observe completion. Missing API support is not permission for GUI control. GUI-completed work is not structured API support; do not repeat an uncertain API write through the GUI. Native work requires one designated writer and a disposable fixture, not a stale process/window snapshot.
 
@@ -101,18 +117,18 @@ For New Project, a launcher-clip Bounce, export options beyond `export.audio`, o
 |---|---|
 | `--name=text` | A string field is literal; any other field is strict JSON (`--volume=0.5`, `--notes='[...]'`). `--name text` also works unless the value starts with `-`. |
 | `--dryRun` | A bare boolean flag is true; write `--mute=false` for false. |
-| `--spec=@file`, `--spec=-` | A non-string value may come from a file or stdin (one `-` per command). |
+| `--notes=@file`, `--notes=-` | A non-string value may come from a file or stdin (one `-` per command). |
 | `ARGS` | One JSON object, inline, `@file` or `-`; it merges with the flags and a repeated field is an error. |
 
-`stdout` is the result object only (indented on a terminal, one line in a pipe); `stderr` is only an error, `{"code","reason","message","next"?}`. There is no colour, progress or prompt. Exit codes:
+The CLI prints results on stdout and errors or warnings on stderr. Default JSON is indented on a terminal and compact in a pipe. A requested field absent from every row yields an `unknown_field` warning on a nonempty page. Check stderr even when a read exits successfully.
 
 | Exit | Meaning |
 |---|---|
 | 0 | A read succeeded, or `outcome` is `applied`, `already_matched` or `sent` |
 | 1 | An error other than `invalid_params` or `unknown_method`, or `outcome: not_applied` (nothing changed, or not every entry applied) |
 | 2 | Usage: `invalid_params` or `unknown_method`; fix the command |
-| 3 | `outcome: unknown`: stop, inspect the real state, then `ack`; never resend |
-| 4 | Still running: a long job outlived its wait and the result is a handle `{job, next}`; not an error and not unknown, follow it with `jobs.get <id>` (`batch` stops at it) |
+| 3 | `outcome: unknown`. Stop and inspect the real state. Never resend. |
+| 4 | A running job returned `{job, next}`. Follow it with `bitwig-agent jobs get --id="$JOB_ID"`. For `presets.audition`, use the returned `runId` as `run` per `next`. |
 | 130 | Interrupted (Ctrl-C) |
 | 141 | `batch` only: stdout was closed (reader gone); no further call was sent and the last result was not delivered, so a write's outcome is unknown |
 
@@ -129,10 +145,11 @@ PROTOCOL.md "Result shaping" and the two sections give the exact rules.
 
 `bitwig-agent batch [-|@file]` runs JSON Lines, one write per line, in order: `{"method":"tracks.set","params":{"target":{"kind":"track","id":"...","name":"..."},"mute":true}}` (`params` optional). It is the core `batch` method (MCP: the `batch` tool, `calls=[{method, params}]`; see PROTOCOL.md "Batches"). Every line is validated before the first call is sent; reads, `ack` and `batch` are refused, and a refused line is reported with its line number. Each line prints one result line to stdout; it continues past `applied`, `already_matched` and `sent`, stops at the first error (stderr, message prefixed `line N:`) or other outcome (that result is printed), prints `{"outcome":"not_applied","reason":"not_reached"}` for each later line and exits with that call's code. Nothing runs in parallel or is retried. A line cannot use a ref an earlier line returns: send it in a second batch. A line may carry its own `timeoutMs` (the MCP `batch` tool refuses one).
 
-Ctrl-C prints no traceback: one stderr line says whether a write was in flight (its outcome is then unknown, inspect before retrying) and the exit code is 130.
+Ctrl-C exits with code 130. An interrupted write in flight produces an `unknown` result on stdout. Stop and inspect without resending it.
 
 ```sh
-bitwig-agent tracks list --format=tsv --fields=trackId,name | cut -f1 | wc -l
+# Count rows in the current track window. JSON Lines has no header.
+bitwig-agent tracks list --format=jsonl --fields=ref.id | wc -l
 # DEVICE: a device ref as JSON, copied from devices.list
 bitwig-agent grid export --target="$DEVICE" | jq .spec | bitwig-agent grid apply - --dryRun
 ```
@@ -143,21 +160,21 @@ bitwig-agent grid export --target="$DEVICE" | jq .spec | bitwig-agent grid apply
 
 ```sh
 bitwig-agent grid describe --type="Select In"
-bitwig-agent grid describe --query="random trigger" [--lang=de] [--limit=10]
+bitwig-agent grid describe --query="random trigger" --lang=de --limit=10
 ```
 
 The install is found from `--installationRoot`, `$BITWIG_INSTALLATION_ROOT`, the install of `$BITWIG_API_JAR`, then `/opt/bitwig-studio`. See [PROTOCOL](PROTOCOL.md#griddescribe).
 
 ## Apply a Grid patch from a spec
 
-`grid.apply` builds or updates one Grid device from a JSON spec (named modules, params, connections) and is safe to re-run: existing named modules are reused and only differences are written. A spec that fails validation writes nothing, so apply it directly (`bitwig-agent help recipes` has a working Poly Grid bass spec); preview with `dryRun` before `--prune`, `pruneAll` or `replace`. Inserting, moving or rewiring modules needs a stopped transport; a spec that only changes parameter values, voicing or partial entries works while playing.
+`grid.apply` builds or updates one Grid device from a JSON spec (named modules, params, connections) and reuses existing named modules, writing only differences. A spec that fails validation writes nothing, so apply it directly (`bitwig-agent help recipes` has a working Poly Grid bass spec); preview with `dryRun` before `--prune`, `pruneAll` or `replace`. Inserting, moving or rewiring modules needs a stopped transport; a spec that only changes parameter values, voicing or partial entries works while playing.
 
 ```sh
 bitwig-agent grid apply @patch.json
 bitwig-agent grid apply @patch.json --dryRun   # before prune/replace
 ```
 
-Keep one spec per Grid device (sections as name prefixes inside it); two specs sharing a namespace with `prune` delete each other's modules. Use a `namespace` prefix (e.g. `"H: "`) plus `--prune` to also remove stale modules and cables you own. It stops at the first error or unknown outcome and reports what was and was not done; fix the cause and re-apply. See [PROTOCOL](PROTOCOL.md#gridapply).
+Keep one spec per Grid device (sections as name prefixes inside it); two specs sharing a namespace with `prune` delete each other's modules. Use a `namespace` prefix (e.g. `"H: "`) plus `--prune` to also remove stale modules and cables you own. After a validation refusal, correct the spec. On `unknown`, stop and inspect with `grid.export` without reapplying the patch. See [PROTOCOL](PROTOCOL.md#gridapply).
 
 ## See a Grid layout
 
@@ -196,20 +213,26 @@ Standard output is a compact JSON summary with owned track IDs, `reportPath`/`ca
 For explicit GUI follow-up, select the actual owned Launcher clip and verify its inspector before choosing its context-menu **Bounce...**; selection/Action dispatch alone does not establish that context. Observe the dialog and result separately. For looping bounces, inspect the full audio-event/file extent as well as the repeating loop region: they need not match. See [coverage limits](VERIFICATION.md#coverage-limits-and-unresolved-results); this is not an automatic rendering/fallback promise.
 
 
-## Verify output silently (Linux/PipeWire)
+## Verify output silently
 
-Hear nothing, still observe what Bitwig plays. `grid.probe` rewires cables, which needs a stopped transport, and `audio.capture` leaves it stopped. Grid value writes (parameters, voicing, remote pages, modulator parameters) work while playing.
+On Linux with PipeWire or macOS 14.2+ with Core Audio, route Bitwig to silence before recording. `grid.probe` rewires cables, which needs a stopped transport, and `audio.capture` leaves it stopped. Grid value writes (parameters, voicing, remote pages, modulator parameters) work while playing.
 
 ```sh
-bitwig-agent audio route --mode=silent                          # Bitwig out1/out2 -> null sink "bwtest"
+bitwig-agent audio route --mode=silent                          # mute this Bitwig output
 bitwig-agent audio capture --seconds=8 --outPath=/tmp/take.wav   # stop, seek 0, record, play, stop
 bitwig-agent audio analyze --path=/tmp/take.wav --mode=mono_pitch --bpm=120 --skipSeconds=2
-bitwig-agent audio route --mode=restore                         # always: re-link the speakers
+bitwig-agent audio route --mode=restore                         # release the silent route
 ```
 
-`audio.capture` records only Bitwig's own out1/out2 through a dedicated PipeWire node (other applications never end up in the file); `soloTrack=<track ref>` really solos that track for the take and restores every solo afterwards (`stopOthers=true` also stops other launcher clips).
+On **macOS**, install [Apple Command Line Tools](INSTALL.md) and use one stereo output device. `audio route --mode=silent` finds the single active Bitwig Audio Engine belonging to the connected Bitwig Studio process. A local helper holds a private [muted process tap](https://developer.apple.com/documentation/coreaudio/catapmutebehavior) until you restore the route or the engine exits. The system default device and other apps keep their settings. `audio route --mode=status` reports only the mute held by Bitwig Agent. Check `silent` again after any engine restart. A busy route means another capture, probe or route operation is using this instance.
 
-`analyze` has more modes than the four below (`loudness`, `bands`, `stereo`, `pump`, `dynamics`, `spectrum`, `hits`; see `bitwig-agent audio analyze --help`): `level` (peak/rms/silence; `--bpm=128 --windowBeats=1` makes beat-aligned windows, `--reference=/tmp/dry.wav` adds each window's `deltaDb` against another take and a `summary`, e.g. to see whether ducking follows the kick), `onsets` and `mono_pitch` (spectral-flux onsets by default, which count overlapping notes with long decays; `method=envelope` is the old amplitude-envelope detector) (monophonic only), `probe` (10 ms means: route a logic/CV signal to Audio Out to read it as a scope). Analysis (and the level report of `capture`) needs the optional audio extra: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile); it reads `.wav` and `.flac`. `audio.route status` shows the current links; the previous targets live in `~/.cache/bitwig-agent/audio-route.json` until `restore`. Only Bitwig's own links are touched.
+Allow **system audio recording** for **Bitwig Agent Audio.app** when macOS asks. Check **System Settings → Privacy & Security → Screen & System Audio Recording** if the capture fails or is unexpectedly silent. The helper uses only the Bitwig process tap and requests no microphone or screen input. Bitwig itself may play monitored audio inputs. Bitwig Agent waits up to 120 seconds for the recorder to become ready. If this times out, finish the system prompt and inspect `audio route --mode=status` before proceeding. Both `audio.capture` and `grid.probe` report `silent` when the measured left-channel peak falls below 0.01 (around −40 dBFS). On macOS, `allZero` separately reports whether every sample in both channels equals zero. A quiet signal can therefore give `silent=true` and `allZero=false`. An all-zero file alone cannot confirm permission. The WAV is stereo 32-bit PCM at the tap's reported sample rate. Keep physical volume down until you have checked the route. If a result is `unknown`, inspect the route and transport before taking any further action. If the client disconnects while the route is silent, reconnect to the same Bitwig instance to restore.
+
+On **Linux**, `audio.capture` records only Bitwig's own out1/out2 through a dedicated PipeWire node. `audio.route status` shows the current links. Previous targets live in `~/.cache/bitwig-agent/audio-route.json` until `restore`.
+
+On both platforms, `soloTrack=<track ref>` solos that track for the take and restores each changed solo afterwards. `stopOthers=true` also stops other launcher clips.
+
+`analyze` has more modes than the four below (`loudness`, `bands`, `stereo`, `pump`, `dynamics`, `spectrum`, `hits`; see `bitwig-agent audio analyze --help`): `level` (peak/rms/silence; `--bpm=128 --windowBeats=1` makes beat-aligned windows, `--reference=/tmp/dry.wav` adds each window's `deltaDb` against another take and a `summary`, e.g. to see whether ducking follows the kick), `onsets` and `mono_pitch` (spectral-flux onsets by default, which count overlapping notes with long decays; `method=envelope` is the old amplitude-envelope detector) (monophonic only), `probe` (10 ms means: route a logic/CV signal to Audio Out to read it as a scope). Analysis (and the level report of `capture`) needs the optional audio extra: `pipx install 'bitwig-agent[audio]'` (numpy, scipy, soundfile); it reads `.wav` and `.flac`.
 
 `grid.probe` does the capture step for one Grid port (`audio.route mode=silent` first): it reroutes `"<module>.<OUT>"` into an Audio Out of the device, records, puts every cable back and returns the analysis, e.g. `grid.probe target="$DEVICE" port="H: lead.OUT" seconds=4 mode=mono_pitch`. If the restore fails it says exactly which inputs are still changed.
 
@@ -220,8 +243,10 @@ If `audio.capture` or a route change reports `not_isolated` for duplicate output
 ## Host problems the API cannot show (`diagnostics.get`)
 
 ```sh
-bitwig-agent diagnostics get                         # last 300 s of this instance's Bitwig log, classified
-bitwig-agent diagnostics get --sinceMarker=<marker>  # only what happened since the previous call's `marker`
+# Keep the marker from the last 300 seconds of this instance's log.
+MARKER=$(bitwig-agent diagnostics get | jq -er '.marker')
+# After the next operation, check for new events with that marker.
+bitwig-agent diagnostics get --sinceMarker="$MARKER"
 ```
 
 This read-only client command looks for `BitwigStudio.log` in `~/.BitwigStudio/log` on Linux, `~/Library/Logs/Bitwig` on macOS and `%LOCALAPPDATA%\Bitwig Studio` or its `log` subdirectory on Windows. Set `BITWIG_LOG_PATH` to override the file path. Events are `grid_rejected` (a Grid device silently dropped from the audio network: it just goes silent), `engine` (`isEngineReady` flips), `extension`, `exception`, `dialog` (logged notifications only), `other`. After Grid topology writes, check `diagnostics.get` for `grid_rejected`. Modal dialogs (Dashboard, Save Project?, Recover Projects) are not in the log: use a screenshot. The log is shared by all instances: read `attribution.certain` and `uncertainty`.

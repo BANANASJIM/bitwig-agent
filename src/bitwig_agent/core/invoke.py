@@ -81,17 +81,19 @@ def invalid_params(name: str, exc: Exception) -> Error:
     return Error(bridge_error(reason, invalid_params_message(name, exc), next).error, usage=True)
 
 
-def execution_failure(name: str, exc: Exception) -> Error:
-    """What went wrong while a validated call ran: bad input a handler named, else a failure inside the toolkit,
-    whose message says the call was valid and is not to be changed."""
+def execution_failure(name: str, exc: Exception, *, dry_run: bool = False) -> Envelope:
+    """Keep explicit input refusals distinct from a failure while a validated write was running."""
     if isinstance(exc, InputError):
         return Error(bridge_error(exc.reason, str(exc), exc.next).error, usage=True)
     message = (
-        f"{name} failed inside the toolkit ({type(exc).__name__}: {exc}); the call was valid, so do not change its "
-        "arguments to avoid this. A method that writes may have changed the host before failing: read the state it "
-        "touches before repeating it."
+        f"{name} failed inside the toolkit ({type(exc).__name__}: {exc}). "
+        "The call was valid, so do not change its arguments to avoid this."
     )
-    return Error(bridge_error("internal", message).error)
+    if dry_run or views.read_only(name):
+        return Error(bridge_error("internal", message).error)
+    return stopped(
+        name, "internal", message + " The write may have taken effect. Stop, inspect state and never resend it."
+    )
 
 
 def ask_help(arguments: Mapping[str, Any]) -> Envelope:
@@ -169,5 +171,5 @@ async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | Non
         return Error(exc.error)
     except HostChanged as exc:
         return wrap(exc.result)
-    except (ValueError, TypeError, RecursionError) as exc:
-        return execution_failure(name, exc)
+    except Exception as exc:  # noqa: BLE001 - preserve the outcome and earlier batch entries after dispatch
+        return execution_failure(name, exc, dry_run=arguments.get("dryRun") is True)

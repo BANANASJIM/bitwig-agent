@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from bitwig_agent.analysis_tree.audio_compare import analyze_params
@@ -122,6 +124,38 @@ async def test_other_unexpected_exceptions_are_internal_too(monkeypatch, raised)
     envelope = await invoke("grid.describe", {"query": "filter"})
     assert isinstance(envelope, Error)
     assert envelope.error["code"] == "internal"
+
+
+async def test_a_validated_write_that_fails_inside_a_composed_handler_stays_unknown(monkeypatch):
+    async def broken(client, args, timeout_ms):
+        raise TypeError("bad result")
+
+    monkeypatch.setitem(composed.HANDLERS, "grid.apply", broken)
+    spec = TOOLS["grid.apply"].examples[0]
+    envelope = await invoke("grid.apply", {**spec, "dryRun": False})
+    assert isinstance(envelope, Result)
+    assert (envelope.result["outcome"], envelope.result["reason"], exit_code(envelope)) == ("unknown", "internal", 3)
+    assert "never resend" in envelope.result["message"]
+
+    preview = await invoke("grid.apply", {**spec, "dryRun": True})
+    assert isinstance(preview, Error)
+    assert preview.error["code"] == "internal"
+
+
+async def test_a_cancelled_write_still_propagates_cancellation(monkeypatch):
+    async def cancelled(client, args, timeout_ms):
+        raise asyncio.CancelledError
+
+    monkeypatch.setitem(composed.HANDLERS, "grid.apply", cancelled)
+    with pytest.raises(asyncio.CancelledError):
+        await invoke("grid.apply", TOOLS["grid.apply"].examples[0])
+
+
+async def test_explicit_input_refusal_of_a_write_is_a_usage_error(monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", "invalid")
+    envelope = await invoke("tracks.insert", {"type": "instrument", "name": "Sketch"})
+    assert isinstance(envelope, Error)
+    assert (envelope.error["code"], exit_code(envelope)) == ("invalid_params", 2)
 
 
 async def test_a_handler_naming_bad_input_stays_invalid_params_with_its_reason(monkeypatch):

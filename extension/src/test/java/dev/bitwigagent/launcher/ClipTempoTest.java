@@ -137,6 +137,79 @@ final class ClipTempoTest {
     }
 
     @Test
+    void anUnreadableArrangerTempoKeepsTheObservedLengthAndTheQuarantine() {
+        for (double unavailable : new double[] {Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NaN}) {
+            LauncherFake f = loop();
+            f.tempo.afterWrite = () -> f.tempo.eventTempo = unavailable;
+            JsonObject out = f.call("clips.stretch", params("target", arranger(f), "tempo", 140));
+            assertEquals("unknown", out.get("outcome").getAsString());
+            assertEquals("readback_mismatch", out.get("reason").getAsString());
+            assertTrue(out.getAsJsonObject("eventTempo")
+                    .getAsJsonArray("after")
+                    .get(0)
+                    .isJsonNull());
+            assertEquals(
+                    28 / 3.0,
+                    out.getAsJsonObject("eventLength")
+                            .getAsJsonArray("after")
+                            .get(0)
+                            .getAsDouble(),
+                    1e-6);
+            assertTrue(out.get("next").getAsString().contains("arranger.list"));
+            assertTrue(out.get("next").getAsString().contains("then ack"));
+            assertRpcError("unresolved", f.startAndDrain("clips.stretch", params("target", arranger(f), "tempo", 140)));
+            assertEquals(1, f.tempo.dispatched);
+        }
+    }
+
+    @Test
+    void aMissingLengthKeepsTheLauncherSlotHeldEvenIfTheTempoMatches() {
+        LauncherFake f = loop();
+        f.tempo.afterWrite = () -> f.tempo.eventLength = Double.NaN;
+        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
+        assertTrue(out.getAsJsonObject("eventLength")
+                .getAsJsonArray("after")
+                .get(0)
+                .isJsonNull());
+        assertEquals(
+                140,
+                out.getAsJsonObject("eventTempo").getAsJsonArray("after").get(0).getAsDouble(),
+                ClipTempo.EPS);
+        assertTrue(out.get("next").getAsString().contains("then ack"));
+        assertFalse(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void missingObservationsBeforeTheWriteDoNotHideACompleteReadback() {
+        LauncherFake f = loop();
+        f.tempo.eventTempo = Double.NaN;
+        f.tempo.eventLength = Double.POSITIVE_INFINITY;
+        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140));
+        assertEquals("applied", out.get("outcome").getAsString());
+        assertTrue(out.getAsJsonObject("eventTempo")
+                .getAsJsonArray("before")
+                .get(0)
+                .isJsonNull());
+        assertTrue(out.getAsJsonObject("eventLength")
+                .getAsJsonArray("before")
+                .get(0)
+                .isJsonNull());
+        assertTrue(f.services.holds.list().isEmpty());
+    }
+
+    @Test
+    void aMissingEventIsNotProofOfTheRequestedTempo() {
+        LauncherFake f = loop();
+        f.tempo.afterWrite = () -> f.tempo.events = false;
+        JsonObject out = f.call("clips.stretch", params("target", f.clip(2), "tempo", 140));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertTrue(out.getAsJsonObject("eventTempo").getAsJsonArray("after").isEmpty());
+        assertFalse(f.services.holds.list().isEmpty());
+    }
+
+    @Test
     void aClipWithoutATempoOfItsOwnDoesNotSetTheProjectTempo() {
         LauncherFake f = loop();
         tempo(f, 100);

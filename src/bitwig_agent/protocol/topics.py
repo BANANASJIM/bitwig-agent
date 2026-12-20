@@ -9,7 +9,7 @@ LOOP = (
     "song.diff (intent vs project), project.analyzeTree (render and measure every stem) and audio.compare "
     "(render vs reference or previous render), not call-by-call reads. Indices are zero-based; use exact discovered targets. "
     "Every write returns outcome: applied, already_matched, sent (dispatched, nothing to observe), "
-    "not_applied, or unknown. Every error but internal means nothing changed; after internal read the state before repeating (see outcomes). On unknown stop: inspect the state, "
+    "not_applied, or unknown. Every error but internal means nothing changed; after internal inspect the state and never replay an uncertain write (see outcomes). On unknown stop: inspect the state, "
     "then ack the hold that status.holds or the next refusal names; never retry an unknown write, by API or "
     "GUI. A long job that outlives its wait returns {job:{id, state:running, progress}, next}: that is still running, not unknown; follow it with jobs.get. No automatic retries."
 )
@@ -26,7 +26,7 @@ OUTCOMES = (
     "can do: invalid_params (fix the call), stale (re-read the target), conflict, pending (wait or ack), "
     "unsafe_state (change the state it names, see next), unavailable, refused, incompatible, unknown_method. "
     "internal is the exception: the call was valid but the toolkit failed, so do not rewrite the call, and a "
-    "write may have partly applied: read the state before repeating. An error or a "
+    "write may have partly applied. Inspect it and never repeat an unknown write. An error or a "
     "not_applied result may carry alternatives [{methods, steps, cost, verify}]: other paths to the same goal, what "
     "each loses and how its result is confirmed. Taking one is your choice and a new call; unknown carries none."
 )

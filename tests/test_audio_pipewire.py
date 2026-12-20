@@ -1,11 +1,13 @@
 """audio.* against synthetic WAVs and a fake PipeWire (no real subprocess, no Bitwig)."""
 
 import asyncio
+import importlib
 import math
 import os
 import re
 import struct
 import subprocess
+import sys
 import wave
 
 import pytest
@@ -27,7 +29,7 @@ from fakes import (
     execute_cli as execute,
 )
 
-from bitwig_agent.audio import pipewire
+from bitwig_agent.audio import live, pipewire
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
@@ -158,6 +160,7 @@ def pw(tmp_path, monkeypatch):
         {("Bitwig Studio:out1", "alsa_output.pci:playback_FL"), ("Bitwig Studio:out2", "alsa_output.pci:playback_FR")}
     )
     monkeypatch.setattr(pipewire, "run", fake.run)
+    monkeypatch.setattr(live, "mac", None)
     monkeypatch.setattr(pipewire, "check_platform", lambda: None)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     return fake
@@ -948,3 +951,25 @@ def test_load_audio_module_reports_native_library_oserror_as_unsupported_platfor
         pipewire.load_audio_module("analysis")
     assert e.value.error["reason"] == "unsupported_platform"
     assert "libsndfile.dll" in e.value.error["message"]
+
+
+def test_linux_route_entrypoint_needs_no_host_and_restores_every_link(pw):
+    original = set(pw.links)
+    for mode, silent in (("status", False), ("silent", True), ("status", True), ("restore", False)):
+        args, timeout = validate_call("audio.route", {"mode": mode})
+        result = asyncio.run(composed.run("audio.route", None, args, timeout))
+        assert result["silent"] == silent
+        assert "backend" not in result
+    assert pw.links == original
+
+
+def test_linux_import_and_default_dispatch_without_macos_modules(monkeypatch):
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "bitwig_agent.audio.coreaudio", None)
+    monkeypatch.setitem(sys.modules, "bitwig_agent.audio.mac_app", None)
+    monkeypatch.delitem(sys.modules, "bitwig_agent.audio.live")
+    monkeypatch.setattr(sys.modules["bitwig_agent.audio"], "live", None)
+    selected = importlib.import_module("bitwig_agent.audio.live")
+    assert selected.mac is None
+    assert selected.pipewire is pipewire

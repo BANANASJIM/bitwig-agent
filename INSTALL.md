@@ -16,6 +16,8 @@ bitwig-agent-install --mcp-config
 
 `audio analyze`, `audio compare`, `audio exportReference`, `project analyzeTree` and `presets audition` (and the level report of `audio capture` / `grid probe`) need the optional `audio` extra, numpy + scipy + soundfile: `pipx install 'bitwig-agent[audio]'` (or `pipx inject bitwig-agent numpy scipy soundfile` for an existing installation). Without it those tools answer `unsupported_platform` naming the install command; everything else works. The harmony analysis of `project analyze` and `song view` (key, chords, Roman numerals) needs the `analysis` extra, music21: `pipx install 'bitwig-agent[analysis]'`. Without it `project analyze` skips the harmony metric and `song view` reports chords as unknown. Both combine as `'bitwig-agent[audio,analysis]'`.
 
+On macOS 14.2 or later, live audio uses Apple's [Core Audio process taps](https://developer.apple.com/documentation/coreaudio/capturing-system-audio-with-core-audio-taps). Install Xcode Command Line Tools (`xcode-select --install`) or Xcode with a macOS 14.2+ SDK. The first silent route or audible recording builds and ad hoc signs **Bitwig Agent Audio.app** under `~/Library/Caches/bitwig-agent/audio/` from the bundled Objective-C source. No developer account is needed. LaunchServices opens the helper in the logged-in user's desktop session. The first capture may prompt for system audio recording permission for this helper. A helper update may require a new grant. See [silent output verification](USAGE.md#verify-output-silently) for permissions, supported outputs and recovery.
+
 The first installer command changes your user extension directory; run it only when you intend to install/replace that extension. The second only prints MCP configuration. Neither starts Bitwig or enables the controller.
 
 `pipx run` instead runs a command in a cached, disposable environment without a persistent installation. It is useful for a one-off **offline** discovery command:
@@ -57,13 +59,13 @@ bitwig-agent-install --extension /usr/share/bitwig-agent/BitwigAgent.bwextension
 bitwig-agent-install --mcp-config
 ```
 
-Do not run this user-extension installation with `sudo`. Repeat the explicit copy after upgrading the system package, then reload/restart the controller; the system asset and already-copied user extension are separate files. Avoid leaving a pipx-installed command ahead of the Arch package on `PATH`; choose one Python installation and regenerate MCP configuration from it.
+Do not run this user-extension installation with `sudo`. Repeat the explicit copy after upgrading the system package, then restart Bitwig to load the new extension; the system asset and already-copied user extension are separate files. Avoid leaving a pipx-installed command ahead of the Arch package on `PATH`; choose one Python installation and regenerate MCP configuration from it.
 
 Bitwig is an optional host dependency, not a forced host upgrade. Installing a newer `bitwig-studio` package does not update your copied extension or relax its private version/hash gate. Keep your licensed, compatible host under your control. See [package design and publication boundaries](docs/packaging.md).
 
 ## Release artifacts and integrity
 
-The [vX.Y.Z release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/vX.Y.Z) supplies:
+Choose the [GitHub release](https://github.com/BANANASJIM/bitwig-agent/releases) matching your Python package. Replace `X.Y.Z` below with the version number from its tag, omitting the leading `v`.
 
 - `bitwig_agent-X.Y.Z-py3-none-any.whl`: Python MCP server, diagnostic CLI and installer.
 - `bitwig_agent-X.Y.Z.tar.gz`: Python source distribution.
@@ -84,7 +86,7 @@ bitwig-agent-install --extension ./BitwigAgent.bwextension
 
 ## Custom location and existing installations
 
-Use the installer destination reported for your platform and compare it with Bitwig's configured extension location. Linux defaults to `~/Bitwig Studio/Extensions/`. To use another directory:
+Use the installer destination reported for your platform and compare it with Bitwig's configured extension location. The default is `~/Bitwig Studio/Extensions/` on Linux and `Documents/Bitwig Studio/Extensions/` under your home directory on Windows and macOS. To use another directory:
 
 ```sh
 bitwig-agent-install --destination "/absolute/path/to/Extensions"
@@ -107,7 +109,7 @@ bitwig-agent-install
 
 `pipx upgrade` respects an existing version pin; change that constraint with `pipx install --force bitwig-agent==X.Y.Z` when selecting that release. To switch an older GitHub-wheel installation to PyPI, use `pipx install --force bitwig-agent`, then run `bitwig-agent-install`. For intentional direct-wheel installations, use `pipx install --force <new-wheel-URL>` instead.
 
-Do not upgrade only the Python half. A restore similarly requires both matching versions; an extension backup alone is not a full rollback. Regenerate MCP configuration after replacing or moving the environment, then reload the controller.
+Do not upgrade only the Python half. A restore similarly requires both matching versions; an extension backup alone is not a full rollback. Regenerate MCP configuration after replacing or moving the environment, then restart Bitwig. Verify the loaded `extension.version` and `extension.build` with `bitwig-agent status` and investigate any `extensionMismatch` before writing.
 
 ## Troubleshooting
 
@@ -133,11 +135,11 @@ Use that JSON rather than a bare executable name: GUI clients may not inherit th
 
 ### Writes refused after an unresolved write
 
-An unknown write leaves a hold that refuses further writes in its domain with `pending` / `unresolved`. `status.holds` lists every hold, and the refusal's `next` names the read to inspect with and the id to release: inspect the project, then `ack <id>` (a Grid device hold is re-checked first). Restarting Bitwig does not settle the pending native work; a replaced `.bwextension` is loaded only by a Bitwig restart. See [recovery](PROTOCOL.md#results-errors-and-recovery).
+An unknown write may leave a hold that blocks further writes in its domain with `pending` / `unresolved`. Inspect the affected state using the read named by `next`. Check `bitwig-agent status` for `holds`. After inspection, release only the relevant hold with `ackable: true` using `bitwig-agent ack --id="$HOLD_ID"`. Restarting Bitwig cannot settle the pending native work. See [recovery](PROTOCOL.md#results-errors-and-recovery).
 
 ### `project.save` returns `unknown` / `not_observed`
 
-An open modal dialog in Bitwig, such as **Recover Projects** after a crash, keeps the save from completing, and the extension cannot see the dialog. Close it in Bitwig, check `projectModified`, then save again.
+Stop and keep the response. Check the current project, `projectModified`, the file on disk and any open dialog, including **Save As** or **Recover Projects**. Check the Dashboard visually even if `dialogOpen` is false. The save may still complete. Never resend it or repeat it through the GUI. If the response contains a running job, follow its `next` instead.
 
 ### Controller missing or connection refused
 
