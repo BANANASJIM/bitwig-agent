@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from importlib import resources
 from importlib.metadata import version
 from pathlib import Path
 
@@ -19,6 +20,19 @@ from mcp.client.stdio import stdio_client
 
 from bitwig_agent.grid.bundled import bundled_schema, host_version
 from bitwig_agent.protocol.shared import shared
+
+
+def check_macos_assets() -> None:
+    tables = [host["names"] for host in shared("host") if host.get("platform") == "macos"]
+    if not tables:
+        return
+    source = resources.files("bitwig_agent").joinpath("audio/coreaudio.m")
+    if not source.is_file() or not source.read_bytes().strip():
+        raise RuntimeError("Missing or empty macOS capture source audio/coreaudio.m")
+    for name in tables:
+        table = shared(name)
+        if not table.get("classes") or not table.get("members"):
+            raise RuntimeError(f"Incomplete macOS name table shared/{name}.json")
 
 
 def main() -> None:
@@ -30,6 +44,7 @@ def main() -> None:
         raise RuntimeError(f"Expected {args.expected_version}, installed {installed_version}")
     if bundled_schema()["hostVersion"] != host_version() or not shared("display")["units"]:
         raise RuntimeError("Bundled shared data does not match the host target")
+    check_macos_assets()
     executables = Path(sys.executable).parent
     installer = executables / "bitwig-agent-install"
 
