@@ -1,12 +1,12 @@
 # Homebrew recipe for Apple Silicon
 
-**Maintainer preview.** No Homebrew tap has been published. The pins exercise the official [0.7.1 prerelease](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1). That release has no macOS private bindings. Refresh the pins from a release that includes the macOS table before offering this installation route to users.
+The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets Apple Silicon, macOS 14 or later and Homebrew Python 3.13. See the [installation guide](../../INSTALL.md#homebrew-on-apple-silicon) for the controller copy and MCP setup.
 
-## Choosing a channel
+```sh
+brew install bananasjim/bitwig-agent/bitwig-agent
+```
 
-- [PyPI with pipx](../../INSTALL.md) or [uv tools](https://docs.astral.sh/uv/guides/tools/) works today in an isolated Python environment. Run `bitwig-agent-install` separately for the matching controller.
-- A [project-maintained tap](https://docs.brew.sh/How-to-Create-and-Maintain-a-Tap) can deliver the CLI, MCP server, audio and harmony analysis, and the matching extension together. It needs a reviewed set of Python wheels for each supported architecture and Python version. The recipe currently targets Apple Silicon, macOS 14 or later and Homebrew Python 3.13.
-- A standalone package for users without Python or Homebrew would also need a bundled runtime, its own update path and [signing and notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). That work is outside this recipe.
+This directory supplies the pins and template for the tap. On macOS, the [0.8.0 release](https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.8.0) supports private features only with Bitwig Studio 6.1.10 (best-effort). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../../INSTALL.md#live-capture-and-grid-probes).
 
 ## Build and test locally
 
@@ -43,7 +43,7 @@ Homebrew itself may fetch metadata and its own prerequisites. The formula instal
 Refresh after a release is published. Keep this separate from tagging and publishing the upstream package. Use a clean directory and the [GitHub CLI](https://cli.github.com/manual/gh_release_download) on the target Mac. Choose the release tag explicitly.
 
 ```sh
-tag=v0.7.1
+tag=v0.8.0
 work=$(mktemp -d)
 gh release download "$tag" --repo BANANASJIM/bitwig-agent --dir "$work" \
   --pattern '*.whl' --pattern 'BitwigAgent.bwextension' --pattern SHA256SUMS
@@ -54,13 +54,15 @@ python3.13 scripts/homebrew.py --lock-from "$work" > "$work/wheels.json"
 diff -u packaging/homebrew/wheels.json "$work/wheels.json"
 ```
 
-Review every new URL, version, digest and platform tag. The [pip report](https://pip.pypa.io/en/stable/cli/pip_install/#installation-report) stays local. The generator verifies both release assets against `SHA256SUMS`, checks their embedded versions and records only hashes and public wheel URLs. Accept a reviewed update by copying `$work/wheels.json` to `packaging/homebrew/wheels.json`, then repeat the installation checks. For a public tap, submit only the generated formula for review in the tap. Check it in a clean Apple Silicon runner before publishing.
+Review every new URL, version, digest and platform tag. The [pip report](https://pip.pypa.io/en/stable/cli/pip_install/#installation-report) stays local. The generator verifies both release assets against `SHA256SUMS`, checks their embedded versions and records only hashes and public wheel URLs. Accept a reviewed update by copying `$work/wheels.json` to `packaging/homebrew/wheels.json`, then repeat the installation checks. Submit only the generated `Formula/bitwig-agent.rb` for review in the tap. Check it on a clean Apple Silicon runner before publishing.
 
 ## Updating an existing installation
 
 Check `type -a bitwig-agent` first. A pipx or uv command earlier on PATH can hide the Homebrew version. After upgrading the formula, use the same prefix for the CLI, installer and MCP configuration. The controller copy is an explicit user action.
 
 ```sh
+formula=bananasjim/bitwig-agent/bitwig-agent
+brew upgrade "$formula"
 prefix="$(brew --prefix "$formula")"
 "$prefix/bin/bitwig-agent-install" --extension "$prefix/share/bitwig-agent/BitwigAgent.bwextension"
 "$prefix/bin/bitwig-agent-install" --mcp-config
