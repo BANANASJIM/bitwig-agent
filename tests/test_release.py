@@ -527,6 +527,7 @@ def test_check_skips_the_tests_the_sdist_lacks() -> None:
     sdist = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"][
         "targets"
     ]["sdist"]
+    assert "/tests/test_coverage_gate.py" in sdist["exclude"]
     for path in skipped:
         assert f"--ignore={path}" in recipe.pkgbuild
         assert f"/{path}" in sdist["exclude"]
