@@ -182,8 +182,85 @@ def test_silent_then_restore_relinks_exactly(pw):
     r = route("restore")
     assert pw.links == original
     assert r["silent"] is False
+    assert r["sinkRemoved"] is True
+    assert not pw.sink
+    assert ["pactl", "unload-module", "42"] in pw.calls
     assert not pipewire.state_path().exists()
     assert route("restore")["restored"] == []
+
+
+def unloads(pw):
+    return [c for c in pw.calls if c[:2] == ["pactl", "unload-module"]]
+
+
+def test_restore_keeps_a_sink_that_existed_before_silent(pw):
+    pw.sink = True
+    assert route("silent")["sinkCreated"] is False
+    r = route("restore")
+    assert r["outcome"] == "applied"
+    assert r["sinkRemoved"] is False
+    assert pw.sink
+    assert not unloads(pw)
+
+
+def test_restore_keeps_a_sink_whose_saved_index_now_names_another_module(pw):
+    route("silent")
+    pw.module = 7  # PipeWire restarted and the index was reused; bwtest now has another index
+    r = route("restore")
+    assert r["outcome"] == "applied"
+    assert r["sinkRemoved"] is False
+    assert pw.sink
+    assert not unloads(pw)
+
+
+def test_restore_keeps_a_sink_another_client_still_links_to(pw):
+    route("silent")
+    pw.links.add(("bwtest:monitor_FL", "recorder:input_FL"))
+    r = route("restore")
+    assert r["outcome"] == "applied"
+    assert r["sinkRemoved"] is False
+    assert pw.sink
+    assert not unloads(pw)
+
+
+def test_failed_unload_leaves_the_restore_applied(pw, monkeypatch):
+    original = set(pw.links)
+    route("silent")
+    real = pw.run
+
+    def run(args, timeout=5.0):
+        return (1, "", "boom") if args[:2] == ["pactl", "unload-module"] else real(args, timeout)
+
+    monkeypatch.setattr(pipewire, "run", run)
+    r = route("restore")
+    assert r["outcome"] == "applied"
+    assert r["sinkRemoved"] is False
+    assert pw.links == original
+    assert not pipewire.state_path().exists()
+
+
+def test_timed_out_sink_check_leaves_the_restore_applied(pw, monkeypatch):
+    route("silent")
+    real = pw.run
+
+    def run(args, timeout=5.0):
+        if args[:4] == ["pactl", "list", "short", "modules"]:
+            raise bridge_error("deadline", "pactl did not finish within 5s")
+        return real(args, timeout)
+
+    monkeypatch.setattr(pipewire, "run", run)
+    r = route("restore")
+    assert r["outcome"] == "applied"
+    assert r["sinkRemoved"] is False
+    assert pw.sink
+    assert not pipewire.state_path().exists()
+
+
+def test_silent_twice_keeps_the_created_sink_index(pw):
+    route("silent")
+    route("silent")
+    assert pipewire.load_sink_module() == 42
+    assert route("restore")["sinkRemoved"] is True
 
 
 def test_other_applications_are_never_touched(pw):
@@ -226,6 +303,11 @@ def no_changes(graph):
         '{"previous":{"Bitwig Studio:out2":["bad\\nname:input"]}}',
         '{"previous":{"Bitwig Studio:out1":["a:b"],"Bitwig Studio:out1":["b:c"]}}',
         '{"previous":[]}',
+        "[]",
+        '{"sinkModule":42}',
+        '{"previous":{"Bitwig Studio:out1":["speaker:left"]},"sinkModule":"42"}',
+        '{"previous":{"Bitwig Studio:out1":["speaker:left"]},"sinkModule":true}',
+        '{"previous":{"Bitwig Studio:out1":["speaker:left"]},"sinkModule":-1}',
     ],
 )
 def test_invalid_saved_routes_are_preserved_without_relinking(graph, raw, mode):
@@ -286,6 +368,7 @@ def test_legacy_route_allows_multiple_valid_targets(graph):
     path = pipewire.state_path()
     result = route("restore")
     assert result["outcome"] == "applied"
+    assert result["sinkRemoved"] is False  # a route saved without sinkModule (0.8.0 and earlier) unloads nothing
     assert graph.links == {(source, target) for source, targets in previous.items() for target in targets}
     assert not path.exists()
 
