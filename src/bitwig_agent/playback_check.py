@@ -168,6 +168,16 @@ def _host_findings(snap: _Snapshot) -> list[dict[str, str]]:
     return findings
 
 
+def _active_unblocked(snap: _Snapshot) -> bool:
+    if not snap.active_tracks:
+        return False
+    soloed_ids = {ref.get("id") for ref in snap.soloed_tracks if isinstance(ref, dict)}
+    if soloed_ids:
+        return any(row["ref"].get("id") in soloed_ids for row in snap.active_tracks)
+    muted_ids = {ref.get("id") for ref in snap.muted_tracks if isinstance(ref, dict)}
+    return any(row["ref"].get("id") not in muted_ids for row in snap.active_tracks)
+
+
 def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
     findings: list[dict[str, str]] = []
     master_silent = snap.master["silent"] if isinstance(snap.master, dict) else None
@@ -183,16 +193,7 @@ def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
         return findings
     if snap.playing is not True or master_silent is not True:
         return findings
-    if snap.active_tracks:
-        findings.append(
-            _finding(
-                "master_silent_while_tracks_active",
-                "error",
-                "Track meters show signal on activeTracks, but the Master bus is silent.",
-                "Inspect Master fader/devices (tracks.get, devices.list) and track output routing (tracks.routing.get).",
-            )
-        )
-    elif snap.soloed_tracks:
+    if snap.soloed_tracks:
         findings.append(
             _finding(
                 "muted_or_solo_isolation",
@@ -208,6 +209,15 @@ def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
                 "warning",
                 "Tracks are muted while the Master bus is silent.",
                 "Inspect mutedTracks and unmute intended tracks with tracks.set mute=false.",
+            )
+        )
+    if _active_unblocked(snap):
+        findings.append(
+            _finding(
+                "master_silent_while_tracks_active",
+                "error",
+                "Track meters show signal on activeTracks, but the Master bus is silent.",
+                "Inspect Master fader/devices (tracks.get, devices.list) and track output routing (tracks.routing.get).",
             )
         )
     if snap.launcher_overridden:

@@ -257,6 +257,52 @@ async def test_solo_mute_launcher_override_and_all_tracks_silent(monkeypatch):
     res_muted = await playback_check.check(muted, {}, 5000)
     assert [f["cause"] for f in res_muted["diagnosis"]] == ["muted_or_solo_isolation", "all_tracks_silent"]
 
+    pre_solo_active = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(BASS_REF, "Instrument"),
+                    _track_row(LEAD_REF, "Instrument", solo=True),
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(LEAD_REF, 0), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_pre_solo = await playback_check.check(pre_solo_active, {}, 5000)
+    assert [f["cause"] for f in res_pre_solo["diagnosis"]] == ["muted_or_solo_isolation"]
+
+    pre_mute_active = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(BASS_REF, "Instrument", mute=True),
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_pre_mute = await playback_check.check(pre_mute_active, {}, 5000)
+    assert [f["cause"] for f in res_pre_mute["diagnosis"]] == ["muted_or_solo_isolation"]
+
+    soloed_still_active = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(BASS_REF, "Instrument", solo=True),
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_solo_active = await playback_check.check(soloed_still_active, {}, 5000)
+    assert [f["cause"] for f in res_solo_active["diagnosis"]] == [
+        "muted_or_solo_isolation",
+        "master_silent_while_tracks_active",
+    ]
+
 
 async def test_audio_route_silent_diagnostics_and_meters_error(monkeypatch):
     _patch_sidecars(
