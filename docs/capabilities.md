@@ -71,7 +71,7 @@ Tasks marked † are less common and not counted above.
 | Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#tracksconvert) |
 | Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#tracksungroup) |
 | Select a track † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.select`](../PROTOCOL.md#tracksselect) |
-| Read track level meters † | ● 6.1.10 | [`meters.get`](../PROTOCOL.md#metersget) |
+| Read track level meters † | ◔ not yet | [`meters.get`](../PROTOCOL.md#metersget) |
 
 ## Browser
 

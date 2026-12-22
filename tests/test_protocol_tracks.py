@@ -5,6 +5,8 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.annotations import ADD, resolve
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS
+from bitwig_agent.protocol.tracks import METERS_DEFAULT_WINDOW_MS, MetersGetArgs
 
 TRACK = {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}
 OTHER = {"kind": "track", "id": "12345678-1234-1234-1234-123456789abd", "name": "Bass"}
@@ -169,8 +171,13 @@ def test_group_and_delete_and_meters_take_refs():
 
 
 def test_meters_arguments():
+    assert validate_call("meters.get", {}) == ({}, LONG_TIMEOUT_MS)
+    defaults = MetersGetArgs()
+    assert (defaults.targets, defaults.windowMs) == ("all", METERS_DEFAULT_WINDOW_MS)
+    assert validate_call("meters.get", {"targets": "all"})[0] == {"targets": "all"}
     assert validate_call("meters.get", {"targets": [TRACK, OTHER], "windowMs": 500})[0]
     for bad in (
+        {"targets": "none"},
         {"targets": [], "windowMs": 500},
         {"targets": [TRACK, {**TRACK, "name": "Again"}], "windowMs": 500},
         {"targets": [TRACK], "windowMs": 49},
@@ -181,6 +188,7 @@ def test_meters_arguments():
         with pytest.raises(ValidationError):
             validate_call("meters.get", bad)
     assert TOOLS["meters.get"].read_only
+    assert TOOLS["meters.get"].records == "tracks"
 
 
 def test_duplicate_convert_and_ungroup_take_a_track_ref():

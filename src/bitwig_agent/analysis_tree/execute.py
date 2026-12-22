@@ -336,14 +336,13 @@ def load_since(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
-    """args with the span, tail, modes and tap of the earlier run where absent; a different span, modes or tap is
-    refused."""
     fixed = {
         "start": before["span"]["start"],
         "end": before["span"]["end"],
         "modes": before["modes"],
         "tap": before["tap"],
         "tailBeats": before["span"]["tailBeats"],
+        "prerollBeats": before["span"].get("prerollBeats", 0.0),
     }
     for key, value in fixed.items():
         if key in args and (sorted(args[key]) if key == "modes" else args[key]) != (
@@ -535,14 +534,21 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     song = await acquire.from_host(host, timeout_ms, include_muted=True, inputs=frozenset({"devices"}))
     start, end = float(args.get("start", song.start)), float(args.get("end", song.end))
     tail = float(args.get("tailBeats", song.meter.beat_of(2) - song.meter.beat_of(1)))
+    preroll = float(args.get("prerollBeats", 0.0))
+    render_start = max(0.0, start - preroll)
     roles, categories = classified(song, args)
     only = frozenset(t["id"] for t in args["tracks"]) if "tracks" in args else None
     planned = plan.plan(song, roles, categories, (start, end), only)
 
-    measuring = {**tempo_args(song), "offsetBeats": start, "endBeat": end}
+    measuring = {
+        **tempo_args(song),
+        "offsetBeats": render_start,
+        **({"startBeat": start} if render_start < start else {}),
+        "endBeat": end,
+    }
     name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
     view_hash = (await song_view.handle(host, {}, timeout_ms))["source"]["viewHash"]
-    fingerprint = cache.fingerprint(song, start, end, tail, args.get("tap"), modes, measuring)
+    fingerprint = cache.fingerprint(song, start, end, tail, preroll, args.get("tap"), modes, measuring)
     if held is None:
         project = cache.project_dir(cache.root(args.get("cacheDir")), name or "project")
         project.mkdir(parents=True, exist_ok=True)
@@ -559,17 +565,16 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
             )
         host.renders, host.render_seconds = held.data["cost"]["renders"], held.data["cost"]["seconds"]
     host.run_id, host.directory, host.state = run_id, args.get("cacheDir"), held
-    job = Job(planned.nodes, (start, end + tail), args.get("tap", "post_fader"), timeout_ms)
+    job = Job(planned.nodes, (render_start, end + tail), args.get("tap", "post_fader"), timeout_ms)
     files, again = await render_all(host, job, run, held, bool(args.get("calibrate")))
-    seen = Seen(args, earlier, reference, song, planned, measuring, view_hash, fingerprint, (start, end, tail), held)
+    seen = Seen(
+        args, earlier, reference, song, planned, measuring, view_hash, fingerprint, (start, end, tail, preroll), held
+    )
     return await report(host, seen, job, (files, again), started)
 
 
 @dataclass(frozen=True)
 class Seen:
-    """What a run read of the project before its renders: its arguments, the earlier run it compares with, the song, the
-    plan and the settings every stem is measured with."""
-
     args: dict[str, Any]
     earlier: dict[str, Any] | None
     reference: Reference | None
@@ -578,8 +583,20 @@ class Seen:
     measuring: dict[str, Any]
     view_hash: str
     fingerprint: str
-    span: tuple[float, float, float]
+    span: tuple[float, float, float, float]
     held: Pending
+
+
+def boundary_warnings(song: Song, planned: plan.Plan, start: float, preroll: float) -> list[str]:
+    if preroll > 0:
+        return []
+    crossing = plan.crossing_tracks(song, planned, start)
+    if not crossing:
+        return []
+    return [
+        f"Notes or clips start before beat {start:g} and overlap the span on {', '.join(crossing)}; "
+        "pass prerollBeats so they ring into the measured span."
+    ]
 
 
 async def report(
@@ -589,14 +606,13 @@ async def report(
     renders: tuple[dict[str, Path], list[dict[str, Path]]],
     started: float,
 ) -> dict[str, Any]:
-    """After the renders: measure the stems, compare, write tree.json and result.json and return the first page."""
     args, earlier, reference, song, planned = seen.args, seen.earlier, seen.reference, seen.song, seen.planned
     measuring, view_hash, fingerprint = seen.measuring, seen.view_hash, seen.fingerprint
     held = seen.held
     run, run_id, project = held.run, held.run_id, held.run.parent
     files, again = renders
     modes = args.get("modes", DEFAULT_MODES)
-    start, end, tail = seen.span
+    start, end, tail, preroll = seen.span
     envelopes, hits = await measure(files, modes, measuring, project)
     measured = {k: compare.measurements(v) for k, v in envelopes.items()}
     noise: dict[str, dict[str, Any]] = {}
@@ -616,7 +632,8 @@ async def report(
     moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}
     changes = findings.rank_changes([row for rows in moved.values() for row in rows])
     rows = tree_rows(planned.nodes, stems, done, moved)
-    span = {"start": start, "end": end, "tailBeats": tail}
+    span = {"start": start, "end": end, "tailBeats": tail, **({"prerollBeats": preroll} if preroll else {})}
+    warnings = boundary_warnings(song, planned, start, preroll)
     tap = job.tap
     cache.write_atomic(
         run / TREE,
@@ -634,7 +651,7 @@ async def report(
             }
         ),
     )
-    assert song.tempo is not None  # tempo_args refused a project without one
+    assert song.tempo is not None
     seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
     cache.write_atomic(
         run / RESULT,
@@ -664,6 +681,7 @@ async def report(
                 "ranked": ranked,
                 "unknown": list(song.source.get("unknown", ())),
                 "skipped": list(planned.skipped),
+                **({"warnings": warnings} if warnings else {}),
                 **({"noise": noise} if noise else {}),
                 **(
                     {}

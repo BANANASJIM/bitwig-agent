@@ -6,8 +6,14 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `bitwig-agent --version --verbose` (`-v`) and `bitwig-agent version [--verbose|-v]` print client and protocol versions and run a short-timeout best-effort `status` probe to report the loaded extension version/build, host version, support tier and mismatch status (reporting `host: unreachable` non-fatally when Bitwig is not reachable).
+- `project.analyzeTree` now accepts `prerollBeats` (0..256, default 0) to render `max(0, start - prerollBeats)..end + tailBeats` while measuring only `start..end`; when `prerollBeats` is 0 and planned tracks have notes or clips starting before `start` and overlapping the span, `warnings` names those tracks and suggests `prerollBeats`.
+
 ### Changed
 
+- `meters.get` now defaults `targets` to `"all"` (every track currently in the track window) and `windowMs` to `500`, documents both fields, and declares `records="tracks"` for `--format=jsonl|csv|tsv` and `--fields`.
 - The flat track bank now uses `TrackBankContentFilter.ALL_CHANNELS`, so `tracks.list`, `arranger.list`, `project.read`, `project.analyze` and `song.view` include tracks, clips and notes inside folded groups in tree pre-order while `groupExpanded` and `tree.collapsedGroups` continue to report UI fold state. `tracks.delete` and `tracks.ungroup` still refuse a collapsed group until it is expanded (#421).
 - `chains.list` now lists direct slot chains on non-layered devices (such as Multiband FX-2/FX-3 band chains, Mid-Side/Stereo Split, Chain, and device FX slots) with `null` mixer fields, so `devices.*` and `parameters.*` can inspect and edit devices inside them; `chains.set` and `chains.insert` continue to return `unsupported_scope` for slot chains (#425).
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).

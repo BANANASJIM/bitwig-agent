@@ -21,7 +21,7 @@ from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.core.invoke import Result, Running, invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
 from bitwig_agent.frontends.cli import exit_code
-from bitwig_agent.project_analysis.model import Note, Song, Track, TrackChain
+from bitwig_agent.project_analysis.model import Note, Region, Song, Track, TrackChain
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
@@ -801,11 +801,101 @@ def test_the_role_and_category_words_of_the_protocol_are_the_data_files_words():
         {"targets": {"loudness.integratedLufs": {"min": 2, "max": 1}}},
         {"reference": "ref.csv"},
         {"modes": ["hits"]},
+        {"prerollBeats": -1},
+        {"prerollBeats": 257},
+        {"run": "20261204T000000000000Z-deadbeef", "prerollBeats": 4},
     ],
 )
 def test_bad_tree_arguments_are_refused(args):
     with pytest.raises(ValueError, match="validation error"):
         validate_call("project.analyzeTree", args)
+
+
+class PrerollHost(TreeHost):
+    def __init__(self, folder: Path):
+        super().__init__(folder)
+        self.clips = [clip(KICK, 0, 16), clip(BASS, 0, 16), clip(MUTED, 0, 16)]
+
+    def arranger_list(self, params):
+        return {**ARRANGER_FRAME, "clips": self.clips}
+
+    def notes_get(self, params):
+        track_id = params["target"]["track"]["id"]
+        if track_id == BASS["id"]:
+            return {"notes": [{"beat": 4, "pitch": 36, "velocity": 90, "duration": 8}], "complete": True}
+        if track_id == MUTED["id"]:
+            return {"notes": [{"beat": 0, "pitch": 60, "velocity": 90, "duration": 16}], "complete": True}
+        return {"notes": [{"beat": 8, "pitch": 36, "velocity": 90, "duration": 2}], "complete": True}
+
+    def export_audio(self, params):
+        self.exports.append(params)
+        render_start, render_end = params["start"], params["end"]
+        preroll_seconds = max(0.0, (8.0 - render_start) * 0.5)
+        body_seconds = max(0.0, (render_end - max(render_start, 8.0)) * 0.5)
+        signals = []
+        for source in params["sources"]:
+            key = "master" if source == "master" else source["id"]
+            parts = []
+            if preroll_seconds > 0:
+                parts.append(tone(preroll_seconds, -6.0))
+            parts.append(tone(body_seconds, self.levels[key]))
+            signals.append(np.concatenate(parts) if len(parts) > 1 else parts[0])
+        return self.rendered(params, signals)
+
+
+def test_preroll_renders_earlier_measures_only_the_span_and_suppresses_crossing_warning(tmp_path):
+    host = PrerollHost(tmp_path)
+    _, result = run(tmp_path, host, start=8, end=16, tailBeats=4, prerollBeats=4)
+    (export,) = host.exports
+    assert (export["start"], export["end"]) == (4.0, 20.0)
+    assert result["span"] == {"start": 8.0, "end": 16.0, "tailBeats": 4.0, "prerollBeats": 4.0}
+    assert "warnings" not in result
+    assert by_id(result)["track:Bass"]["values"]["loudness.integratedLufs"] == pytest.approx(-18.0, abs=0.2)
+    assert by_id(result)["track:Kick"]["values"]["loudness.integratedLufs"] == pytest.approx(-20.0, abs=0.2)
+
+    _, clamped = run(tmp_path, host, start=2, end=16, tailBeats=4, prerollBeats=8)
+    assert host.exports[-1]["start"] == 0.0
+    assert clamped["span"]["prerollBeats"] == 8.0
+
+    params, _ = validate_call("project.analyzeTree", {"since": result["runId"], "cacheDir": str(tmp_path / "cache")})
+    inherited = asyncio.run(execute.analyze_tree(host, params, 5000))
+    assert inherited["span"] == result["span"]
+    assert host.exports[-1]["start"] == 4.0
+    with pytest.raises(BridgeError, match="not comparable"):
+        run(tmp_path, host, since=result["runId"], prerollBeats=2)
+
+
+def test_zero_preroll_warns_about_planned_tracks_crossing_span_start(tmp_path):
+    host = PrerollHost(tmp_path)
+    _, result = run(tmp_path, host, start=8, end=16, tailBeats=4)
+    assert host.exports[0]["start"] == 8.0
+    assert "prerollBeats" not in result["span"]
+    assert len(result["warnings"]) == 1
+    warning = result["warnings"][0]
+    assert "track:Bass" in warning
+    assert "track:Kick" not in warning
+    assert "track:Muted Pad" not in warning
+    assert "prerollBeats" in warning
+
+    _, clean = run(tmp_path, host, start=8, end=16, tailBeats=4, tracks=[KICK])
+    assert "warnings" not in clean
+
+
+def test_crossing_tracks_detects_audio_regions_and_ignores_touching_boundaries():
+    chains = (
+        TrackChain(track_ref("a", "Pad"), "Instrument", None, None, ()),
+        TrackChain(track_ref("b", "Riser"), "Audio", None, None, ()),
+        TrackChain(track_ref("c", "Exact"), "Instrument", None, None, ()),
+    )
+    tracks = (
+        Track("a", "Pad", "instrument", (Note(4, 6, 60, 90),)),
+        Track("b", "Riser", "audio", (), (Region(0, 12),)),
+        Track("c", "Exact", "instrument", (Note(0, 8, 60, 90), Note(8, 4, 64, 90))),
+    )
+    mix = tuple({"ref": c.ref, "mute": False} for c in chains)
+    song = Song(tracks, (), ConstantMeter(4.0), None, 16.0, chains=chains, track_rows=mix)
+    planned = plan.plan(song, classify.classify(classify.members(song)), {}, (8, 16))
+    assert plan.crossing_tracks(song, planned, 8.0) == ("track:Pad", "track:Riser")
 
 
 # Plan, findings, cache and noise

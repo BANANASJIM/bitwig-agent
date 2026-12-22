@@ -4,9 +4,12 @@ import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.bitwig.extension.callback.IntegerValueChangedCallback;
+import com.bitwig.extension.controller.api.ControllerHost;
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
+import dev.bitwigagent.HostBridge;
 import dev.bitwigagent.HostFixture;
+import dev.bitwigagent.TestServices;
 import dev.bitwigagent.core.HostOperation;
 import java.util.*;
 import org.junit.jupiter.api.Test;
@@ -53,10 +56,9 @@ public final class MeterModuleTest {
         MeterModule m = f.services.meter();
         String a = HostFixture.A;
         for (String text : List.of(
-                "{}",
-                "{\"windowMs\":100}",
-                "{\"targets\":" + targets(a) + "}",
+                "{\"targets\":\"none\"}",
                 "{\"targets\":[],\"windowMs\":100}",
+                "{\"targets\":" + targets(a, a) + ",\"windowMs\":100}",
                 "{\"targets\":" + targets(a) + ",\"windowMs\":49}",
                 "{\"targets\":" + targets(a) + ",\"windowMs\":59701}",
                 "{\"targets\":[\"" + a + "\"],\"windowMs\":100}",
@@ -65,6 +67,56 @@ public final class MeterModuleTest {
             assertRpcError("invalid_params", f.submit(m, "meters.get", params(text)));
             assertTrue(f.tasks.isEmpty(), "invalid meter request not scheduled: " + text);
         }
+    }
+
+    @Test
+    void defaultsMeterAllObservedTracks() {
+        HostFixture f = fixture(false);
+        MeterModule m = f.services.meter();
+        fire(1, 0, "peak", 75);
+        fire(1, 1, "rms", 25);
+        HostOperation op = f.submit(m, "meters.get", params("{}"));
+        while (!op.result.isDone()) f.next();
+        JsonObject r = op.result.join();
+        assertEquals(500, r.get("windowMs").getAsInt());
+        JsonArray tracks = r.getAsJsonArray("tracks");
+        assertEquals(2, tracks.size());
+        assertEquals(
+                HostFixture.track(HostFixture.A),
+                tracks.get(0).getAsJsonObject().getAsJsonObject("ref"));
+        assertEquals(
+                HostFixture.track(HostFixture.B),
+                tracks.get(1).getAsJsonObject().getAsJsonObject("ref"));
+        assertTrue(tracks.get(0).getAsJsonObject().get("silent").getAsBoolean());
+        assertFalse(tracks.get(1).getAsJsonObject().get("silent").getAsBoolean());
+        assertEquals(
+                75,
+                tracks.get(1)
+                        .getAsJsonObject()
+                        .getAsJsonObject("peakMax")
+                        .get("left")
+                        .getAsInt());
+    }
+
+    @Test
+    void allTargetsFailsClosedWhenWindowOrIdentityUnobserved() {
+        HostFixture unobserved = HostFixture.withoutServices();
+        unobserved.bank.child("itemCount").notifyInitial = false;
+        TestServices services = new TestServices(unobserved.host.proxy(ControllerHost.class), unobserved.tasks::now);
+        MeterModule unobservedMeter = services.meter();
+        JsonObject filled = HostBridge.checkSchema(HostFixture.SPECS, "meters.get", params("{}"));
+        unobservedMeter.validate("meters.get", filled);
+        HostOperation notObserved = new HostOperation(Long.MAX_VALUE);
+        services.enqueue(notObserved, unobservedMeter, "meters.get", filled);
+        unobserved.next();
+        assertRpcError("not_ready", notObserved);
+
+        HostFixture blankId = fixture(false);
+        blankId.tracks[0].child("channelId").data = "";
+        HostOperation missingId =
+                blankId.submit(blankId.services.meter(), "meters.get", params("{\"targets\":\"all\",\"windowMs\":60}"));
+        blankId.next();
+        assertRpcError("not_ready", missingId);
     }
 
     @Test
