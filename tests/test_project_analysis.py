@@ -1280,3 +1280,50 @@ def test_a_backbone_read_left_out_for_size_is_read_by_itself():
 
     replay = asyncio.run(acquire.read_project(Client(), False, frozenset()))
     assert asyncio.run(replay.call("tracks.list", {}, 5000)) == {"tracks": []}
+
+
+def test_folded_group_rows_and_child_tracks_acquire_cleanly_through_project_read():
+    bus = track_ref("g", "Bus")
+
+    class FoldedHost(Host):
+        def __init__(self):
+            super().__init__()
+            self.tracks.insert(
+                0,
+                {
+                    "ref": bus,
+                    "name": "Bus",
+                    "type": "Group",
+                    "isGroup": True,
+                    "groupExpanded": False,
+                    "parent": None,
+                    "depth": 0,
+                    "parentResolved": True,
+                    "mute": False,
+                },
+            )
+            self.tracks[1]["depth"] = 1
+            self.tracks[1]["parentResolved"] = True
+
+        def tracks_list(self, params):
+            return {
+                "tracks": self.tracks,
+                "tree": {"complete": True, "groupsPresent": True, "collapsedGroups": 1},
+                "window": {"complete": True},
+            }
+
+        def devices_list(self, params):
+            if params["target"]["id"] == "g":
+                return {"devices": []}
+            return super().devices_list(params)
+
+    model = asyncio.run(acquire.from_host(FoldedHost(), 5000, inputs=frozenset({"mixer", "devices"})))
+    assert model.source["complete"] is True
+    assert [(t.name, len(t.notes), t.regions) for t in model.tracks] == [
+        ("Keys", 1, (Region(0, 8),)),
+        ("Drums", 1, (Region(4, 8),)),
+        ("Vox", 0, (Region(8, 12),)),
+    ]
+    assert model.track_rows[0]["ref"] == bus
+    assert model.track_rows[0]["groupExpanded"] is False
+    assert model.track_rows[1]["parent"] == bus

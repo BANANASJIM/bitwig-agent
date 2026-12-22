@@ -22,6 +22,7 @@ public final class TrackWindow {
 
     public TrackWindow(ControllerHost host) {
         bank = host.createTrackBank(TRACKS, SENDS, SCENES, true);
+        bank.setContentFilter(TrackBankContentFilter.ALL_CHANNELS);
         bank.scrollPosition().markInterested();
         bank.itemCount().addValueObserver((IntegerValueChangedCallback) count -> observed = true);
         for (int t = 0; t < TRACKS; t++) {

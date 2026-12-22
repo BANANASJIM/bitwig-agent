@@ -60,6 +60,7 @@ public final class HostFixture {
 
     public final FakeHost[] tracks = new FakeHost[HostLimits.TRACKS];
     public final TestServices services;
+    public TrackBankContentFilter contentFilter;
     public boolean onHost;
     public int flushRequests;
     /** The position the last track factory was asked for. */
@@ -209,6 +210,10 @@ public final class HostFixture {
         launcherCursorClip(host.child("createLauncherCursorClip"));
         launcherCursorClip(host.child("createArrangerCursorClip"));
         bank.items(Track.class);
+        bank.on("setContentFilter", args -> {
+            contentFilter = (TrackBankContentFilter) args[0];
+            return null;
+        });
         bank.child("itemCount").data = 2;
         bank.child("scrollPosition").data = 0;
         for (String key : List.of(

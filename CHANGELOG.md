@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Changed
 
+- The flat track bank now uses `TrackBankContentFilter.ALL_CHANNELS`, so `tracks.list`, `arranger.list`, `project.read`, `project.analyze` and `song.view` include tracks, clips and notes inside folded groups in tree pre-order while `groupExpanded` and `tree.collapsedGroups` continue to report UI fold state. `tracks.delete` and `tracks.ungroup` still refuse a collapsed group until it is expanded (#421).
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
 
