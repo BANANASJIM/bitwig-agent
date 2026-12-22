@@ -2,20 +2,20 @@
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any
 
 from bitwig_agent.client import package_version
 from bitwig_agent.core import text_views
+from bitwig_agent.core.mcp_schema import compact_description, slim_schema
 from bitwig_agent.protocol import (
     TOOLS,
     ToolSpec,
     unknown_arguments_message,
     unknown_method_message,
 )
-from bitwig_agent.protocol.annotations import READ, Annotations, resolve
+from bitwig_agent.protocol.annotations import EDIT, OPEN_WORLD_EDIT, READ, Annotations, resolve
 from bitwig_agent.protocol.base import PROTOCOL
 from bitwig_agent.protocol.topics import TOPICS
 
@@ -33,10 +33,245 @@ HELP_DESCRIPTION = (
     "Guidance that spans tools. Without topic: the topic names and every tool. "
     "topic=<topic> returns that guide; topic=<tool name> returns the tool's description, examples and fields."
 )
-HELP_SCHEMA = {
+HELP_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {"topic": {"type": "string", "description": "A topic or a tool name; omit to list them."}},
     "additionalProperties": False,
+}
+
+CALL_NAME = "call"
+CALL_DESCRIPTION = (
+    "Invoke any exposed Bitwig Agent method by name (dotted or underscore spelling). "
+    'Call help() to list methods and help(topic="<method>") for full contract.'
+)
+CALL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "params": {"type": "object"},
+    },
+    "required": ["method"],
+    "additionalProperties": False,
+}
+
+DEFAULT_PROFILE = "all"
+PROFILES = ("all", "compact", "core", "mix", "grid")
+
+_UNIVERSAL_METHODS = frozenset({"status", "context.get", "ack", "batch", "jobs.get"})
+
+PROFILE_METHODS: dict[str, frozenset[str]] = {
+    "compact": _UNIVERSAL_METHODS
+    | frozenset(
+        {
+            "tracks.list",
+            "tracks.set",
+            "devices.list",
+            "parameters.list",
+            "parameters.set",
+            "arranger.list",
+            "clips.insert",
+            "notes.get",
+            "notes.set",
+            "transport.get",
+            "transport.set",
+            "export.audio",
+            "audio.analyze",
+            "song.view",
+            "project.read",
+            "project.save",
+            "project.saveAs",
+            "meters.get",
+        }
+    ),
+    "core": _UNIVERSAL_METHODS
+    | frozenset(
+        {
+            "transport.get",
+            "transport.set",
+            "tracks.list",
+            "tracks.get",
+            "tracks.set",
+            "tracks.sends.set",
+            "tracks.select",
+            "tracks.insert",
+            "tracks.group",
+            "tracks.ungroup",
+            "tracks.delete",
+            "tracks.duplicate",
+            "tracks.routing.get",
+            "tracks.routing.set",
+            "tracks.bounce",
+            "meters.get",
+            "arranger.list",
+            "arranger.time",
+            "launcher.list",
+            "launcher.stop",
+            "launcher.returnToArrangement",
+            "scenes.list",
+            "scenes.insert",
+            "scenes.set",
+            "scenes.launch",
+            "scenes.delete",
+            "markers.list",
+            "markers.insert",
+            "markers.set",
+            "markers.delete",
+            "clips.get",
+            "clips.insert",
+            "clips.import",
+            "clips.set",
+            "clips.delete",
+            "clips.copy",
+            "clips.move",
+            "clips.launch",
+            "clips.transpose",
+            "clips.quantize",
+            "notes.get",
+            "notes.set",
+            "devices.list",
+            "devices.get",
+            "devices.set",
+            "devices.catalog",
+            "devices.insert",
+            "devices.delete",
+            "devices.move",
+            "devices.replace",
+            "devices.remote.get",
+            "devices.sidechain.get",
+            "devices.sidechain.set",
+            "chains.list",
+            "chains.set",
+            "chains.insert",
+            "parameters.list",
+            "parameters.set",
+            "modulators.list",
+            "modulators.get",
+            "modulators.insert",
+            "modulators.delete",
+            "modulators.map",
+            "modulators.unmap",
+            "automation.lanes.list",
+            "automation.points.get",
+            "automation.points.set",
+            "presets.search",
+            "project.read",
+            "project.save",
+            "project.saveAs",
+            "project.open",
+            "project.activateEngine",
+            "project.analyze",
+            "export.midi",
+            "export.audio",
+            "audio.analyze",
+            "audio.compare",
+            "song.view",
+            "song.diff",
+        }
+    ),
+    "mix": _UNIVERSAL_METHODS
+    | frozenset(
+        {
+            "tracks.list",
+            "tracks.get",
+            "tracks.set",
+            "tracks.sends.set",
+            "tracks.insert",
+            "tracks.group",
+            "tracks.ungroup",
+            "tracks.delete",
+            "tracks.routing.get",
+            "tracks.routing.set",
+            "tracks.bounce",
+            "meters.get",
+            "devices.list",
+            "devices.get",
+            "devices.set",
+            "devices.catalog",
+            "devices.insert",
+            "devices.delete",
+            "devices.move",
+            "devices.replace",
+            "devices.remote.get",
+            "devices.sidechain.get",
+            "devices.sidechain.set",
+            "chains.list",
+            "chains.set",
+            "chains.insert",
+            "parameters.list",
+            "parameters.set",
+            "automation.lanes.list",
+            "automation.points.get",
+            "automation.points.set",
+            "transport.get",
+            "transport.set",
+            "export.audio",
+            "audio.route",
+            "audio.capture",
+            "audio.analyze",
+            "audio.compare",
+            "audio.exportReference",
+            "audio.excerpt",
+            "audio.ab",
+            "project.read",
+            "project.save",
+            "project.saveAs",
+            "project.activateEngine",
+            "project.analyze",
+            "project.analyzeTree",
+            "song.view",
+            "song.diff",
+            "presets.search",
+            "presets.audition",
+        }
+    ),
+    "grid": _UNIVERSAL_METHODS
+    | frozenset(
+        {
+            "tracks.list",
+            "tracks.get",
+            "tracks.set",
+            "tracks.insert",
+            "tracks.delete",
+            "devices.list",
+            "devices.get",
+            "devices.set",
+            "devices.catalog",
+            "devices.insert",
+            "devices.delete",
+            "devices.replace",
+            "devices.remote.get",
+            "devices.remote.define",
+            "devices.remote.delete",
+            "chains.list",
+            "chains.set",
+            "chains.insert",
+            "parameters.list",
+            "parameters.set",
+            "modulators.list",
+            "modulators.describe",
+            "modulators.get",
+            "modulators.insert",
+            "modulators.delete",
+            "modulators.steps.set",
+            "modulators.map",
+            "modulators.unmap",
+            "grid.describe",
+            "grid.export",
+            "grid.apply",
+            "grid.probe",
+            "grid.render",
+            "audio.route",
+            "audio.capture",
+            "audio.analyze",
+            "audio.compare",
+            "transport.get",
+            "transport.set",
+            "project.read",
+            "project.save",
+            "project.saveAs",
+            "project.activateEngine",
+        }
+    ),
 }
 
 
@@ -75,7 +310,22 @@ def _check_tool_names() -> None:
         raise RuntimeError(f"method names with `_` would collide with MCP tool names: {', '.join(clashes)}")
 
 
+def _check_profiles() -> None:
+    exposed = _exposed()
+    for profile, methods in PROFILE_METHODS.items():
+        missing = sorted(methods - set(exposed))
+        if missing:
+            raise RuntimeError(f"MCP profile {profile!r} names unexposed or unknown methods: {', '.join(missing)}")
+
+
 _check_tool_names()
+_check_profiles()
+
+
+def resolve_profile(profile: str) -> str:
+    if profile not in PROFILES:
+        raise ValueError(f"Unknown MCP profile: {profile!r}. Choose one of: {', '.join(PROFILES)}.")
+    return profile
 
 
 def exists(name: str) -> bool:
@@ -242,10 +492,8 @@ def usage(name: str) -> str:
     return " ".join([name.replace(".", " "), *(f"--{f['name']}={_value_label(f)}" for f in required)])
 
 
-def _advertised(spec: ToolSpec) -> str:
-    """What the agent reads with the tool: the whole description, then the first example."""
-    example = json.dumps(spec.examples[0], ensure_ascii=False) if spec.examples[0] else ""
-    return f"{spec.description} Example arguments: {example}" if example else spec.description
+def _advertised(name: str, spec: ToolSpec) -> str:
+    return compact_description(name, spec.description)
 
 
 def _offered(name: str, schema: dict[str, Any]) -> dict[str, Any]:
@@ -254,22 +502,52 @@ def _offered(name: str, schema: dict[str, Any]) -> dict[str, Any]:
     schema = {**schema, "properties": {**properties, **shaping_schema(name)}}
     if "required" in schema:
         schema["required"] = [key for key in schema["required"] if key != "timeoutMs"]
-    return schema
+    return slim_schema(schema)
 
 
-def tools(*, read_only: bool = False, allow_local_files: bool = True) -> list[ToolView]:
-    """What an MCP client is offered: the exposed methods, the timeout left to the client, and help."""
+def _call_annotations(*, read_only: bool, allow_local_files: bool) -> Annotations:
+    if not read_only:
+        return OPEN_WORLD_EDIT
+    return EDIT if allow_local_files else READ
+
+
+def _full_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
+    shaping = shaping_schema(name)
+    if not shaping:
+        return schema
+    return {**schema, "properties": {**schema["properties"], **shaping}}
+
+
+def tools(
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+    profile: str = DEFAULT_PROFILE,
+) -> list[ToolView]:
+    selected = resolve_profile(profile)
+    allowed = PROFILE_METHODS.get(selected)
     views = [
         ToolView(
             name,
-            _advertised(spec),
+            _advertised(name, spec),
             _offered(name, spec.model.model_json_schema()),
             resolve(name, spec.annotations),
         )
         for name, spec in _exposed().items()
-        if not read_only or read_only_allowed(name, allow_local_files=allow_local_files)
+        if (allowed is None or name in allowed)
+        and (not read_only or read_only_allowed(name, allow_local_files=allow_local_files))
     ]
-    return [*views, ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ)]
+    if selected != DEFAULT_PROFILE:
+        views.append(
+            ToolView(
+                CALL_NAME,
+                CALL_DESCRIPTION,
+                CALL_SCHEMA,
+                _call_annotations(read_only=read_only, allow_local_files=allow_local_files),
+            )
+        )
+    views.append(ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ))
+    return views
 
 
 def instructions() -> str:
@@ -293,6 +571,7 @@ def help(topic: str | None = None) -> dict[str, Any]:
         "example": spec.examples[0],
         "requires": list(spec.requires),
         "readOnly": spec.read_only,
+        "inputSchema": _full_schema(topic, spec.model.model_json_schema()),
     }
 
 
