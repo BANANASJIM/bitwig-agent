@@ -53,13 +53,16 @@ def refusal(method: str, params: Mapping[str, Any]) -> call_path.Error | None:
     return call_path.check(method, params)
 
 
+ARRANGER_OVERLAP_EPS = 1e-6
+
+
 class _ArrangerClip(NamedTuple):
     position: int
     track_id: str
     track_name: str
     name: str
-    start: Decimal
-    end: Decimal
+    start: float
+    end: float
 
 
 def _arranger_clip(position: int, call: Mapping[str, Any]) -> _ArrangerClip | None:
@@ -70,10 +73,12 @@ def _arranger_clip(position: int, call: Mapping[str, Any]) -> _ArrangerClip | No
     if "start" not in to:
         return None
     track = to["track"]
-    start = Decimal(str(to["start"]))
-    return _ArrangerClip(
-        position, track["id"], track["name"], params["name"], start, start + Decimal(str(params["length"]))
-    )
+    start = float(to["start"])
+    return _ArrangerClip(position, track["id"], track["name"], params["name"], start, start + float(params["length"]))
+
+
+def _beat_range(start: float, end: float) -> str:
+    return f"{plain(Decimal(str(start)))}..{plain(Decimal(str(end)))}"
 
 
 def _overlap_refusals(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error | None]) -> None:
@@ -84,18 +89,21 @@ def _overlap_refusals(calls: Sequence[Mapping[str, Any]], refusals: list[call_pa
         clip = _arranger_clip(position, call)
         if clip is None:
             continue
-        hits = [prev for prev in seen.get(clip.track_id, ()) if prev.start < clip.end and clip.start < prev.end]
+        hits = [
+            prev
+            for prev in seen.get(clip.track_id, ())
+            if prev.start < clip.end - ARRANGER_OVERLAP_EPS and clip.start < prev.end - ARRANGER_OVERLAP_EPS
+        ]
         seen.setdefault(clip.track_id, []).append(clip)
         if hits:
             others = ", ".join(
-                f"call {prev.position + 1} ({prev.name!r}, beats {plain(prev.start)}..{plain(prev.end)})"
-                for prev in hits
+                f"call {prev.position + 1} ({prev.name!r}, beats {_beat_range(prev.start, prev.end)})" for prev in hits
             )
             refusals[position] = call_path.Error(
                 bridge_error(
                     "overlap",
                     f"Clip {clip.name!r} on track {clip.track_name!r} "
-                    f"(beats {plain(clip.start)}..{plain(clip.end)}) overlaps {others}.",
+                    f"(beats {_beat_range(clip.start, clip.end)}) overlaps {others}.",
                 ).error
             )
 

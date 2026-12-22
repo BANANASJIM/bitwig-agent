@@ -311,14 +311,15 @@ def test_batch_allows_adjacent_clips_different_tracks_and_launcher_slots():
     calls = [
         arranger_insert(EXAMPLE_TRACK, 0, 4, "Part 1"),
         arranger_insert(EXAMPLE_TRACK, 4, 4, "Part 2"),
-        arranger_insert(SECOND_TRACK, 0, 8, "Bass 1"),
+        arranger_insert(SECOND_TRACK, 0.1, 0.7, "Frac 1"),
+        arranger_insert(SECOND_TRACK, 0.7999999999999999, 1, "Frac 2"),
         {"method": "clips.insert", "params": {"to": SLOT_TARGET, "loop": {"length": 4}, "name": "Loop"}},
     ]
     host = BatchHost(["native"] * len(calls))
     envelope = batch_call(host, {"calls": calls})
     assert not isinstance(envelope, Error)
     assert envelope.result["outcome"] == "applied"
-    assert host.calls == ["clips.insert"] * 4
+    assert host.calls == ["clips.insert"] * 5
 
 
 def test_batch_combines_schema_and_overlap_refusals_under_invalid_params():
