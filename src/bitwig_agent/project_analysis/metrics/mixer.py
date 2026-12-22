@@ -41,7 +41,12 @@ def level(control: Control) -> dict[str, Any]:
 def path_db(channel: Channel, by_id: dict[str, Channel]) -> float | None:
     """The track's fader plus every enclosing group's, in dB; None when any of them is silent or unreadable."""
     total, current = 0.0, channel
+    seen: set[str] = set()
     while True:
+        track_id = current.ref["id"]
+        if track_id in seen:
+            return None
+        seen.add(track_id)
         value = db(current.volume.display)
         if value is None:
             return None
@@ -104,11 +109,12 @@ def compute(whole: Whole, params: Mapping[str, Any]) -> dict[str, Any]:
     by_id = {c.ref["id"]: c for c in song.channels}
     faders = [(c.ref, db(c.volume.display)) for c in song.channels if c.type != "Master"]
     known = [value for _, value in faders if value is not None]
-    sends: dict[str, dict[str, Any]] = {}  # by effect track id: two effect tracks may share a name
+    sends: dict[str, dict[str, Any]] = {}
     for channel in song.channels:
         for send in channel.sends:
             if send.enabled and not silent(send.control.display):
-                assert send.effect_track is not None  # tracks.get names every send's effect track
+                if send.effect_track is None:
+                    continue
                 row = sends.setdefault(send.effect_track["id"], {"effectTrack": send.effect_track, "from": []})
                 row["from"].append(
                     {

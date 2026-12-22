@@ -537,9 +537,15 @@ class Replay:
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
         self.served[method] += 1
-        entry = self._entries[_key(method, params)]
+        key = _key(method, params)
+        if key not in self._entries:
+            if self._client is None or isinstance(self._client, _NoHost):
+                raise KeyError(key)
+            fallback: dict[str, Any] = await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
+            return fallback
+        entry = self._entries[key]
         if "error" in entry:
-            if entry["error"]["reason"] == "limit_reached":  # left out of the page for its size: read it by itself
+            if entry["error"]["reason"] == "limit_reached":
                 result: dict[str, Any] = await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
                 return result
             raise BridgeError(entry["error"])
@@ -558,11 +564,18 @@ async def read_project(client: Any, include_muted: bool, inputs: frozenset[str])
         page = await client.call("project.read", params, TOOLS["project.read"].max_timeout_ms)
         for entry in page["reads"]:
             if entry["method"] in BACKBONE and entry.get("error", {}).get("reason") not in (None, "limit_reached"):
-                raise BridgeError(entry["error"])  # a page without its tracks or clips cannot be read from
+                raise BridgeError(entry["error"])
         entries += page["reads"]
         if "truncated" not in page:
             return Replay(entries, client)
-        offset = page["truncated"]["nextOffset"]
+        truncated = page["truncated"]
+        next_offset = truncated.get("nextOffset") if isinstance(truncated, dict) else None
+        if not isinstance(next_offset, int) or isinstance(next_offset, bool) or next_offset <= offset:
+            raise bridge_error(
+                "internal",
+                f"project.read truncated.nextOffset ({next_offset!r}) did not advance past {offset}.",
+            )
+        offset = next_offset
 
 
 async def from_host(

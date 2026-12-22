@@ -23,6 +23,7 @@ BASS_SHARE = 0.25
 """The bass is the lowest pitch that sounds at least this share of the bar (else the lowest pitch)."""
 MAX_CHORD_TONES = 5
 DEGREE = re.compile(r"[b#-]*[iIvV]+[o\u00b0\u00f8/+]?")
+FLAT_SPELLING = re.compile(r"\b([A-G])-(?=$|\s)")
 
 
 def weights(song: Song, start: float, end: float) -> tuple[list[float], dict[int, float]]:
@@ -86,7 +87,7 @@ def chord_row(classes: list[float], pitches: dict[int, float], length: float, so
     row: dict[str, Any] = {
         "pitchClasses": {FLAT_NAMES[pc]: round(classes[pc] / sum(classes), 3) for pc in tones},
         "bass": FLAT_NAMES[bass % 12],
-        "chord": found.pitchedCommonName,
+        "chord": FLAT_SPELLING.sub(r"\1b", found.pitchedCommonName),
     }
     if song_key is not None:
         numeral = roman.romanNumeralFromChord(found, song_key)

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from bitwig_agent.core import batch, jobs
-from bitwig_agent.core.invoke import Envelope, Error, Result, Running, invoke, wrap
+from bitwig_agent.core.invoke import Envelope, Error, Result, Running, follow_running, invoke, wrap
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.frontends import cli
 from bitwig_agent.frontends.mcp import envelope_result
@@ -340,3 +340,20 @@ def test_resume_helpers_identify_composed_runs_and_extract_allowed_args():
         "reveal": True,
         "directory": "/tmp/aud",
     }
+
+
+@pytest.mark.anyio
+async def test_jobs_poll_clamps_rpc_timeout_to_remaining_budget(clock):
+    client = Client(handle())
+    envelope = await call("jobs.get", {"id": "render:1", "timeoutMs": 2500}, client)
+    assert isinstance(envelope, Running)
+    assert [timeout_ms for _, _, timeout_ms in client.calls] == [2500, 1500, 500, 100]
+
+
+@pytest.mark.anyio
+async def test_follow_running_returns_error_envelope_on_invalid_port(monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", "99999")
+    envelope = await follow_running(Running(handle()))
+    assert isinstance(envelope, Error)
+    assert envelope.usage is True
+    assert envelope.error["code"] == "invalid_params"

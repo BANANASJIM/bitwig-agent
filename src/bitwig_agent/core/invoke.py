@@ -369,9 +369,9 @@ async def follow_running(envelope: Running, options: FollowOptions | None = None
     if target is not None:
         return await _resume_loop(target, envelope, opts)
     effective_read_only = opts.read_only or bool(getattr(opts.client, "read_only", False))
-    bridge = _select_bridge(opts.client, read_only=effective_read_only)
     follower = follow if opts.follow_job is None else opts.follow_job
     try:
+        bridge = _select_bridge(opts.client, read_only=effective_read_only)
         settled = await (
             follower(bridge, envelope.result)
             if opts.timeout_ms is None
@@ -379,4 +379,6 @@ async def follow_running(envelope: Running, options: FollowOptions | None = None
         )
     except BridgeError as exc:
         return Error(exc.error)
+    except InputError as exc:
+        return Error(bridge_error(exc.reason, str(exc), exc.next).error, usage=True)
     return wrap(settled)

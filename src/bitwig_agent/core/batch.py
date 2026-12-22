@@ -108,7 +108,14 @@ def _overlap_refusals(calls: Sequence[Mapping[str, Any]], refusals: list[call_pa
             )
 
 
-def refused(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error | None]) -> call_path.Error:
+def _call_label(call: Any) -> str:
+    if not isinstance(call, Mapping):
+        return "<invalid>"
+    method = call.get("method")
+    return method if isinstance(method, str) and method else "<missing>"
+
+
+def refused(calls: Sequence[Any], refusals: list[call_path.Error | None]) -> call_path.Error:
     failed = [(i, why.error) for i, why in enumerate(refusals) if why is not None]
     _, first = failed[0]
     reasons = {err["reason"] for _, err in failed}
@@ -116,7 +123,7 @@ def refused(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error |
         reason = "overlap"
     else:
         reason = first["reason"] if REASONS[first["reason"]] is ErrorCode.INVALID_PARAMS else "invalid_params"
-    details = "; ".join(f"Call {i + 1} ({calls[i]['method']}): {err['message']}" for i, err in failed)
+    details = "; ".join(f"Call {i + 1} ({_call_label(calls[i])}): {err['message']}" for i, err in failed)
     message = f"{len(failed)} of {len(calls)} calls refused, nothing ran. {details}"
     entries = [why.error if why is not None else NOT_REACHED for why in refusals]
     return call_path.Error(

@@ -251,10 +251,15 @@ def _median_row(rows: list[dict[str, Any]]) -> dict[str, Any]:
         values = [r[name] for r in rows if r.get(name) is not None]
         if values:
             out[name] = round(float(np.median(values)), 2)
-    if rows and "thirdOctaveDb" in rows[0]:
-        out["thirdOctaveDb"] = [round(float(v), 1) for v in np.median([r["thirdOctaveDb"] for r in rows], axis=0)]
+    third_rows = [r["thirdOctaveDb"] for r in rows if r.get("thirdOctaveDb")]
+    if third_rows:
+        width = len(third_rows[0])
+        aligned = [row for row in third_rows if len(row) == width]
+        out["thirdOctaveDb"] = [round(float(v), 1) for v in np.median(aligned, axis=0)]
+    band_rows = [r["bandShares"] for r in rows if r.get("bandShares")]
+    if band_rows:
         out["bandShares"] = {
-            name: round(float(np.median([r["bandShares"][name] for r in rows])), 4) for name in rows[0]["bandShares"]
+            name: round(float(np.median([r[name] for r in band_rows if name in r])), 4) for name in band_rows[0]
         }
     return out
 
