@@ -17,6 +17,7 @@ LEVEL = 4
 LABEL = "energy"
 DECIMALS = 6
 DEFAULT_RESOLUTION = 0.01
+BOUNDARY_EPSILON_SECONDS = 0.002
 
 
 def tempo_from_view(song: dict[str, Any], offset: float) -> TempoMap | None:
@@ -60,11 +61,13 @@ def in_range_sections(
     for section in seen["sections"]:
         by_name.setdefault(section["name"], []).append(section)
     targets = [rows[0] for name, rows in by_name.items() if name in needed and len(rows) == 1]
-    return [
-        (f"s{index}", section)
-        for index, section in enumerate(targets)
-        if tempo.seconds(float(section["endBeat"])) > 0 and tempo.seconds(float(section["startBeat"])) < duration
-    ]
+    out: list[tuple[str, dict[str, Any]]] = []
+    for index, section in enumerate(targets):
+        start_s = tempo.seconds(float(section["startBeat"]))
+        end_s = tempo.seconds(float(section["endBeat"]))
+        if end_s > start_s >= -BOUNDARY_EPSILON_SECONDS and end_s <= duration + BOUNDARY_EPSILON_SECONDS:
+            out.append((f"s{index}", section))
+    return out
 
 
 async def measure_sections(
@@ -115,8 +118,6 @@ async def _analyze_sections(
     by_tag = dict(in_range)
     measured: dict[tuple[str, float], float | None] = {}
     for row in analyzed.get("sections", ()):
-        if "startClamped" in row or "endClamped" in row:
-            continue
         sec = by_tag[row["name"]]
         measured[(str(sec["name"]), float(sec["startBeat"]))] = row["integratedLufs"]
     return EnergyReadings(sections=measured, resolution=resolution, floor=floor)

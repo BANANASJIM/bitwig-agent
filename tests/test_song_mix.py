@@ -14,7 +14,7 @@ from song_support import diff_run as run
 
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.song import diff_handler, mix, view
+from bitwig_agent.song import diff_handler, diff_mix, mix, view
 from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song.text import render
 
@@ -1142,3 +1142,50 @@ def test_track_owned_and_send_owned_automation_diff_suggest_and_export():
 def test_expanded_mix_schema_rejects_invalid_inputs(bad):
     with pytest.raises(ValidationError):
         validate_call("song.diff", {"intent": bad})
+
+
+def test_case_insensitive_db_disabled_send_unknown_fields_and_ambiguous_send_intent():
+    assert validate_call("song.diff", {"intent": {"intent": 1, "mix": {"Pad": {"volume": "-6 db"}}}})[0]
+    assert validate_call("song.diff", {"intent": {"intent": 1, "mix": {"Pad": {"volume": "-INF db"}}}})[0]
+    assert diff_mix.parse_level("-6 db") == ("db", -6.0)
+    assert diff_mix.parse_level("-INF db") == ("db", None)
+    with pytest.raises(ValueError, match="invalid dB level"):
+        diff_mix.parse_level("not-a-level")
+
+    host = RichMixHost()
+    host.sends_by_key["l"] = [
+        {
+            "ref": {"kind": "send", "track": host.tref("l"), "index": 0, "name": "A-Reverb"},
+            "value": {"value": 0.5, "display": "-6.0 dB"},
+            "enabled": False,
+            "preFader": None,
+            "effectTrack": host.tref("f"),
+        }
+    ]
+    res = diff3(
+        {
+            "mix": {
+                "Lead": {
+                    "sends": [{"name": "A-Reverb", "level": "-12 db", "enabled": False, "preFader": True}],
+                }
+            }
+        },
+        host,
+    )
+    diff_f = only(res, "L3.Lead.sends.A-Reverb")
+    assert diff_f["kind"] == "different"
+    params = diff_f["suggestion"]["calls"][0]["params"]
+    assert params["enabled"] is False
+    assert params["expect"]["enabled"] is False
+    valid(diff_f)
+    unk_f = only(res, "L3.Lead.sends.A-Reverb.unknown")
+    assert unk_f["kind"] == "unknown"
+    assert unk_f["rule"] == ["preFader"]
+
+    colliding = [
+        {"name": "S1", "effectTrack": {"name": "Reverb"}, "value": 0.5, "display": "-6.0 dB"},
+        {"name": "Reverb", "effectTrack": {"name": "Delay"}, "value": 0.4, "display": "-9.0 dB"},
+    ]
+    assert [row["name"] for row in song_intent.sends_intent(colliding)] == ["S1"]
+    assert song_intent.send_ref({"name": "Reverb", "index": 1}, colliding) == 1
+    assert song_intent.send_ref({"name": "S1", "index": 0}, colliding) == "S1"

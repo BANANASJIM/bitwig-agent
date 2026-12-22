@@ -19,6 +19,7 @@ POINT_TICK = 1 / POINT_BEAT_DIVISOR
 PARAMETER_DECIMALS = 4
 SOURCE_KINDS = ("post_fader", "pre_fader", "track_notes")
 MIDI_PATTERN = re.compile(MIDI_ID)
+DB_CASE = re.compile(r"^\s*([+-]?\d+(?:\.\d+)?)\s*dB\s*$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,12 @@ def parse_level(spec: Any) -> tuple[str, float | None]:
             return "db", float(spec["db"])
         return "value", float(spec["value"])
     if isinstance(spec, str):
-        return ("db", None) if mixer.silent(spec) else ("db", mixer.db(spec))
+        if mixer.silent(spec):
+            return "db", None
+        found = DB_CASE.match(spec)
+        if found is None:
+            raise ValueError(f"invalid dB level: {spec!r}")
+        return "db", float(found.group(1))
     numeric = float(spec)
     return ("value", numeric) if 0.0 <= numeric <= 1.0 else ("db", numeric)
 
@@ -317,6 +323,10 @@ def evaluate_send_fields(
             set_params[param_key] = mapper(entry[field_name])
             if field_name == "enabled":
                 expect_params["enabled"] = send[field_name]
+    if "value" in set_params and entry.get("enabled") is False and "enabled" not in set_params:
+        set_params["enabled"] = False
+        if send.get("enabled") is not None:
+            expect_params["enabled"] = send["enabled"]
     return issues, unknown_fields, actual_out, set_params, expect_params, tol_out
 
 
@@ -326,10 +336,10 @@ def compare_send(c: Context, at: At, id0: str, entry: dict[str, Any], send: dict
     if send.get("ref"):
         send_refs["send"] = send["ref"]
     issues, unknown_fields, actual_out, set_params, expect_params, tol_out = evaluate_send_fields(c, entry, send)
-    if unknown_fields and not issues:
+    if unknown_fields:
         c.add(
             finding(
-                id0,
+                f"{id0}.unknown" if issues else id0,
                 3,
                 "unknown",
                 path=path,
@@ -338,9 +348,9 @@ def compare_send(c: Context, at: At, id0: str, entry: dict[str, Any], send: dict
                 reason="not_read",
                 source=at.source,
                 refs=send_refs,
+                rule=unknown_fields if issues else None,
             )
         )
-        return
     if not issues:
         return
     found = finding(

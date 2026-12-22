@@ -16,7 +16,7 @@ from song_support import diff_run as run
 from bitwig_agent.analysis_tree import execute as tree_execute
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
-from bitwig_agent.song import diff_handler
+from bitwig_agent.song import diff_energy, diff_handler
 
 pytestmark = pytest.mark.usefixtures("in_process_pool")
 
@@ -164,6 +164,41 @@ def test_energy_reads_finished_analyze_tree_run_and_rejects_missing_or_conflicti
         {"audioPath": "/tmp/a.wav", "analyzeTreeRun": run_id},
         {"cacheDir": cache_dir},
         {"analyzeTreeRun": run_id, "offsetBeats": 4},
+        {"offsetBeats": 4},
     ):
         with pytest.raises(ValidationError):
             validate_call("song.diff", {"intent": {"intent": 1}, **bad})
+
+
+def test_energy_boundary_rounding_and_partial_overlap_isolation(tmp_path):
+    _, view_doc = seen(level=0)
+    view_doc["song"]["bpm"] = 127.0
+    view_doc["sections"] = [
+        {"name": "verse", "startBeat": 0.0, "endBeat": 16.0, "startBar": 1.0, "endBar": 5.0},
+        {"name": "pre", "startBeat": 16.0, "endBeat": 32.0, "startBar": 5.0, "endBar": 9.0},
+        {"name": "outro", "startBeat": 32.0, "endBeat": 48.0, "startBar": 9.0, "endBar": 13.0},
+    ]
+    view_path = tmp_path / "rounding-view.json"
+    view_path.write_text(json.dumps(view_doc), encoding="utf-8")
+
+    beats_len = 32.0
+    sec_per_beat = 60.0 / 127.0
+    frames_short = int(beats_len * sec_per_beat * RATE)
+    half = int(16.0 * sec_per_beat * RATE)
+    wav_path = tmp_path / "rounding.wav"
+    quiet = tone(half / RATE, -20.0)
+    loud = tone((frames_short - half) / RATE, -14.0)
+    sf.write(str(wav_path), np.concatenate([quiet, loud], axis=0), RATE)
+
+    doc = {
+        "intent": 1,
+        "energy": [
+            {"section": "pre", "vsSection": "verse", "deltaLu": [5.0, 7.0]},
+            {"section": "outro", "vsSection": "verse", "deltaLu": [-1.0, 1.0]},
+        ],
+    }
+    res = run(doc, viewFile=str(view_path), audioPath=str(wav_path))
+    assert [f["id"] for f in res["findings"]] == ["energy.outro-vs-verse"]
+    assert res["findings"][0]["kind"] == "unknown"
+    assert res["findings"][0]["reason"] == "not_rendered"
+    assert diff_energy.BOUNDARY_EPSILON_SECONDS > 0

@@ -500,21 +500,36 @@ def classified(
     )
 
 
+MAX_SECTION_NAME = 64
+MAX_TREE_SECTIONS = 128
+
+
+def _unique_section_name(raw: Any, index: int, used: set[str]) -> str:
+    base = str(raw).strip() or f"section-{index}"
+    name = base[:MAX_SECTION_NAME]
+    count = 1
+    while name in used:
+        count += 1
+        suffix = f"#{count}"
+        name = f"{base[: MAX_SECTION_NAME - len(suffix)]}{suffix}"
+    used.add(name)
+    return name
+
+
 def resolve_sections(song: Song, start: float, end: float, spec: Any) -> list[dict[str, Any]] | None:
     if spec is None:
         return None
     if spec == "markers":
         used: set[str] = set()
         resolved = []
-        for sec in marker_sections(crop(song, start, end)):
+        for idx, sec in enumerate(marker_sections(crop(song, start, end)), 1):
             sec_start, sec_end = beats(sec)
-            base = str(sec.name)
-            name, count = base, 1
-            while name in used:
-                count += 1
-                name = f"{base}#{count}"
-            used.add(name)
-            resolved.append({"name": name, "start": sec_start, "end": sec_end})
+            resolved.append({"name": _unique_section_name(sec.name, idx, used), "start": sec_start, "end": sec_end})
+        if len(resolved) > MAX_TREE_SECTIONS:
+            raise bridge_error(
+                "invalid_params",
+                f'sections="markers" resolved {len(resolved)} sections; at most {MAX_TREE_SECTIONS} are supported.',
+            )
         return resolved
     resolved = []
     for item in spec:

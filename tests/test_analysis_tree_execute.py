@@ -1239,3 +1239,27 @@ def test_sections_markers_uses_project_cue_markers_with_single_render_and_valida
     ):
         with pytest.raises(ValidationError):
             validate_call("project.analyzeTree", bad)
+
+
+def test_sections_markers_normalizes_empty_long_names_and_rejects_over_cap_before_render(tmp_path):
+    long_name = "L" * 70
+    markers = [
+        {"ref": {"kind": "marker", "index": 0, "name": "   ", "beat": 0}, "name": "   ", "beat": 0},
+        {"ref": {"kind": "marker", "index": 1, "name": long_name, "beat": 2}, "name": long_name, "beat": 2},
+        {"ref": {"kind": "marker", "index": 2, "name": long_name, "beat": 4}, "name": long_name, "beat": 4},
+    ]
+    host = ReturnSectionHost(tmp_path, markers=markers)
+    _, res = run(tmp_path, host, modes=["loudness"], sections="markers")
+    names = [s["name"] for s in res["sections"]]
+    assert names[0] == "section-1"
+    assert all(1 <= len(n) <= 64 for n in names)
+    assert len(set(names)) == 3
+
+    too_many = [
+        {"ref": {"kind": "marker", "index": i, "name": f"M{i}", "beat": i * 0.05}, "name": f"M{i}", "beat": i * 0.05}
+        for i in range(130)
+    ]
+    crowded = ReturnSectionHost(tmp_path, markers=too_many)
+    with pytest.raises(BridgeError, match="at most 128"):
+        run(tmp_path, crowded, modes=["loudness"], sections="markers")
+    assert crowded.exports == []

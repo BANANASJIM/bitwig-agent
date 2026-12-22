@@ -142,7 +142,7 @@ INTENT_VERSION = 1
 BAR_KEY = re.compile(r"^-?\d{1,5}(-\d{1,5})?$")
 PITCH_NAME = re.compile(r"^[A-G](#|b)?-?\d$")
 KEY_SPEC = re.compile(r"^[A-G](#|b)?:[a-z_]+$")
-DB_STRING = re.compile(r"^[ \t]*(?:[+-]?\d+(?:\.\d+)?|-[ \t]*(?:inf|∞))[ \t]*dB[ \t]*$", re.IGNORECASE)
+DB_STRING = re.compile(r"^[ \t]*(?:[+-]?\d+(?:\.\d+)?|-[ \t]*(?:[iI][nN][fF]|∞))[ \t]*[dD][bB][ \t]*$")
 SECTION_BARS = BAR_KEY
 MAX_INTENT_ENTRIES = 4096
 
@@ -490,8 +490,8 @@ class SongDiffArgs(StatusArgs):
             raise ValueError("audioPath and analyzeTreeRun are mutually exclusive")
         if self.cacheDir is not None and self.analyzeTreeRun is None:
             raise ValueError("cacheDir requires analyzeTreeRun")
-        if self.offsetBeats is not None and self.analyzeTreeRun is not None:
-            raise ValueError("offsetBeats applies only to audioPath")
+        if self.offsetBeats is not None and self.audioPath is None:
+            raise ValueError("offsetBeats requires audioPath")
         return self
 
 

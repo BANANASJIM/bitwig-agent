@@ -157,11 +157,15 @@ def level_intent(control: dict[str, Any]) -> dict[str, float] | float | None:
     return None
 
 
+def _send_match_count(sends: list[dict[str, Any]], key: str) -> int:
+    return sum(s.get("name") == key or (s.get("effectTrack") or {}).get("name") == key for s in sends)
+
+
 def sends_intent(sends: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out = []
     for send in sends:
         name = send.get("name")
-        if not name:
+        if not isinstance(name, str) or not name or _send_match_count(sends, name) != 1:
             continue
         item: dict[str, Any] = {"name": name}
         if (level := level_intent(send)) is not None:
@@ -192,7 +196,7 @@ def sidechains_intent(chain: list[dict[str, Any]], ambiguous: set[str]) -> list[
 
 def send_ref(owner: dict[str, Any], sends: list[dict[str, Any]]) -> str | int:
     name = owner.get("name")
-    if isinstance(name, str) and sum(s.get("name") == name for s in sends) == 1:
+    if isinstance(name, str) and _send_match_count(sends, name) == 1:
         return name
     return int(owner["index"])
 
