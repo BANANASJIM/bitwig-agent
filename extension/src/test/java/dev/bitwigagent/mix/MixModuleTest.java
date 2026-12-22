@@ -72,7 +72,7 @@ public final class MixModuleTest {
         assertEquals(Refs.controls(HostFixture.track(HostFixture.A)), closed.get("controls"));
         List<String> ids = List.of("midi/1/cc/74", "midi/2/pitchBend");
         String[] asked = {null};
-        RuntimeException[] fault = {null};
+        Throwable[] fault = {null};
         AutomationModule.Access lanes = new AutomationModule.Access() {
             @Override
             public void execute(Runnable work) {
@@ -127,7 +127,8 @@ public final class MixModuleTest {
             public List<String> midiLanes(Object proxy, String trackId, Runnable check) {
                 check.run();
                 asked[0] = trackId;
-                if (fault[0] != null) throw fault[0];
+                if (fault[0] instanceof RuntimeException) throw (RuntimeException) fault[0];
+                if (fault[0] instanceof Error) throw (Error) fault[0];
                 return ids;
             }
         };
@@ -152,6 +153,10 @@ public final class MixModuleTest {
         HostOperation moved = f.submit(f.services.mix(lanes), "tracks.get", HostFixture.targeting(HostFixture.A));
         f.drain();
         assertRpcError("target_changed", moved);
+        fault[0] = new AssertionError("native midiLanes error");
+        HostOperation failedError = f.submit(f.services.mix(lanes), "tracks.get", HostFixture.targeting(HostFixture.A));
+        f.drain();
+        assertRpcError("internal", failedError);
     }
 
     @Test

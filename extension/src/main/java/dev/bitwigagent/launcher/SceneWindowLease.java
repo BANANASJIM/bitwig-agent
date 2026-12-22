@@ -8,6 +8,8 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.TrackWindow;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 /**
  * The scrollable scene window, held by every operation that addresses slot or scene proxies. Holders share a window
@@ -36,11 +38,14 @@ public final class SceneWindowLease {
         }
     }
 
-    /** Whether {@code operation} could hold the window at {@code position} now. */
     boolean admits(HostOperation operation, int position, boolean wantExclusive) {
+        return admits(operation, () -> position, wantExclusive);
+    }
+
+    private boolean admits(HostOperation operation, IntSupplier position, boolean wantExclusive) {
         prune();
         if (holders.isEmpty() || holders.size() == 1 && holders.get(0) == operation) return true;
-        return !exclusive && !wantExclusive && offset == position;
+        return !exclusive && !wantExclusive && offset == position.getAsInt();
     }
 
     private void acquire(HostOperation operation, int position, boolean wantExclusive) {
@@ -53,16 +58,18 @@ public final class SceneWindowLease {
         exclusive |= wantExclusive;
     }
 
-    /**
-     * Holds the window for {@code operation}, scrolled to {@code position} and settled, then runs {@code ready}. A
-     * write facing another position is refused as busy; a read ({@code wait}) waits for the lease until its deadline.
-     */
     public void enter(HostOperation operation, int position, boolean wantExclusive, boolean wait, Runnable ready) {
+        enter(operation, () -> position, wantExclusive, wait, offset -> ready.run());
+    }
+
+    public void enter(
+            HostOperation operation, IntSupplier position, boolean wantExclusive, boolean wait, IntConsumer ready) {
         if (!window.observed() || !window.scenesObserved())
             throw Errors.notApplied(Reason.NOT_READY, "Scene bank has not reported its size yet.");
         if (!wait) {
-            acquire(operation, position, wantExclusive);
-            scroll(operation, position, ready);
+            int target = position.getAsInt();
+            acquire(operation, target, wantExclusive);
+            scroll(operation, target, () -> ready.accept(target));
             return;
         }
         scheduler.poll(
@@ -70,8 +77,9 @@ public final class SceneWindowLease {
                 scheduler.deadlineUntil(operation),
                 () -> admits(operation, position, wantExclusive),
                 () -> {
-                    acquire(operation, position, wantExclusive);
-                    scroll(operation, position, ready);
+                    int target = position.getAsInt();
+                    acquire(operation, target, wantExclusive);
+                    scroll(operation, target, () -> ready.accept(target));
                 },
                 () -> {
                     throw Errors.notApplied(

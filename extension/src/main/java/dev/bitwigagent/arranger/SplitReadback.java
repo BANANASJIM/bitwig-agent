@@ -2,6 +2,8 @@ package dev.bitwigagent.arranger;
 
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Reason;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -36,29 +38,27 @@ public final class SplitReadback {
         return out;
     }
 
-    /**
-     * The indexes of {@code spans} ({start, end} of each clip) in time order, when they cover [{@code start}, {@code
-     * end}) end to end; unknown otherwise.
-     */
     public static int[] tiling(List<double[]> spans, double start, double end) {
+        Integer[] order = new Integer[spans.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        Arrays.sort(
+                order,
+                Comparator.comparingDouble((Integer i) -> spans.get(i)[0]).thenComparingDouble(i -> spans.get(i)[1]));
         int[] out = new int[spans.size()];
         double edge = start;
         for (int i = 0; i < out.length; i++) {
-            out[i] = starting(spans, edge);
-            if (out[i] < 0)
+            int index = order[i];
+            double[] span = spans.get(index);
+            if (Math.abs(span[0] - edge) > ArrangerNotes.EPS)
                 throw Errors.unknown(
                         Reason.READBACK_MISMATCH, "No clip starts at " + edge + " inside the sliced clip's span.");
-            edge = spans.get(out[i])[1];
+            out[i] = index;
+            edge = span[1];
         }
         if (Math.abs(edge - end) > ArrangerNotes.EPS)
             throw Errors.unknown(
                     Reason.READBACK_MISMATCH, "The slices end at " + edge + ", not at the clip's end " + end + ".");
         return out;
-    }
-
-    private static int starting(List<double[]> spans, double from) {
-        for (int i = 0; i < spans.size(); i++) if (Math.abs(spans.get(i)[0] - from) <= ArrangerNotes.EPS) return i;
-        return -1;
     }
 
     private static int spanning(List<double[]> spans, double from, double to) {

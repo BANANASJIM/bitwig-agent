@@ -1,5 +1,6 @@
 package dev.bitwigagent.device;
 
+import com.google.gson.JsonObject;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
@@ -37,11 +38,11 @@ public final class NativeRemoteValues implements RemoteModule.NativeValues {
             Consumer<RuntimeException> failed) {
         try {
             GridRemotePageWriter.Access access = pages.get(op);
+            JsonObject ref = device.ref();
             chains.async(
                     op,
-                    device.ref(),
-                    walk -> done.accept(
-                            held(access, walk.a, walk.owner(device.ref()), page, pageName, pageCount, slot)),
+                    ref,
+                    walk -> done.accept(held(access, walk.a, walk.owner(ref), page, pageName, pageCount, slot)),
                     error -> unavailable(error, done, failed));
         } catch (RpcException error) {
             unavailable(error, done, failed);

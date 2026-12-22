@@ -1173,7 +1173,7 @@ public final class MixModule implements HostModule {
                 }
                 found = null;
                 skipped = error;
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, error);
                 return;
             }

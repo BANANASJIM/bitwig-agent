@@ -494,4 +494,41 @@ public final class LauncherModuleTest {
         assertRpcError("target_changed", f.startAndDrain("launcher.returnToArrangement", p));
         assertEquals(0, f.playbackDispatches);
     }
+
+    @Test
+    void allRefusesDispatchWhenAnyTrackStopStateIsUnobserved() {
+        LauncherFake f = new LauncherFake();
+        playing(f);
+        FakeHost action = stopAllAction(f);
+        f.services.launcherState().stopReady[0] = false;
+        assertRpcError("not_ready", f.startAndDrain("launcher.stop", all()));
+        assertEquals(0, action.calls("invoke"));
+        assertRpcError("not_ready", f.startAndDrain("launcher.returnToArrangement", all()));
+        assertEquals(0, f.base.transport.calls("returnToArrangement"));
+    }
+
+    @Test
+    void launcherListRecomputesOffsetAndCountAfterConcurrentSceneDelete() {
+        LauncherFake f = new LauncherFake();
+        f.scenes = 40;
+        f.clampScrollOnDelete = true;
+        f.clampScroll = true;
+        f.scrollEchoMs = 20;
+        occupy(f, 33, "Hook");
+
+        JsonObject deleteParams = new JsonObject();
+        deleteParams.add("target", f.scene(39));
+        HostOperation delete = f.start("scenes.delete", deleteParams);
+        assertFalse(delete.result.isDone());
+        HostOperation list = f.start("launcher.list", listFrom(f, 32));
+
+        f.drain(delete);
+        assertEquals("applied", delete.result.join().get("outcome").getAsString());
+        f.drain(list);
+        JsonObject out = list.result.join();
+        assertTrue(out.get("complete").getAsBoolean());
+        assertEquals(7, out.getAsJsonArray("slots").size());
+        assertEquals(f.clip(33), row(out, 1).get("clip"));
+        assertEquals(23, f.bankOffset);
+    }
 }

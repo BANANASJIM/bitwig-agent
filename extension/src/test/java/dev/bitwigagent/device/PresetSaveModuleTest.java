@@ -279,5 +279,31 @@ public final class PresetSaveModuleTest {
                 "presets.save",
                 save(f.device(0, "Polymer"), folder.resolve("Sync.bwpreset"))));
         assertUnknown("internal", failed);
+
+        java.util.List<Runnable> errDeferred = new java.util.ArrayList<>();
+        PresetSaveModule.Access endedError = wrapped(errDeferred::add, () -> {
+            throw new AssertionError("ended assertion error");
+        });
+        HostOperation opErr = f.submit(
+                f.services.presetSave(endedError),
+                "presets.save",
+                save(f.device(0, "Polymer"), folder.resolve("Err.bwpreset")));
+        f.host.next();
+        f.host.next();
+        assertEquals(1, errDeferred.size());
+        errDeferred.remove(0).run();
+        f.finishOrError(opErr);
+        assertUnknown("internal", opErr);
+
+        PresetSaveModule.Access syncErr = wrapped(
+                work -> {
+                    throw new AssertionError("queue assertion error");
+                },
+                () -> false);
+        HostOperation failedErr = f.finishOrError(f.submit(
+                f.services.presetSave(syncErr),
+                "presets.save",
+                save(f.device(0, "Polymer"), folder.resolve("SyncErr.bwpreset"))));
+        assertUnknown("internal", failedErr);
     }
 }

@@ -465,6 +465,47 @@ public final class ProjectModuleTest {
     }
 
     @Test
+    void saveUnmarkedReleasesHoldBeforeSchedulingASingleCompletion() throws IOException {
+        Sim backup = new Sim();
+        Path folder = backup.openProject("Song");
+        backup.file = Files.write(
+                Files.createDirectories(folder.resolve("auto-backups/Song")).resolve("Song [1].bwproject"),
+                new byte[] {1});
+        HostOperation op = backup.fixture.submit(
+                backup.module, "project.save", new JsonObject(), backup.fixture.tasks.after(5000));
+        boolean[] releasedAtCompletion = {false};
+        op.result.whenComplete(
+                (result, error) -> releasedAtCompletion[0] = backup.holds().isEmpty());
+        backup.fixture.next();
+        assertEquals(1, backup.holds().size());
+        assertEquals(1, backup.document.size());
+        backup.document.removeFirst().run();
+        assertTrue(backup.holds().isEmpty());
+        assertEquals(1, backup.fixture.tasks.size());
+        backup.fixture.next();
+        assertTrue(backup.fixture.tasks.isEmpty());
+        assertTrue(releasedAtCompletion[0]);
+        JsonObject warned = assertOutcome("already_matched", op);
+        assertTrue(warned.get("warnings").toString().contains("auto-backups"));
+
+        Sim untitled = new Sim();
+        HostOperation untitledOp = untitled.fixture.submit(
+                untitled.module, "project.save", new JsonObject(), untitled.fixture.tasks.after(5000));
+        boolean[] untitledReleased = {false};
+        untitledOp.result.whenComplete(
+                (result, error) -> untitledReleased[0] = untitled.holds().isEmpty());
+        untitled.fixture.next();
+        untitled.document.removeFirst().run();
+        assertTrue(untitled.holds().isEmpty());
+        assertEquals(1, untitled.fixture.tasks.size());
+        untitled.fixture.next();
+        assertTrue(untitled.fixture.tasks.isEmpty());
+        assertTrue(untitledReleased[0]);
+        JsonObject nothing = assertOutcome("already_matched", untitledOp);
+        assertFalse(nothing.has("warnings"));
+    }
+
+    @Test
     void collectRefusesWhatWouldOpenADialogOrMoveTheProject() throws IOException {
         Sim untitled = new Sim();
         RpcException error = assertRpcError("invalid_target", untitled.collect("{\"external\":true}"));

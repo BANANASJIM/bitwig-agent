@@ -1679,4 +1679,59 @@ public final class ModulatorEditorTest {
                 ModulatorEditor.MapRequest.parse(HostBridge.checkSchema(HostFixture.SPECS, "modulators.unmap", q), true)
                         .expected);
     }
+
+    @Test
+    void documentThreadErrorsInMapDeleteAndInsertReachFailCallback() {
+        Env mapEnv = new Env();
+        int[] mapDispatched = {0};
+        Outcome mapOut = new Outcome();
+        mapEnv.editor.map(
+                mapEnv.source,
+                mapEnv.device,
+                null,
+                mapEnv.map(mapEnv.random, mapEnv.decay, "\"amount\":0.5", false),
+                () -> {
+                    if (mapDispatched[0] > 0) throw new AssertionError("map verify error");
+                },
+                () -> mapDispatched[0]++,
+                v -> mapOut.value = v,
+                e -> mapOut.error = e);
+        mapEnv.f.run();
+        assertInstanceOf(AssertionError.class, mapOut.error);
+
+        Env deleteEnv = new Env();
+        int[] deleteDispatched = {0};
+        Outcome deleteOut = new Outcome();
+        deleteEnv.editor.delete(
+                deleteEnv.source,
+                deleteEnv.device,
+                RANDOM,
+                "Random",
+                () -> {
+                    if (deleteDispatched[0] > 0) throw new AssertionError("delete verify error");
+                },
+                () -> deleteDispatched[0]++,
+                v -> deleteOut.value = v,
+                e -> deleteOut.error = e);
+        deleteEnv.f.run();
+        assertInstanceOf(AssertionError.class, deleteOut.error);
+
+        Env insertEnv = new Env();
+        int[] insertDispatched = {0};
+        Outcome insertOut = new Outcome();
+        insertEnv.editor.insert(
+                insertEnv.source,
+                insertEnv.device,
+                RANDOM_TYPE,
+                "Random",
+                () -> {
+                    if (insertDispatched[0] > 0) throw new AssertionError("insert verify error");
+                },
+                () -> insertDispatched[0]++,
+                v -> insertOut.value = v,
+                e -> insertOut.error = e);
+        insertEnv.f.pendingSettle.accept(null);
+        insertEnv.f.run();
+        assertInstanceOf(AssertionError.class, insertOut.error);
+    }
 }

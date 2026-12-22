@@ -213,6 +213,30 @@ public final class RenderModuleTest {
     }
 
     @Test
+    void settleReplacesExistingTargetOnlyWhenOverwriteIsTrue() throws IOException {
+        Path dir = temp("bwa-render-overwrite");
+        Path existing = wav(dir.resolve("Mix.wav"), 1, 2, 48000, 24, 50);
+        RenderPlan plan = RenderPlan.export(dir, "Mix", 1, List.of("wav"), true);
+        plan.stage();
+        Path staged = Path.of(plan.basePaths()[0] + ".wav");
+        byte[] replacement = Files.readAllBytes(wav(staged, 1, 2, 48000, 24, 200));
+        RenderPlan.Settled settled = plan.settle(24, 48000, true);
+        assertTrue(settled.verified);
+        assertEquals(List.of(existing.toString()), settled.moved);
+        assertNull(settled.stagingLeft);
+        assertArrayEquals(replacement, Files.readAllBytes(existing));
+
+        RenderPlan noOverwrite = RenderPlan.export(dir, "Mix", 1, List.of("wav"), true);
+        noOverwrite.stage();
+        wav(Path.of(noOverwrite.basePaths()[0] + ".wav"), 1, 2, 48000, 24, 300);
+        RenderPlan.Settled refused = noOverwrite.settle(24, 48000, false);
+        assertFalse(refused.verified);
+        assertEquals(Reason.TARGET_EXISTS, refused.reason);
+        assertTrue(refused.moved.isEmpty());
+        assertArrayEquals(replacement, Files.readAllBytes(existing));
+    }
+
+    @Test
     void headersAreCheckedNotJustFiles() throws IOException {
         Path dir = temp("bwa-render-headers");
         ProjectSaveAsPlan.Stat none = ProjectSaveAsPlan.Stat.of(dir.resolve("none"));

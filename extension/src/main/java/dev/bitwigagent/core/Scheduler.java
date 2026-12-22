@@ -64,8 +64,12 @@ public final class Scheduler implements AutoCloseable {
 
     public boolean post(Runnable task, long delayMs) {
         if (closed) return false;
-        host.scheduleTask(task, delayMs);
-        return true;
+        try {
+            host.scheduleTask(task, delayMs);
+            return true;
+        } catch (RuntimeException failed) {
+            return false;
+        }
     }
 
     public void fail(HostOperation operation, Throwable failure) {

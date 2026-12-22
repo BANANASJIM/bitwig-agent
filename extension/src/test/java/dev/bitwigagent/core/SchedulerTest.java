@@ -229,4 +229,15 @@ public final class SchedulerTest {
         HostOperation alreadyExpired = new HostOperation(tasks.now());
         assertThrows(RpcException.class, () -> scheduler.await(alreadyExpired, () -> false, () -> fail("never done")));
     }
+
+    @Test
+    void postReturnsFalseAndFailFallsBackDirectWhenHostScheduleThrows() {
+        host.on("scheduleTask", args -> {
+            throw new IllegalStateException("host torn down");
+        });
+        assertFalse(scheduler.post(() -> fail("must not schedule"), 0));
+        HostOperation op = new HostOperation(tasks.after(1000));
+        scheduler.fail(op, Errors.notApplied(Reason.INTERNAL, "teardown failure"));
+        assertRpcError("internal", op);
+    }
 }
