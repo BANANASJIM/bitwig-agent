@@ -1,8 +1,13 @@
 import ast
+import asyncio
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
+
+from bitwig_agent.core import views
+from bitwig_agent.song import view as song_view
 
 PROTOCOL = Path(__file__).resolve().parents[1] / "src" / "bitwig_agent" / "protocol"
 OWN = "bitwig_agent.protocol"
@@ -111,3 +116,16 @@ def _find_cycles(edges: dict[str, set[str]]) -> list[list[str]]:
 
 def test_core_has_no_top_level_import_cycles():
     assert _find_cycles(_core_import_edges()) == []
+
+
+def test_views_cache_returns_isolated_copies_and_view_hash_for_rejects_mix_level():
+    first_help = views.help("tracks.set")
+    first_help["inputSchema"]["properties"]["target"]["poisoned"] = True
+    assert "poisoned" not in views.help("tracks.set")["inputSchema"]["properties"]["target"]
+
+    first_tools = views.tools(profile="compact")
+    first_tools[0].input_schema["poisoned"] = True
+    assert "poisoned" not in views.tools(profile="compact")[0].input_schema
+
+    with pytest.raises(ValueError, match="below mix"):
+        asyncio.run(song_view.view_hash_for(cast(Any, None), None, 1000, {"level": 3}))

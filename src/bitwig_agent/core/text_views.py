@@ -11,25 +11,17 @@ WarningFn = Callable[[dict[str, Any]], tuple[dict[str, str], ...]]
 
 
 def _lazy_renderer(module_path: str, attr: str) -> Renderer:
-    resolved: Renderer | None = None
-
     def call(result: dict[str, Any]) -> str:
-        nonlocal resolved
-        if resolved is None:
-            resolved = getattr(importlib.import_module(module_path), attr)
-        return resolved(result)
+        target: Renderer = getattr(importlib.import_module(module_path), attr)
+        return target(result)
 
     return call
 
 
 def _lazy_warnings(module_path: str, attr: str) -> WarningFn:
-    resolved: WarningFn | None = None
-
     def call(result: dict[str, Any]) -> tuple[dict[str, str], ...]:
-        nonlocal resolved
-        if resolved is None:
-            resolved = getattr(importlib.import_module(module_path), attr)
-        return resolved(result)
+        target: WarningFn = getattr(importlib.import_module(module_path), attr)
+        return target(result)
 
     return call
 

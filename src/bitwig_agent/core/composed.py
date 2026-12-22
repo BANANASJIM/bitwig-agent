@@ -13,13 +13,9 @@ Handler = Callable[[Any, dict[str, Any], int], Coroutine[Any, Any, dict[str, Any
 
 
 def _lazy(module_path: str, attr: str) -> Handler:
-    resolved: Handler | None = None
-
     async def call(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-        nonlocal resolved
-        if resolved is None:
-            resolved = getattr(importlib.import_module(module_path), attr)
-        return await resolved(client, args, timeout_ms)
+        target: Handler = getattr(importlib.import_module(module_path), attr)
+        return await target(client, args, timeout_ms)
 
     return call
 

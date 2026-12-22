@@ -420,12 +420,18 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     listed = await _safe_call(client, "tracks.list", timeout_ms, read_errors)
 
     compare_to = args.get("compareTo") if isinstance(args.get("compareTo"), str) else None
-    (meters, meters_error), audio_route, recent_diagnostics, offline_levels = await asyncio.gather(
-        _read_meters(client, window_ms, timeout_ms),
-        _audio_route_status(client, timeout_ms),
-        _diagnostics_events(client, since_seconds, timeout_ms, status=status),
-        _read_offline_levels(compare_to),
-    )
+    meters_task = asyncio.create_task(_read_meters(client, window_ms, timeout_ms))
+    route_task = asyncio.create_task(_audio_route_status(client, timeout_ms))
+    diag_task = asyncio.create_task(_diagnostics_events(client, since_seconds, timeout_ms, status=status))
+    offline_task = asyncio.create_task(_read_offline_levels(compare_to))
+    pending: tuple[asyncio.Task[Any], ...] = (meters_task, route_task, diag_task, offline_task)
+    try:
+        (meters, meters_error), audio_route, recent_diagnostics, offline_levels = await asyncio.gather(*pending)
+    except BaseException:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        raise
 
     tracks = list(listed.get("tracks") or [])
     master_row = _master_track(tracks)

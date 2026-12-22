@@ -78,11 +78,14 @@ async def view_hash_for(
     timeout_ms: int,
     args: dict[str, Any] | None = None,
 ) -> str:
+    options = {} if args is None else args
+    if options.get("level", 1) >= MIX_LEVEL:
+        raise ValueError("view_hash_for supports levels below mix")
     reads = _base_reads(song)
     reads["project.key.get"] += 1
     declared, gap = await _read_declared_key(client, timeout_ms)
     reading = Reading(song, declared, gap, summary(reads), {})
-    return str(build(reading, {} if args is None else args)["source"]["viewHash"])
+    return str(build(reading, options)["source"]["viewHash"])
 
 
 async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -13,7 +14,7 @@ from bitwig_agent import playback_check
 from bitwig_agent.audio import analysis as audio_analysis
 from bitwig_agent.core import views
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
 
 pytestmark = pytest.mark.anyio
@@ -532,3 +533,23 @@ async def test_playback_check_reuses_status_for_diagnostics_and_decodes_stereo_c
     assert result["offlineComparison"]["matchesLiveMaster"] is True
     assert len(result["recentDiagnostics"]) == 1
     assert "host_diagnostics_errors" in [f["cause"] for f in result["diagnosis"]]
+
+
+async def test_playback_check_cancels_sibling_tasks_when_compare_to_fails(monkeypatch, tmp_path):
+    cancelled = False
+
+    async def slow_route(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        nonlocal cancelled
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        return {"mode": "status", "silent": False, "links": []}
+
+    monkeypatch.setattr(playback_check.live, "route", slow_route)
+    monkeypatch.setattr(playback_check, "diagnostics", lambda *a, **kw: asyncio.sleep(0, result={"events": []}))
+
+    with pytest.raises(BridgeError):
+        await playback_check.check(FakePlaybackClient(), {"compareTo": str(tmp_path / "missing.wav")}, 5000)
+    assert cancelled is True

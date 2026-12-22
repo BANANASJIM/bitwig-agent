@@ -564,14 +564,22 @@ def _call_annotations(*, read_only: bool, allow_local_files: bool) -> Annotation
     return EDIT if allow_local_files else READ
 
 
+def _clone_json(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _clone_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clone_json(item) for item in value]
+    return value
+
+
 def _full_schema(name: str, schema: dict[str, Any], *, include_timeout: bool = True) -> dict[str, Any]:
-    properties = dict(schema["properties"])
+    result: dict[str, Any] = _clone_json(schema)
+    properties = result["properties"]
     if not include_timeout:
         properties.pop("timeoutMs", None)
     shaping = shaping_schema(name)
     if shaping:
-        properties.update(shaping)
-    result = {**schema, "properties": properties}
+        properties.update(_clone_json(shaping))
     if not include_timeout and "required" in result:
         result["required"] = [key for key in result["required"] if key != "timeoutMs"]
     return result
@@ -607,7 +615,7 @@ def tools(
         built.append(ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ))
         cached = tuple(built)
         _tools_cache[cache_key] = cached
-    return list(cached)
+    return [ToolView(view.name, view.description, _clone_json(view.input_schema), view.annotations) for view in cached]
 
 
 def instructions() -> str:
