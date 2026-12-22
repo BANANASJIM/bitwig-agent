@@ -87,7 +87,7 @@ Controller missing? See [troubleshooting](https://github.com/BANANASJIM/bitwig-a
 - **pipx or Arch Linux** — `bitwig-agent-install --mcp-config`
 - **Homebrew** — `"$prefix/bin/bitwig-agent-install" --mcp-config`
 
-Paste the printed JSON into your client's MCP configuration. The command only prints; it changes no settings. Pass `--profile=compact|core|mix|grid` (or `BITWIG_AGENT_MCP_PROFILE`) to keep the MCP tool list under 128 tools with a generic `call` tool, and `--read-only` to hide and refuse mutating tools. Agents that use a shell can call `bitwig-agent` directly.
+Paste the printed JSON into your client's MCP configuration. The command only prints; it changes no settings. To shrink the MCP tool list under 128 tools with a generic `call` tool, add `--profile=compact|core|mix|grid` (or set `BITWIG_AGENT_MCP_PROFILE`) to the MCP server `args` (`bitwig-agent-mcp` / `python -m bitwig_agent.frontends.mcp`), and add `--read-only` to hide and refuse mutating tools. Agents that use a shell can call `bitwig-agent` directly.
 
 ## How it works
 
@@ -106,7 +106,7 @@ bitwig-agent tracks list --format=tsv --fields=ref.id,name
 
 The last command prints a table of track IDs and names. The CLI defaults to JSON on stdout, sends errors and warnings to stderr and uses stable exit codes; pass `--read-only` to refuse mutating calls before opening TCP, or `--wait` before the subcommand to follow running jobs until completion instead of exiting 4. See the [command line guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#the-command-line).
 
-From Python, use the thin public API (`bitwig_agent.connect(read_only=...)`, `bw.batcher()`, `bitwig_agent.validate_batch`):
+From Python (install `bitwig-agent` into your script's Python environment, e.g. `pip install bitwig-agent`, rather than an isolated `pipx` tool env), use the thin public API (`bitwig_agent.connect(read_only=...)`, `bw.batcher()`, `bitwig_agent.validate_batch`):
 
 ```python
 import bitwig_agent
