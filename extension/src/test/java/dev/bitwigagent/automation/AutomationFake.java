@@ -330,15 +330,14 @@ final class AutomationFake implements AutomationModule.Access {
         }
     }
 
-    /** The track's native lanes in Bitwig's order, the native parameter each candidate ref resolves to and each root device's. */
     final List<TrackLane> trackLanes = new ArrayList<>();
 
     final Map<JsonObject, Object> candidateParameters = new HashMap<>();
     final Map<Object, String> deviceParameters = new IdentityHashMap<>();
+    final Map<Object, JsonObject> deviceOwners = new IdentityHashMap<>();
     List<AutomationModule.Target> lastCandidates;
     List<DeviceSources.Source> lastDevices;
     RuntimeException lanesFault;
-    /** Runs inside the native pass of lanes(), after its check. */
     Runnable duringLanes = () -> {};
 
     @Override
@@ -356,12 +355,17 @@ final class AutomationFake implements AutomationModule.Access {
         List<AutomationModule.Listed> out = new ArrayList<>();
         for (TrackLane lane : trackLanes) {
             int candidate = -1;
-            for (int i = 0; i < candidates.size() && candidate < 0; i++) // the first candidate of a parameter wins
-            if (candidateParameters.get(candidates.get(i).ref) == lane.parameter) candidate = i;
+            for (int i = 0; i < candidates.size() && candidate < 0; i++)
+                if (candidateParameters.get(candidates.get(i).ref) == lane.parameter) candidate = i;
             String deviceId = deviceParameters.get(lane.parameter);
+            JsonObject owner = deviceId == null
+                    ? null
+                    : deviceOwners.getOrDefault(
+                            lane.parameter,
+                            devices.isEmpty() ? null : devices.get(0).ref());
             out.add(new AutomationModule.Listed(
                     candidate,
-                    deviceId == null || devices.isEmpty() ? null : devices.get(0),
+                    owner,
                     deviceId,
                     lane.name,
                     lane.count(),

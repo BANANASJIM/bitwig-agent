@@ -4,6 +4,7 @@ import static dev.bitwigagent.RpcAssert.*;
 import static dev.bitwigagent.TestJson.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.bitwig.extension.controller.api.TrackBankContentFilter;
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.TestServices;
@@ -327,6 +328,26 @@ public final class ArrangerModuleTest {
         JsonObject result = x.call("arranger.list", new JsonObject());
         assertEquals(0, x.lane.lists, "group, effect and master tracks have no main clip lane");
         assertEquals(0, result.getAsJsonArray("clips").size());
+    }
+
+    @Test
+    void listWithoutATargetIncludesChildTracksInsideAFoldedGroup() {
+        Fixture x = new Fixture("Group");
+        assertEquals(TrackBankContentFilter.ALL_CHANNELS, x.f.base.contentFilter);
+        x.f.base.tracks[0].child("isGroup").data = true;
+        x.f.base.tracks[0].child("isGroupExpanded").data = false;
+        x.f.trackCount = 2;
+        x.f.trackItems = 2;
+        x.f.base.tracks[1].child("trackType").data = "Instrument";
+        x.f.base.tracks[1].child("createParentTrack").child("exists").data = true;
+        x.f.base.tracks[1].child("createParentTrack").child("channelId").data = x.f.trackId;
+        JsonObject result = x.call("arranger.list", new JsonObject());
+        assertEquals(1, x.lane.lists);
+        assertEquals(1, result.get("count").getAsInt());
+        JsonObject clipRef =
+                result.getAsJsonArray("clips").get(0).getAsJsonObject().getAsJsonObject("ref");
+        assertEquals(
+                x.f.secondTrackId, clipRef.getAsJsonObject("track").get("id").getAsString());
     }
 
     @Test
