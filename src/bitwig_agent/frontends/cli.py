@@ -40,7 +40,7 @@ from bitwig_agent.core.shaping import Shape
 SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s")
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
 OWN_FLAGS = {"format": "string", "fields": "string"}
-START_FLAGS = ("-h", "--help", "--version")
+START_FLAGS = ("-h", "--help", "--version", "--read-only")
 VERSION_FLAGS = frozenset({"--verbose", "-v"})
 VERSION_PROBE_TIMEOUT_MS = 500
 VERSION_USAGE = "bitwig-agent --version [--verbose|-v]\nbitwig-agent version [--verbose|-v]"
@@ -48,18 +48,19 @@ EXIT_INTERRUPTED = 130
 EXIT_PIPE_CLOSED = 141
 USAGE_CODES = frozenset({"invalid_params", "unknown_method"})
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_UNKNOWN, EXIT_RUNNING = 0, 1, 2, 3, 4
-# Width of one row of the verb index; a verb's own --help prints its description and fields whole.
 SUMMARY_WIDTH = 90
-BATCH_USAGE = "batch [-|@file]"
+BATCH_USAGE = "batch [--check] [--expectViewHash=HASH] [-|@file]"
 BATCH_HELP = "\n".join(
     [
-        "bitwig-agent batch [-|@file]",
+        "bitwig-agent batch [--check] [--expectViewHash=HASH] [-|@file]",
         "",
         "Run JSON Lines from stdin (or @file), one write per line, in order (the core batch method; MCP has it as",
         "the batch tool with calls=[{method, params}]):",
         '  {"method":"tracks.set","params":{"target":{"kind":"track","id":"...","name":"..."},"mute":true}}',
         "params is optional; blank lines are skipped. Every line is validated before the first call is sent;",
-        "reads, ack and batch are refused (call them on their own). stdout gets one result line per line: it",
+        "reads, ack and batch are refused (call them on their own). --check validates offline without opening TCP",
+        "(exit 0 when valid, exit 2 with refusal details on stderr). --expectViewHash checks song.view level 0",
+        "before dispatching writes and refuses on mismatch. stdout gets one result line per line: it",
         "continues past applied|already_matched|sent and stops at the first error (stderr, prefixed with the",
         "line number), other outcome or still-running job (that result is printed), then prints",
         '{"outcome":"not_applied","reason":"not_reached"} for each later line and exits with that call\'s code.',
@@ -196,7 +197,7 @@ def overview() -> str:
             f"bitwig-agent {views.version()}: control Bitwig Studio from a shell",
             "",
             "Usage:",
-            "  bitwig-agent <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set = tracks set)",
+            "  bitwig-agent [--read-only] <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set = tracks set)",
             "  bitwig-agent <resource> --help | <resource> <verb> --help | help <resource> <verb>",
             f"  bitwig-agent help <topic>   topics: {', '.join(views.help()['topics'])}",
             "",
@@ -402,6 +403,7 @@ class Progress:
     completed: int = 0
     stdout: list[str] = field(default_factory=list)
     emit: Callable[[str], None] | None = None
+    read_only: bool = False
 
     def put(self, line: str) -> None:
         """A finished result line: streamed at once when there is a sink, else collected for the Output."""
@@ -412,8 +414,8 @@ class Progress:
 
 
 async def run(method: str, arguments: dict[str, Any], progress: Progress) -> Envelope:
-    progress.inflight = None if views.read_only(method) else method
-    envelope = await invoke(method, arguments)
+    progress.inflight = None if views.read_only(method) or progress.read_only else method
+    envelope = await invoke(method, arguments, read_only=progress.read_only)
     progress.inflight = None
     progress.completed += 1
     return envelope
@@ -505,23 +507,76 @@ class BatchRows:
             self.progress.put(text_line(envelope.result))
 
 
-async def batch(rest: list[str], inputs: Inputs, progress: Progress) -> Output:
+def parse_batch_options(rest: list[str]) -> tuple[str, bool, str | None]:
+    source: str | None = None
+    check_only = False
+    expect_view_hash: str | None = None
+    tokens = list(rest)
+    while tokens:
+        token = tokens.pop(0)
+        if token == "--check":
+            check_only = True
+        elif token == "--expectViewHash" or token.startswith("--expectViewHash="):
+            if expect_view_hash is not None:
+                raise ValueError("Duplicate argument: --expectViewHash")
+            _, equals, value = token.partition("=")
+            if not equals:
+                if not tokens or (tokens[0] != "-" and tokens[0].startswith("-")):
+                    raise ValueError("--expectViewHash needs a value: --expectViewHash=HASH")
+                value = tokens.pop(0)
+            expect_view_hash = value
+        elif token == "-" or token.startswith("@"):
+            if source is not None:
+                raise ValueError(
+                    "batch takes - (stdin, the default) or @file (plus optional --check and --expectViewHash=HASH)"
+                )
+            source = token
+        else:
+            raise ValueError(
+                "batch takes - (stdin, the default) or @file (plus optional --check and --expectViewHash=HASH)"
+            )
+    return source or "-", check_only, expect_view_hash
+
+
+def _batch_check(calls: list[dict[str, Any]], pretty: bool) -> Output:
+    error = core_batch.validate_batch(calls)
+    if error is not None:
+        return Output(stderr=text_line(error.error), code=EXIT_USAGE)
+    return Output(stdout=text_line({"valid": True, "calls": len(calls)}, pretty), code=EXIT_OK)
+
+
+def _batch_error(envelope: Error, rows: BatchRows) -> Output:
+    entries = envelope.error.get("entries")
+    if isinstance(entries, list):
+        index, err = next((i, e) for i, e in enumerate(entries) if "code" in e)
+        return failure(at_line(rows.numbers[index], Error(err)))
+    return failure(envelope)
+
+
+async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: bool = False) -> Output:
     """JSON Lines in, the core batch out: one row per line, as the MCP batch tool returns its entries."""
-    if len(rest) > 1 or (rest and rest[0] != "-" and not rest[0].startswith("@")):
-        raise ValueError("batch takes - (stdin, the default) or @file")
-    numbered = parse_batch(inputs.text(rest[0] if rest else "-"))
+    source, check_only, expect_view_hash = parse_batch_options(rest)
+    numbered = parse_batch(inputs.text(source))
     calls: list[dict[str, Any]] = [{"method": method, "params": params} for _, method, params in numbered]
-    shape = check("batch", {"calls": calls})
+    if check_only:
+        return _batch_check(calls, pretty)
+    if progress.read_only:
+        refused_ro = await invoke("batch", {"calls": calls}, read_only=True)
+        if isinstance(refused_ro, Error):
+            return failure(refused_ro)
+    batch_args: dict[str, Any] = {"calls": calls}
+    if expect_view_hash is not None:
+        batch_args["expectViewHash"] = expect_view_hash
+    shape = check("batch", batch_args)
     if shape is not None:
         return failure(shape)
     rows = BatchRows([number for number, _, _ in numbered], [method for _, method, _ in numbered], progress)
     try:
-        envelope = await core_batch.run(calls, emit=rows.put, start=rows.start)
+        envelope = await core_batch.run(calls, emit=rows.put, start=rows.start, expect_view_hash=expect_view_hash)
     except BrokenPipeError:
         return pipe_closed(calls[rows.ran]["method"], rows.numbers[rows.ran])
-    if isinstance(envelope, Error):  # refused before anything ran: the first refused line, as one error
-        index, error = next((i, e) for i, e in enumerate(envelope.error["entries"]) if "code" in e)
-        return failure(at_line(rows.numbers[index], Error(error)))
+    if isinstance(envelope, Error):
+        return _batch_error(envelope, rows)
     return Output(stdout="".join(progress.stdout), stderr=rows.stderr, code=exit_code(rows.verdict or envelope))
 
 
@@ -627,7 +682,18 @@ def refused(argv: list[str], path: str, rest: list[str]) -> Output | None:
     return None
 
 
+def _strip_read_only(argv: list[str]) -> tuple[list[str], bool]:
+    split = argv.index("--") if "--" in argv else len(argv)
+    head, tail = argv[:split], argv[split:]
+    if "--read-only" not in head:
+        return argv, False
+    return [token for token in head if token != "--read-only"] + tail, True
+
+
 async def dispatch(argv: list[str], inputs: Inputs, pretty: bool, progress: Progress) -> Output:
+    argv, read_only = _strip_read_only(argv)
+    if read_only:
+        progress.read_only = True
     start, count = split_path(argv)
     path, rest = ".".join(argv[start:count]), argv[count:]
     early = refused(argv, path, rest)
@@ -636,7 +702,7 @@ async def dispatch(argv: list[str], inputs: Inputs, pretty: bool, progress: Prog
     if argv[:1] in (["--version"], ["version"]):
         return await version_output(argv[1:])
     if argv[:1] == ["batch"] and not wants_help(argv, argv[1:]):
-        return await batch(argv[1:], inputs, progress)
+        return await batch(argv[1:], inputs, progress, pretty=pretty)
     if start or wants_help(argv, rest):
         return describe(path, "--schema" in rest, pretty)
     if is_resource(path) or not views.exists(path):

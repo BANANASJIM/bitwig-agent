@@ -170,15 +170,55 @@ def report(calls: Sequence[Mapping[str, Any]], envelopes: list[call_path.Envelop
     return result | {"entries": entries}
 
 
-async def run(
-    calls: Sequence[Mapping[str, Any]], client: Any = None, emit: Emit | None = None, start: Start | None = None
-) -> call_path.Envelope:
-    """The batch's envelope. A front end streaming rows gets start(index) as a call is sent and emit(envelope) for
-    every row as it is final, the not_reached ones included."""
+def _preflight(calls: Sequence[Mapping[str, Any]]) -> call_path.Error | None:
     refusals = [refusal(call["method"], call.get("params", {})) for call in calls]
     _overlap_refusals(calls, refusals)
     if any(why is not None for why in refusals):
         return refused(calls, refusals)
+    return None
+
+
+def validate_batch(calls: Sequence[Mapping[str, Any]]) -> call_path.Error | None:
+    shape = call_path.check("batch", {"calls": list(calls)})
+    if shape is not None:
+        return shape
+    return _preflight(calls)
+
+
+async def _check_view_hash(expect_view_hash: str, client: Any) -> call_path.Error | None:
+    view = await call_path.invoke("song.view", {"level": 0}, client)
+    if isinstance(view, call_path.Error):
+        return view
+    actual = view.result.get("source", {}).get("viewHash")
+    if actual != expect_view_hash:
+        return call_path.Error(
+            bridge_error(
+                "target_changed",
+                f"Project viewHash changed before batch ran: expected {expect_view_hash}, observed {actual}.",
+                "Re-read song.view (level 0) and rebuild the batch.",
+                fields={"observed": {"viewHash": actual}},
+            ).error
+        )
+    return None
+
+
+async def run(
+    calls: Sequence[Mapping[str, Any]],
+    client: Any = None,
+    emit: Emit | None = None,
+    start: Start | None = None,
+    *,
+    expect_view_hash: str | None = None,
+) -> call_path.Envelope:
+    """The batch's envelope. A front end streaming rows gets start(index) as a call is sent and emit(envelope) for
+    every row as it is final, the not_reached ones included."""
+    error = _preflight(calls)
+    if error is not None:
+        return error
+    if expect_view_hash is not None:
+        stale = await _check_view_hash(expect_view_hash, client)
+        if stale is not None:
+            return stale
     envelopes: list[call_path.Envelope] = []
     for call in calls:
         if envelopes and envelopes[-1].stops:
@@ -210,7 +250,7 @@ def refuse_call_timeouts(args: Mapping[str, Any]) -> call_path.Error | None:
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     """The composed method: a refused batch is the call's error (nothing ran), else its result."""
-    envelope = await run(args["calls"], client)
+    envelope = await run(args["calls"], client, expect_view_hash=args.get("expectViewHash"))
     if isinstance(envelope, call_path.Error):
         raise BridgeError(envelope.error)
     return envelope.result

@@ -145,6 +145,7 @@ _REASONS_BY_CODE: dict[ErrorCode, tuple[str, ...]] = {
         "path_not_allowed",
         "job_failed",
         "cancelled",
+        "read_only",
     ),
     ErrorCode.INCOMPATIBLE: ("protocol_mismatch", "host_mismatch"),
     ErrorCode.UNKNOWN_METHOD: ("unknown_method",),

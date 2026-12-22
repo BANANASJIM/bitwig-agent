@@ -6,6 +6,7 @@ Importing this module does not create a server or configure any global client.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 from typing import Any
 
@@ -54,7 +55,13 @@ def envelope_result(envelope: Envelope, name: str = "", shape: Shape | None = No
     return CallToolResult(content=[TextContent(type="text", text=shaped.text), *warnings], is_error=envelope.failed)
 
 
-async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+async def list_tools(
+    ctx: ServerRequestContext,
+    params: PaginatedRequestParams | None,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+) -> ListToolsResult:
     return ListToolsResult(
         tools=[
             Tool(
@@ -68,7 +75,7 @@ async def list_tools(ctx: ServerRequestContext, params: PaginatedRequestParams |
                     open_world_hint=view.annotations.open_world,
                 ),
             )
-            for view in views.tools()
+            for view in views.tools(read_only=read_only, allow_local_files=allow_local_files)
         ]
     )
 
@@ -88,7 +95,13 @@ def spell_methods(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return arguments
 
 
-async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+async def call_tool(
+    ctx: ServerRequestContext,
+    params: CallToolRequestParams,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+) -> CallToolResult:
     name = views.canonical(params.name)
     arguments = spell_methods(name, params.arguments or {})
     if name == views.HELP_NAME:
@@ -101,30 +114,43 @@ async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) ->
         arguments, shape = shaping.split(name, arguments)
     except ValueError as exc:
         return envelope_result(invalid_params(name, exc))
-    envelope = await invoke(name, arguments)
+    envelope = await invoke(name, arguments, read_only=read_only, allow_local_files=allow_local_files)
     if isinstance(envelope, Error) and envelope.error["code"] == "unknown_method":
         raise MCPError(INVALID_PARAMS, envelope.error["message"])
     return envelope_result(envelope, name, shape)
 
 
-def create_server() -> Server:
+def create_server(*, read_only: bool = False, allow_local_files: bool = True) -> Server:
+    async def _list(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
+        return await list_tools(ctx, params, read_only=read_only, allow_local_files=allow_local_files)
+
+    async def _call(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        return await call_tool(ctx, params, read_only=read_only, allow_local_files=allow_local_files)
+
     return Server(
         "Bitwig Agent",
         version=views.version(),
         instructions=views.instructions(),
-        on_list_tools=list_tools,
-        on_call_tool=call_tool,
+        on_list_tools=_list,
+        on_call_tool=_call,
     )
 
 
-async def run() -> None:
-    server = create_server()
+async def run(*, read_only: bool = False) -> None:
+    server = create_server(read_only=read_only)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
-def main() -> None:
-    asyncio.run(run())
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="bitwig-agent-mcp")
+    parser.add_argument(
+        "--read-only",
+        action="store_true",
+        help="Refuse mutating calls and hide write tools from list_tools.",
+    )
+    args = parser.parse_args(argv)
+    asyncio.run(run(read_only=args.read_only))
 
 
 if __name__ == "__main__":

@@ -18,8 +18,28 @@ from pathlib import Path
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import bitwig_agent
 from bitwig_agent.grid.bundled import bundled_schema, host_version
 from bitwig_agent.protocol.shared import shared
+
+
+def check_python_api() -> None:
+    pkg = resources.files("bitwig_agent")
+    if not pkg.joinpath("py.typed").is_file() or not pkg.joinpath("frontends/_namespaces.pyi").is_file():
+        raise RuntimeError("Missing packaged typing files py.typed or frontends/_namespaces.pyi")
+    with bitwig_agent.connect(read_only=True) as bw:
+        if "tracks.list" not in bw.help()["tools"]:
+            raise RuntimeError("Python API help() missing tracks.list")
+        checked = bw.validate_batch([{"method": "transport.set", "params": {"tempo": 120.0}}])
+        if checked != {"valid": True, "calls": 1}:
+            raise RuntimeError(f"Unexpected validate_batch result: {checked}")
+        try:
+            bw.transport.set(tempo=120.0)
+        except bitwig_agent.BridgeError as exc:
+            if (exc.code, exc.reason) != ("refused", "read_only"):
+                raise RuntimeError(f"Unexpected read-only error: {exc.error}") from exc
+        else:
+            raise RuntimeError("read_only=True failed to refuse transport.set")
 
 
 def check_macos_assets() -> None:
@@ -45,6 +65,7 @@ def main() -> None:
     if bundled_schema()["hostVersion"] != host_version() or not shared("display")["units"]:
         raise RuntimeError("Bundled shared data does not match the host target")
     check_macos_assets()
+    check_python_api()
     executables = Path(sys.executable).parent
     installer = executables / "bitwig-agent-install"
 
