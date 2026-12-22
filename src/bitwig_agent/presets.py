@@ -206,6 +206,10 @@ def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) ->
     hits.sort(key=lambda h: h[:4])
     offset, limit = args.get("offset", 0), args.get("limit", 25)
     page = [h[4] for h in hits[offset : offset + limit]]
+    complete = offset + len(page) >= len(hits)
+    window: dict[str, Any] = {"offset": offset, "limit": limit, "total": len(hits), "complete": complete}
+    if not complete:
+        window["nextOffset"] = offset + len(page)
     return {
         "scope": "offline_preset_files",
         "verification": Verification.FILE_READBACK,
@@ -215,6 +219,6 @@ def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) ->
             "metadataReadable": sum(e["metadataReadable"] for e in entries),
             "note": "Package presets are encrypted: only path, package, creator and folders are known for them.",
         },
-        "window": {"offset": offset, "limit": limit, "total": len(hits), "complete": offset + len(page) >= len(hits)},
+        "window": window,
         "presets": page,
     }

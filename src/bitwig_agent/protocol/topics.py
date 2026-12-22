@@ -59,8 +59,8 @@ REFS = (
     "is at the location (next names the read to repeat); stale with target_changed when another object now sits "
     "there, with current = the ref found there (decide whether your intent still holds; nothing is retried); "
     "unavailable with not_ready while the host has not observed it yet. Keep refs within one working session and "
-    "read again after reopening a project: a chain ref from an earlier session is target_not_found "
-    "(next: chains.list), because Bitwig assigns new layer ids per session. An unnamed scene has no rename "
+    "read again after reopening a project: a chain or modulator ref from an earlier session is target_not_found "
+    "(next: chains.list or modulators.list), because Bitwig assigns new layer and modulator ids per session. An unnamed scene has no rename "
     "protection: name scenes you address repeatedly. What refs cannot detect: a Remote Control remapped to another "
     "parameter of the same name; a device replaced by one of the same type and name; a preset loaded onto a layer "
     "device, which keeps its chains and their ids, so a chain ref read before the load resolves to the new content. "
@@ -70,9 +70,11 @@ REFS = (
 VALUES = (
     "Write the bare value a read returned as value: a host parameter (volume, pan, send, device or Remote Control "
     "parameter) is normalized 0..1, so pan 0.5 is centre and pan 0 is hard left; Bitwig displays centre as "
-    '"0.00 %". Where the read carries display you may write {display: "-6 dB"} instead (pan: "C", "25% L" and "-25 %" all parse); a '
-    'text display ("LP 24") is unsupported_unit, so write the value you read. Where the read carries options, write '
-    'one option value; {label: "Bipolar"} only for enums whose label differs from their value. Beats, tempo, '
+    '"0.00 %". Where the read carries display you may write {display: "-6 dB"} instead (pan: "C", "25% L" and "-25 %" all parse). '
+    "For a built-in option parameter whose read carries options, you may also write an option label as {display} "
+    '(e.g. {display: "Low-cut 4P"}, matching case-insensitively and across Unicode forms); other text displays are '
+    "unsupported_unit, so write the value you read. For a modulator or Grid enum, write one option value or "
+    '{label: "Bipolar"} when the label differs from the value. Beats, tempo, '
     "booleans, names and colours are bare scalars. expect is optional: pass it, with the bare current values you "
     "last read keyed like the write, when someone else may have changed them since: the user turning a knob while "
     "you work, a lane or a mapping edited by hand. A mismatch is stale with target_changed and observed, and nothing "

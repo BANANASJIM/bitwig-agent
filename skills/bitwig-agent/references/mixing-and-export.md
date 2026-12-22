@@ -4,7 +4,7 @@ Fields, limits and units come from `<path> --help`; level and pan values from `b
 
 ## Route and balance before adding processing
 
-Trace the real path: notes, instrument, device chain, track output or group, master, monitor output. A send is a parallel route: it does not reduce the main output, and a disabled send passes nothing. Lowering a fader does not remove a pre-fader send. Pre/post send mode is not exposed.
+Trace the real path: notes, instrument, device chain, track output or group, master, monitor output. A send is a parallel route: it does not reduce the main output, and a disabled send passes nothing. Lowering a fader does not remove a pre-fader send.
 
 - Start conservative, especially with layered oscillators, chords and long releases. Balance parts in context before compression or limiting, and leave headroom. Turning the master down does not fix upstream clipping or feedback.
 - Before blaming the composition check mute, solo, disabled devices, output destinations, crossfader assignment and monitoring.

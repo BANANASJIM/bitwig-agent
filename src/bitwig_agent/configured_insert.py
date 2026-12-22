@@ -262,9 +262,30 @@ async def refuse_unknown_names(client: Any, args: dict[str, Any], timeout_ms: in
         )
 
 
+FX_LAYER_NOTE = (
+    "A new FX Layer includes an empty Layer 1 passing dry signal at 0 dB; "
+    "inspect or mute it with chains.list and chains.set."
+)
+
+
+def _is_fx_layer(insert: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
+    if insert.get("kind") == "file":
+        name = PurePath(str(insert.get("path", ""))).name
+        if name.lower().endswith(".bwpreset"):
+            return False
+        if name == "FX Layer.bwdevice":
+            return True
+    ref = result.get("ref")
+    return isinstance(ref, Mapping) and ref.get("name") == "FX Layer"
+
+
 async def devices_insert(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     await refuse_unknown_names(client, args, timeout_ms)
-    return await insert_then(device_steps, "devices.insert", client, args, timeout_ms)
+    insert = args["insert"]
+    result = await insert_then(device_steps, "devices.insert", client, args, timeout_ms)
+    if (result.get("created") or result.get("outcome") == Outcome.APPLIED) and _is_fx_layer(insert, result):
+        return {**result, "note": FX_LAYER_NOTE}
+    return result
 
 
 async def modulators_insert(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:

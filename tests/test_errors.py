@@ -224,3 +224,33 @@ def test_audio_analyze_arguments_built_from_the_callers_stay_invalid_params():
 def test_the_guides_carve_internal_out_of_nothing_changed():
     assert "Every error but internal means nothing changed" in LOOP
     assert "write may have partly applied" in OUTCOMES
+
+
+@pytest.mark.parametrize(
+    ("method", "expected"),
+    [
+        ("clips.get", ["arranger.list", "notes.get"]),
+        ("clips.launch", ["launcher-only", "transport.set"]),
+        ("clips.duplicate", ["clips.copy"]),
+    ],
+)
+def test_launcher_clip_methods_give_a_clear_hint_for_an_arranger_clip_ref(method, expected):
+    arranger_ref = {
+        "kind": "clip",
+        "track": {"kind": "track", "id": "11111111-1111-1111-1111-111111111111", "name": "Bass"},
+        "lane": "main",
+        "start": 16,
+        "name": "Hook",
+    }
+    refused = prepare(method, {"target": arranger_ref})
+    assert isinstance(refused, Error)
+    assert refused.error["code"] == "invalid_params"
+    message = refused.error["message"]
+    assert all(part in message for part in expected)
+    assert "did you mean" not in message
+
+    start_only = {"kind": "clip", "start": 8}
+    refused_start = prepare(method, {"target": start_only})
+    assert isinstance(refused_start, Error)
+    assert all(part in refused_start.error["message"] for part in expected)
+    assert "did you mean" not in refused_start.error["message"]

@@ -13,6 +13,10 @@ The Python package and the Java extension are released as a matched pair: update
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
 - `automation.lanes.list` now maps direct parameters of devices inside chains (indices 0..15, including nested chains) to parameter refs accepted by `automation.points.get` and `automation.points.set`; chain devices past index 15 remain unmapped with `target: null` (#425).
+- `devices.insert` now attaches a `note` when inserting an `FX Layer` reminding callers that a new `FX Layer` starts with an empty `Layer 1` passing dry signal at 0 dB (inspect or mute via `chains.list` / `chains.set`); synced Skill references and `help values` / `help refs` with current send mode, Sampler loading, Polymer Grid editing, option-label `{display}`, modulator ref regeneration, and audio clip readback behavior.
+- `clips.get`, `clips.launch`, and `clips.duplicate` now return a targeted `invalid_params` message when passed an arranger clip ref instead of a launcher clip ref, pointing to `arranger.list` / `notes.get`, `transport.set`, and `clips.copy` respectively.
+- `song.view` (`format=text`) L1 rows now separate columns with ` | `, join layers with `, `, and quote track or section names containing `,` or `|` so multi-word track names remain unambiguous.
+- `presets.search` now includes `window.nextOffset` when `window.complete` is `false` and documents `limit` and `offset` pagination in its schema and description.
 
 ### Fixed
 

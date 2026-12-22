@@ -246,8 +246,8 @@ def test_the_text_view_is_a_stable_read_only_rendering_of_the_records():
         " · Lead Instrument · Keys Instrument muted · FX Effect"
     )
     assert lines[4] == "# L1  bars | section | chords (bar by bar) | layers | onsets/beat"
-    assert lines[5].startswith("1-4  verse  F-major triad (I)  D-minor triad (vi)")
-    assert "Keys[muted]" in lines[5]
+    assert lines[5].startswith("1-4 | verse | F-major triad (I)  D-minor triad (vi)")
+    assert "| Pad, Bass, Drums, Keys[muted] | 2.00" in lines[5]
     assert lines[-1].startswith("read-only: write with notes.set")
     assert lines[-1].endswith("never with this text")
     assert render(run(level=0)[1]).count("# L1") == 0
@@ -279,8 +279,8 @@ def test_the_text_view_has_a_form_for_every_absent_or_unknown_piece():
     silent = {"bar": 1, "chord": None, "onsetsPerBeat": 0.0}
     unread = {"bar": 2, "chord": {"unknown": "unsupported_platform"}, "onsetsPerBeat": 0.0}
     row: dict = {"from": 1, "to": 2, "section": None, "layers": [], "perBar": [silent, unread]}
-    assert grid_line(row) == "1-2  -  -  ?  (silent)  0.00"
-    assert grid_line({**row, "to": 1, "perBar": [silent]}).startswith("1  -  -  (silent)")
+    assert grid_line(row) == "1-2 | - | -  ? | (silent) | 0.00"
+    assert grid_line({**row, "to": 1, "perBar": [silent]}) == "1 | - | - | (silent) | 0.00"
     named = {"name": "x", "bass": "C", "tones": ["C"]}
     assert chord_text(named) == "x"
     song = {
@@ -386,3 +386,26 @@ def test_the_view_lists_every_cue_marker_by_beat_also_those_that_are_no_section(
         ("End", 36, 3),
     ]
     assert "End" not in [s["name"] for s in out["sections"]]
+
+
+def test_l1_grid_line_disambiguates_multi_word_tracks_and_quotes_delimiters():
+    bar = {"bar": 1, "chord": {"name": "C-major triad", "roman": "I"}, "onsetsPerBeat": 1.5}
+    row = {
+        "from": 1,
+        "to": 4,
+        "section": "verse",
+        "layers": [{"track": "Chop Keys"}, {"track": "Sub Bass", "mute": True}],
+        "perBar": [bar],
+    }
+    assert grid_line(row) == "1-4 | verse | C-major triad (I) | Chop Keys, Sub Bass[muted] | 1.50"
+
+    delimited = {
+        "from": 5,
+        "to": 8,
+        "section": "Pre | Chorus",
+        "layers": [{"track": "Keys, Synth"}, {"track": "Lead | FX", "unknown": "notes"}],
+        "perBar": [bar],
+    }
+    assert (
+        grid_line(delimited) == '5-8 | "Pre | Chorus" | C-major triad (I) | "Keys, Synth", "Lead | FX"[unknown] | 1.50'
+    )

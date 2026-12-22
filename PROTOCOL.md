@@ -1577,7 +1577,7 @@ Set one parameter: target is a parameter ref from parameters.list, devices.remot
 
 *read-only · client-side, may call the host · rows under `presets`*
 
-Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words); encrypted package presets carry metadataReadable false, and deviceName then matches their folder names and category their folder and package names. Query words found in the name or folders rank above words found only in other fields, and an exact name match ranks first.
+Search the user's preset library and installed packages offline by file name and folders (no host call): query words, deviceName (name or folder, e.g. Polymer, Convolution), deviceType, category, limit/offset. window {offset, limit, total, complete, nextOffset?} reports pagination; when complete is false, pass window.nextOffset as offset to fetch the next page. User-library presets expose device, deviceType, category, creator, comment and tags from their plain header; package presets are encrypted, so they carry only path, creator, package and folders. Each hit has insert {kind: file, path}: pass it to devices.insert. Insertion and the resulting sound are verified separately: a hit is a file, not proof it loads. It walks the user library (~/Bitwig Studio/Library) and installed packages (~/.BitwigStudio/installed-packages plus the macOS and Windows locations; BITWIG_PRESET_ROOTS replaces the roots) for .bwpreset files. Readable headers also give deviceCategory, and tags (a word list also matched by query words); encrypted package presets carry metadataReadable false, and deviceName then matches their folder names and category their folder and package names. Query words found in the name or folders rank above words found only in other fields, and an exact name match ranks first.
 
 | Field | Type | Required | Default | Limits | Description |
 |---|---|---|---|---|---|
@@ -1585,8 +1585,8 @@ Search the user's preset library and installed packages offline by file name and
 | `deviceName` | string |  |  | length ≥ 1, length ≤ 4096 | Device name (readable metadata) or a folder named for it, e.g. Polymer, Poly Grid, Convolution. |
 | `deviceType` | instrument\|audio-effect\|note-effect |  |  |  | Only presets whose readable metadata gives this type; encrypted package presets have none. |
 | `category` | string |  |  | length ≥ 1, length ≤ 4096 | Preset/device category from readable metadata, or a folder name (e.g. Synth Bass, Drums). |
-| `limit` | integer |  | `25` | ≥ 1, ≤ 1000 |  |
-| `offset` | integer |  | `0` | ≥ 0, ≤ 1000000 |  |
+| `limit` | integer |  | `25` | ≥ 1, ≤ 1000 | Maximum matching presets returned per page (default 25, max 1000). |
+| `offset` | integer |  | `0` | ≥ 0, ≤ 1000000 | Matching presets to skip (default 0); pass a previous window.nextOffset to read the next page. |
 | `timeoutMs` | integer |  | `5000` | ≥ 100, ≤ 10000 |  |
 
 ```json

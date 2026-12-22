@@ -513,3 +513,46 @@ def test_an_unrestored_failed_display_write_stays_unknown_and_says_it_was_not_pu
     (parameter,) = result["parameters"]
     assert parameter["restored"] is False
     assert "final" not in parameter
+
+
+def test_fx_layer_insert_adds_dry_layer_note_unless_preset_or_failed():
+    fx_ref = {**DEVICE_REF, "index": 1, "name": "FX Layer"}
+    fx_file = {"kind": "file", "path": "/devices/FX Layer.bwdevice"}
+    fx_host = ConfiguredHost(**{"devices.insert": {**APPLIED_NATIVE, "ref": fx_ref}})
+    plain = call_composed(fx_host, "devices.insert", {"to": TRACK_REF, "insert": fx_file})
+    assert "Layer 1" in plain["note"]
+    assert "chains.list" in plain["note"]
+    assert "chains.set" in plain["note"]
+
+    with_params = ConfiguredHost(
+        **{
+            "devices.insert": {**APPLIED_NATIVE, "ref": fx_ref},
+            "parameters.list": {"parameters": [parameter(fx_ref, "WET_GAIN", "Wet Gain")]},
+            "parameters.set": [bridge_error("unsupported_unit", "No.")],
+        }
+    )
+    partial = call_composed(
+        with_params, "devices.insert", {"to": TRACK_REF, "insert": fx_file, "params": {"Wet Gain": 0.5}}
+    )
+    assert partial["created"] is True
+    assert "Layer 1" in partial["note"]
+
+    by_uuid = ConfiguredHost(**{"devices.insert": {**APPLIED_NATIVE, "ref": fx_ref}})
+    uuid_result = call_composed(
+        by_uuid,
+        "devices.insert",
+        {"to": TRACK_REF, "insert": {"kind": "bitwig", "id": "12345678-1234-1234-1234-123456789abc"}},
+    )
+    assert "Layer 1" in uuid_result["note"]
+
+    preset_host = ConfiguredHost(**{"devices.insert": {**APPLIED_NATIVE, "ref": fx_ref}})
+    preset_result = call_composed(
+        preset_host,
+        "devices.insert",
+        {"to": TRACK_REF, "insert": {"kind": "file", "path": "/presets/FX Layer.bwpreset"}},
+    )
+    assert "note" not in preset_result
+
+    failed_host = ConfiguredHost(**{"devices.insert": {"outcome": "not_applied", "reason": "native_unavailable"}})
+    failed = call_composed(failed_host, "devices.insert", {"to": TRACK_REF, "insert": fx_file})
+    assert "note" not in failed
