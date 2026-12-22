@@ -6,11 +6,12 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from bitwig_agent import client as client_mod
 from bitwig_agent.client import BridgeClient, bitwig_support, configured_port, package_version, supported_bitwig
-from bitwig_agent.core import composed
+from bitwig_agent.core import composed, serialize, views
 from bitwig_agent.errors import BridgeError
-from bitwig_agent.protocol import COMPOSED, TOOLS, validate_call
-from bitwig_agent.protocol.base import PROTOCOL, InputError
+from bitwig_agent.protocol import COMPOSED, TOOLS, ToolSpec, validate_call
+from bitwig_agent.protocol.base import PROTOCOL, InputError, StatusArgs
 from bitwig_agent.protocol.grid import TARGET as GRID
 from bitwig_agent.protocol.limits import MAX_MESSAGE_BYTES
 from bitwig_agent.protocol.parameters import ParametersSetArgs
@@ -268,3 +269,34 @@ def test_the_tier_follows_the_loaded_jar_not_the_reported_version(monkeypatch):
     assert unmatched["tier"] == "none"
     assert "report it" in unmatched["next"]
     assert bitwig_support({"hostVersion": "9.9.8"})["tier"] == "none"
+
+
+def test_views_cache_reuses_schemas_and_invalidates_on_tools_mutation(monkeypatch):
+    assert client_mod.load_json is serialize.load_json
+
+    first = views.tools(profile="compact")
+    second = views.tools(profile="compact")
+    assert first == second
+    assert first is not second
+
+    calls = 0
+    real_schema = TOOLS["status"].model.model_json_schema
+
+    def counting_schema(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_schema(*args, **kwargs)
+
+    monkeypatch.setattr(TOOLS["status"].model, "model_json_schema", counting_schema)
+    assert views.fields("status") == views.fields("status")
+    assert views.field_types("status") == views.field_types("status")
+    assert calls == 0
+
+    class CustomArgs(StatusArgs):
+        label: str
+
+    monkeypatch.setitem(TOOLS, "custom.get", ToolSpec(CustomArgs, "Custom get.", True))
+    assert views.exists("custom.get")
+    assert any(f["name"] == "label" for f in views.fields("custom.get"))
+    assert views.field_types("custom.get")["label"] == "string"
+    assert any(t.name == "custom.get" for t in views.tools())

@@ -37,7 +37,7 @@ from bitwig_agent.analysis.sections import (
     tempo_from_args,
 )
 from bitwig_agent.audio import bandsplit, dynamics, hits, loudness, pump, spectrum, stereo
-from bitwig_agent.audio.source import Signal, WavError, load
+from bitwig_agent.audio.source import Signal, Source, WavError, load
 from bitwig_agent.audio.source import rms as _rms
 from bitwig_agent.audio.spans import Clip, cut, span_fields
 
@@ -739,9 +739,7 @@ REGISTRY.register(hits.METRIC)
 ALL_CHANNEL_MODES = ("loudness", "stereo", "dynamics")  # read every channel unless `channel` names one
 
 
-def analyze(args: dict[str, Any]) -> dict[str, Any]:
-    """Load, then let the shared core cut the requested sections, run the mode's metric and wrap the result."""
-    source = load(args["path"])
+def analyze_source(source: Source, args: Mapping[str, Any]) -> dict[str, Any]:
     channel = args.get("channel", "mid")
     signal = source.signal(channel)
     reference = None
@@ -751,14 +749,14 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
     tempo = tempo_from_args(args)
     metric = REGISTRY[f"audio.{args['mode']}"]
     base: dict[str, Any] = {
-        "path": args["path"],
+        "path": args.get("path", source.path),
         "mode": args["mode"],
         "sampleRate": source.rate,
         "channels": len(source.channels),
         "durationSeconds": round(source.frames / source.rate, 3),
         "analyzedChannel": "all" if args["mode"] in ALL_CHANNEL_MODES and "channel" not in args else channel,
     }
-    whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))  # no bounds echoed
+    whole = Section(None, Bound(args.get("skipSeconds", 0.0), "Seconds"))
 
     def piece(section: Section | None) -> tuple[Clip, dict[str, Any]]:
         clip = cut(source, signal, section or whole, tempo, reference)
@@ -776,6 +774,11 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
                     overall.pop(name, None)
             out["overall"] = overall
     return out
+
+
+def analyze(args: dict[str, Any]) -> dict[str, Any]:
+    """Load, then let the shared core cut the requested sections, run the mode's metric and wrap the result."""
+    return analyze_source(load(args["path"]), args)
 
 
 def capture_levels(path: str) -> dict[str, Any]:

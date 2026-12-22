@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import os
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -67,13 +68,33 @@ def load_analysis() -> ModuleType:
     return load_audio_module("analysis")
 
 
-def analyze_sync(args: dict[str, Any]) -> dict[str, Any]:
+def load_source_sync(path: str) -> Any:
     analysis = load_analysis()
     try:
-        result: dict[str, Any] = analysis.analyze(args)
+        return analysis.load(path)
+    except analysis.WavError as exc:
+        raise bridge_error("invalid_params", str(exc)) from exc
+
+
+def analyze_source_sync(source: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    analysis = load_analysis()
+    try:
+        result: dict[str, Any] = analysis.analyze_source(source, args)
         return result
     except analysis.WavError as exc:
         raise bridge_error("invalid_params", str(exc)) from exc
+
+
+def analyze_sync(args: dict[str, Any]) -> dict[str, Any]:
+    return analyze_source_sync(load_source_sync(args["path"]), args)
+
+
+async def load_source(path: str) -> Any:
+    return await asyncio.to_thread(load_source_sync, path)
+
+
+async def analyze_source(source: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    return await asyncio.to_thread(analyze_source_sync, source, args)
 
 
 async def analyze(args: dict[str, Any]) -> dict[str, Any]:

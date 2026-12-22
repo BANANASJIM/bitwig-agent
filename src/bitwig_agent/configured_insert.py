@@ -223,9 +223,9 @@ async def insert_then(
 ) -> dict[str, Any]:
     spec = TOOLS[method]
     composed = spec.model.model_fields.keys() - spec.host_model.model_fields.keys()
-    extra: dict[str, Any] = {key: args.pop(key) for key in sorted(composed) if key in args}
-    # an error from the insert changed nothing: it stays the call's error
-    created: dict[str, Any] = await client.call(method, args, timeout_ms)
+    extra: dict[str, Any] = {key: args[key] for key in sorted(composed) if key in args}
+    host_args = {key: value for key, value in args.items() if key not in composed}
+    created: dict[str, Any] = await client.call(method, host_args, timeout_ms)
     if not extra:
         return created
     outcome = Outcome(created["outcome"])
@@ -296,7 +296,7 @@ async def modulators_insert(client: Any, args: dict[str, Any], timeout_ms: int) 
 async def chains_insert(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     """Bitwig renames a chain after the file it is filled with: the filled device's ref carries the chain as read then,
     and it replaces the chain entry's earlier ref too."""
-    filling = "insert" in args  # insert_then takes it out of args
+    filling = "insert" in args
     result = await insert_then(chain_steps, "chains.insert", client, args, timeout_ms)
     if filling and result["entries"][1]["outcome"] == Outcome.APPLIED:
         result["ref"] = result["entries"][0]["ref"] = result["entries"][1]["ref"]["chain"]

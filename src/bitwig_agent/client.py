@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import math
 import os
 import uuid
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
 from bitwig_agent.protocol.base import PROTOCOL, REASONS, InputError
@@ -79,33 +79,6 @@ def bitwig_support(status: dict[str, Any]) -> dict[str, str]:
         "next": "Update bitwig-agent to a release that lists this Bitwig in supportedBitwig, or report it at "
         "https://github.com/BANANASJIM/bitwig-agent/issues.",
     }
-
-
-def _reject_constant(value: str) -> None:
-    raise ValueError(f"Non-finite JSON number: {value}")
-
-
-def _finite_float(value: str) -> float:
-    parsed = float(value)
-    if not math.isfinite(parsed):
-        raise ValueError("JSON number is outside the finite float range")
-    return parsed
-
-
-def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"Duplicate JSON field: {key}")
-        result[key] = value
-    return result
-
-
-def load_json(value: str) -> Any:
-    """Decode strict JSON, rejecting duplicate keys and non-finite numbers."""
-    return json.loads(
-        value, parse_constant=_reject_constant, parse_float=_finite_float, object_pairs_hook=_unique_object
-    )
 
 
 def configured_port() -> int:

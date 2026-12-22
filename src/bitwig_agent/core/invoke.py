@@ -6,9 +6,10 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from bitwig_agent.client import BridgeClient, configured_port, load_json
+from bitwig_agent.client import BridgeClient, configured_port
 from bitwig_agent.core import composed, jobs, views
 from bitwig_agent.core.jobs import follow, is_running
+from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, HostChanged, NotApplied, UnknownOutcome, bridge_error, unknown_result
 from bitwig_agent.protocol import (
     TOOLS,

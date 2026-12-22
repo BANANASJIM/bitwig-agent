@@ -7,8 +7,9 @@ from bitwig_agent.grid.bundled import device_parameters
 
 
 async def catalog(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    wanted = args.pop("parameters", False)
-    result: dict[str, Any] = await client.call("devices.catalog", args, timeout_ms)
+    wanted = bool(args.get("parameters", False))
+    host_args = {key: value for key, value in args.items() if key != "parameters"}
+    result: dict[str, Any] = await client.call("devices.catalog", host_args, timeout_ms)
     if not wanted:
         return result
     status = await client.call("status", {"detail": "full"}, timeout_ms)

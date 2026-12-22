@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from bitwig_agent.analysis import paging
-from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo
+from bitwig_agent.analysis.sections import tempo_to_args
 from bitwig_agent.analysis_tree import audio_compare, cache, classify, compare, findings, pending, plan, pool
 from bitwig_agent.analysis_tree import reference as refs
 from bitwig_agent.analysis_tree.pending import Pending
@@ -175,11 +175,9 @@ class TreeHost(Host):
 
 def tempo_args(song: Song) -> dict[str, Any]:
     """The tempo the project reads, as audio.analyze takes it."""
-    if isinstance(song.tempo, ConstantTempo):
-        return {"bpm": song.tempo.bpm}
-    if isinstance(song.tempo, PiecewiseTempo):
-        return {"tempoChanges": [list(c) for c in song.tempo.changes]}
-    raise bridge_error("invalid_params", "The project tempo was not observed; the beat grid needs it.")
+    if song.tempo is None:
+        raise bridge_error("invalid_params", "The project tempo was not observed; the beat grid needs it.")
+    return tempo_to_args(song.tempo)
 
 
 def load_reference(args: dict[str, Any]) -> Reference | None:
@@ -277,9 +275,13 @@ async def render_all(
 def analyze_modes(path: str, modes: list[str], requests: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
     """The audio.analyze envelope of each request with its own arguments, as a pool worker measures one file; a request
     is named by its mode, or by `mode:label` where one mode is asked twice."""
+    if not modes:
+        return {}
+    source = offline.load_source_sync(path)
     return {
-        mode: offline.analyze_sync(
-            audio_compare.analyze_params({**requests[mode], "path": path, "mode": mode.partition(":")[0]})
+        mode: offline.analyze_source_sync(
+            source,
+            audio_compare.analyze_params({**requests[mode], "path": path, "mode": mode.partition(":")[0]}),
         )
         for mode in modes
     }
@@ -290,11 +292,14 @@ async def measure_stems(
 ) -> tuple[dict[str, dict[str, Any]], int]:
     """The envelopes of each file with the arguments of each of its modes, from the metric cache or a pool worker, and
     how many came from the cache."""
+    unique_paths = list(dict.fromkeys(path for path, _ in stems.values()))
+    hashes = await asyncio.gather(*(asyncio.to_thread(cache.sha256, path) for path in unique_paths))
+    digests = dict(zip(unique_paths, hashes, strict=True))
     out: dict[str, dict[str, Any]] = {}
     keys, tasks = {}, {}
     for node_id, (path, requests) in stems.items():
         modes = list(requests)
-        key = cache.metric_key(cache.sha256(path), modes, requests)
+        key = cache.metric_key(digests[path], modes, requests)
         found = cache.load_metric(project, key)
         if found is not None:
             out[node_id] = {mode: {**envelope, "path": str(path)} for mode, envelope in found.items()}
@@ -543,17 +548,22 @@ def resolve_sections(song: Song, start: float, end: float, spec: Any) -> list[di
     return resolved
 
 
-def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
-    """A stored run (result.json and tree.json) as the call's result, its findings and nodes paged as asked."""
-    result = json.loads((run / RESULT).read_text(encoding="utf-8"))
-    rows = json.loads((run / TREE).read_text(encoding="utf-8"))["nodes"]
-    shown, cut = paging.page(result.pop("ranked"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
+def present_data(
+    run: Path,
+    result_doc: Mapping[str, Any],
+    rows: Sequence[Mapping[str, Any]],
+    args: Mapping[str, Any],
+    stored: bool,
+) -> dict[str, Any]:
+    result = {k: v for k, v in result_doc.items() if k != "ranked"}
+    shown, cut = paging.page(result_doc["ranked"], args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT))
     if "compare" in result:
+        comp = result["compare"]
         changes, changes_cut = paging.page(
-            result["compare"].pop("changes"), args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
+            comp["changes"], args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
         )
         result["compare"] = {
-            **result["compare"],
+            **{k: v for k, v in comp.items() if k != "changes"},
             "changes": changes,
             **({"truncated": changes_cut} if changes_cut else {}),
         }
@@ -574,6 +584,13 @@ def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
         },
         **({"stored": True} if stored else {}),
     }
+
+
+def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
+    """A stored run (result.json and tree.json) as the call's result, its findings and nodes paged as asked."""
+    result = json.loads((run / RESULT).read_text(encoding="utf-8"))
+    rows = json.loads((run / TREE).read_text(encoding="utf-8"))["nodes"]
+    return present_data(run, result, rows, args, stored)
 
 
 def find(args: dict[str, Any]) -> Path:
@@ -634,7 +651,7 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
         "endBeat": end,
     }
     name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
-    view_hash = (await song_view.handle(host, {}, timeout_ms))["source"]["viewHash"]
+    view_hash = await song_view.view_hash_for(song, host, timeout_ms)
     fingerprint = cache.fingerprint(
         song, start, end, tail, preroll, args.get("tap"), modes, measuring, include_returns, resolved_sections
     )
@@ -747,7 +764,7 @@ async def report(
             repeats, more = await measure(render_files, modes, measuring, project)
             hits += more
             repeated.append({k: compare.measurements(v) for k, v in repeats.items()})
-        noise, thresholds = calibration(files, again, measured, repeated)
+        noise, thresholds = await asyncio.to_thread(calibration, files, again, measured, repeated)
     label = reference.source.label if reference is not None else "none"
     stems = Stems(files, envelopes, noise, thresholds, section_envelopes or None, section_values)
     sinces, exact = since_runs(earlier, stems, planned.nodes)
@@ -762,73 +779,65 @@ async def report(
     section_fields: dict[str, Any] = (
         {"sections": seen.sections, "sectionContrast": contrast} if seen.sections is not None else {}
     )
-    cache.write_atomic(
-        run / TREE,
-        json.dumps(
-            {
-                "runId": run_id,
-                "fingerprint": fingerprint,
-                "viewHash": view_hash,
-                "span": span,
-                "modes": modes,
-                "tap": tap,
-                "includeReturns": seen.include_returns,
-                "since": args.get("since"),
-                "reference": label,
-                **section_fields,
-                "nodes": rows,
-            }
-        ),
-    )
+    tree_doc = {
+        "runId": run_id,
+        "fingerprint": fingerprint,
+        "viewHash": view_hash,
+        "span": span,
+        "modes": modes,
+        "tap": tap,
+        "includeReturns": seen.include_returns,
+        "since": args.get("since"),
+        "reference": label,
+        **section_fields,
+        "nodes": rows,
+    }
+    cache.write_atomic(run / TREE, json.dumps(tree_doc))
     assert song.tempo is not None
     seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
-    cache.write_atomic(
-        run / RESULT,
-        json.dumps(
-            {
-                "outcome": "applied",
-                "verification": "file_readback",
-                "runId": run_id,
-                "fingerprint": fingerprint,
-                "viewHash": view_hash,
-                "span": span,
-                **section_fields,
-                "summary": {
-                    "nodes": len(planned.nodes),
-                    "compared": sum(1 for n in planned.nodes if n.id in sinces or sum(done[n.id]["summary"].values())),
-                    "fields": findings.summary(done),
-                    "skipped": len(planned.skipped),
-                },
-                "cost": {
-                    "jobs": host.renders,
-                    "renderedSeconds": round(host.renders * seconds, 1),
-                    "renderWallSeconds": round(host.render_seconds, 1),
-                    "wallSeconds": round(time.monotonic() - started, 1),
-                    "reads": host.reads,
-                    "cacheHits": hits,
-                    "writes": 0,
-                },
-                "ranked": ranked,
-                "unknown": list(song.source.get("unknown", ())),
-                "skipped": list(planned.skipped),
-                **({"warnings": warnings} if warnings else {}),
-                **({"noise": noise} if noise else {}),
-                **(
-                    {}
-                    if earlier is None
-                    else {
-                        "compare": {
-                            **comparison(earlier, view_hash, planned.nodes, sinces, bool(noise)),
-                            "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
-                            "changes": changes,
-                        }
-                    }
-                ),
+    result_doc = {
+        "outcome": "applied",
+        "verification": "file_readback",
+        "runId": run_id,
+        "fingerprint": fingerprint,
+        "viewHash": view_hash,
+        "span": span,
+        **section_fields,
+        "summary": {
+            "nodes": len(planned.nodes),
+            "compared": sum(1 for n in planned.nodes if n.id in sinces or sum(done[n.id]["summary"].values())),
+            "fields": findings.summary(done),
+            "skipped": len(planned.skipped),
+        },
+        "cost": {
+            "jobs": host.renders,
+            "renderedSeconds": round(host.renders * seconds, 1),
+            "renderWallSeconds": round(host.render_seconds, 1),
+            "wallSeconds": round(time.monotonic() - started, 1),
+            "reads": host.reads,
+            "cacheHits": hits,
+            "writes": 0,
+        },
+        "ranked": ranked,
+        "unknown": list(song.source.get("unknown", ())),
+        "skipped": list(planned.skipped),
+        **({"warnings": warnings} if warnings else {}),
+        **({"noise": noise} if noise else {}),
+        **(
+            {}
+            if earlier is None
+            else {
+                "compare": {
+                    **comparison(earlier, view_hash, planned.nodes, sinces, bool(noise)),
+                    "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
+                    "changes": changes,
+                }
             }
         ),
-    )
+    }
+    cache.write_atomic(run / RESULT, json.dumps(result_doc))
     held.close()
     for i in range(1, len(again) + 1):
         shutil.rmtree(run / pending.repeat(i), ignore_errors=True)
     prune_default(args, project, run)
-    return present(run, args, stored=False)
+    return present_data(run, result_doc, rows, args, stored=False)

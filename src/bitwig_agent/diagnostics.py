@@ -255,22 +255,16 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
     return summary
 
 
-async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    now = datetime.now()
-    path = next((p for p in candidates() if p.is_file()), None)
-    if path is None:
-        return {
-            "supported": False,
-            "platform": sys.platform,
-            "searched": [str(p) for p in candidates()],
-            "note": "Bitwig log file not found (BITWIG_LOG_PATH overrides)",
-            "dialogs": DIALOG_NOTE,
-        }
-
-    instance, instance_error = await read_instance(client, timeout_ms)
+def _collect_log(
+    path: Path,
+    args: dict[str, Any],
+    now: datetime,
+    instance: Any,
+    instance_error: str | None,
+) -> dict[str, Any]:
     identity = instance if isinstance(instance, dict) else {}
     if sys.platform == "darwin":
-        started, procs = await asyncio.to_thread(mac_processes.snapshot, identity.get("pid"), identity.get("parentPid"))
+        started, procs = mac_processes.snapshot(identity.get("pid"), identity.get("parentPid"))
     else:
         started, procs = process_start(identity.get("pid")), bitwig_processes()
 
@@ -283,7 +277,7 @@ async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
         return bool(times) and (target is None or min(times) <= target)
 
     base, data, capped = read_back(path, size, done)
-    end = base + data.rfind(b"\n") + 1  # ignore a half-written last line
+    end = base + data.rfind(b"\n") + 1
     data = data[: end - base]
     headers = [
         (base + m.start(), m.group(0).decode("utf-8", "replace"), header_time(m.group(0)))
@@ -335,3 +329,29 @@ async def diagnostics(client: Any, args: dict[str, Any], timeout_ms: int) -> dic
     if warnings:
         result["warnings"] = warnings
     return result
+
+
+async def diagnostics(
+    client: Any,
+    args: dict[str, Any],
+    timeout_ms: int,
+    *,
+    status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    now = datetime.now()
+    path = next((p for p in candidates() if p.is_file()), None)
+    if path is None:
+        return {
+            "supported": False,
+            "platform": sys.platform,
+            "searched": [str(p) for p in candidates()],
+            "note": "Bitwig log file not found (BITWIG_LOG_PATH overrides)",
+            "dialogs": DIALOG_NOTE,
+        }
+
+    if status is None:
+        instance, instance_error = await read_instance(client, timeout_ms)
+    else:
+        instance = status.get("instance") if isinstance(status, dict) else None
+        instance_error = None
+    return await asyncio.to_thread(_collect_log, path, args, now, instance, instance_error)

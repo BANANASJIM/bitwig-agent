@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any
 
@@ -53,7 +54,52 @@ def bar_range(song: Song, bars: Any) -> dict[str, Any]:
     return {"from": lo, "to": hi, "songBars": list(have), "clamped": (lo, hi) != (first, last)}
 
 
-async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
+def _measure_run_sync(source: Any, path: str, start: float, end: float) -> tuple[dict[str, Any], dict[str, Any]]:
+    out = offline.analyze_source_sync(
+        source,
+        {
+            "path": path,
+            "mode": "onsets",
+            "startSeconds": max(0.0, start - STEM_MARGIN_SECONDS),
+            "endSeconds": end + STEM_MARGIN_SECONDS,
+        },
+    )
+    times = out["onsets"]
+    exact = (
+        offline.analyze_source_sync(
+            source,
+            {
+                "path": path,
+                "mode": "hits",
+                "hits": [{"seconds": t, "key": i} for i, t in enumerate(times)],
+                "refineMs": STEM_REFINE_MS,
+                "maxHits": len(times),
+            },
+        )
+        if times
+        else {"hits": []}
+    )
+    return out, exact
+
+
+async def _stem_source(path: str, sources: dict[str, Any] | None) -> Any:
+    if sources is not None and path in sources:
+        cached = sources[path]
+        if isinstance(cached, BridgeError):
+            raise cached
+        return cached
+    try:
+        loaded = await offline.load_source(path)
+    except BridgeError as exc:
+        if sources is not None:
+            sources[path] = exc
+        raise
+    if sources is not None:
+        sources[path] = loaded
+    return loaded
+
+
+async def heard(song: Song, run: dict[str, Any], path: str, *, sources: dict[str, Any] | None = None) -> dict[str, Any]:
     """The onsets audio.analyze finds in the run's window of a stem (detected with a margin, counted inside)."""
     start, end = song.seconds(run["startBeat"]), song.seconds(run["endBeat"])
     if start is None or end is None:
@@ -61,30 +107,11 @@ async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
     window = {"startSeconds": round(start, 3), "endSeconds": round(end, 3)}
     caveats = [u["reason"] for u in song.source.get("unknown", ()) if u.get("element") in MAPPING]
     try:
-        out = await offline.analyze(
-            {
-                "path": path,
-                "mode": "onsets",
-                "startSeconds": max(0.0, start - STEM_MARGIN_SECONDS),
-                "endSeconds": end + STEM_MARGIN_SECONDS,
-            }
-        )
+        source = await _stem_source(path, sources)
+        out, exact = await asyncio.to_thread(_measure_run_sync, source, path, start, end)
     except BridgeError as exc:
         return window | {"skipped": exc.error["message"]}
     rate, times = out["sampleRate"], out["onsets"]
-    exact = (
-        await offline.analyze(
-            {
-                "path": path,
-                "mode": "hits",
-                "hits": [{"seconds": t, "key": i} for i, t in enumerate(times)],
-                "refineMs": STEM_REFINE_MS,
-                "maxHits": len(times),
-            }
-        )
-        if times
-        else {"hits": []}
-    )
     frames = [round(times[h["key"]] * rate) + round(h["offsetMs"] * rate / 1000) for h in exact["hits"]]
     first, stop = round(start * rate), round(end * rate)
     return (
@@ -95,13 +122,21 @@ async def heard(song: Song, run: dict[str, Any], path: str) -> dict[str, Any]:
     )
 
 
-async def shape(song: Song, finding: dict[str, Any], stems: dict[str, str], args: dict[str, Any]) -> None:
+async def shape(
+    song: Song,
+    finding: dict[str, Any],
+    stems: dict[str, str],
+    args: dict[str, Any],
+    *,
+    sources: dict[str, Any] | None = None,
+) -> None:
     """Page each run's positions and count the stem onsets of each stopped track's runs."""
+    cache = {} if sources is None else sources
     for stopped in finding["stopped"]:
         path = stems.get(stopped["ref"]["id"])
         for run in stopped["runs"]:
             if path:
-                run["audio"] = await heard(song, run, path)
+                run["audio"] = await heard(song, run, path, sources=cache)
     for run in [r for s in finding["stopped"] for r in s["runs"]] + finding["union"]:
         for key in ("missedAt", "soundingAt"):
             run[key], cut = page(
@@ -154,8 +189,9 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
             raise bridge_error("invalid_params", f"No finding {args['event']} in these bars with these parameters.")
     ranked = relay.ranked(findings)
     shown, cut = page(ranked, args.get("offset", 0), args.get("limit", spec.DEFAULT_RELAY_FINDINGS))
+    sources: dict[str, Any] = {}
     for finding in shown:
-        await shape(song, finding, stems, args)
+        await shape(song, finding, stems, args, sources=sources)
     return {
         "grid": grid,
         "positionsPerBar": cells,

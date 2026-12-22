@@ -21,6 +21,7 @@ from composed_support import (
     parameter,
 )
 
+from bitwig_agent import configured_insert
 from bitwig_agent.configured_insert import Refused, param_steps
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.errors import bridge_error, unknown_result
@@ -580,3 +581,17 @@ def test_configured_insert_bounds_child_timeouts_to_each_child_ceiling():
     assert by_method["status"] == TOOLS["status"].max_timeout_ms
     assert by_method["parameters.list"] == TOOLS["parameters.list"].max_timeout_ms
     assert by_method["parameters.set"] == TOOLS["parameters.set"].max_timeout_ms
+
+
+def test_configured_insert_does_not_mutate_caller_args():
+    host = ConfiguredHost()
+    dev_args: dict[str, Any] = {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.5}}
+    before_dev = dict(dev_args)
+    asyncio.run(configured_insert.devices_insert(host, dev_args, 5000))
+    assert dev_args == before_dev
+
+    c_host = chain_host(None)
+    chain_args: dict[str, Any] = {"to": DRUMS, "pad": 38, "insert": SNARE}
+    before_chain = dict(chain_args)
+    asyncio.run(configured_insert.chains_insert(c_host, chain_args, 5000))
+    assert chain_args == before_chain

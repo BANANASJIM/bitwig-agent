@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo, TempoMap
+from bitwig_agent.analysis.sections import ConstantTempo, PiecewiseTempo, TempoMap, tempo_to_args
 from bitwig_agent.analysis_tree import cache
 from bitwig_agent.analysis_tree.compare import against
 from bitwig_agent.analysis_tree.reference import Stat
@@ -27,13 +27,6 @@ def tempo_from_view(song: dict[str, Any], offset: float) -> TempoMap | None:
     if song.get("bpm") is not None:
         return ConstantTempo(float(song["bpm"]), offset_beats=offset)
     return None
-
-
-def tempo_args(tempo: TempoMap) -> dict[str, Any]:
-    if isinstance(tempo, ConstantTempo):
-        return {"bpm": tempo.bpm, "offsetBeats": tempo.offset_beats}
-    assert isinstance(tempo, PiecewiseTempo)
-    return {"tempoChanges": [[beat, bpm] for beat, bpm in tempo.changes], "offsetBeats": tempo.offset_beats}
 
 
 def resolve_analyze_tree_run(run_id: str, cache_dir: str | None) -> tuple[str, float, float | None]:
@@ -108,7 +101,7 @@ async def _analyze_sections(
             {"name": tag, "startBeat": float(sec["startBeat"]), "endBeat": float(sec["endBeat"])}
             for tag, sec in in_range
         ],
-        **tempo_args(tempo),
+        **tempo_to_args(tempo, include_offset=True),
     }
     try:
         analyzed = await offline.analyze(request)
