@@ -59,6 +59,7 @@ RESULT_NAMES = {
     "modulationRange",
     "automationClips",
     "armedTracks",
+    "automationOverrideActive",
 }
 
 

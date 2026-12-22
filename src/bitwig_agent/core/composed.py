@@ -6,7 +6,15 @@ import asyncio
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, notes_voice, presets
+from bitwig_agent import (
+    configured_insert,
+    device_catalog,
+    file_import,
+    modulator_docs,
+    notes_voice,
+    playback_check,
+    presets,
+)
 from bitwig_agent.analysis_tree import audio_compare, execute
 from bitwig_agent.audio import live, offline
 from bitwig_agent.core import batch, jobs
@@ -90,6 +98,7 @@ HANDLERS = {
     "song.diff": song_diff.handle,
     "song.beatRelay": song_relay.handle,
     "diagnostics.get": diagnostics,
+    "playback.check": playback_check.check,
     "presets.search": presets_search,
     "presets.audition": audition.audition,
 }

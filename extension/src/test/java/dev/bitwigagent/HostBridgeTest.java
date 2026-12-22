@@ -711,6 +711,7 @@ public final class HostBridgeTest {
             "projectName",
             "playing",
             "tempo",
+            "automationOverrideActive",
             "arrangerRecordEnabled",
             "arrangerAutomationWriteEnabled",
             "sceneCount",

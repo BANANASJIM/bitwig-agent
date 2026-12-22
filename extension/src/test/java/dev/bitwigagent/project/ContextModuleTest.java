@@ -240,4 +240,12 @@ public final class ContextModuleTest {
         f.drain(op);
         assertTrue(op.result.join().get("cursorClip").isJsonNull(), "degraded, not a deadline error");
     }
+
+    @Test
+    void contextGetExposesAutomationOverrideActive() {
+        LauncherFake f = world(16);
+        assertFalse(get(f).get("automationOverrideActive").getAsBoolean());
+        f.base.transport.child("isAutomationOverrideActive").emit(true);
+        assertTrue(get(f).get("automationOverrideActive").getAsBoolean());
+    }
 }
