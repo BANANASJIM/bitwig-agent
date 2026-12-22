@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from bitwig_agent import presets
 from bitwig_agent.core.composed import run
-from bitwig_agent.protocol import CLIENT_SIDE, validate_call
+from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
 
 
 def _string(key, value):
@@ -105,8 +105,12 @@ def test_query_filters_rank_and_page(library):
     assert names(presets.search({"category": "drums"}, library)) == ["Kick Heavy"]  # folder when no metadata
     assert names(presets.search({"query": "nothing-here"}, library)) == []
     page = presets.search({"limit": 2, "offset": 1}, library)
-    assert page["window"] == {"offset": 1, "limit": 2, "total": 4, "complete": False}
+    assert page["window"] == {"offset": 1, "limit": 2, "total": 4, "complete": False, "nextOffset": 3}
     assert len(page["presets"]) == 2
+    tail = presets.search({"limit": 2, "offset": page["window"]["nextOffset"]}, library)
+    assert tail["window"] == {"offset": 3, "limit": 2, "total": 4, "complete": True}
+    assert "nextOffset" not in tail["window"]
+    assert len(tail["presets"]) == 1
 
 
 def test_missing_roots_are_reported_not_invented(tmp_path):
@@ -202,3 +206,10 @@ def test_string_list_tags_do_not_break_search(tmp_path):
     (tmp_path / "Night.bwpreset").write_bytes(base64.b64decode(header))
     found = presets.search({"query": "dark"}, [("user", tmp_path)])["presets"]
     assert [(p["name"], p["tags"], p["creator"]) for p in found] == [("Night", ["warm", "dark"], "Ada")]
+
+
+def test_presets_search_schema_documents_limit_and_offset():
+    props = TOOLS["presets.search"].model.model_json_schema()["properties"]
+    assert "description" in props["limit"]
+    assert "nextOffset" in props["offset"]["description"]
+    assert "nextOffset" in TOOLS["presets.search"].description

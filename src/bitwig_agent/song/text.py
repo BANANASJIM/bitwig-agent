@@ -88,16 +88,27 @@ def chord_text(chord: dict[str, Any] | None) -> str:
     return f"{chord['name']} ({chord['roman']})" if "roman" in chord else chord["name"]
 
 
+def _grid_label(name: str) -> str:
+    return cells.quoted(name) if any(ch in name for ch in ',|"') else name
+
+
 def layer_text(layer: dict[str, Any]) -> str:
-    return f"{layer['track']}{'[muted]' if layer.get('mute') else ''}{'[unknown]' if 'unknown' in layer else ''}"
+    return f"{_grid_label(layer['track'])}{'[muted]' if layer.get('mute') else ''}{'[unknown]' if 'unknown' in layer else ''}"
 
 
 def grid_line(row: dict[str, Any]) -> str:
     onsets = [bar["onsetsPerBeat"] for bar in row["perBar"]]
     chords = "  ".join(chord_text(bar["chord"]) for bar in row["perBar"])
-    layers = " ".join(layer_text(layer) for layer in row["layers"]) or "(silent)"
-    return (
-        f"{span(row['from'], row['to'])}  {row['section'] or '-'}  {chords}  {layers}  {sum(onsets) / len(onsets):.2f}"
+    layers = ", ".join(layer_text(layer) for layer in row["layers"]) or "(silent)"
+    section_name = _grid_label(row["section"]) if row["section"] else "-"
+    return " | ".join(
+        [
+            span(row["from"], row["to"]),
+            section_name,
+            chords,
+            layers,
+            f"{sum(onsets) / len(onsets):.2f}",
+        ]
     )
 
 

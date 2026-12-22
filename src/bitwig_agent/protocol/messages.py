@@ -1,13 +1,13 @@
 import difflib
 import re
 import typing
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from pydantic import BaseModel
 
 from bitwig_agent.protocol.base import ReasonError
-from bitwig_agent.protocol.refs import READS
+from bitwig_agent.protocol.refs import READS, LauncherClipRef
 from bitwig_agent.protocol.registry import TOOLS
 
 # Names an agent tends to guess (often the output-side name) -> the accepted input field(s). Hint only, never an alias:
@@ -112,6 +112,47 @@ def _or_fields(method: str, field: tuple[Any, ...]) -> str:
     return "".join(f", or an object with {', '.join(m.model_fields)}" for m in others)
 
 
+ARRANGER_CLIP_HINTS: dict[str, str] = {
+    "clips.get": (
+        "clips.get takes a launcher clip ref (with slot), not an arranger clip ref; "
+        "use arranger.list for clip metadata and notes.get for notes"
+    ),
+    "clips.launch": (
+        "clips.launch is launcher-only and takes a launcher clip ref (with slot), not an arranger clip ref; "
+        "use transport.set to play the arranger"
+    ),
+    "clips.duplicate": (
+        "clips.duplicate takes a launcher clip ref (with slot), not an arranger clip ref; "
+        "use clips.copy for an arranger clip"
+    ),
+}
+
+
+def _field_loc(method: str, loc: tuple[Any, ...]) -> tuple[Any, ...]:
+    return loc[:-1] if loc[-2] in _fields_at(method, loc[:-2]) else loc[:-2]
+
+
+def _arranger_for_launcher(method: str, error: Any, loc: tuple[Any, ...]) -> tuple[tuple[Any, ...], str] | None:
+    if error["type"] != "missing" or loc[-1:] != ("slot",) or len(loc) <= 1:
+        return None
+    inp = error.get("input")
+    field = _field_loc(method, loc)
+    if (
+        not field
+        or LauncherClipRef not in _models_at(method, field)
+        or not isinstance(inp, Mapping)
+        or inp.get("kind") != "clip"
+        or "slot" in inp
+        or not ("lane" in inp or "start" in inp)
+    ):
+        return None
+    hint = ARRANGER_CLIP_HINTS.get(
+        method,
+        f"expected a ref of kind {_kinds(['clip:launcher'])}; got a clip:arranger ref",
+    )
+    return field, f"{_path(field)}: {hint}"
+
+
 def _wrong_ref(method: str, error: Any) -> tuple[tuple[Any, ...], str] | None:
     """A ref of the wrong kind: the field it was passed in and a message naming the kind it takes and the read that
     returns it. The loc is the field's own (union-member names dropped) so the member errors under it are replaced."""
@@ -122,13 +163,13 @@ def _wrong_ref(method: str, error: Any) -> tuple[tuple[Any, ...], str] | None:
             return loc, f"{_path(loc)}: expected a ref of kind {_kinds(tags)}; got a {ctx['tag']} ref"
     elif error["type"] == "literal_error" and loc[-1:] == ("kind",) and len(loc) > 1 and "input" in error:
         tag = str(ctx.get("expected", "")).strip("'")
-        field = loc[:-1] if loc[-2] in _fields_at(method, loc[:-2]) else loc[:-2]
+        field = _field_loc(method, loc)
         if tag in READS and field:
             return (
                 field,
                 f"{_path(field)}: expected a ref of kind {_kinds([tag])}{_or_fields(method, field)}; got a {error['input']} ref",
             )
-    return None
+    return _arranger_for_launcher(method, error, loc)
 
 
 def invalid_params_message(method: str, exc: Exception) -> str:
