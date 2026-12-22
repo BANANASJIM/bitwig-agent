@@ -10,6 +10,7 @@ from bitwig_agent.protocol.registry import TOOLS
 from bitwig_agent.protocol.tracks import METERS_DEFAULT_WINDOW_MS
 
 SILENT_PEAK = 0.01
+STEREO_CHANNELS = 2
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class _Snapshot:
     master: dict[str, Any] | None
     active_tracks: list[dict[str, Any]]
     muted_tracks: list[dict[str, Any]]
+    effective_muted_ids: frozenset[str]
     soloed_tracks: list[dict[str, Any]]
     launcher_overridden: list[dict[str, Any]]
     audio_route: dict[str, Any] | None
@@ -112,14 +114,26 @@ async def _diagnostics_events(client: Any, since_seconds: int, timeout_ms: int) 
 
 async def _compare_offline(compare_to: str, master: dict[str, Any] | None) -> dict[str, Any]:
     level = await offline.analyze({"path": compare_to, "mode": "level"})
-    offline_silent = float(level["peak"]) < SILENT_PEAK
+    if int(level.get("channels", 1)) >= STEREO_CHANNELS:
+        left = await offline.analyze({"path": compare_to, "mode": "level", "channel": "left"})
+        right = await offline.analyze({"path": compare_to, "mode": "level", "channel": "right"})
+        peak = max(float(left["peak"]), float(right["peak"]))
+        rms = max(float(left["rms"]), float(right["rms"]))
+        peak_db = left.get("peakDb") if float(left["peak"]) >= float(right["peak"]) else right.get("peakDb")
+        rms_db = left.get("rmsDb") if float(left["rms"]) >= float(right["rms"]) else right.get("rmsDb")
+    else:
+        peak = float(level["peak"])
+        rms = float(level["rms"])
+        peak_db = level.get("peakDb")
+        rms_db = level.get("rmsDb")
+    offline_silent = peak < SILENT_PEAK
     master_silent = master["silent"] if isinstance(master, dict) else None
     return {
         "path": compare_to,
-        "peak": level["peak"],
-        "peakDb": level.get("peakDb"),
-        "rms": level["rms"],
-        "rmsDb": level.get("rmsDb"),
+        "peak": peak,
+        "peakDb": peak_db,
+        "rms": rms,
+        "rmsDb": rms_db,
         "silent": offline_silent,
         "matchesLiveMaster": None if master_silent is None else offline_silent == master_silent,
     }
@@ -168,14 +182,39 @@ def _host_findings(snap: _Snapshot) -> list[dict[str, str]]:
     return findings
 
 
+def _effective_muted_ids(tracks: list[dict[str, Any]]) -> frozenset[str]:
+    parent_by_id: dict[str, str] = {}
+    directly_muted: set[str] = set()
+    for row in tracks:
+        ref = row.get("ref")
+        if not isinstance(ref, dict) or not isinstance(ref.get("id"), str):
+            continue
+        track_id = ref["id"]
+        if row.get("mute") is True:
+            directly_muted.add(track_id)
+        parent = row.get("parent")
+        if isinstance(parent, dict) and isinstance(parent.get("id"), str):
+            parent_by_id[track_id] = parent["id"]
+    effective = set(directly_muted)
+    for track_id in list(parent_by_id):
+        seen: set[str] = set()
+        current: str | None = track_id
+        while current is not None and current not in seen:
+            if current in directly_muted:
+                effective.add(track_id)
+                break
+            seen.add(current)
+            current = parent_by_id.get(current)
+    return frozenset(effective)
+
+
 def _active_unblocked(snap: _Snapshot) -> bool:
     if not snap.active_tracks:
         return False
     soloed_ids = {ref.get("id") for ref in snap.soloed_tracks if isinstance(ref, dict)}
     if soloed_ids:
         return any(row["ref"].get("id") in soloed_ids for row in snap.active_tracks)
-    muted_ids = {ref.get("id") for ref in snap.muted_tracks if isinstance(ref, dict)}
-    return any(row["ref"].get("id") not in muted_ids for row in snap.active_tracks)
+    return any(row["ref"].get("id") not in snap.effective_muted_ids for row in snap.active_tracks)
 
 
 def _mix_findings(snap: _Snapshot) -> list[dict[str, str]]:
@@ -285,13 +324,22 @@ def _external_findings(snap: _Snapshot) -> list[dict[str, str]]:
                 "Run meters.get directly once the track bank and host metering are ready.",
             )
         )
+    elif snap.master is None:
+        findings.append(
+            _finding(
+                "meters_unavailable",
+                "warning",
+                "Master VU meter reading was missing from meters.get.",
+                "Re-run playback.check or inspect tracks.list and meters.get once the project is stable.",
+            )
+        )
     return findings
 
 
 def _diagnose(snap: _Snapshot) -> list[dict[str, str]]:
     findings = [*_host_findings(snap), *_mix_findings(snap), *_external_findings(snap)]
     master_silent = snap.master["silent"] if isinstance(snap.master, dict) else None
-    if not findings and master_silent is False:
+    if not findings and snap.engine_active is True and snap.playing is True and master_silent is False:
         findings.append(
             _finding(
                 "healthy",
@@ -303,13 +351,21 @@ def _diagnose(snap: _Snapshot) -> list[dict[str, str]]:
     return findings
 
 
+async def _safe_call(client: Any, method: str, timeout_ms: int) -> dict[str, Any]:
+    try:
+        result = await client.call(method, {}, TOOLS[method].bound(timeout_ms))
+    except BridgeError:
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
 async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     window_ms = int(args.get("windowMs", METERS_DEFAULT_WINDOW_MS))
     since_seconds = int(args.get("sinceSeconds", 300))
     status = await client.call("status", {}, TOOLS["status"].bound(timeout_ms))
-    context = await client.call("context.get", {}, TOOLS["context.get"].bound(timeout_ms))
-    transport = await client.call("transport.get", {}, TOOLS["transport.get"].bound(timeout_ms))
-    listed = await client.call("tracks.list", {}, TOOLS["tracks.list"].bound(timeout_ms))
+    context = await _safe_call(client, "context.get", timeout_ms)
+    transport = await _safe_call(client, "transport.get", timeout_ms)
+    listed = await _safe_call(client, "tracks.list", timeout_ms)
 
     meters: dict[str, Any] | None = None
     meters_error: str | None = None
@@ -363,6 +419,7 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         master=master,
         active_tracks=active_tracks,
         muted_tracks=muted_tracks,
+        effective_muted_ids=_effective_muted_ids(tracks),
         soloed_tracks=soloed_tracks,
         launcher_overridden=launcher_overridden,
         audio_route=audio_route,

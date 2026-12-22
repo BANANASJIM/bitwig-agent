@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
+from audio_golden import write as write_audio
 from fakes import write_wav
 from pydantic import ValidationError
 
@@ -356,3 +357,63 @@ async def test_offline_compare_to_parity_and_mismatch(monkeypatch, tmp_path):
     res_match = await playback_check.check(loud_live, {"compareTo": str(loud_wav)}, 5000)
     assert res_match["offlineComparison"]["matchesLiveMaster"] is True
     assert [f["cause"] for f in res_match["diagnosis"]] == ["healthy"]
+
+    antiphase_wav = tmp_path / "antiphase.wav"
+    left = [0.5 if i % 2 == 0 else -0.5 for i in range(4800)]
+    right = [-x for x in left]
+    write_audio(antiphase_wav, [left, right], 48000, 16)
+    res_anti = await playback_check.check(loud_live, {"compareTo": str(antiphase_wav)}, 5000)
+    assert res_anti["offlineComparison"]["silent"] is False
+    assert res_anti["offlineComparison"]["matchesLiveMaster"] is True
+    assert [f["cause"] for f in res_anti["diagnosis"]] == ["healthy"]
+
+
+async def test_muted_parent_group_missing_master_and_modal_read_degradation(monkeypatch):
+    _patch_sidecars(monkeypatch)
+    group_ref = {"kind": "track", "id": "33333333-3333-3333-3333-333333333333", "name": "Drums"}
+    child_row = {**_track_row(BASS_REF, "Instrument"), "parent": group_ref}
+    group_muted = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(group_ref, "Group", mute=True),
+                    child_row,
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_group = await playback_check.check(group_muted, {}, 5000)
+    assert [f["cause"] for f in res_group["diagnosis"]] == ["muted_or_solo_isolation"]
+
+    missing_master = FakePlaybackClient(**{"meters.get": {"tracks": [_meter_row(BASS_REF, 80)]}})
+    res_missing = await playback_check.check(missing_master, {}, 5000)
+    assert res_missing["master"] is None
+    assert [f["cause"] for f in res_missing["diagnosis"]] == ["meters_unavailable"]
+
+    unobserved_host = FakePlaybackClient(
+        **{
+            "status": {"dialogOpen": False, "holds": []},
+            "context.get": {"tracks": []},
+            "transport.get": {},
+        }
+    )
+    res_unobs = await playback_check.check(unobserved_host, {}, 5000)
+    assert res_unobs["diagnosis"] == []
+
+    modal_blocked = FakePlaybackClient(
+        **{
+            "status": {"engineActive": False, "dialogOpen": True, "dialog": {"title": "Dashboard"}, "holds": []},
+            "context.get": bridge_error("busy", "modal open"),
+            "transport.get": bridge_error("not_ready", "no project"),
+            "tracks.list": bridge_error("not_ready", "no project"),
+            "meters.get": bridge_error("not_ready", "no project"),
+        }
+    )
+    res_modal = await playback_check.check(modal_blocked, {}, 5000)
+    assert [f["cause"] for f in res_modal["diagnosis"]] == [
+        "engine_inactive",
+        "modal_dialog",
+        "meters_unavailable",
+    ]

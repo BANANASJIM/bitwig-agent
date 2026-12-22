@@ -58,7 +58,7 @@ class PlaybackCheckArgs(StatusArgs):
 PLAYBACK_CHECK_DESCRIPTION = (
     "Client-side read-only live playback and silence diagnosis: reads status, context.get, transport.get, tracks.list, "
     "meters.get (over windowMs, default 500), diagnostics.get (sinceSeconds, default 300), optional system audio route "
-    "status (audio.route mode=status where supported, else null), and an optional offline render via compareTo (.wav/.flac) "
+    "status (audio.route mode=status where supported, else null), and an optional offline render via compareTo "
     "without mutating Bitwig or audio routing. Returns engineActive, playing, automationOverrideActive, dialogOpen, holds, "
     "master {ref, peakMax, rmsMax, silent}, activeTracks, silentTracks, mutedTracks, soloedTracks, armedTracks, "
     "launcherOverriddenTracks, audioRoute, recentDiagnostics, optional offlineComparison, and diagnosis: an ordered list "
