@@ -646,4 +646,42 @@ public final class ProjectReadModuleTest {
         assertTrue(rows.get(0).getAsJsonObject().get("automated").getAsBoolean());
         assertFalse(rows.get(1).getAsJsonObject().has("automated"), "a lane the read cannot map may be its own");
     }
+
+    @Test
+    void readsChildTracksClipsAndNotesInsideAFoldedGroup() {
+        JsonObject group = json("{\"name\":\"drums\",\"type\":\"Group\",\"isGroup\":true,\"groupExpanded\":false}");
+        group.add("ref", ref("drums"));
+        group.addProperty("mute", false);
+        JsonObject child = row("kick", false);
+        child.add("parent", ref("drums"));
+        child.addProperty("depth", 1);
+        world(group, child);
+        clips.add(clip("kick", 0, "instrument"));
+        JsonObject out = run("{}");
+        assertEquals(
+                List.of(
+                        "tracks.list",
+                        "arranger.list",
+                        "automation.points.get tempo",
+                        "automation.points.get timeSignature",
+                        "notes.get",
+                        "devices.list kick"),
+                methods(out));
+        assertEquals(1, noteBatches.size());
+        assertEquals(1, noteBatches.get(0).size());
+        assertEquals(
+                "kick",
+                noteBatches.get(0).get(0).getAsJsonObject("track").get("id").getAsString());
+        JsonObject coverage = out.getAsJsonObject("coverage");
+        assertTrue(coverage.get("complete").getAsBoolean());
+        assertEquals(
+                json("{\"total\":2,\"read\":2}"),
+                coverage.getAsJsonObject("domains").get("tracks"));
+        assertEquals(
+                json("{\"total\":1,\"read\":1}"),
+                coverage.getAsJsonObject("domains").get("clips"));
+        assertEquals(
+                json("{\"total\":1,\"read\":1}"),
+                coverage.getAsJsonObject("domains").get("notes"));
+    }
 }

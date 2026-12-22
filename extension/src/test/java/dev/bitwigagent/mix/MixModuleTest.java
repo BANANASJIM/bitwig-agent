@@ -3,6 +3,7 @@ package dev.bitwigagent.mix;
 import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.bitwig.extension.controller.api.TrackBankContentFilter;
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
@@ -55,6 +56,8 @@ public final class MixModuleTest {
         assertTrue(send.get("enabled").getAsBoolean() && !send.get("preFader").getAsBoolean());
         assertEquals(32, result.getAsJsonObject("sendWindow").get("capacity").getAsInt());
         assertEquals(1, f.host.calls("createTrackBank"), "mix never creates a duplicate track bank");
+        assertEquals(1, f.bank.calls("setContentFilter"));
+        assertEquals(TrackBankContentFilter.ALL_CHANNELS, f.contentFilter);
     }
 
     @Test
