@@ -150,9 +150,13 @@ def compile_java(sources, target, classpath, lint="-Xlint:all"):
 
 
 def write_resources(directory):
-    """The generated protocol bundle and the shared data files, into a classes directory; never committed."""
+    env = dict(os.environ)
+    src = str(ROOT / "src")
+    env["PYTHONPATH"] = f"{src}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src
     subprocess.run(
-        [sys.executable, "-m", "bitwig_agent.protocol", "export", "--out", str(directory / "protocol.json")], check=True
+        [sys.executable, "-m", "bitwig_agent.protocol", "export", "--out", str(directory / "protocol.json")],
+        check=True,
+        env=env,
     )
     (directory / "shared").mkdir(parents=True, exist_ok=True)
     for path in sorted(SHARED.glob("*.json")):

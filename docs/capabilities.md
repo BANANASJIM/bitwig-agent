@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names with `_` for `.` (`tracks.list` is the tool `tracks_list`), or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 90 of 123 common tasks (73%).**
+**Verified on Bitwig 6.1.10 (Linux): 94 of 123 common tasks (76%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 90 |
-| ◔ Available, not yet verified | 4 |
+| ● Verified | 94 |
+| ◔ Available, not yet verified | 0 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -29,8 +29,8 @@ Tasks marked † are less common and not counted above.
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
 | [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 17 | 8 | 3 | 6 | 0 | `●●●●●●●●●◔◔◔◔◑◑◑◑◑◑◑` |
-| [Clip launcher](#clip-launcher) | 12 | 10 | 1 | 1 | 0 | `●●●●●●●●●●●●●●●●●◔◑◑` |
+| [Arranger clips](#arranger-clips) | 17 | 11 | 0 | 6 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
@@ -71,7 +71,7 @@ Tasks marked † are less common and not counted above.
 | Convert a track to another type † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.convert`](../PROTOCOL.md#tracksconvert) |
 | Ungroup tracks † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.ungroup`](../PROTOCOL.md#tracksungroup) |
 | Select a track † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.select`](../PROTOCOL.md#tracksselect) |
-| Read track level meters † | ◔ not yet | [`meters.get`](../PROTOCOL.md#metersget) |
+| Read track level meters † | ● 6.1.10 | [`meters.get`](../PROTOCOL.md#metersget) |
 
 ## Browser
 
@@ -92,13 +92,13 @@ Tasks marked † are less common and not counted above.
 | Place an audio or MIDI file on the timeline | ● 6.1.10 | [`clips.import`](../PROTOCOL.md#clipsimport) |
 | Move a clip on the timeline | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.move`](../PROTOCOL.md#clipsmove) |
 | Copy a timeline clip, also to another track | ◑ 6.1.10 — The main clip lane only; automation clips and take or comp lanes are not copied. | [`clips.copy`](../PROTOCOL.md#clipscopy) |
-| Resize a timeline clip | ◑ not yet — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#clipsset) |
-| Delete or rename a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset), [`clips.delete`](../PROTOCOL.md#clipsdelete) |
+| Resize a timeline clip | ◑ 6.1.10 — Only the end edge moves. | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Delete or rename a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset), [`clips.delete`](../PROTOCOL.md#clipsdelete) |
 | Split a timeline clip | ● 6.1.10 | [`clips.split`](../PROTOCOL.md#clipssplit) |
 | Consolidate timeline clips into one | ● 6.1.10 | [`clips.consolidate`](../PROTOCOL.md#clipsconsolidate) |
-| Set a timeline clip's loop on/off, start and length | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
-| Mute or unmute a timeline clip | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
-| Set a timeline clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a timeline clip's loop on/off, start and length | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Mute or unmute a timeline clip | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a timeline clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
 | Edit the notes of an existing timeline clip | ◑ 6.1.10 — Works only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere the notes of timeline clips are not available. | [`notes.get`](../PROTOCOL.md#notesget), [`notes.set`](../PROTOCOL.md#notesset) |
 | Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
 | Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
@@ -117,14 +117,14 @@ Tasks marked † are less common and not counted above.
 | Stop all clips | ● 6.1.10 · 6.1.7 · 6.1.4 | [`launcher.stop`](../PROTOCOL.md#launcherstop) |
 | Switch playback back to the arranger | ● 6.1.10 · 6.1.7 | [`launcher.returnToArrangement`](../PROTOCOL.md#launcherreturntoarrangement) |
 | Add, rename, duplicate and delete scenes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`scenes.list`](../PROTOCOL.md#sceneslist), [`scenes.insert`](../PROTOCOL.md#scenesinsert), [`scenes.set`](../PROTOCOL.md#scenesset), [`scenes.duplicate`](../PROTOCOL.md#scenesduplicate), [`scenes.delete`](../PROTOCOL.md#scenesdelete) |
-| Set a launcher clip's name and color | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a launcher clip's name and color | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
 | Create an empty clip or import a file into a launcher slot | ● 6.1.10 | [`clips.insert`](../PROTOCOL.md#clipsinsert), [`clips.import`](../PROTOCOL.md#clipsimport) |
 | Record into a launcher slot | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.record`](../PROTOCOL.md#clipsrecord) |
 | Copy a launcher clip to the arranger | ● 6.1.10 | [`clips.copy`](../PROTOCOL.md#clipscopy) |
 | Copy between arranger and launcher both ways, whole scenes too | ◑ 6.1.10 — On the clips' own tracks only, into empty slots or onto free timeline: one clip either way, a scene onto the arranger, a beat range into one scene (a track's clips in range become one clip); scenes are never added. Arranger to slot, scene and range copies are not yet verified. | [`clips.copy`](../PROTOCOL.md#clipscopy) |
 | Double a launcher clip's content † | ● 6.1.10 | [`clips.transform`](../PROTOCOL.md#clipstransform) |
-| Set a launcher clip's loop timing and Next Action † | ◔ not yet | [`clips.get`](../PROTOCOL.md#clipsget), [`clips.set`](../PROTOCOL.md#clipsset) |
-| Set a launcher clip's Shuffle and Accent † | ◔ not yet | [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a launcher clip's loop timing and Next Action † | ● 6.1.10 | [`clips.get`](../PROTOCOL.md#clipsget), [`clips.set`](../PROTOCOL.md#clipsset) |
+| Set a launcher clip's Shuffle and Accent † | ● 6.1.10 | [`clips.set`](../PROTOCOL.md#clipsset) |
 | Duplicate a launcher clip, also as an alias † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.duplicate`](../PROTOCOL.md#clipsduplicate) |
 | Reverse, legato, normalize, auto-fade or gain a launcher clip † | ◑ 6.1.10 — Reverse, legato, gain and make unique are confirmed; normalize is confirmed when it changes the gain; auto-fade, reset fades and merge duplicate patterns are sent but cannot be confirmed. | [`clips.transform`](../PROTOCOL.md#clipstransform), [`clips.gain`](../PROTOCOL.md#clipsgain) |
 

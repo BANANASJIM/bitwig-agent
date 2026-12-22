@@ -28,7 +28,7 @@ These guides describe the public implementation and supported user workflows. Th
 - A tool appearing in discovery means the interface exists, not that every host/version supports it.
 - A successful package install or MCP handshake does not establish a Bitwig connection.
 - A host response may establish dispatch or bounded model readback, not audio, a GUI effect or persistence.
-- Private access in 0.8.0 requires an exact loaded JAR on Linux (Bitwig Studio 6.1.4, 6.1.7 or 6.1.10), Windows or macOS (6.1.10 only). Check [platform support](../README.md#platform-support) and [Mac setup](../INSTALL.md#macos). The [verification guide](../VERIFICATION.md) distinguishes Linux harness results, manual checks on Mac and public SDK tests.
+- Private access in 0.9.0 requires an exact loaded JAR on Linux (Bitwig Studio 6.1.4, 6.1.7 or 6.1.10), Windows or macOS (6.1.10 only). Check [platform support](../README.md#platform-support) and [Mac setup](../INSTALL.md#macos). The [verification guide](../VERIFICATION.md) distinguishes Linux harness results, manual checks on Mac and public SDK tests.
 - GitHub, Homebrew, AUR and PyPI update separately. Check the version available from your installation source.
 
 The architecture guide links implementation ownership rather than reproducing every schema. The packaging guide separates end-user installation from maintainer release/account operations. Native recipe and bounce caveats remain in [usage](../USAGE.md#make-grid-instruments-without-preset-files) and [verification](../VERIFICATION.md#coverage-limits-and-unresolved-results), where they can be read in context.
