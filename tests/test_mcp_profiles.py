@@ -165,12 +165,41 @@ async def test_profiles_compose_with_read_only_and_hide_all_write_tools(profile)
     listed = await mcp.list_tools(NO_CONTEXT, None, read_only=True, profile=profile)
     for tool in listed.tools:
         canonical = views.canonical(tool.name)
+        if canonical == views.HELP_NAME:
+            assert tool.annotations is not None
+            assert tool.annotations.read_only_hint is True
+            assert tool.annotations.destructive_hint is False
+        elif canonical == views.CALL_NAME:
+            assert tool.annotations is not None
+            assert tool.annotations.read_only_hint is False
+            assert tool.annotations.open_world_hint is False
+        else:
+            assert views.read_only_allowed(canonical, allow_local_files=True), canonical
+
+    strict_ro = await mcp.list_tools(NO_CONTEXT, None, read_only=True, allow_local_files=False, profile=profile)
+    for tool in strict_ro.tools:
+        canonical = views.canonical(tool.name)
         if canonical in {views.HELP_NAME, views.CALL_NAME}:
             assert tool.annotations is not None
             assert tool.annotations.read_only_hint is True
             assert tool.annotations.destructive_hint is False
         else:
-            assert views.read_only_allowed(canonical, allow_local_files=True), canonical
+            assert views.read_only_allowed(canonical, allow_local_files=False), canonical
+
+
+async def test_generic_call_writable_annotations_and_help_full_schema():
+    compact = await mcp.list_tools(NO_CONTEXT, None, profile="compact")
+    call_tool = next(tool for tool in compact.tools if tool.name == views.CALL_NAME)
+    assert call_tool.annotations is not None
+    assert call_tool.annotations.read_only_hint is False
+    assert call_tool.annotations.open_world_hint is True
+
+    info = views.help("actions.list")
+    props = info["inputSchema"]["properties"]
+    assert "substring" in props["query"]["description"].lower()
+    assert "exact" in props["category"]["description"].lower()
+    assert "format" in props
+    assert "fields" in props
 
 
 async def test_generic_call_dispatches_public_methods_and_supports_shaping(host, monkeypatch):

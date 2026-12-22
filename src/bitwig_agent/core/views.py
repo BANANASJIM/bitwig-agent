@@ -15,7 +15,7 @@ from bitwig_agent.protocol import (
     unknown_arguments_message,
     unknown_method_message,
 )
-from bitwig_agent.protocol.annotations import EDIT, READ, Annotations, resolve
+from bitwig_agent.protocol.annotations import EDIT, OPEN_WORLD_EDIT, READ, Annotations, resolve
 from bitwig_agent.protocol.base import PROTOCOL
 from bitwig_agent.protocol.topics import TOPICS
 
@@ -505,13 +505,25 @@ def _offered(name: str, schema: dict[str, Any]) -> dict[str, Any]:
     return slim_schema(schema)
 
 
+def _call_annotations(*, read_only: bool, allow_local_files: bool) -> Annotations:
+    if not read_only:
+        return OPEN_WORLD_EDIT
+    return EDIT if allow_local_files else READ
+
+
+def _full_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
+    shaping = shaping_schema(name)
+    if not shaping:
+        return schema
+    return {**schema, "properties": {**schema["properties"], **shaping}}
+
+
 def tools(
     *,
     read_only: bool = False,
     allow_local_files: bool = True,
     profile: str = DEFAULT_PROFILE,
 ) -> list[ToolView]:
-    """What an MCP client is offered: the selected profile's exposed methods, the timeout left to the client, and help."""
     selected = resolve_profile(profile)
     allowed = PROFILE_METHODS.get(selected)
     views = [
@@ -526,7 +538,14 @@ def tools(
         and (not read_only or read_only_allowed(name, allow_local_files=allow_local_files))
     ]
     if selected != DEFAULT_PROFILE:
-        views.append(ToolView(CALL_NAME, CALL_DESCRIPTION, CALL_SCHEMA, READ if read_only else EDIT))
+        views.append(
+            ToolView(
+                CALL_NAME,
+                CALL_DESCRIPTION,
+                CALL_SCHEMA,
+                _call_annotations(read_only=read_only, allow_local_files=allow_local_files),
+            )
+        )
     views.append(ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ))
     return views
 
@@ -552,6 +571,7 @@ def help(topic: str | None = None) -> dict[str, Any]:
         "example": spec.examples[0],
         "requires": list(spec.requires),
         "readOnly": spec.read_only,
+        "inputSchema": _full_schema(topic, spec.model.model_json_schema()),
     }
 
 
