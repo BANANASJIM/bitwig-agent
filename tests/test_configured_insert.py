@@ -27,6 +27,7 @@ from bitwig_agent.errors import bridge_error, unknown_result
 from bitwig_agent.protocol import TOOLS, export_bundle, validate_call
 from bitwig_agent.protocol.base import leaf_rule_holds
 from bitwig_agent.protocol.devices import DEVICE_REF, INSERT_CAUTION, TRACK_REF
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS
 from bitwig_agent.protocol.modulators import DEVICE_PARAMETER_REF, GRID_PARAMETER_REF
 from bitwig_agent.protocol.modulators import DEVICE_REF as GRID_DEVICE
 
@@ -556,3 +557,26 @@ def test_fx_layer_insert_adds_dry_layer_note_unless_preset_or_failed():
     failed_host = ConfiguredHost(**{"devices.insert": {"outcome": "not_applied", "reason": "native_unavailable"}})
     failed = call_composed(failed_host, "devices.insert", {"to": TRACK_REF, "insert": fx_file})
     assert "note" not in failed
+
+
+def test_configured_insert_bounds_child_timeouts_to_each_child_ceiling():
+    seen_timeouts: list[tuple[str, int]] = []
+
+    class RecordingHost(ConfiguredHost):
+        async def call(self, method, params, timeout_ms=5000):
+            seen_timeouts.append((method, timeout_ms))
+            assert timeout_ms <= TOOLS[method].max_timeout_ms, (method, timeout_ms)
+            return await super().call(method, params, timeout_ms)
+
+    host = RecordingHost()
+    result = call_composed(
+        host,
+        "devices.insert",
+        {"to": TRACK_REF, "insert": FILTER, "params": {"Cutoff": 0.5}, "timeoutMs": LONG_TIMEOUT_MS},
+    )
+    assert result["outcome"] == "applied"
+    by_method = dict(seen_timeouts)
+    assert by_method["devices.insert"] == LONG_TIMEOUT_MS
+    assert by_method["status"] == TOOLS["status"].max_timeout_ms
+    assert by_method["parameters.list"] == TOOLS["parameters.list"].max_timeout_ms
+    assert by_method["parameters.set"] == TOOLS["parameters.set"].max_timeout_ms

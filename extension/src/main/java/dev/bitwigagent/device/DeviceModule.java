@@ -121,7 +121,7 @@ public final class DeviceModule implements HostModule {
                 result.add("ref", device.ref);
                 result.addProperty("name", device.name);
                 result.addProperty("type", walk.a.deviceType(device.device));
-                result.addProperty("enabled", on(walk, device));
+                result.addProperty("enabled", walk.enabled(device));
                 result.addProperty("scope", "chain_device");
                 result.addProperty("remoteControlsAvailable", false);
                 result.addProperty("nameWritable", false);
@@ -140,14 +140,14 @@ public final class DeviceModule implements HostModule {
         JsonElement asked = new JsonPrimitive(wanted);
         chains.run(op, target, walk -> {
             NativeChains.Device device = walk.device(target, true);
-            if (on(walk, device) == wanted)
+            if (walk.enabled(device) == wanted)
                 return result(device.ref, asked, wanted, Outcome.ALREADY_MATCHED, null, Verification.NATIVE_READBACK);
             Object onOff = walk.a.enabled(device.device);
             if (!walk.a.writable(onOff))
                 throw Errors.notApplied(Reason.INVALID_TARGET, "The host does not let this device be bypassed.");
             walk.dispatch();
             walk.a.write(onOff, wanted ? 1 : 0);
-            boolean observed = on(walk, device);
+            boolean observed = walk.enabled(device);
             return observed == wanted
                     ? result(device.ref, asked, wanted, Outcome.APPLIED, null, Verification.NATIVE_READBACK)
                     : result(
@@ -217,11 +217,6 @@ public final class DeviceModule implements HostModule {
         JsonObject result = Results.outcome(outcome, Verification.NATIVE_READBACK);
         result.add("ref", ref);
         return result;
-    }
-
-    /** Whether a device inside a chain is on: its On/Off parameter at its upper half. */
-    private static boolean on(NativeChains.Walk walk, NativeChains.Device device) {
-        return walk.a.value(walk.a.enabled(device.device)) >= .5;
     }
 
     private void setEnabled(HostOperation op, DeviceSources.Source device, boolean wanted) {

@@ -952,6 +952,75 @@ public final class MixModuleTest {
     }
 
     @Test
+    void groupExpandedReadsWritesChecksCasAndRefusesNonGroups() {
+        HostFixture f = new HostFixture();
+        MixModule module = f.services.mix();
+        JsonObject audioRead = f.call(module, "tracks.get", HostFixture.targeting(HostFixture.A));
+        assertTrue(audioRead.get("groupExpanded").isJsonNull());
+        assertRpcError(
+                "unsupported_scope", f.start(module, "tracks.set", set(HostFixture.A, "{\"groupExpanded\":true}")));
+        assertRpcError(
+                "unsupported_scope",
+                f.start(
+                        module,
+                        "tracks.set",
+                        set(HostFixture.A, "{\"mute\":true,\"expect\":{\"groupExpanded\":false}}")));
+        assertEquals(0, f.tracks[0].child("isGroupExpanded").writes);
+        assertEquals(0, f.tracks[0].child("mute").writes);
+
+        f.tracks[1].child("trackType").emit("Group");
+        f.tracks[1].child("isGroup").emit(true);
+        f.tracks[1].child("isGroupExpanded").emit(false);
+        JsonObject groupRead = f.call(module, "tracks.get", HostFixture.targeting(HostFixture.B));
+        assertFalse(groupRead.get("groupExpanded").getAsBoolean());
+
+        JsonObject expanded = f.call(
+                module,
+                "tracks.set",
+                set(HostFixture.B, "{\"groupExpanded\":true,\"expect\":{\"groupExpanded\":false}}"));
+        assertEquals("applied", expanded.get("outcome").getAsString());
+        assertEquals("api_readback", expanded.get("verification").getAsString());
+        assertTrue(expanded.getAsJsonObject("fields")
+                .getAsJsonObject("groupExpanded")
+                .get("requested")
+                .getAsBoolean());
+        assertTrue(f.call(module, "tracks.get", HostFixture.targeting(HostFixture.B))
+                .get("groupExpanded")
+                .getAsBoolean());
+        assertEquals(1, f.tracks[1].child("isGroupExpanded").writes);
+
+        JsonObject same = f.call(module, "tracks.set", set(HostFixture.B, "{\"groupExpanded\":true}"));
+        assertEquals("already_matched", same.get("outcome").getAsString());
+        assertEquals(1, f.tracks[1].child("isGroupExpanded").writes);
+
+        assertRpcError(
+                "target_changed",
+                f.start(
+                        module,
+                        "tracks.set",
+                        set(HostFixture.B, "{\"groupExpanded\":false,\"expect\":{\"groupExpanded\":false}}")));
+        assertEquals(1, f.tracks[1].child("isGroupExpanded").writes);
+
+        f.tracks[1].child("isGroupExpanded").notifyWrites = false;
+        HostOperation timedOut = f.submit(module, "tracks.set", set(HostFixture.B, "{\"groupExpanded\":false}"), 500L);
+        f.next();
+        while (!timedOut.result.isDone()) f.next();
+        JsonObject unknown = timedOut.result.join();
+        assertEquals("unknown", unknown.get("outcome").getAsString());
+        assertEquals("not_observed", unknown.get("reason").getAsString());
+    }
+
+    @Test
+    void groupExpandedRefusesWhenGroupStateIsUnobserved() {
+        HostFixture f = new HostFixture();
+        f.tracks[0].child("trackType").notifyInitial = false;
+        f.tracks[0].child("isGroup").notifyInitial = false;
+        MixModule module = f.services.mix();
+        assertRpcError("not_ready", f.start(module, "tracks.set", set(HostFixture.A, "{\"groupExpanded\":true}")));
+        assertEquals(0, f.tracks[0].child("isGroupExpanded").writes);
+    }
+
+    @Test
     void unknownMethodsAreNotRegistered() {
         assertFalse(MixModule.METHODS.contains("tracks.create"));
         assertFalse(MixModule.METHODS.contains("tracks.meters"));

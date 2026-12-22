@@ -6,6 +6,7 @@ from typing import Any
 from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, RENDER_TIMEOUT_MS
 
 POLL_SECONDS = 1.0
+FOLLOW_TIMEOUT_SECONDS = RENDER_TIMEOUT_MS / 1000
 sleep = asyncio.sleep
 clock = time.monotonic
 

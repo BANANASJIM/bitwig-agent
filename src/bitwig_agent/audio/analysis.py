@@ -605,19 +605,45 @@ def probe_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     return probe(clip.head, clip.rate, clip.start_seconds)
 
 
+def _shift_loudness_peaks(out: dict[str, Any], clip: Clip, beats_per_bar: float) -> None:
+    shift = clip.start / clip.rate
+    peak_at = out.get("truePeakAtSeconds")
+    if peak_at is not None:
+        t = shift + peak_at
+        out["truePeakAtSeconds"] = round(t, 3)
+        if clip.tempo is not None:
+            beat = clip.beat(t)
+            out["truePeakAtBeat"] = round(beat, 3)
+            out["truePeakAtBar"] = math.floor(beat / beats_per_bar) + 1
+    elif clip.tempo is not None:
+        out["truePeakAtBeat"] = None
+        out["truePeakAtBar"] = None
+    if "truePeakOvers" in out:
+        overs = []
+        for row in out["truePeakOvers"]:
+            t = shift + row["t"]
+            entry: dict[str, Any] = {"t": round(t, 3), "truePeakDbtp": row["truePeakDbtp"]}
+            if clip.tempo is not None:
+                beat = clip.beat(t)
+                entry["beat"] = round(beat, 3)
+                entry["bar"] = math.floor(beat / beats_per_bar) + 1
+            overs.append(entry)
+        out["truePeakOvers"] = overs
+
+
 def loudness_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
-    """BS.1770 over every channel, or over the one derived signal `channel` names (as mono); with bars, the
-    integrated loudness of every full bar inside the clip."""
     rate = clip.rate
     channels = [clip.body] if "channel" in args else clip.channels
     try:
-        out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate)}
+        out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate, round_peaks=False)}
     except ValueError as exc:
         raise WavError(str(exc)) from exc
+    beats_per_bar = args.get("beatsPerBar", 4.0)
+    _shift_loudness_peaks(out, clip, beats_per_bar)
     if args.get("bars"):
         out["bars"] = [
             {**bar.fields(), "integratedLufs": loudness.integrated_lufs([ch[begin:end] for ch in channels], rate)}
-            for bar, begin, end in _bar_bounds(clip, args.get("beatsPerBar", 4.0))
+            for bar, begin, end in _bar_bounds(clip, beats_per_bar)
         ]
         out["limits"] = [*out["limits"], BAR_LIMIT]
     return out
@@ -738,7 +764,18 @@ def analyze(args: dict[str, Any]) -> dict[str, Any]:
         clip = cut(source, signal, section or whole, tempo, reference)
         return clip, {} if section is None else span_fields(section, clip)
 
-    return evaluate(metric, base, sections_from_args(args), piece, args)
+    out = evaluate(metric, base, sections_from_args(args), piece, args)
+    if "sections" in args and "sections" in out:
+        try:
+            overall = metric.compute(piece(None)[0], args)
+        except WavError as exc:
+            out["overall"] = {"unavailable": str(exc)}
+        else:
+            for name in metric.shared:
+                if name in out and overall.get(name) == out[name]:
+                    overall.pop(name, None)
+            out["overall"] = overall
+    return out
 
 
 def capture_levels(path: str) -> dict[str, Any]:

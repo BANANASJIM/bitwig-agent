@@ -149,7 +149,7 @@ def test_analyze_errors(tmp_path):
     with pytest.raises(ValueError, match=re.escape("1 validation error for AudioAnalyzeArgs")):
         validate_call("audio.analyze", {"path": "relative.wav", "mode": "level"})
     with pytest.raises(ValueError, match=re.escape("1 validation error for AudioAnalyzeArgs")):
-        validate_call("audio.analyze", {"path": "/tmp/a.mp3", "mode": "level"})
+        validate_call("audio.analyze", {"path": "/tmp/a.m4a", "mode": "level"})
 
 
 @pytest.fixture

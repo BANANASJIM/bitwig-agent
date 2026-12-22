@@ -295,6 +295,10 @@ public final class NativeChains {
             return new Device(chain, device, index, name, Refs.device(chain.ref, index, name));
         }
 
+        boolean enabled(Device device) {
+            return a.value(a.enabled(device.device)) >= .5;
+        }
+
         /** The direct parameter a device-owned parameter ref names, on the root or a device inside a chain. */
         public Object parameter(JsonObject ref) {
             JsonObject deviceRef = ref.getAsJsonObject("owner");

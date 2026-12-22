@@ -27,10 +27,12 @@ def ref_key(ref: dict[str, Any]) -> str:
 
 
 async def read_enabled(client: Any, song: Song, timeout_ms: int, reads: Counter[str]) -> dict[str, Any]:
-    """devices.get of every root device (devices.list rows carry no bypass): {ref key: enabled, or {unknown: reason}}."""
     out: dict[str, Any] = {}
     for chain in song.chains or ():
         for device in chain.devices:
+            if device.enabled is not None:
+                out[ref_key(device.ref)] = device.enabled
+                continue
             reads["devices.get"] += 1
             try:
                 out[ref_key(device.ref)] = (

@@ -117,15 +117,13 @@ class Channel:
 
 @dataclass(frozen=True)
 class Device:
-    """One root device of a track as devices.list reads it, with its modulators (modulators.list rows) and sidechain
-    components (devices.sidechain.get rows); None where that read failed, with the reason in unread."""
-
     ref: dict[str, Any]
     name: str
     type: str
     modulators: tuple[dict[str, Any], ...] | None
     sidechains: tuple[dict[str, Any], ...] | None
     unread: tuple[dict[str, Any], ...] = ()
+    enabled: bool | None = None
 
 
 @dataclass(frozen=True)

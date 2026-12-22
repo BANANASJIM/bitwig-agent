@@ -317,7 +317,7 @@ def test_exporting_a_reference_is_a_write_and_comparing_stays_a_read():
     sections = [{"name": "s", "startSeconds": 0, "endSeconds": 1}]
     for bad in (
         {"paths": [], "outPath": "/tmp/ref.json"},
-        {"paths": ["/tmp/a.mp3"], "outPath": "/tmp/ref.json"},
+        {"paths": ["/tmp/a.m4a"], "outPath": "/tmp/ref.json"},
         {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.txt"},
         {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "sections": sections},
         {"paths": ["/tmp/a.wav"], "outPath": "/tmp/ref.json", "modes": ["pump"]},

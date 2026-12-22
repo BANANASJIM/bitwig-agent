@@ -53,7 +53,8 @@ public final class DeviceListModule implements HostModule {
             items.add(row(
                     Refs.device(trackRef, device.position().get(), device.name().get()),
                     device.name().get(),
-                    device.deviceType().get()));
+                    device.deviceType().get(),
+                    device.isEnabled().get()));
         }
         JsonObject result = new JsonObject();
         result.add("target", trackRef);
@@ -89,7 +90,7 @@ public final class DeviceListModule implements HostModule {
             int shown = Math.min(chain.devices.size(), NativeChains.MAX_ITEMS);
             for (int i = 0; i < shown; i++) {
                 NativeChains.Device device = walk.at(chain, i);
-                JsonObject row = row(device.ref, device.name, walk.a.deviceType(device.device));
+                JsonObject row = row(device.ref, device.name, walk.a.deviceType(device.device), walk.enabled(device));
                 row.addProperty("available", true);
                 if (presets) row.addProperty("presetName", preset(walk.a.presetName(device.device)));
                 items.add(row);
@@ -116,11 +117,12 @@ public final class DeviceListModule implements HostModule {
         return name == null || name.isEmpty() ? null : name;
     }
 
-    private static JsonObject row(JsonObject ref, String name, String type) {
+    private static JsonObject row(JsonObject ref, String name, String type, boolean enabled) {
         JsonObject item = new JsonObject();
         item.add("ref", ref);
         item.addProperty("name", name);
         item.addProperty("type", type);
+        item.addProperty("enabled", enabled);
         return item;
     }
 }

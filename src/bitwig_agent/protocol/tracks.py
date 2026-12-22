@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, model_validator
 
@@ -13,10 +13,11 @@ from bitwig_agent.protocol.base import (
     StatusArgs,
     ToolSpec,
     UnitValue,
+    long_timeout,
     omitted,
     validate_local_path,
 )
-from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS, TRACK_WINDOW
+from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS, MIN_TIMEOUT_MS, TRACK_WINDOW
 from bitwig_agent.protocol.positions import TrackPosition
 from bitwig_agent.protocol.refs import SendRef, TrackRef
 from bitwig_agent.protocol.values import Expect, Normalized
@@ -42,6 +43,7 @@ class TrackExpect(Expect):
     activated: bool = omitted()
     monitorMode: Nonempty = omitted()
     crossFadeMode: Nonempty = omitted()
+    groupExpanded: bool = omitted()
 
 
 class TrackSetArgs(TrackArgs):
@@ -61,6 +63,9 @@ class TrackSetArgs(TrackArgs):
     activated: bool = omitted(description="Track activated (false = deactivated, no processing).")
     monitorMode: Nonempty = omitted(description="Input monitoring: one of the options tracks.get returns.")
     crossFadeMode: Nonempty = omitted(description="Crossfader assignment: one of the options tracks.get returns.")
+    groupExpanded: bool = omitted(
+        description="Expand or collapse a group track in the UI (group tracks only; refused unsupported_scope on other tracks)."
+    )
     expect: TrackExpect = omitted(description="Current bare values a write requires; a mismatch writes nothing.")
 
     @model_validator(mode="after")
@@ -118,6 +123,7 @@ class MetersGetArgs(StatusArgs):
 
 
 class TrackInsertArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
     type: Literal["audio", "instrument", "effect"] = omitted(description="Required unless file is given.")
     name: Nonempty = omitted(description="Required unless file is given.")
     file: Nonempty = omitted(
@@ -126,6 +132,13 @@ class TrackInsertArgs(StatusArgs):
     position: TrackPosition = omitted(
         description='"start", "end" (default) or {before: trackRef} / {after: trackRef}. A top-level anchor puts the track at top level, in the same list: a main track for audio, instrument and file, an effect track for effect. An anchor inside a group puts an audio, instrument or file track into that group, next to the anchor.'
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def file_insert_waits_longer(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("file") and "timeoutMs" not in data:
+            return {**data, "timeoutMs": LONG_DEFAULT_TIMEOUT_MS}
+        return data
 
     @model_validator(mode="after")
     def validate_shape(self) -> Self:
@@ -158,8 +171,8 @@ class TrackConvertArgs(TrackArgs):
 
 
 TRACKS_LIST_DESCRIPTION = "Discover tracks in the flat bounded track window (ALL_CHANNELS, tree pre-order, including tracks inside folded groups). Each row has ref (a track ref to pass back), index, name, type, isGroup, groupExpanded (UI fold state on groups), parent (the group's track ref, null at top level), depth and parentResolved, plus the mix columns volume and pan {value 0..1, display}, mute, solo, arm and sends [{name, display, enabled}] (null while unobserved; tracks.get has refs and completeness); tree.complete says every parent was observed and tree.collapsedGroups counts groups folded in the UI. A mix table is --format=tsv --fields=name,volume.display,pan.display,mute,solo. All indices are zero-based. Also returns scope flat_track_bank and window {offset, capacity, total, complete}; a track outside the current window is rejected rather than silently selecting another target. Inspect window completeness before choosing targets."
-TRACKS_GET_DESCRIPTION = "Read one track's mix state and bounded sends. ref is the track ref; controls is the ref of its Track Controls (the owner of its track modulators and Remote Controls pages; the master track's are the project's); volume and pan are {value 0..1, display, ref} (ref is a parameter ref for automation.points.*), pan 0.5 is centre; monitorMode and crossFadeMode are {value, options} with the host's own options; midiLanes lists the parameter refs of the track's existing MIDI automation lanes (CC, pitch bend, channel pressure; a group's are on its own channel; NRPN lanes are not listed), null with midiLanesUnavailable when the host cannot read them; send rows carry their send ref, value {value, display}, enabled, mode {value, options} (pre/post-fader tap), preFader (the effective tap) and effectTrack (a track ref). Fields may be null after target changes; inspect observationsComplete and sendObservationsComplete rather than treating partial observations as current. A send whose display reads -Inf dB reports value 0."
-TRACKS_SET_DESCRIPTION = "Set only the given fields of one track by its ref; omitted fields stay unchanged. Returns ref (the track after the write), outcome (the worst field's) and a per-field outcome with reason; a field already at the value is already_matched. volume and pan take the value tracks.get returned or {display}: the API has no dB setter, so the extension bisects the normalized value against the host's own displayed text and verifies the final display (displayWrite carries the probe count and the final observed display); several fader moves are written while it searches. An unreadable display restores the original value and reports not_applied (unknown when the restore is not confirmed). arm true on an audio, instrument or hybrid track whose input is none is refused no_input with nothing written (Bitwig will not arm it). expect compares bare current values first. Never retry unknown. Display text is only parsed: dB needs a dB unit and -inf means the bottom of the scale; pan needs %, a side letter or C/Center; an unparseable display is invalid_params (unsupported_unit) before any write, and an unreachable one (displayWrite failure display_not_reachable, display_unparseable, probe_not_observed or reason deadline) applies no other field of the call, at most 28 writes per field. A color reads back within one 8-bit step per channel, which still matches (the observed hex is returned). arm true is not_ready while the track input is not yet observed."
+TRACKS_GET_DESCRIPTION = "Read one track's mix state and bounded sends. ref is the track ref; controls is the ref of its Track Controls (the owner of its track modulators and Remote Controls pages; the master track's are the project's); volume and pan are {value 0..1, display, ref} (ref is a parameter ref for automation.points.*), pan 0.5 is centre; monitorMode and crossFadeMode are {value, options} with the host's own options; groupExpanded is the UI fold state on group tracks (null on other tracks); midiLanes lists the parameter refs of the track's existing MIDI automation lanes (CC, pitch bend, channel pressure; a group's are on its own channel; NRPN lanes are not listed), null with midiLanesUnavailable when the host cannot read them; send rows carry their send ref, value {value, display}, enabled, mode {value, options} (pre/post-fader tap), preFader (the effective tap) and effectTrack (a track ref). Fields may be null after target changes; inspect observationsComplete and sendObservationsComplete rather than treating partial observations as current. A send whose display reads -Inf dB reports value 0."
+TRACKS_SET_DESCRIPTION = "Set only the given fields of one track by its ref; omitted fields stay unchanged. Returns ref (the track after the write), outcome (the worst field's) and a per-field outcome with reason; a field already at the value is already_matched. volume and pan take the value tracks.get returned or {display}: the API has no dB setter, so the extension bisects the normalized value against the host's own displayed text and verifies the final display (displayWrite carries the probe count and the final observed display); several fader moves are written while it searches. An unreadable display restores the original value and reports not_applied (unknown when the restore is not confirmed). arm true on an audio, instrument or hybrid track whose input is none is refused no_input with nothing written (Bitwig will not arm it). groupExpanded expands or collapses a group track in the UI (refused unsupported_scope on non-group tracks). expect compares bare current values first. Never retry unknown. Display text is only parsed: dB needs a dB unit and -inf means the bottom of the scale; pan needs %, a side letter or C/Center; an unparseable display is invalid_params (unsupported_unit) before any write, and an unreachable one (displayWrite failure display_not_reachable, display_unparseable, probe_not_observed or reason deadline) applies no other field of the call, at most 28 writes per field. A color reads back within one 8-bit step per channel, which still matches (the observed hex is returned). arm true is not_ready while the track input is not yet observed."
 TRACKS_SENDS_SET_DESCRIPTION = 'Set one send, addressed by the send ref tracks.get returned (a send\'s name is compared, so a reordered send is stale). value is normalized 0..1 or {display: "-12 dB"}, verified by display readback; enabled switches the send; mode sets the pre/post-fader tap (one of the mode options tracks.get lists); a level write already turns a disabled send on (autoEnabled in the result). Written in order, each read back: level, then enabled, mode last. expect compares bare current values first. Inspect outcome and fields[].outcome/reason; never retry unknown. enabled true on a send that already shows on is already_matched, enabled false is dispatched even when the send appears off if a level is written in the same call; mode is matched ignoring case and reported as the listed id, and an unlisted mode is invalid_params before any write (the current mode is always accepted; not_ready when the mode options are unreadable); a renamed track does not invalidate the send ref, a reordered send is stale/target_changed with current.'
 METERS_GET_DESCRIPTION = f'Read VU meter peak and RMS (left/right, steps 0..127; the public API publishes no dB mapping) over windowMs (default {METERS_DEFAULT_WINDOW_MS}) for "all" tracks in the track window (default) or 1..{TRACK_WINDOW} distinct track refs. Meters only move while audio renders, so start playback first (transport.set playing=true; consider audio.route silent). Returns per track ref, peakMax, rmsMax, rmsMean (20 ms polls), callbacks, silent, targetUnchanged (false when the track at that ref changed: the measurements, callbacks and silent are then absent), plus playingAtStart/playingAtEnd. A meter table is --format=tsv --fields=ref.name,peakMax.left,peakMax.right,silent. The level a meter already holds at window start counts toward the window. unsupported_scope when the host cannot provide metering. The default timeoutMs covers the longest window; a timeoutMs that leaves less than about 50 ms beyond windowMs is invalid_params, and windowMs itself is capped 300 ms below the longest timeout. Not LUFS: use audio.capture + audio.analyze mode=loudness for that.'
 TRACKS_SELECT_DESCRIPTION = "Select a track in the host UI by its ref. Where the host has a name table the project's native track selection is read after the command: applied (native_readback) once it holds only this track, already_matched with nothing sent when it already did, unknown/not_observed otherwise (inspect, never blindly retry); elsewhere outcome sent, not read back. Inspect possible automatic arming before dependent edits. Reads do not require selection. The selection is read from the native model, never from the cached selected of tracks.get (null after a project rebind); a failure after dispatch is unknown, never repeat blindly. While a launcher cursor operation (clips.insert/import, notes.* without the native note binding) runs it fails fast with busy."
