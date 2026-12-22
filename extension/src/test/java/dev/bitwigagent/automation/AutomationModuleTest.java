@@ -966,6 +966,60 @@ public final class AutomationModuleTest {
     }
 
     @Test
+    void aDeviceInsideAChainAndNestedChainMapsInLanesList() {
+        Fixture f = new Fixture(false);
+        f.observeDevice("Instrument Layer");
+        JsonObject root = Refs.device(TRACK, 0, "Instrument Layer");
+        JsonObject outerChain = Refs.chain(root, MODULE, "Layer 1");
+        JsonObject innerDevice = Refs.device(outerChain, 0, "FX Layer");
+        JsonObject nestedChain = Refs.chain(innerDevice, "33333333-3333-3333-3333-333333333333", "Dry/Wet");
+        JsonObject nestedDevice = Refs.device(nestedChain, HostLimits.DEVICES - 1, "Filter");
+        Object innerParam = new Object(),
+                nestedParam = new Object(),
+                modulator = new Object(),
+                gridModule = new Object(),
+                remoteControl = new Object(),
+                pastLimit = new Object();
+        f.lane.deviceParameters.put(innerParam, "CONTENTS/PID2");
+        f.lane.deviceOwners.put(innerParam, innerDevice);
+        f.lane.deviceParameters.put(nestedParam, "CONTENTS/PID3");
+        f.lane.deviceOwners.put(nestedParam, nestedDevice);
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(innerParam, "Mix", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(nestedParam, "Cutoff", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(modulator, "Rate", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(gridModule, "Pitch", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(remoteControl, "Macro 1", List.of(), 0, true));
+        f.lane.trackLanes.add(new AutomationFake.TrackLane(pastLimit, "Gain", List.of(), 0, true));
+        JsonObject p = new JsonObject();
+        p.add("target", TRACK);
+        JsonObject result = f.call("automation.lanes.list", p);
+        JsonArray lanes = result.getAsJsonArray("lanes");
+        assertEquals(6, lanes.size());
+        JsonObject expectedInner = Refs.parameter(innerDevice, "CONTENTS/PID2", "Mix");
+        JsonObject expectedNested = Refs.parameter(nestedDevice, "CONTENTS/PID3", "Cutoff");
+        assertEquals(expectedInner, lanes.get(0).getAsJsonObject().get("target"));
+        assertFalse(lanes.get(0).getAsJsonObject().has("reason"));
+        assertEquals(expectedNested, lanes.get(1).getAsJsonObject().get("target"));
+        assertFalse(lanes.get(1).getAsJsonObject().has("reason"));
+        for (JsonObject target : List.of(expectedInner, expectedNested)) {
+            HostFixture.REF_SCHEMA.apply(target);
+            JsonObject readParams = new JsonObject();
+            readParams.add("target", target);
+            accepted("automation.points.get", readParams);
+        }
+        for (int i = 2; i < 6; i++) {
+            JsonObject row = lanes.get(i).getAsJsonObject();
+            assertTrue(row.get("target").isJsonNull());
+            String reason = row.get("reason").getAsString();
+            assertTrue(reason.contains("past index " + (HostLimits.DEVICES - 1)), reason);
+            assertTrue(reason.contains("Remote Controls page"), reason);
+            assertTrue(reason.contains("modulator"), reason);
+            assertTrue(reason.contains("Grid module"), reason);
+            assertFalse(reason.contains("parameter of a device inside a chain,"), reason);
+        }
+    }
+
+    @Test
     void listingLanesWithoutNativeAccessIsAnErrorNotAnEmptyList() {
         Fixture f = new Fixture(false);
         f.lane.lanesFault = dev.bitwigagent.core.Errors.notApplied(

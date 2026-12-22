@@ -6,7 +6,9 @@ import dev.bitwigagent.automation.AutomationModule;
 import dev.bitwigagent.automation.AutomationPlan;
 import dev.bitwigagent.automation.MidiLane;
 import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.Reason;
+import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.device.NativeChains;
 import dev.bitwigagent.grid.GridSnapshotReader;
@@ -90,7 +92,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             new LazyBinding<>("Arranger clip bindings unavailable: ");
     private final LazyBinding<Sends> sends = new LazyBinding<>("Send level bindings unavailable: ");
     private final LazyBinding<Listing> listing = new LazyBinding<>("Automation lane listing bindings unavailable: ");
-    private final Class<?> parameterType, rangeType, pointType, projectType;
+    private final Class<?> parameterType, rangeType, pointType, projectType, deviceType;
     private final NativeTrackParameters parameters;
     private final Method lanes, reference, referenceRange, findLane, addLane;
     private final Method laneTimeline,
@@ -116,6 +118,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         rangeType = a.type("parameter.floatDefinition");
         pointType = a.type("automation.point");
         projectType = a.type("project");
+        deviceType = a.type("device");
         Class<?> referenceType = a.type("automation.reference"), referenceIface = a.type("automation.target");
         Class<?> laneType = a.type("automation.lane"),
                 laneSet = a.type("automation.laneSet"),
@@ -1093,20 +1096,28 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         Map<Object, Integer> known = new IdentityHashMap<>();
         for (int i = 0; i < candidates.size(); i++) {
             Object parameter = parameterOf(candidates.get(i), owner, check);
-            if (parameter != null) known.putIfAbsent(parameter, i); // the first candidate of a parameter names its lane
+            if (parameter != null) known.putIfAbsent(parameter, i);
         }
         Listing l = listing();
-        Map<Object, Object[]> direct = null;
-        List<AutomationModule.Listed> out = new ArrayList<>();
-        for (Object lane : (List<?>) a.invoke(l.list, laneSet)) {
-            Object parameter = a.invoke(l.parameter, lane);
-            Integer candidate = known.get(parameter);
-            Object[] device = null;
-            if (candidate == null) {
-                if (direct == null) direct = directParameters(devices, check);
-                device = direct.get(parameter);
+        List<?> laneList = (List<?>) a.invoke(l.list, laneSet);
+        Object[] laneParams = new Object[laneList.size()];
+        Set<Object> neededDevices = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int i = 0; i < laneList.size(); i++) {
+            Object parameter = a.invoke(l.parameter, laneList.get(i));
+            laneParams[i] = parameter;
+            if (parameter != null && !known.containsKey(parameter)) {
+                Object deviceOwner = resolver.owner(parameter, deviceType);
+                if (deviceOwner != null) neededDevices.add(deviceOwner);
             }
-            out.add(listed(lane, parameter, candidate == null ? -1 : candidate, device));
+        }
+        Map<Object, Object[]> direct =
+                neededDevices.isEmpty() ? Collections.emptyMap() : directParameters(devices, neededDevices, check);
+        List<AutomationModule.Listed> out = new ArrayList<>(laneList.size());
+        for (int i = 0; i < laneList.size(); i++) {
+            Object parameter = laneParams[i];
+            Integer candidate = known.get(parameter);
+            Object[] device = candidate == null && parameter != null ? direct.get(parameter) : null;
+            out.add(listed(laneList.get(i), parameter, candidate == null ? -1 : candidate, device));
         }
         check.run();
         a.requireModelThread(owner);
@@ -1118,21 +1129,52 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
         return new AutomationModule.Lanes(out, provenance);
     }
 
-    /** Each direct parameter of the root devices, by native parameter, with its device and id. */
-    private Map<Object, Object[]> directParameters(List<DeviceSources.Source> devices, Runnable check) {
+    private Map<Object, Object[]> directParameters(
+            List<DeviceSources.Source> devices, Set<Object> neededDevices, Runnable check) {
         NativeChainAccess chains = parameters.chains();
         Map<Object, Object[]> out = new IdentityHashMap<>();
+        Set<Object> visited = Collections.newSetFromMap(new IdentityHashMap<>());
         for (DeviceSources.Source device : devices) {
+            if (neededDevices.isEmpty()) break;
             Object root = chains.root(device, check);
-            for (String id : chains.parameterIds(root)) {
-                Object parameter = chains.parameter(root, id);
-                if (parameter != null) out.put(parameter, new Object[] {device, id});
-            }
+            collectDirect(chains, root, device.ref(), neededDevices, visited, out);
         }
         return out;
     }
 
-    /** One lane as listed: its match, its parameter's own name, and its points read as automation.points.get reads them. */
+    static void collectDirect(
+            NativeChains.Access chains,
+            Object device,
+            JsonObject deviceRef,
+            Set<Object> neededDevices,
+            Set<Object> visited,
+            Map<Object, Object[]> out) {
+        if (device == null || neededDevices.isEmpty() || !visited.add(device)) return;
+        if (neededDevices.remove(device)) {
+            for (String id : chains.parameterIds(device)) {
+                Object parameter = chains.parameter(device, id);
+                if (parameter != null) out.putIfAbsent(parameter, new Object[] {deviceRef, id});
+            }
+            if (neededDevices.isEmpty()) return;
+        }
+        List<Object> inner = chains.chains(device);
+        if (inner == null) return;
+        for (Object chain : inner) {
+            UUID chainId = chains.chainId(chain);
+            if (chainId == null) continue;
+            JsonObject chainRef = Refs.chain(deviceRef, chainId.toString(), chains.chainName(chain));
+            List<Object> children = chains.devices(chain);
+            if (children == null) continue;
+            int limit = Math.min(children.size(), HostLimits.DEVICES);
+            for (int idx = 0; idx < limit; idx++) {
+                if (neededDevices.isEmpty()) return;
+                Object child = children.get(idx);
+                JsonObject childRef = Refs.device(chainRef, idx, chains.deviceName(child));
+                collectDirect(chains, child, childRef, neededDevices, visited, out);
+            }
+        }
+    }
+
     private AutomationModule.Listed listed(Object lane, Object parameter, int candidate, Object[] device) {
         String name = parameters.chains().parameterName(parameter);
         Object timeline = arrangerPoints(lane);
@@ -1144,7 +1186,7 @@ public final class NativeAutomationAccess implements AutomationModule.Access {
             points = scale == null ? List.of() : pointsOf(new ArrayList<>(natives), new Values(scale));
         return new AutomationModule.Listed(
                 candidate,
-                device == null ? null : (DeviceSources.Source) device[0],
+                device == null ? null : (JsonObject) device[0],
                 device == null ? null : (String) device[1],
                 name == null || name.isEmpty() ? null : name,
                 natives.size(),
