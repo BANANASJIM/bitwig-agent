@@ -67,6 +67,7 @@ import dev.bitwigagent.mix.TrackLifecycleModule;
 import dev.bitwigagent.mix.TrackReshapeModule;
 import dev.bitwigagent.nativehost.NativePorts;
 import dev.bitwigagent.project.ContextModule;
+import dev.bitwigagent.project.DiscoveryModule;
 import dev.bitwigagent.project.KeySignatureModule;
 import dev.bitwigagent.project.MidiExportModule;
 import dev.bitwigagent.project.ProjectModule;
@@ -600,6 +601,24 @@ public final class TestServices {
     public ProjectModule projectModule(ProjectModule.SaveAsAccess access) {
         return new ProjectModule(
                 scheduler, application, project, projectState, port(access, natives.saveAs()), holds, "t");
+    }
+
+    public DiscoveryModule discoveryModule(
+            MethodSpecs specs, Dialogs.Access dialogs, PortHandle<ProjectModule.SaveAsAccess> saveAs) {
+        return new DiscoveryModule(
+                host,
+                scheduler,
+                application,
+                transport,
+                project,
+                window,
+                projectState,
+                dialogs(dialogs),
+                saveAs == null ? natives.saveAs() : saveAs,
+                specs,
+                holds,
+                List.of(),
+                (op, out) -> {});
     }
 
     public PresetSaveModule presetSave(PresetSaveModule.Access access) {

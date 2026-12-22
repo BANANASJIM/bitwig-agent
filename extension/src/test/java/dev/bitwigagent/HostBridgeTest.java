@@ -204,11 +204,10 @@ public final class HostBridgeTest {
     void projectModifiedIsObservedNeverGuessed() {
         Fake host = new Fake();
         HostBridge bridge = host.bridge();
-        assertTrue(
-                call(host, bridge, "status", new JsonObject())
-                        .get("projectModified")
-                        .isJsonNull(),
-                "status: unobserved projectModified is null");
+        JsonObject status = call(host, bridge, "status", new JsonObject());
+        assertTrue(status.get("projectModified").isJsonNull(), "status: unobserved projectModified is null");
+        assertEquals("unknown", status.get("projectBinding").getAsString());
+        assertTrue(status.get("projectFile").isJsonNull());
         assertTrue(
                 call(host, bridge, "context.get", new JsonObject())
                         .get("projectModified")

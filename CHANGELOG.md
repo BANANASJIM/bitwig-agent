@@ -13,6 +13,8 @@ The Python package and the Java extension are released as a matched pair: update
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
 - `automation.lanes.list` now maps direct parameters of devices inside chains (indices 0..15, including nested chains) to parameter refs accepted by `automation.points.get` and `automation.points.set`; chain devices past index 15 remain unmapped with `target: null` (#425).
+- `devices.sampler.get` now exposes `firstSliceKey` and per-slice trigger `key` (MIDI note `0..127` for `key_chromatic`, `key_white` and `key_black`, or `null` for `select`, `velocity`, empty slices or slices past MIDI 127) on sliced samples, and slice edits return `key` on each `slices[]` row.
+- `status` now exposes `projectFile` (absolute `.bwproject` path or `null`) and `projectBinding` (`file`, `untitled` or `unknown` when native project-file access is unavailable or the project is not yet bound).
 
 ### Fixed
 

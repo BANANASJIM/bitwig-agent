@@ -44,6 +44,8 @@ final class FakeSampler implements SamplerModule.Access {
          */
         SamplerModule.Tuning tuning = new SamplerModule.Tuning(60, true, SamplerModule.SliceTrigger.KEY_CHROMATIC);
 
+        int firstSliceKey = 36;
+
         Resource(SamplerModule.Kind kind) {
             this.kind = kind;
         }
@@ -113,6 +115,43 @@ final class FakeSampler implements SamplerModule.Access {
     public SamplerModule.Slice slice(Object slice) {
         Slice s = (Slice) slice;
         return new SamplerModule.Slice(s.start, s.end, s.manual);
+    }
+
+    @Override
+    public int sliceKey(Object sliced, Object slice) {
+        Resource r = (Resource) sliced;
+        int index = r.slices.indexOf(slice);
+        if (index < 0) return -1;
+        int key;
+        switch (r.tuning.trigger) {
+            case KEY_CHROMATIC:
+                key = r.firstSliceKey + index;
+                break;
+            case KEY_WHITE:
+                key = stepKey(r.firstSliceKey, index, false);
+                break;
+            case KEY_BLACK:
+                key = stepKey(r.firstSliceKey, index, true);
+                break;
+            default:
+                return -1;
+        }
+        return key >= 0 && key <= 127 ? key : -1;
+    }
+
+    private static int stepKey(int first, int index, boolean black) {
+        int note = first;
+        while (isBlack(note) != black) note++;
+        for (int i = 0; i < index; i++) {
+            note++;
+            while (isBlack(note) != black) note++;
+        }
+        return note;
+    }
+
+    private static boolean isBlack(int note) {
+        int pc = Math.floorMod(note, 12);
+        return pc == 1 || pc == 3 || pc == 6 || pc == 8 || pc == 10;
     }
 
     @Override

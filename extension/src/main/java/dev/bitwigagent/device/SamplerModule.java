@@ -2,7 +2,9 @@ package dev.bitwigagent.device;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
@@ -177,6 +179,8 @@ public final class SamplerModule implements HostModule {
 
         Slice slice(Object slice);
 
+        int sliceKey(Object sliced, Object slice);
+
         /** A single-sample resource. */
         Sample sample(Object single);
 
@@ -261,6 +265,7 @@ public final class SamplerModule implements HostModule {
     private static final Map<String, Set<String>> SETTINGS =
             Map.of("divisions", Set.of("divisions"), "beat", Set.of("beats"), "sensitivity", Set.of("onsets", "pitch"));
 
+    private static final int MAX_KEY = 127;
     private static final Set<String> AUDIO_FILES = Set.of(".wav", ".aif", ".aiff", ".flac", ".mp3", ".ogg");
 
     @Override
@@ -360,7 +365,7 @@ public final class SamplerModule implements HostModule {
                                 Errors.unknown(Reason.READBACK_MISMATCH, "The slices read back differ from the edit."));
             }
             result.add("ref", target);
-            result.add("slices", rows(bridge, bridge.slices(sliced)));
+            result.add("slices", rows(bridge, sliced, bridge.slices(sliced)));
             bridge.provenance(result);
             return result;
         });
@@ -397,7 +402,7 @@ public final class SamplerModule implements HostModule {
             JsonObject settings = new JsonObject();
             bridge.slicing(now).settings.write(settings);
             result.add("slicing", settings);
-            JsonArray slices = rows(bridge, bridge.slices(now));
+            JsonArray slices = rows(bridge, now, bridge.slices(now));
             result.add("slices", slices);
             result.addProperty("settled", settled(bridge.slicing(now).settings.mode, slices));
             bridge.provenance(result);
@@ -515,7 +520,9 @@ public final class SamplerModule implements HostModule {
             out.addProperty("rootKey", tuning.rootKey);
             out.addProperty("keyTracking", tuning.keyTracking);
             out.addProperty("sliceTrigger", tuning.trigger.wire);
-            out.add("slices", rows(bridge, bridge.slices(resource)));
+            JsonArray slices = rows(bridge, resource, bridge.slices(resource));
+            out.add("firstSliceKey", firstSliceKey(slices));
+            out.add("slices", slices);
         } else if (kind == Kind.SAMPLE) out.add("sample", sample(bridge.sample(resource)));
         else {
             JsonArray zones = new JsonArray();
@@ -547,15 +554,26 @@ public final class SamplerModule implements HostModule {
         return out;
     }
 
-    private static JsonArray rows(Access bridge, List<Object> slices) {
+    private static JsonElement firstSliceKey(JsonArray slices) {
+        for (JsonElement each : slices) {
+            JsonElement key = each.getAsJsonObject().get("key");
+            if (!key.isJsonNull()) return key;
+        }
+        return JsonNull.INSTANCE;
+    }
+
+    private static JsonArray rows(Access bridge, Object sliced, List<Object> slices) {
         JsonArray rows = new JsonArray();
         for (int i = 0; i < slices.size(); i++) {
-            Slice slice = bridge.slice(slices.get(i));
+            Object raw = slices.get(i);
+            Slice slice = bridge.slice(raw);
+            int key = bridge.sliceKey(sliced, raw);
             JsonObject row = new JsonObject();
             row.addProperty("index", i);
             row.addProperty("start", slice.start);
             row.addProperty("end", slice.end);
             row.addProperty("manual", slice.manual);
+            row.add("key", key >= 0 && key <= MAX_KEY ? new JsonPrimitive(key) : JsonNull.INSTANCE);
             rows.add(row);
         }
         return rows;
