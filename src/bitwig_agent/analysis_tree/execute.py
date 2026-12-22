@@ -61,6 +61,14 @@ def finished_run(run: Path) -> bool:
     return (run / RESULT).is_file()
 
 
+def is_finished_run(args: Mapping[str, Any]) -> bool:
+    run_id = args.get("run")
+    if not isinstance(run_id, str):
+        return False
+    found = cache.find_run(cache.root(args.get("cacheDir")), run_id)
+    return found is not None and finished_run(found)
+
+
 def prune_default(args: dict[str, Any], project: Path, keep: Path) -> None:
     """Trim the default cache; a folder the caller named is never pruned."""
     if "cacheDir" not in args:

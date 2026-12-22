@@ -82,8 +82,17 @@ def exists(name: str) -> bool:
     return name in _exposed()
 
 
+LOCAL_FILE_TOOLS = frozenset({"audio.excerpt", "audio.ab", "audio.exportReference", "grid.render"})
+
+
 def read_only(name: str) -> bool:
     return TOOLS[name].read_only
+
+
+def read_only_allowed(name: str, *, allow_local_files: bool = True) -> bool:
+    if name in LOCAL_FILE_TOOLS:
+        return allow_local_files
+    return read_only(name)
 
 
 def records(name: str) -> str | None:
@@ -248,7 +257,7 @@ def _offered(name: str, schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def tools() -> list[ToolView]:
+def tools(*, read_only: bool = False, allow_local_files: bool = True) -> list[ToolView]:
     """What an MCP client is offered: the exposed methods, the timeout left to the client, and help."""
     views = [
         ToolView(
@@ -258,6 +267,7 @@ def tools() -> list[ToolView]:
             resolve(name, spec.annotations),
         )
         for name, spec in _exposed().items()
+        if not read_only or read_only_allowed(name, allow_local_files=allow_local_files)
     ]
     return [*views, ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ)]
 

@@ -176,19 +176,30 @@ def _transport_failure(exc: Exception, method: str, params: dict[str, Any], disp
 
 
 class BridgeClient:
-    def __init__(self, port: int = DEFAULT_PORT, *, response_grace_seconds: float = RESPONSE_GRACE_MS / 1000):
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        *,
+        response_grace_seconds: float = RESPONSE_GRACE_MS / 1000,
+        read_only: bool = False,
+    ):
         if type(port) is not int or not 1 <= port <= MAX_PORT:
             raise InputError(f"port must be in 1..{MAX_PORT}")
         self.port = port
         self.response_grace_seconds = response_grace_seconds
+        self.read_only = read_only
 
     async def call(self, method: str, params: dict[str, Any], timeout_ms: int = DEFAULT_TIMEOUT_MS) -> dict[str, Any]:
+        if self.read_only and method in METHODS and not TOOLS[method].read_only:
+            raise bridge_error(
+                "read_only",
+                f"{method} is disabled in read-only mode.",
+                "Reconnect without read_only=True to run mutating calls.",
+            )
         request_id, payload = _encode_request(method, params, timeout_ms)
         writer = None
         dispatched = False
         try:
-            # The host deadline bounds mutations. The extra second only lets its
-            # final response reach us; it never extends or replays the request.
             async with asyncio.timeout(timeout_ms / 1000 + self.response_grace_seconds):
                 reader, writer = await asyncio.open_connection("127.0.0.1", self.port, limit=MAX_MESSAGE_BYTES)
                 dispatched = True

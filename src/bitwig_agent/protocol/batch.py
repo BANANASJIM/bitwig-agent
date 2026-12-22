@@ -23,6 +23,12 @@ class BatchArgs(StatusArgs):
         max_length=MAX_CALLS,
         description="The calls, run in this order. Each is a write; never batch, a read or ack.",
     )
+    expectViewHash: Nonempty = omitted(
+        description=(
+            "Optional source.viewHash from an earlier song.view (level 0). Checked before any write runs; a "
+            "mismatch refuses the batch with stale/target_changed and observed.viewHash."
+        )
+    )
 
 
 BATCH_DESCRIPTION = (
@@ -30,6 +36,8 @@ BATCH_DESCRIPTION = (
     "refused nothing runs and the error's entries has one row per call (the refusal, or not_applied/not_reached). "
     "Arranger clips.insert calls in the same batch are also checked against each other before dispatch, reporting "
     "every overlapping clip in one conflict/overlap refusal. "
+    "When expectViewHash is given, song.view (level 0) is read before dispatch and a mismatch refuses the batch "
+    "with stale/target_changed without running any write. "
     "Then they run in order, continue past applied, already_matched and sent, and stop at the first error or other "
     "outcome. The result has exactly one entry per call, in order: each call's own result, an error as not_applied "
     "with its reason and error, and not_applied/not_reached for every call after the stop. outcome is the worst "

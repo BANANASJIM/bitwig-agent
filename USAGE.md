@@ -143,7 +143,31 @@ Two reads also have a named, read-only text view of the same result, for looking
 
 PROTOCOL.md "Result shaping" and the two sections give the exact rules.
 
-`bitwig-agent batch [-|@file]` runs JSON Lines, one write per line, in order: `{"method":"tracks.set","params":{"target":{"kind":"track","id":"...","name":"..."},"mute":true}}` (`params` optional). It is the core `batch` method (MCP: the `batch` tool, `calls=[{method, params}]`; see PROTOCOL.md "Batches"). Every line is validated before the first call is sent; reads, `ack` and `batch` are refused, and a refused line is reported with its line number. Each line prints one result line to stdout; it continues past `applied`, `already_matched` and `sent`, stops at the first error (stderr, message prefixed `line N:`) or other outcome (that result is printed), prints `{"outcome":"not_applied","reason":"not_reached"}` for each later line and exits with that call's code. Nothing runs in parallel or is retried. A line cannot use a ref an earlier line returns: send it in a second batch. A line may carry its own `timeoutMs` (the MCP `batch` tool refuses one).
+`bitwig-agent batch [--check] [--expectViewHash=HASH] [-|@file]` runs JSON Lines, one write per line, in order: `{"method":"tracks.set","params":{"target":{"kind":"track","id":"...","name":"..."},"mute":true}}` (`params` optional). It is the core `batch` method (MCP: the `batch` tool, `calls=[{method, params}]`; see PROTOCOL.md "Batches"). Every line is validated before the first call is sent; reads, `ack` and `batch` are refused, and a refused line is reported with its line number. Pass `--check` to validate offline without opening a TCP connection (exit 0 with `{"valid":true,"calls":N}` when valid, exit 2 with the refusal JSON on stderr when invalid). Pass `--expectViewHash=HASH` (from `song.view` level 0) to refuse the batch with `stale`/`target_changed` if the project changed before dispatch. Each line prints one result line to stdout; it continues past `applied`, `already_matched` and `sent`, stops at the first error (stderr, message prefixed `line N:`) or other outcome (that result is printed), prints `{"outcome":"not_applied","reason":"not_reached"}` for each later line and exits with that call's code. Nothing runs in parallel or is retried. A line cannot use a ref an earlier line returns: send it in a second batch. A line may carry its own `timeoutMs` (the MCP `batch` tool refuses one).
+
+Pass `--read-only` to the CLI (`bitwig-agent --read-only tracks list`) or the MCP server (`bitwig-agent-mcp --read-only`) to refuse Bitwig-mutating calls with `refused`/`read_only` before opening TCP; MCP also hides write tools from `list_tools`.
+
+## Python API
+
+Scripts and agents running in Python can use the thin public API directly over the same core call path (no automatic retries, identical validation and outcome semantics):
+
+```python
+import bitwig_agent
+
+with bitwig_agent.connect() as bw:
+    tracks = bw.tracks.list()
+    bass = bitwig_agent.ref_of(tracks, "Bass")
+    view_hash = bw.song.view(level=0)["source"]["viewHash"]
+
+    with bw.batcher(expectViewHash=view_hash) as b:
+        b.tracks.set(target=bass, mute=False)
+        b.transport.set(tempo=124.0)
+```
+
+- `bitwig_agent.connect(port=None, *, read_only=False, allow_local_files=True)` returns a sync `Bitwig` client backed by a reusable `asyncio.Runner` (`__enter__` does no I/O). Inside an active event loop, use `bitwig_agent.AsyncBitwig(...)` directly.
+- Dotted names mirror the protocol's exact `camelCase` (`bw.project.saveAs`, `bw.automation.points.set`); Python keywords take a trailing underscore (`bw.clips.import_`, `from_`, `in_`).
+- Exceptions separate clean refusals from write uncertainty: `BridgeError` means nothing changed (exposing `.code`, `.reason`, `.message`, `.next`, `.details`, `.current`, `.observed`, `.entries`, `.alternatives`), while `NotApplied` and `UnknownOutcome` do not subclass `BridgeError` so `except BridgeError:` never swallows partial or uncertain writes. A still-running job returns a `RunningJob(dict)` passed to `bw.wait(job)`.
+- `bitwig_agent.validate_batch(calls)` validates a batch offline without opening TCP. `find_one(rows, name=...)` and `ref_of(rows_or_result, name, key=...)` perform pure offline exact-name lookup and raise `LookupError` on zero or ambiguous matches.
 
 Ctrl-C exits with code 130. An interrupted write in flight produces an `unknown` result on stdout. Stop and inspect without resending it.
 

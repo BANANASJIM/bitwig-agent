@@ -1,0 +1,462 @@
+from __future__ import annotations
+
+import asyncio
+import difflib
+import keyword
+from collections.abc import Callable, Coroutine, Mapping, Sequence
+from typing import TYPE_CHECKING, Any
+
+from bitwig_agent.core import views
+from bitwig_agent.core.invoke import (
+    BridgeClient,
+    BridgeError,
+    Envelope,
+    Error,
+    NotApplied,
+    Outcome,
+    Running,
+    UnknownOutcome,
+    ask_help,
+    follow,
+    invalid_params_error,
+    is_running,
+    make_client,
+    stopped,
+    wrap,
+)
+from bitwig_agent.core.invoke import invoke as core_invoke
+from bitwig_agent.core.invoke import validate_batch as core_validate_batch
+
+if TYPE_CHECKING:
+    from bitwig_agent.frontends._namespaces import _AsyncNamespaces, _SyncNamespaces
+
+    class _SyncBase(_SyncNamespaces):
+        pass
+
+    class _AsyncBase(_AsyncNamespaces):
+        pass
+else:
+
+    class _SyncBase:
+        pass
+
+    class _AsyncBase:
+        pass
+
+
+def _unescape(segment: str) -> str:
+    if segment.endswith("_") and keyword.iskeyword(segment[:-1]):
+        return segment[:-1]
+    return segment
+
+
+def _escape(segment: str) -> str:
+    return f"{segment}_" if keyword.iskeyword(segment) else segment
+
+
+def _merge_params(params: Mapping[str, Any] | None, kwargs: Mapping[str, Any]) -> dict[str, Any]:
+    if params is not None and not isinstance(params, Mapping):
+        raise TypeError("params must be a mapping or None")
+    merged: dict[str, Any] = dict(params) if params is not None else {}
+    for key, value in kwargs.items():
+        field = _unescape(key)
+        if field in merged:
+            raise TypeError(f"Duplicate argument: {field}")
+        merged[field] = value
+    return merged
+
+
+def _build_tree() -> tuple[frozenset[str], dict[str, tuple[str, ...]]]:
+    exposed = frozenset(views.names())
+    children: dict[str, set[str]] = {"": set()}
+    for method in exposed:
+        parts = method.split(".")
+        for index in range(len(parts)):
+            prefix = ".".join(parts[:index])
+            children.setdefault(prefix, set()).add(parts[index])
+    return exposed, {prefix: tuple(sorted(names)) for prefix, names in children.items()}
+
+
+_EXPOSED, _CHILDREN = _build_tree()
+
+
+class RunningJob(dict[str, Any]):
+    @property
+    def id(self) -> str:
+        return str(self["job"]["id"])
+
+    @property
+    def method(self) -> str | None:
+        value = self["job"].get("method")
+        return str(value) if value is not None else None
+
+    @property
+    def progress(self) -> dict[str, Any] | None:
+        value = self["job"].get("progress")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def next(self) -> str | None:
+        value = self.get("next")
+        return str(value) if value is not None else None
+
+
+def _unwrap(envelope: Envelope) -> dict[str, Any]:
+    if isinstance(envelope, Error):
+        raise BridgeError(envelope.error)
+    if isinstance(envelope, Running):
+        return RunningJob(envelope.result)
+    outcome = envelope.result.get("outcome")
+    if outcome == Outcome.UNKNOWN:
+        raise UnknownOutcome(envelope.result)
+    if outcome == Outcome.NOT_APPLIED:
+        raise NotApplied(envelope.result)
+    return envelope.result
+
+
+def validate_batch(calls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    error = core_validate_batch(calls)
+    if error is not None:
+        raise BridgeError(error.error)
+    return {"valid": True, "calls": len(calls)}
+
+
+def _row_name(row: Mapping[str, Any]) -> Any:
+    if "name" in row:
+        return row["name"]
+    ref = row.get("ref")
+    if isinstance(ref, Mapping):
+        return ref.get("name")
+    return None
+
+
+def find_one(rows: Sequence[Mapping[str, Any]], *, name: str) -> dict[str, Any]:
+    matches = [dict(row) for row in rows if _row_name(row) == name]
+    if not matches:
+        raise LookupError(f"No row named {name!r} among {len(rows)} rows.")
+    if len(matches) > 1:
+        raise LookupError(f"Ambiguous name {name!r}: matched {len(matches)} rows.")
+    return matches[0]
+
+
+def _extract_rows(
+    rows_or_result: Sequence[Mapping[str, Any]] | Mapping[str, Any], key: str | None
+) -> Sequence[Mapping[str, Any]]:
+    if isinstance(rows_or_result, Mapping):
+        if key is not None:
+            value = rows_or_result.get(key)
+            if not isinstance(value, Sequence) or isinstance(value, str | bytes):
+                raise LookupError(f"Result has no row list under {key!r}.")
+            return value
+        candidates: list[tuple[str, list[Mapping[str, Any]]]] = [
+            (name, value)
+            for name, value in rows_or_result.items()
+            if isinstance(value, list) and all(isinstance(item, Mapping) for item in value)
+        ]
+        if len(candidates) != 1:
+            detail = (
+                f"multiple row lists ({', '.join(sorted(name for name, _ in candidates))})"
+                if candidates
+                else "no row list"
+            )
+            raise LookupError(f"Cannot infer row list from result ({detail}); pass key= explicitly.")
+        return candidates[0][1]
+    if key is not None:
+        raise TypeError("key= can only be used with a result mapping, not a sequence of rows.")
+    return rows_or_result
+
+
+def ref_of(
+    rows_or_result: Sequence[Mapping[str, Any]] | Mapping[str, Any],
+    name: str,
+    *,
+    key: str | None = None,
+) -> dict[str, Any]:
+    row = find_one(_extract_rows(rows_or_result, key), name=name)
+    ref = row.get("ref")
+    if not isinstance(ref, Mapping):
+        raise LookupError(f"Row named {name!r} carries no ref.")
+    return dict(ref)
+
+
+Dispatch = Callable[[str, Mapping[str, Any] | None, dict[str, Any]], Any]
+
+
+class _Namespace:
+    def __init__(self, dispatch: Dispatch, prefix: str = "") -> None:
+        self._dispatch = dispatch
+        self._prefix = prefix
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        segment = _unescape(name)
+        full = f"{self._prefix}.{segment}" if self._prefix else segment
+        if full in _EXPOSED and full not in _CHILDREN:
+            return lambda _params=None, /, **kwargs: self._dispatch(full, _params, kwargs)
+        if full in _CHILDREN:
+            return _Namespace(self._dispatch, full)
+        options = _CHILDREN.get(self._prefix, ())
+        close = difflib.get_close_matches(segment, options, n=3, cutoff=0.5)
+        hint = f" (did you mean {', '.join(_escape(item) for item in close)}?)" if close else ""
+        raise AttributeError(f"Unknown method or namespace {full!r}{hint}")
+
+    def __dir__(self) -> list[str]:
+        return [_escape(name) for name in _CHILDREN.get(self._prefix, ())]
+
+
+class _NamespaceOwner:
+    _root: _Namespace
+
+    if not TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._root, name)
+
+    def __dir__(self) -> list[str]:
+        return sorted({*super().__dir__(), *dir(self._root)})
+
+
+class _BatcherBase(_NamespaceOwner):
+    def __init__(self, expect_view_hash: str | None, timeout_ms: int | None) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.result: dict[str, Any] | None = None
+        self._expect_view_hash = expect_view_hash
+        self._timeout_ms = timeout_ms
+        self._root = _Namespace(self._record)
+
+    def _record(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> None:
+        self.calls.append({"method": method, "params": _merge_params(params, kwargs)})
+
+    def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> None:
+        self._record(method, params, kwargs)
+
+    def _batch_args(self) -> dict[str, Any]:
+        args: dict[str, Any] = {"calls": list(self.calls)}
+        if self._expect_view_hash is not None:
+            args["expectViewHash"] = self._expect_view_hash
+        if self._timeout_ms is not None:
+            args["timeoutMs"] = self._timeout_ms
+        return args
+
+    if TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> Any: ...
+
+
+class _Batcher(_BatcherBase):
+    def __init__(self, owner: Bitwig, *, expect_view_hash: str | None = None, timeout_ms: int | None = None) -> None:
+        super().__init__(expect_view_hash, timeout_ms)
+        self._owner = owner
+
+    def __enter__(self) -> _Batcher:
+        return self
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
+        if exc_type is None and self.calls:
+            self.result = self._owner.call("batch", self._batch_args())
+
+
+class _AsyncBatcher(_BatcherBase):
+    def __init__(
+        self,
+        owner: AsyncBitwig,
+        *,
+        expect_view_hash: str | None = None,
+        timeout_ms: int | None = None,
+    ) -> None:
+        super().__init__(expect_view_hash, timeout_ms)
+        self._owner = owner
+
+    async def __aenter__(self) -> _AsyncBatcher:
+        return self
+
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
+        if exc_type is None and self.calls:
+            self.result = await self._owner.call("batch", self._batch_args())
+
+
+class _ClientBase(_NamespaceOwner):
+    def __init__(
+        self,
+        port: int | None = None,
+        *,
+        read_only: bool = False,
+        allow_local_files: bool = True,
+        response_grace_seconds: float | None = None,
+        client: BridgeClient | None = None,
+    ) -> None:
+        self._port = port
+        self._read_only = read_only
+        self._allow_local_files = allow_local_files
+        self._response_grace_seconds = response_grace_seconds
+        self._client = client
+        self._root = _Namespace(self._dispatch)
+
+    def _dispatch(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> Any:
+        raise NotImplementedError
+
+    @property
+    def read_only(self) -> bool:
+        return self._read_only
+
+    @property
+    def allow_local_files(self) -> bool:
+        return self._allow_local_files
+
+    def _get_client(self) -> BridgeClient:
+        if self._client is None:
+            self._client = make_client(
+                self._port,
+                response_grace_seconds=self._response_grace_seconds,
+                read_only=self._read_only,
+            )
+        return self._client
+
+    async def _invoke_async(self, method: str, merged: dict[str, Any]) -> Envelope:
+        client = self._client
+        if client is None and (self._port is not None or self._response_grace_seconds is not None):
+            client = self._get_client()
+        return await core_invoke(
+            method,
+            merged,
+            client,
+            read_only=self._read_only,
+            allow_local_files=self._allow_local_files,
+        )
+
+    async def _wait_async(self, result: Mapping[str, Any], *, timeoutMs: int | None = None) -> dict[str, Any]:
+        if timeoutMs is not None and (type(timeoutMs) is not int or timeoutMs <= 0):
+            raise BridgeError(invalid_params_error("timeoutMs must be a positive integer").error)
+        raw = dict(result)
+        if not is_running(raw):
+            return _unwrap(wrap(raw))
+        client = self._get_client()
+        settled = await (follow(client, raw) if timeoutMs is None else follow(client, raw, timeoutMs))
+        return _unwrap(wrap(settled))
+
+    def help(self, topic: str | None = None) -> dict[str, Any]:
+        return _unwrap(ask_help({} if topic is None else {"topic": topic}))
+
+    def validate_batch(self, calls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        return validate_batch(calls)
+
+
+class AsyncBitwig(_AsyncBase, _ClientBase):
+    async def __aenter__(self) -> AsyncBitwig:
+        return self
+
+    async def __aexit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
+        return None
+
+    async def _dispatch(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> dict[str, Any]:
+        return await self.call(method, params, **kwargs)
+
+    async def invoke(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> Envelope:
+        return await self._invoke_async(method, _merge_params(params, kwargs))
+
+    async def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
+        return _unwrap(await self.invoke(method, params, **kwargs))
+
+    async def wait(self, result: Mapping[str, Any], *, timeoutMs: int | None = None) -> dict[str, Any]:
+        return await self._wait_async(result, timeoutMs=timeoutMs)
+
+    def batcher(self, *, expectViewHash: str | None = None, timeoutMs: int | None = None) -> _AsyncBatcher:
+        return _AsyncBatcher(self, expect_view_hash=expectViewHash, timeout_ms=timeoutMs)
+
+
+class Bitwig(_SyncBase, _ClientBase):
+    _runner: asyncio.Runner | None = None
+    _closed: bool = False
+
+    def _run(self, coro: Coroutine[Any, Any, Any]) -> Any:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            coro.close()
+            raise RuntimeError("Sync Bitwig cannot run inside an active asyncio event loop; use AsyncBitwig instead.")
+        if self._closed:
+            coro.close()
+            raise RuntimeError("Bitwig client is closed.")
+        if self._runner is None:
+            self._runner = asyncio.Runner()
+        return self._runner.run(coro)
+
+    def close(self) -> None:
+        if self._runner is not None:
+            self._runner.close()
+            self._runner = None
+        self._closed = True
+
+    def __enter__(self) -> Bitwig:
+        return self
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: Any) -> None:
+        self.close()
+
+    def _dispatch(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> dict[str, Any]:
+        return self.call(method, params, **kwargs)
+
+    def invoke(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> Envelope:
+        merged = _merge_params(params, kwargs)
+        inflight_write = (
+            views.exists(method)
+            and not views.read_only(method)
+            and merged.get("dryRun") is not True
+            and not self._read_only
+        )
+        try:
+            envelope: Envelope = self._run(self._invoke_async(method, merged))
+            return envelope
+        except KeyboardInterrupt:
+            if inflight_write:
+                return stopped(
+                    method,
+                    "cancelled",
+                    f"Interrupted while {method} was in flight; its outcome is unknown. "
+                    "Inspect the real state and never resend.",
+                )
+            raise
+
+    def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
+        return _unwrap(self.invoke(method, params, **kwargs))
+
+    def wait(self, result: Mapping[str, Any], *, timeoutMs: int | None = None) -> dict[str, Any]:
+        settled: dict[str, Any] = self._run(self._wait_async(result, timeoutMs=timeoutMs))
+        return settled
+
+    def batcher(self, *, expectViewHash: str | None = None, timeoutMs: int | None = None) -> _Batcher:
+        return _Batcher(self, expect_view_hash=expectViewHash, timeout_ms=timeoutMs)
+
+
+def connect(
+    port: int | None = None,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+    response_grace_seconds: float | None = None,
+    client: BridgeClient | None = None,
+) -> Bitwig:
+    return Bitwig(
+        port,
+        read_only=read_only,
+        allow_local_files=allow_local_files,
+        response_grace_seconds=response_grace_seconds,
+        client=client,
+    )
+
+
+__all__ = [
+    "AsyncBitwig",
+    "Bitwig",
+    "BridgeError",
+    "NotApplied",
+    "RunningJob",
+    "UnknownOutcome",
+    "connect",
+    "find_one",
+    "ref_of",
+    "validate_batch",
+]

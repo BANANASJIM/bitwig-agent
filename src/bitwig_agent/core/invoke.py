@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 from bitwig_agent.client import BridgeClient, configured_port, load_json
 from bitwig_agent.core import composed, jobs, views
-from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
+from bitwig_agent.core.jobs import follow, is_running
+from bitwig_agent.errors import BridgeError, HostChanged, NotApplied, UnknownOutcome, bridge_error, unknown_result
 from bitwig_agent.protocol import (
     TOOLS,
     invalid_params_message,
@@ -18,6 +19,35 @@ from bitwig_agent.protocol import (
 )
 from bitwig_agent.protocol.alternatives import alternatives_for
 from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome
+
+__all__ = [
+    "BridgeClient",
+    "BridgeError",
+    "Envelope",
+    "Error",
+    "NotApplied",
+    "Outcome",
+    "Result",
+    "Running",
+    "UnknownOutcome",
+    "ask_help",
+    "check",
+    "decode",
+    "execution_failure",
+    "follow",
+    "invalid_params",
+    "invalid_params_error",
+    "invoke",
+    "is_running",
+    "make_client",
+    "offer_alternatives",
+    "prepare",
+    "refuse_timeout",
+    "stopped",
+    "unknown_method",
+    "validate_batch",
+    "wrap",
+]
 
 
 @dataclass(frozen=True)
@@ -153,17 +183,112 @@ def offer_alternatives(name: str, args: Mapping[str, Any], envelope: E) -> E:
     return envelope
 
 
-async def invoke(name: str, args: Mapping[str, Any], client: BridgeClient | None = None) -> Envelope:
-    return offer_alternatives(name, args, await _invoke(name, args, client))
+def make_client(
+    port: int | None = None,
+    *,
+    response_grace_seconds: float | None = None,
+    read_only: bool = False,
+) -> BridgeClient:
+    resolved_port = configured_port() if port is None else port
+    if response_grace_seconds is None:
+        return BridgeClient(resolved_port, read_only=read_only)
+    return BridgeClient(resolved_port, response_grace_seconds=response_grace_seconds, read_only=read_only)
 
 
-async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | None) -> Envelope:
-    prepared = prepare(name, args)
+def validate_batch(calls: Sequence[Mapping[str, Any]]) -> Error | None:
+    error: Error | None = composed.validate_batch(calls)
+    return error
+
+
+def _read_only_error(detail: str) -> Error:
+    return Error(
+        bridge_error(
+            "read_only",
+            detail,
+            "Reconnect without read_only=True to run mutating calls.",
+        ).error
+    )
+
+
+def _check_read_only(
+    name: str,
+    args: Mapping[str, Any],
+    *,
+    allow_local_files: bool,
+) -> tuple[dict[str, Any], int] | Error | None:
+    if name == "project.analyzeTree":
+        if "run" not in args:
+            return _read_only_error(
+                "project.analyzeTree is disabled in read-only mode unless reading an already-finished run."
+            )
+        prepared = prepare(name, args)
+        if isinstance(prepared, Error) or composed.is_finished_analyze_tree_run(prepared[0]):
+            return prepared
+        return _read_only_error("project.analyzeTree run is not already finished and is disabled in read-only mode.")
+    if views.read_only_allowed(name, allow_local_files=allow_local_files):
+        return None
+    if name in views.LOCAL_FILE_TOOLS:
+        return _read_only_error(f"{name} writes local files and is disabled when allow_local_files=False.")
+    return _read_only_error(f"{name} is disabled in read-only mode.")
+
+
+def _prepare_call(
+    name: str,
+    args: Mapping[str, Any],
+    *,
+    effective_read_only: bool,
+    allow_local_files: bool,
+) -> tuple[dict[str, Any], int] | Error:
+    if not views.exists(name):
+        return unknown_method(name)
+    if effective_read_only:
+        checked = _check_read_only(name, args, allow_local_files=allow_local_files)
+        if checked is not None:
+            return checked
+    return prepare(name, args)
+
+
+def _select_bridge(client: BridgeClient | None, *, read_only: bool) -> BridgeClient:
+    if client is not None:
+        return client
+    return BridgeClient(configured_port(), read_only=True) if read_only else BridgeClient(configured_port())
+
+
+async def invoke(
+    name: str,
+    args: Mapping[str, Any],
+    client: BridgeClient | None = None,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+) -> Envelope:
+    return offer_alternatives(
+        name,
+        args,
+        await _invoke(name, args, client, read_only=read_only, allow_local_files=allow_local_files),
+    )
+
+
+async def _invoke(
+    name: str,
+    args: Mapping[str, Any],
+    client: BridgeClient | None,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+) -> Envelope:
+    effective_read_only = read_only or bool(getattr(client, "read_only", False))
+    prepared = _prepare_call(
+        name,
+        args,
+        effective_read_only=effective_read_only,
+        allow_local_files=allow_local_files,
+    )
     if isinstance(prepared, Error):
         return prepared
     arguments, timeout_ms = prepared
     try:
-        bridge = client if client is not None else BridgeClient(configured_port())
+        bridge = _select_bridge(client, read_only=effective_read_only)
         if name in composed.HANDLERS:
             return wrap(await composed.run(name, bridge, arguments, timeout_ms))
         return wrap(await bridge.call(name, arguments, timeout_ms))
@@ -171,5 +296,5 @@ async def _invoke(name: str, args: Mapping[str, Any], client: BridgeClient | Non
         return Error(exc.error)
     except HostChanged as exc:
         return wrap(exc.result)
-    except Exception as exc:  # noqa: BLE001 - preserve the outcome and earlier batch entries after dispatch
+    except Exception as exc:  # noqa: BLE001
         return execution_failure(name, exc, dry_run=arguments.get("dryRun") is True)

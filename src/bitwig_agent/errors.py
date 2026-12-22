@@ -14,8 +14,93 @@ class BridgeError(Exception):
         self.error = error
         super().__init__(error["message"])
 
+    @property
+    def code(self) -> str:
+        return str(self.error["code"])
+
+    @property
+    def reason(self) -> str:
+        return str(self.error.get("reason", ""))
+
+    @property
+    def message(self) -> str:
+        return str(self.error["message"])
+
+    @property
+    def next(self) -> str | None:
+        value = self.error.get("next")
+        return str(value) if value is not None else None
+
+    @property
+    def details(self) -> dict[str, Any] | None:
+        value = self.error.get("details")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def current(self) -> dict[str, Any] | None:
+        value = self.error.get("current")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def observed(self) -> dict[str, Any] | None:
+        value = self.error.get("observed")
+        return value if isinstance(value, dict) else None
+
+    @property
+    def entries(self) -> list[dict[str, Any]] | None:
+        value = self.error.get("entries")
+        return value if isinstance(value, list) else None
+
+    @property
+    def alternatives(self) -> list[dict[str, Any]] | None:
+        value = self.error.get("alternatives")
+        return value if isinstance(value, list) else None
+
     def __reduce__(self) -> tuple[Any, ...]:
         return (BridgeError, (self.error,))
+
+
+class _OutcomeError(Exception):
+    _default_message = ""
+
+    def __init__(self, result: dict[str, Any]):
+        self.result = result
+        super().__init__(str(result.get("message") or result.get("reason") or self._default_message))
+
+    @property
+    def reason(self) -> str | None:
+        value = self.result.get("reason")
+        return str(value) if value is not None else None
+
+    @property
+    def message(self) -> str | None:
+        value = self.result.get("message")
+        return str(value) if value is not None else None
+
+    @property
+    def next(self) -> str | None:
+        value = self.result.get("next")
+        return str(value) if value is not None else None
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return (type(self), (self.result,))
+
+
+class NotApplied(_OutcomeError):
+    """A write result whose outcome is not_applied; kept distinct from BridgeError."""
+
+    _default_message = Outcome.NOT_APPLIED.value
+
+    @property
+    def entries(self) -> list[dict[str, Any]] | None:
+        value = self.result.get("entries")
+        return value if isinstance(value, list) else None
+
+
+class UnknownOutcome(_OutcomeError):
+    """A write result whose outcome is unknown; stop and inspect, never retry."""
+
+    _default_message = Outcome.UNKNOWN.value
 
 
 class HostChanged(Exception):

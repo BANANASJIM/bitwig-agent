@@ -54,6 +54,7 @@ public enum Reason {
     PATH_NOT_ALLOWED,
     JOB_FAILED,
     CANCELLED,
+    READ_ONLY,
     PROTOCOL_MISMATCH,
     HOST_MISMATCH,
     UNKNOWN_METHOD,
