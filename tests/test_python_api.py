@@ -26,11 +26,12 @@ from bitwig_agent import (
 )
 from bitwig_agent.client import BridgeClient
 from bitwig_agent.core import batch as core_batch
-from bitwig_agent.core import composed
+from bitwig_agent.core import composed, views
 from bitwig_agent.core import jobs as core_jobs
 from bitwig_agent.core.invoke import Error, Result, Running, invoke, make_client
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.frontends import cli, mcp
+from bitwig_agent.frontends import python as py_frontend
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.tracks import EXAMPLE_TRACK
 
@@ -972,3 +973,53 @@ def test_python_client_read_only_reflects_bridge_client_and_cli_batch_check_vali
     ok_hash = asyncio.run(cli.execute(["batch", "--check", "--expectViewHash=abc123"], stdin=lambda: valid_lines))
     assert ok_hash.code == 0
     assert json.loads(ok_hash.stdout) == {"valid": True, "calls": 1}
+
+
+def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pytest.MonkeyPatch):
+    seen: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_core_invoke(method: str, params: dict[str, Any], *args: Any, **kwargs: Any) -> Result:
+        seen.append((method, dict(params)))
+        return Result({"ok": True})
+
+    monkeypatch.setattr(py_frontend, "core_invoke", fake_core_invoke)
+
+    with connect(client=cast(Any, FakeClient())) as bw:
+        bw.devices.insert(to=EXAMPLE_TRACK, insert={"name": "Polysynth"}, params={"Cutoff": 0.5})
+        bw.modulators.insert(to=DEVICE_REF, typeName="LFO", params={"Rate": 0.25})
+        bw.audio.analyze(path="/tmp/a.wav", mode="onsets", method="flux")
+        bw.grid.probe(target=DEVICE_REF, method="flux")
+
+    assert seen == [
+        ("devices.insert", {"to": EXAMPLE_TRACK, "insert": {"name": "Polysynth"}, "params": {"Cutoff": 0.5}}),
+        ("modulators.insert", {"to": DEVICE_REF, "typeName": "LFO", "params": {"Rate": 0.25}}),
+        ("audio.analyze", {"path": "/tmp/a.wav", "mode": "onsets", "method": "flux"}),
+        ("grid.probe", {"target": DEVICE_REF, "method": "flux"}),
+    ]
+
+    async def run_async() -> None:
+        seen.clear()
+        async with AsyncBitwig(client=cast(Any, FakeClient())) as abw:
+            await abw.devices.insert(to=EXAMPLE_TRACK, insert={"name": "Polysynth"}, params={"Cutoff": 0.5})
+            await abw.modulators.insert(to=DEVICE_REF, typeName="LFO", params={"Rate": 0.25})
+            await abw.audio.analyze(path="/tmp/a.wav", mode="onsets", method="flux")
+            await abw.grid.probe(target=DEVICE_REF, method="flux")
+
+    asyncio.run(run_async())
+    assert len(seen) == 4
+    assert seen[0][1]["params"] == {"Cutoff": 0.5}
+    assert seen[2][1]["method"] == "flux"
+
+    with connect(client=cast(Any, FakeClient())) as bw:
+        for name in views.names():
+            spec = views.method(name)
+            for example in spec.get("examples", []):
+                if not isinstance(example, dict):
+                    continue
+                target_fn: Any = bw
+                for segment in name.split("."):
+                    target_fn = getattr(target_fn, py_frontend._escape(segment))
+                escaped = {py_frontend._escape(k): v for k, v in example.items()}
+                seen.clear()
+                target_fn(**escaped)
+                assert seen == [(name, example)]

@@ -156,7 +156,7 @@ public final class KeySignatureModule implements HostModule {
                 scheduler,
                 holds,
                 op,
-                PENDING,
+                write ? PENDING : null,
                 "A native project.key operation is running.",
                 bridge::execute,
                 () -> {

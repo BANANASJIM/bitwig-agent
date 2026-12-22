@@ -24,7 +24,7 @@ Validate generated batches before touching Bitwig:
 bitwig-agent batch --check @plan.jsonl
 ```
 
-`--check` validates every call and checks arranger `clips.insert` overlaps offline without opening TCP (exit 0 when valid, exit 2 with refusal details on stderr). To guard a batch against concurrent project edits, pass `expectViewHash` from `song.view` level 0 (`bitwig-agent batch --expectViewHash="$HASH" @plan.jsonl`); a mismatch refuses the batch with `stale`/`target_changed` before dispatching any write.
+`--check` validates every call and checks arranger `clips.insert` overlaps offline without opening TCP (exit 0 when valid, exit 2 with refusal details on stderr). To guard a batch against concurrent song-map edits (tempo, sections, markers, tracks and clip-derived summary; not note velocities, mixer levels or device edits), pass `expectViewHash` from `song.view` level 0 (`bitwig-agent batch --expectViewHash="$HASH" @plan.jsonl`); a mismatch refuses the batch with `stale`/`target_changed` before dispatching any write.
 
 ## Thin Python API
 

@@ -78,4 +78,13 @@ public final class HostOperationTest {
         assertFalse(failed.result.completeExceptionally(Errors.notApplied(Reason.DEADLINE, "late")));
         assertFalse(((dev.bitwigagent.rpc.RpcServer.Expiring) failed.result).expire());
     }
+
+    @Test
+    void markDispatchedRefusesAlreadyTerminalOperation() {
+        HostOperation op = new HostOperation(Long.MAX_VALUE);
+        assertTrue(op.result.completeExceptionally(Errors.notApplied(Reason.CANCELLED, "stopped")));
+        RpcException thrown = assertThrows(RpcException.class, op::markDispatched);
+        assertEquals(Reason.INTERNAL, thrown.reason);
+        assertFalse(op.dispatched());
+    }
 }

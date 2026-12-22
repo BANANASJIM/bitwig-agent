@@ -262,3 +262,18 @@ def test_true_peak_overs_suppression_keeps_peaks_outside_window_and_preserves_ba
     out_boundary = analyze(tmp_path / "boundary.wav", bpm=120, beatsPerBar=4)
     assert out_boundary["truePeakAtBar"] == 1
     assert out_boundary["truePeakOvers"][0]["bar"] == 1
+
+
+def test_sub_100ms_audio_returns_null_loudness_and_keeps_peaks(tmp_path):
+    tone = sine(-6, 997, 0.025)
+    assert len(loudness.sub_block_energies(np.asarray(tone, dtype=np.float64), RATE)) == 0
+    assert loudness.integrated_lufs([np.asarray(tone, dtype=np.float64)], RATE) is None
+    write_float_wav(tmp_path / "tiny.wav", [tone, tone])
+    out = analyze(tmp_path / "tiny.wav")
+    assert out["integratedLufs"] is None
+    assert out["momentaryMaxLufs"] is None
+    assert out["shortTermMaxLufs"] is None
+    assert out["loudnessRangeLu"] is None
+    assert out["gating"]["blocks"] == 0
+    assert out["samplePeakDbfs"] == pytest.approx(-6.0, abs=0.05)
+    assert out["truePeakDbtp"] == pytest.approx(-6.0, abs=0.1)

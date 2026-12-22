@@ -198,4 +198,56 @@ final class KeySignatureModuleTest {
         assertEquals(
                 "D", third.result.join().getAsJsonObject("root").get("label").getAsString());
     }
+
+    @Test
+    void concurrentKeySignatureReadsDoNotBlockEachOther() {
+        java.util.List<Runnable> queue = new java.util.ArrayList<>();
+        boolean[] fail = {false};
+        KeySignatureModule queued = f.services.keySignature(new KeySignatureModule.Access() {
+            @Override
+            public void execute(Runnable work) {
+                if (fail[0]) throw new IllegalStateException("executor rejected");
+                queue.add(work);
+            }
+
+            @Override
+            public void provenance(JsonObject out) {
+                key.provenance(out);
+            }
+
+            @Override
+            public KeySignatureModule.State read(Object projectProxy) {
+                if (fail[0]) throw new IllegalStateException("read failed");
+                return key.read(projectProxy);
+            }
+
+            @Override
+            public void write(Object projectProxy, Map<String, Integer> values, Runnable beforeWrite) {
+                key.write(projectProxy, values, beforeWrite);
+            }
+        });
+        HostOperation first = f.submit(queued, "project.key.get", new JsonObject());
+        HostOperation second = f.submit(queued, "project.key.get", new JsonObject());
+        f.drain();
+        assertEquals(2, queue.size());
+        assertTrue(f.services.holds.list().isEmpty());
+        queue.remove(0).run();
+        queue.remove(0).run();
+        f.drain();
+        assertEquals(
+                "C", first.result.join().getAsJsonObject("root").get("label").getAsString());
+        assertEquals(
+                "C", second.result.join().getAsJsonObject("root").get("label").getAsString());
+
+        HostOperation failingWork = f.submit(queued, "project.key.get", new JsonObject());
+        f.next();
+        fail[0] = true;
+        queue.remove(0).run();
+        f.drain();
+        assertRpcError("internal", failingWork);
+
+        HostOperation rejected = f.submit(queued, "project.key.get", new JsonObject());
+        f.drain();
+        assertRpcError("internal", rejected);
+    }
 }

@@ -15,8 +15,10 @@ public final class NativeTask {
             Consumer<Runnable> executor,
             Supplier<T> work,
             Consumer<T> then) {
-        holds.inFlight(pending, op, description);
-        op.result.whenComplete((r, e) -> holds.release(pending, op));
+        if (pending != null) {
+            holds.inFlight(pending, op, description);
+            op.result.whenComplete((r, e) -> holds.release(pending, op));
+        }
         try {
             executor.accept(() -> {
                 try {
@@ -24,17 +26,17 @@ public final class NativeTask {
                     scheduler.schedule(
                             op,
                             () -> {
-                                holds.release(pending, op);
+                                if (pending != null) holds.release(pending, op);
                                 then.accept(value);
                             },
                             0);
                 } catch (RuntimeException | Error error) {
-                    holds.release(pending, op);
+                    if (pending != null) holds.release(pending, op);
                     scheduler.fail(op, error);
                 }
             });
         } catch (RuntimeException | Error error) {
-            holds.release(pending, op);
+            if (pending != null) holds.release(pending, op);
             throw error;
         }
     }
