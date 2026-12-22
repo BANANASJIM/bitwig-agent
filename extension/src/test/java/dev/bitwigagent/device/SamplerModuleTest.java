@@ -89,11 +89,68 @@ public final class SamplerModuleTest {
         assertEquals(0, first.get("index").getAsInt());
         assertEquals(1, first.get("end").getAsDouble());
         assertFalse(first.get("manual").getAsBoolean());
+        assertEquals(36, first.get("key").getAsInt());
+        assertEquals(
+                37,
+                result.getAsJsonArray("slices")
+                        .get(1)
+                        .getAsJsonObject()
+                        .get("key")
+                        .getAsInt());
+        assertEquals(
+                38,
+                result.getAsJsonArray("slices")
+                        .get(2)
+                        .getAsJsonObject()
+                        .get("key")
+                        .getAsInt());
+        assertEquals(36, result.get("firstSliceKey").getAsInt());
         assertEquals(60, result.get("rootKey").getAsInt());
         assertTrue(result.get("keyTracking").getAsBoolean());
         assertEquals("key_chromatic", result.get("sliceTrigger").getAsString());
         assertEquals(target(), result.getAsJsonObject("ref"));
         assertEquals("fake", result.get("nativeVersion").getAsString());
+    }
+
+    @Test
+    void sliceKeysFollowTriggerModeAndNullOutWhenUnmapped() {
+        assertOutcome("applied", run(SamplerModule.SET, "sliceTrigger", "key_white"));
+        JsonObject white = f.finish(run(SamplerModule.GET));
+        assertEquals(36, white.get("firstSliceKey").getAsInt());
+        assertArrayEquals(new Integer[] {36, 38, 40}, keys(white));
+
+        assertOutcome("applied", run(SamplerModule.SET, "sliceTrigger", "key_black"));
+        JsonObject black = f.finish(run(SamplerModule.GET));
+        assertEquals(37, black.get("firstSliceKey").getAsInt());
+        assertArrayEquals(new Integer[] {37, 39, 42}, keys(black));
+
+        for (String trigger : new String[] {"select", "velocity"}) {
+            assertOutcome("applied", run(SamplerModule.SET, "sliceTrigger", trigger));
+            JsonObject unmapped = f.finish(run(SamplerModule.GET));
+            assertTrue(unmapped.get("firstSliceKey").isJsonNull());
+            assertArrayEquals(new Integer[] {null, null, null}, keys(unmapped));
+        }
+
+        FakeSampler.Resource high = fake.sliced(root, 0, 0.5, 1);
+        high.firstSliceKey = 126;
+        JsonObject clamped = f.finish(run(SamplerModule.GET));
+        assertEquals(126, clamped.get("firstSliceKey").getAsInt());
+        assertArrayEquals(new Integer[] {126, 127, null}, keys(clamped));
+
+        fake.sliced(root);
+        JsonObject empty = f.finish(run(SamplerModule.GET));
+        assertTrue(empty.get("firstSliceKey").isJsonNull());
+        assertEquals(0, empty.getAsJsonArray("slices").size());
+    }
+
+    private static Integer[] keys(JsonObject result) {
+        JsonArray slices = result.getAsJsonArray("slices");
+        Integer[] out = new Integer[slices.size()];
+        for (int i = 0; i < out.length; i++) {
+            var key = slices.get(i).getAsJsonObject().get("key");
+            out[i] = key.isJsonNull() ? null : key.getAsInt();
+        }
+        return out;
     }
 
     @Test

@@ -871,11 +871,95 @@ async def test_help_layers_are_plain_text_on_stdout_and_exit_zero(monkeypatch):
     assert "Full JSON schema: bitwig-agent help tracks.set --schema" in lean
 
 
-async def test_version_and_unknown_help_target():
-    out = await cli.execute(["--version"])
-    assert out.stdout == f"bitwig-agent {views.version()}\n"
+async def test_version_and_unknown_help_target(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    for argv in (["--version"], ["version"]):
+        out = await cli.execute(argv)
+        assert (out.code, out.stdout, out.stderr) == (0, f"bitwig-agent {views.version()}\n", "")
+    assert host.connections == 0
+    for argv in (["--version", "--help"], ["version", "-h"]):
+        out = await cli.execute(argv)
+        assert (out.code, out.stderr) == (0, "")
+        assert "--verbose" in out.stdout
+    for argv in (["--version", "--bogus"], ["version", "extra"]):
+        out = await cli.execute(argv)
+        assert (out.code, out.stdout) == (2, "")
+        error = json.loads(out.stderr)
+        assert error["code"] == "invalid_params"
+        assert "Unknown method" not in error["message"]
     out = await cli.execute(["help", "nope"])
     assert (out.code, out.stdout) == (2, "")
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--version", "--verbose"], ["--version", "-v"], ["version", "--verbose"], ["version", "-v"]],
+)
+async def test_version_verbose_probes_host_and_reports_details(host, monkeypatch, argv):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    host.reply = lambda request: {
+        "id": request["id"],
+        "result": {
+            "hostVersion": "6.1.10",
+            "extension": {"version": views.version(), "build": "2026-12-20"},
+        },
+    }
+    out = await cli.execute(argv)
+    assert (out.code, out.stderr) == (0, "")
+    assert f"bitwig-agent {views.version()}" in out.stdout
+    assert f"protocol: {views.protocol()}" in out.stdout
+    assert f"extension: {views.version()} (build 2026-12-20)" in out.stdout
+    assert "host: 6.1.10 (support: none)" in out.stdout
+    assert "mismatch: no" in out.stdout
+    assert host.requests[-1]["method"] == "status"
+    assert host.requests[-1]["timeoutMs"] == cli.VERSION_PROBE_TIMEOUT_MS
+
+
+async def test_version_verbose_reports_mismatch_and_unreachable_non_fatally(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    host.reply = lambda request: {
+        "id": request["id"],
+        "result": {
+            "hostVersion": "6.1.10",
+            "extension": {"version": "0.0.1", "build": "old"},
+        },
+    }
+    mismatch = await cli.execute(["--version", "--verbose"])
+    assert (mismatch.code, mismatch.stderr) == (0, "")
+    assert "extension: 0.0.1 (build old)" in mismatch.stdout
+    assert "mismatch: yes (" in mismatch.stdout
+
+    host.reply = lambda request: {"id": request["id"], "error": {"code": "legacy", "message": "old"}}
+    proto = await cli.execute(["--version", "--verbose"])
+    assert (proto.code, proto.stderr) == (0, "")
+    assert "host: unreachable (protocol_mismatch)" in proto.stdout
+
+    monkeypatch.setenv("BITWIG_AGENT_PORT", "1")
+    offline = await cli.execute(["--version", "--verbose"])
+    assert (offline.code, offline.stderr) == (0, "")
+    assert offline.stdout.splitlines() == [
+        f"bitwig-agent {views.version()}",
+        f"protocol: {views.protocol()}",
+        "host: unreachable",
+    ]
+
+
+async def test_meters_get_supports_defaults_targets_all_and_row_output(host, monkeypatch):
+    result = {
+        "scope": "vu_meters_over_window",
+        "windowMs": 500,
+        "tracks": [{"ref": TRACK_REF, "targetUnchanged": True, "peakMax": {"left": 80, "right": 70}, "silent": False}],
+    }
+    out = await stdout_of(
+        ["meters", "get", "--format=tsv", "--fields=ref.name,peakMax.left,peakMax.right,silent"],
+        host,
+        monkeypatch,
+        result,
+    )
+    assert (out.code, out.stderr) == (0, "")
+    assert out.stdout.splitlines() == ["ref.name\tpeakMax.left\tpeakMax.right\tsilent", "Lead\t80\t70\tfalse"]
+    assert host.requests[-1]["params"] == {}
+    assert args_of("meters.get", ["--targets=all", "--windowMs=200"]) == {"targets": "all", "windowMs": 200}
 
 
 async def test_method_help_prints_every_field_description_whole():

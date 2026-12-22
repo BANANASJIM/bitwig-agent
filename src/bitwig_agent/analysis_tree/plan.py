@@ -129,3 +129,22 @@ def plan(
             )
         )
     return Plan(tuple(nodes), tuple(skipped))
+
+
+def crossing_tracks(song: Song, planned: Plan, start: float) -> tuple[str, ...]:
+    by_id = {t.id: t for t in song.tracks}
+    found = []
+    for node in planned.nodes:
+        if node.kind != "track" or node.ref is None:
+            continue
+        track = by_id.get(node.ref["id"])
+        if track is None:
+            continue
+        crosses = (
+            any(n.start < start < n.end for n in track.notes)
+            if track.kind == "instrument"
+            else any(r.start < start < r.end for r in track.regions)
+        )
+        if crosses:
+            found.append(node.id)
+    return tuple(found)

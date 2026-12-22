@@ -144,6 +144,7 @@ public final class NativeTrackResolverTest {
                 && !members.get("parameter.unitOwner.domain").isJsonNull())
             assertNotNull(
                     ((NativeGridAdapter) ports.grid().get(op)).floatDomain(), "numeric domain binds on first use");
+        assertNotNull(((NativeSamplerAccess) ports.sampler().get(op)).slices(), "sliced sample keys bind on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

@@ -11,48 +11,78 @@ import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
 import dev.bitwigagent.core.Params;
+import dev.bitwigagent.core.PortHandle;
+import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
+import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
 import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.TrackWindow;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /** status: the brief project state, and with detail full the implemented surface plus each domain's section. */
 public final class DiscoveryModule implements HostModule {
     static final Set<String> METHODS = Set.of("status");
     private static final BuildInfo BUILD = BuildInfo.load();
     private static final GridTopologyQuarantine GRID_HOLDS = new GridTopologyQuarantine();
+
+    static final class ProjectFile {
+        static final ProjectFile UNKNOWN = new ProjectFile("unknown", null);
+        final String binding;
+        final Path path;
+
+        private ProjectFile(String binding, Path path) {
+            this.binding = binding;
+            this.path = path;
+        }
+
+        static ProjectFile observed(Path path) {
+            return path == null ? new ProjectFile("untitled", null) : new ProjectFile("file", path);
+        }
+    }
+
     private final ControllerHost host;
+    private final Scheduler scheduler;
     private final Application application;
     private final Transport transport;
+    private final Project project;
     private final TrackWindow window;
     private final ProjectState projectState;
     private final Dialogs dialogs;
+    private final PortHandle<ProjectModule.SaveAsAccess> saveAs;
     private final MethodSpecs specs;
     private final Holds holds;
     private final List<HostModule> domains;
     private final BiConsumer<HostOperation, JsonObject> provenance;
 
-    /** {@code domains} is every registered module, read when status asks each for its section. */
     public DiscoveryModule(
             ControllerHost host,
+            Scheduler scheduler,
             Application application,
             Transport transport,
+            Project project,
             TrackWindow window,
             ProjectState projectState,
             Dialogs dialogs,
+            PortHandle<ProjectModule.SaveAsAccess> saveAs,
             MethodSpecs specs,
             Holds holds,
             List<HostModule> domains,
             BiConsumer<HostOperation, JsonObject> provenance) {
         this.host = host;
+        this.scheduler = scheduler;
         this.application = application;
         this.transport = transport;
+        this.project = project;
         this.window = window;
         this.projectState = projectState;
         this.dialogs = dialogs;
+        this.saveAs = saveAs;
         this.specs = specs;
         this.holds = holds;
         this.domains = domains;
@@ -71,14 +101,55 @@ public final class DiscoveryModule implements HostModule {
 
     @Override
     public void dispatch(HostOperation operation, String method, JsonObject params) {
-        dialogs.read(operation, seen -> operation.result.complete(status(operation, params.has("detail"), seen)));
+        dialogs.read(
+                operation,
+                seen -> readProjectFile(
+                        operation,
+                        file -> operation.result.complete(status(operation, params.has("detail"), seen, file))));
     }
 
-    private JsonObject status(HostOperation operation, boolean full, Dialogs.Seen seen) {
+    private void readProjectFile(HostOperation operation, Consumer<ProjectFile> then) {
+        ProjectModule.SaveAsAccess port = saveAsPort(operation);
+        if (port == null) {
+            then.accept(ProjectFile.UNKNOWN);
+            return;
+        }
+        try {
+            scheduler.afterNative(operation, port::execute, () -> observeProjectFile(port), then);
+        } catch (RpcException unavailable) {
+            if (!bindingUnavailable(unavailable)) throw unavailable;
+            then.accept(ProjectFile.UNKNOWN);
+        }
+    }
+
+    private ProjectModule.SaveAsAccess saveAsPort(HostOperation operation) {
+        try {
+            return saveAs.get(operation);
+        } catch (RpcException unavailable) {
+            if (!bindingUnavailable(unavailable)) throw unavailable;
+            return null;
+        }
+    }
+
+    private ProjectFile observeProjectFile(ProjectModule.SaveAsAccess port) {
+        try {
+            return ProjectFile.observed(port.projectFile(project));
+        } catch (RpcException unavailable) {
+            if (!bindingUnavailable(unavailable) && !unavailable.is(Reason.NOT_READY)) throw unavailable;
+            return ProjectFile.UNKNOWN;
+        }
+    }
+
+    private static boolean bindingUnavailable(RpcException error) {
+        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
+    }
+
+    private JsonObject status(HostOperation operation, boolean full, Dialogs.Seen seen, ProjectFile file) {
         JsonObject result = new JsonObject();
         result.addProperty("hostVersion", host.getHostVersion());
         provenance.accept(operation, result);
         result.addProperty("projectName", application.projectName().get());
+        projectFile(result, file);
         result.addProperty("engineActive", application.hasActiveEngine().get());
         result.addProperty("playing", transport.isPlaying().get());
         for (Map.Entry<String, JsonElement> e :
@@ -96,7 +167,11 @@ public final class DiscoveryModule implements HostModule {
         return result;
     }
 
-    /** dialogOpen true/false/null (null: this host cannot tell); an open dialog makes the project not ready. */
+    static void projectFile(JsonObject result, ProjectFile file) {
+        result.add("projectFile", file.path == null ? JsonNull.INSTANCE : new JsonPrimitive(file.path.toString()));
+        result.addProperty("projectBinding", file.binding);
+    }
+
     static void dialog(JsonObject result, Dialogs.Seen seen) {
         result.add("dialogOpen", seen.observed ? new JsonPrimitive(seen.dialog != null) : JsonNull.INSTANCE);
         if (seen.dialog == null) return;

@@ -16,6 +16,7 @@ from bitwig_agent.protocol import (
     unknown_method_message,
 )
 from bitwig_agent.protocol.annotations import READ, Annotations, resolve
+from bitwig_agent.protocol.base import PROTOCOL
 from bitwig_agent.protocol.topics import TOPICS
 
 
@@ -41,6 +42,10 @@ HELP_SCHEMA = {
 
 def version() -> str:
     return package_version()
+
+
+def protocol() -> str:
+    return PROTOCOL
 
 
 def _exposed() -> dict[str, ToolSpec]:
