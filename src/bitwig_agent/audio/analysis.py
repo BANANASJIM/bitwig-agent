@@ -635,7 +635,7 @@ def loudness_metric(clip: Clip, args: Mapping[str, Any]) -> dict[str, Any]:
     rate = clip.rate
     channels = [clip.body] if "channel" in args else clip.channels
     try:
-        out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate)}
+        out = {"startSeconds": round(clip.start / rate, 3), **loudness.analyze(channels, rate, round_peaks=False)}
     except ValueError as exc:
         raise WavError(str(exc)) from exc
     beats_per_bar = args.get("beatsPerBar", 4.0)

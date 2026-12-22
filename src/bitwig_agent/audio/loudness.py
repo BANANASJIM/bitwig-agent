@@ -31,6 +31,7 @@ TP_CHUNK = 1 << 20
 TP_OVER_THRESHOLD_DB = -1.0
 TP_OVER_THRESHOLD = 10 ** (TP_OVER_THRESHOLD_DB / 20)
 TP_OVER_WINDOW_SECONDS = 0.05
+TP_OVER_BIN_SECONDS = 0.001
 TP_OVER_MAX = 10
 MAX_SECONDS = 1800
 
@@ -158,7 +159,7 @@ def _true_peak_profile(
     best = peak
     best_seconds = sample_idx / rate
     bins: dict[int, tuple[float, float]] = {}
-    hop = max(1, round(TP_OVER_WINDOW_SECONDS * rate * TP_OVERSAMPLE))
+    hop = max(1, round(TP_OVER_BIN_SECONDS * rate * TP_OVERSAMPLE))
     if peak > TP_OVER_THRESHOLD:
         _record_bin(bins, (sample_idx * TP_OVERSAMPLE) // hop, peak, best_seconds)
     if n <= 2 * TP_EDGE:
@@ -229,7 +230,7 @@ def integrated_lufs(channels: list[NDArray[np.float64]], rate: int) -> float | N
     return None if value is None else round(value, 2)
 
 
-def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
+def analyze(channels: list[NDArray[np.float64]], rate: int, *, round_peaks: bool = True) -> dict[str, Any]:
     if not channels or not len(channels[0]):
         raise ValueError("no samples to measure")
     seconds = len(channels[0]) / rate
@@ -254,7 +255,7 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
         "shortTermMaxLufs": max_lufs(short),
         "loudnessRangeLu": None if lra is None else round(lra, 2),
         "truePeakDbtp": db(tp),
-        "truePeakAtSeconds": None if peak_offset is None else round(peak_offset, 3),
+        "truePeakAtSeconds": None if peak_offset is None else (round(peak_offset, 3) if round_peaks else peak_offset),
         "samplePeakDbfs": db(sample_peak),
         "perChannelTruePeakDbtp": [db(t) for _, t, _, _ in profiles],
         "gating": gating,
@@ -271,5 +272,7 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
         ],
     }
     if overs:
-        out["truePeakOvers"] = [{"t": round(offset_s, 3), "truePeakDbtp": db(amp)} for amp, offset_s in overs]
+        out["truePeakOvers"] = [
+            {"t": round(offset_s, 3) if round_peaks else offset_s, "truePeakDbtp": db(amp)} for amp, offset_s in overs
+        ]
     return out

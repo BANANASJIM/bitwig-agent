@@ -407,6 +407,7 @@ def respond(method: str, envelope: Envelope, view: Shape, pretty: bool) -> Outpu
 @dataclass
 class Progress:
     inflight: str | None = None
+    running: dict[str, Any] | None = None
     completed: int = 0
     stdout: list[str] = field(default_factory=list)
     emit: Callable[[str], None] | None = None
@@ -435,20 +436,45 @@ def stop_output(envelope: Envelope, code: int, progress: Progress) -> Output:
     return Output(stdout="".join(progress.stdout) + text_line(envelope.result), code=code)
 
 
+def _running_handle(running: dict[str, Any]) -> str | None:
+    job = running.get("job")
+    if isinstance(job, dict) and isinstance(job.get("id"), str):
+        return f"job {job['id']}"
+    run_id = running.get("runId")
+    if isinstance(run_id, str):
+        return f"run {run_id}"
+    return None
+
+
 def interrupted(progress: Progress) -> Output:
     method = progress.inflight
     done = f"; {progress.completed} call(s) finished" if progress.completed else ""
-    message = (
-        f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state and never resend{done}"
-        if method
-        else f"Interrupted: no write was in flight, nothing changed{done}"
-    )
-    return stop_output(stopped(method, "cancelled", message), EXIT_INTERRUPTED, progress)
+    running = progress.running
+    handle = _running_handle(running) if isinstance(running, dict) else None
+    if method and handle:
+        message = (
+            f"Interrupted while waiting on {method} ({handle}); the job may still be running and its outcome is "
+            f"unknown: inspect the job/real state and never resend{done}"
+        )
+    elif method:
+        message = f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state and never resend{done}"
+    else:
+        message = f"Interrupted: no write was in flight, nothing changed{done}"
+    envelope = stopped(method, "cancelled", message)
+    if isinstance(running, dict) and not isinstance(envelope, Error):
+        extra = dict(envelope.result)
+        for key in ("job", "runId", "next"):
+            if key in running:
+                extra[key] = running[key]
+        envelope = wrap(extra)
+    return stop_output(envelope, EXIT_INTERRUPTED, progress)
 
 
 async def follow_running(method: str, arguments: dict[str, Any], envelope: Running, progress: Progress) -> Envelope:
     if core_jobs.is_acknowledged(envelope.result):
         return envelope
+    progress.inflight = method
+    progress.running = envelope.result
     if method in RESUME_FIELDS and isinstance(envelope.result.get("runId"), str):
         until = core_jobs.clock() + core_jobs.FOLLOW_TIMEOUT_SECONDS
         current: Envelope = envelope
@@ -462,13 +488,22 @@ async def follow_running(method: str, arguments: dict[str, Any], envelope: Runni
             for key in RESUME_FIELDS[method]:
                 if key in arguments:
                     resume_args[key] = arguments[key]
-            current = await run(method, resume_args, progress)
+            current = await invoke(method, resume_args, read_only=progress.read_only)
+            progress.completed += 1
+            if isinstance(current, Running):
+                progress.running = current.result
+        progress.inflight = None
+        progress.running = None
         return current
     client = make_client(read_only=progress.read_only)
     try:
         settled = await follow(client, envelope.result)
     except BridgeError as exc:
+        progress.inflight = None
+        progress.running = None
         return Error(exc.error)
+    progress.inflight = None
+    progress.running = None
     return wrap(settled)
 
 

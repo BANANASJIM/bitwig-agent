@@ -242,3 +242,23 @@ def test_true_peak_location_and_exceedances_report_exact_timestamps_and_bars(tmp
 
     short = np.full(15, 0.95)
     assert loudness.analyze([short], 100)["truePeakOvers"][0]["truePeakDbtp"] > -1.0
+
+
+def test_true_peak_overs_suppression_keeps_peaks_outside_window_and_preserves_bar_boundary(tmp_path):
+    x = np.zeros(3 * RATE)
+    x[int(0.048 * RATE)] = 0.99
+    x[int(0.051 * RATE)] = 0.96
+    x[int(0.099 * RATE)] = 0.94
+    write_float_wav(tmp_path / "bins.wav", [x.tolist(), np.zeros(3 * RATE).tolist()])
+    out = analyze(tmp_path / "bins.wav")
+    times = [row["t"] for row in out["truePeakOvers"]]
+    assert len(times) == 2
+    assert times[0] == pytest.approx(0.048, abs=0.002)
+    assert times[1] == pytest.approx(0.099, abs=0.002)
+
+    boundary = np.zeros(3 * RATE)
+    boundary[round(1.9996 * RATE)] = 0.98
+    write_float_wav(tmp_path / "boundary.wav", [boundary.tolist(), np.zeros(3 * RATE).tolist()])
+    out_boundary = analyze(tmp_path / "boundary.wav", bpm=120, beatsPerBar=4)
+    assert out_boundary["truePeakAtBar"] == 1
+    assert out_boundary["truePeakOvers"][0]["bar"] == 1

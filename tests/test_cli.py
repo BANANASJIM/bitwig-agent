@@ -1559,3 +1559,58 @@ async def test_wait_resumes_composed_run_and_refuses_batch(monkeypatch):
     )
     assert (out_batch.code, out_batch.stdout) == (2, "")
     assert "--wait" in json.loads(out_batch.stderr)["message"]
+
+
+async def test_wait_interrupt_preserves_unknown_job_and_composed_run(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    running_job = {"job": {"id": "render:s1:7", "method": "project.save", "state": "running"}, "next": "jobs.get"}
+    host.reply = lambda request: {"id": request["id"], "result": running_job}
+
+    async def abort_follow(client, result):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "follow", abort_follow)
+    progress = cli.Progress()
+    with pytest.raises(KeyboardInterrupt):
+        await cli.execute(["project", "save", "--wait"], progress=progress)
+    out = cli.interrupted(progress)
+    assert (out.code, out.stderr) == (cli.EXIT_INTERRUPTED, "")
+    payload = json.loads(out.stdout)
+    assert payload["outcome"] == "unknown"
+    assert payload["reason"] == "cancelled"
+    assert payload["method"] == "project.save"
+    assert payload["job"] == running_job["job"]
+    assert payload["next"] == "jobs.get"
+    assert "render:s1:7" in payload["message"]
+
+    run_id = "20261222T010203000000Z-feedbeef"
+    running_tree = {
+        "job": {"id": "render:s1:8", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id}",
+    }
+    calls = 0
+
+    async def abort_tree(client, args, timeout_ms):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return running_tree
+        raise KeyboardInterrupt
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", abort_tree)
+    tree_progress = cli.Progress()
+    with pytest.raises(KeyboardInterrupt):
+        await cli.execute(["project", "analyzeTree", "--wait"], progress=tree_progress)
+    tree_out = cli.interrupted(tree_progress)
+    assert (tree_out.code, tree_out.stderr) == (cli.EXIT_INTERRUPTED, "")
+    tree_payload = json.loads(tree_out.stdout)
+    assert tree_payload["outcome"] == "unknown"
+    assert tree_payload["reason"] == "cancelled"
+    assert tree_payload["method"] == "project.analyzeTree"
+    assert tree_payload["job"] == running_tree["job"]
+    assert tree_payload["runId"] == run_id
+    assert tree_payload["next"] == f"project.analyzeTree run={run_id}"
+    assert "render:s1:8" in tree_payload["message"]
+    assert cli._running_handle({"runId": run_id}) == f"run {run_id}"
+    assert cli._running_handle({}) is None
