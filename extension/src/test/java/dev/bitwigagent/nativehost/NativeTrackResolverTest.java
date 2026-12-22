@@ -126,6 +126,10 @@ public final class NativeTrackResolverTest {
                 "the project's file binds on first use");
         assertNotNull(
                 ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).opener(), "the project open binds on first use");
+        if (members.has("parameter.unitOwner.domain")
+                && !members.get("parameter.unitOwner.domain").isJsonNull())
+            assertNotNull(
+                    ((NativeGridAdapter) ports.grid().get(op)).floatDomain(), "numeric domain binds on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

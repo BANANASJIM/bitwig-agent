@@ -99,6 +99,7 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
         OUTPUT_NAME,
         FLOAT_UNIT,
         UNIT_TOKEN,
+        FLOAT_DOMAIN,
         INTEGER_PREFIX,
         INTEGER_SUFFIX,
         STEP_VALUES,
@@ -896,6 +897,14 @@ public final class GridSnapshotReader implements ParameterResolver.ModuleOwners 
                 Object unit = metadataValue(Field.FLOAT_UNIT, definition, Metadata.FLOAT_UNITS, state, "numeric_unit");
                 metadataText(
                         result, "numericUnit", Field.UNIT_TOKEN, unit, Metadata.FLOAT_UNITS, state, "numeric_unit");
+                metadataText(
+                        result,
+                        "numericDomain",
+                        Field.FLOAT_DOMAIN,
+                        definition,
+                        Metadata.FLOAT_UNITS,
+                        state,
+                        "numeric_domain");
                 range(min, max);
                 result.addProperty("value", value);
                 result.addProperty("minimum", min);

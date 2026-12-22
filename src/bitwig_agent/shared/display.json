@@ -21,6 +21,13 @@
       "formula": "identity"
     }
   },
+  "domains": {
+    "LINEAR": "identity",
+    "LOG": "log",
+    "LOG10": "log10",
+    "RECIPROCAL": "reciprocal",
+    "CUBE_ROOT": "cbrt"
+  },
   "seconds": {
     "suffixes": {
       "s": 1.0,
@@ -30,203 +37,203 @@
       {
         "type": "AD",
         "parameter": "ATTACK",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.2717,
         "display": "20.1 ms"
       },
       {
         "type": "AD",
         "parameter": "DECAY",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.694,
         "display": "334 ms"
       },
       {
         "type": "ADSR",
         "parameter": "ATTACK",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.2217,
         "display": "10.9 ms"
       },
       {
         "type": "ADSR",
         "parameter": "DECAY",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.944,
         "display": "841 ms"
       },
       {
         "type": "ADSR",
         "parameter": "RELEASE",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.63,
         "display": "250 ms"
       },
       {
         "type": "AR",
         "parameter": "ATTACK",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.2717,
         "display": "20.1 ms"
       },
       {
         "type": "AR",
         "parameter": "RELEASE",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.63,
         "display": "250 ms"
       },
       {
         "type": "Average",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.523,
         "display": "30.0 ms"
       },
       {
         "type": "CV Out",
         "parameter": "SMOOTH",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -3.0,
         "display": "1.00 ms"
       },
       {
         "type": "CV Pitch Out",
         "parameter": "SMOOTH",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -3.0,
         "display": "1.00 ms"
       },
       {
         "type": "Curves",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -2.0,
         "display": "10.0 ms"
       },
       {
         "type": "Delay",
         "parameter": "TIME",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.5,
         "display": "125 ms"
       },
       {
         "type": "Follower",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.456,
         "display": "35.0 ms"
       },
       {
         "type": "Follower RF",
         "parameter": "ATTACK",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -2.304,
         "display": "4.97 ms"
       },
       {
         "type": "Follower RF",
         "parameter": "DECAY",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -0.376,
         "display": "421 ms"
       },
       {
         "type": "Freq Shift+",
         "parameter": "DELAYTIME",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.5,
         "display": "125 ms"
       },
       {
         "type": "Gate Length",
         "parameter": "LENGTH",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.301,
         "display": "50.0 ms"
       },
       {
         "type": "Lag",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.301,
         "display": "50.0 ms"
       },
       {
         "type": "Logic Delay",
         "parameter": "DELAY",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -0.921,
         "display": "120 ms"
       },
       {
         "type": "Mod Delay",
         "parameter": "TIME",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.6694,
         "display": "300 ms"
       },
       {
         "type": "Pluck",
         "parameter": "ATTACK",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.2217,
         "display": "10.9 ms"
       },
       {
         "type": "Pluck",
         "parameter": "DECAY",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.794,
         "display": "501 ms"
       },
       {
         "type": "Pluck",
         "parameter": "RELEASE",
-        "formula": "cbrt",
+        "domain": "CUBE_ROOT",
         "raw": 0.6251,
         "display": "244 ms"
       },
       {
         "type": "Sampler",
         "parameter": "GRAIN_SIZE",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -0.87,
         "display": "135 ms"
       },
       {
         "type": "Segments",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -2.0,
         "display": "10.0 ms"
       },
       {
         "type": "Slope ↗",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -2.825,
         "display": "1.50 ms"
       },
       {
         "type": "Slope ↘",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.0,
         "display": "100 ms"
       },
       {
         "type": "Velo Mult",
         "parameter": "TIME",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -3.02,
         "display": "0.95 ms"
       },
       {
         "type": "Ø Lag",
         "parameter": "RATE",
-        "formula": "log10",
+        "domain": "LOG10",
         "raw": -1.5229,
         "display": "30.0 ms"
       }
@@ -235,7 +242,8 @@
   "quantity": {
     "pattern": "([+-]?(?:\\d+(?:\\.(\\d*))?|\\.(\\d+)))\\s*([A-Za-z%]+)",
     "toleranceRelative": 1.000001,
-    "toleranceAbsolute": 1e-12
+    "toleranceAbsolute": 1e-12,
+    "bare": "([+-]?(?:\\d+(?:\\.(\\d*))?|\\.(\\d+)))"
   },
   "vectors": {
     "quantity": [
@@ -362,6 +370,26 @@
         "formula": "log10",
         "raw": -2.0,
         "natural": 0.01
+      },
+      {
+        "formula": "cbrt",
+        "raw": 2.0,
+        "natural": 8.0
+      },
+      {
+        "formula": "log10",
+        "raw": 0.30103,
+        "natural": 2.0000000199681045
+      },
+      {
+        "formula": "log",
+        "raw": 1.0,
+        "natural": 2.718281828459045
+      },
+      {
+        "formula": "reciprocal",
+        "raw": 4.0,
+        "natural": 0.25
       }
     ],
     "near": [
@@ -557,6 +585,112 @@
       {
         "query": "Chanse",
         "hits": []
+      }
+    ],
+    "domain": [
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "2.00",
+        "raw": 0.3010299956639812
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.30103,
+        "display": "2.00",
+        "requested": "0.50",
+        "raw": -0.3010299956639812
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": -0.30103,
+        "display": "0.50",
+        "requested": "3.16",
+        "raw": 0.49968708261840383
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.5,
+        "display": "3.16",
+        "requested": "1.26",
+        "raw": 0.10037054511756291
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "2.00 Hz",
+        "raw": null
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "loud",
+        "raw": null
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "-1",
+        "raw": null
+      },
+      {
+        "unit": "none",
+        "domain": "LOG10",
+        "value": 0.5,
+        "display": "1.00",
+        "requested": "2.00",
+        "raw": null
+      },
+      {
+        "unit": "none",
+        "domain": "PITCH",
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "2.00",
+        "raw": null
+      },
+      {
+        "unit": "none",
+        "domain": null,
+        "value": 0.0,
+        "display": "1.00",
+        "requested": "2.00",
+        "raw": null
+      },
+      {
+        "unit": "seconds",
+        "domain": "CUBE_ROOT",
+        "value": 0.5,
+        "display": "125 ms",
+        "requested": "1 s",
+        "raw": 1.0
+      },
+      {
+        "unit": "seconds",
+        "domain": "LOG10",
+        "value": -1.0,
+        "display": "100 ms",
+        "requested": "1 s",
+        "raw": 0.0
+      },
+      {
+        "unit": "seconds",
+        "domain": "LINEAR",
+        "value": 0.05,
+        "display": "50.0 ms",
+        "requested": "100 ms",
+        "raw": 0.1
       }
     ]
   }
