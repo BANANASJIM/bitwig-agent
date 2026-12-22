@@ -167,7 +167,7 @@ with bitwig_agent.connect() as bw:
 - `bitwig_agent.connect(port=None, *, read_only=False, allow_local_files=True)` returns a sync `Bitwig` client backed by a reusable `asyncio.Runner` (`__enter__` does no I/O). Inside an active event loop, use `bitwig_agent.AsyncBitwig(...)` directly.
 - Dotted names mirror the protocol's exact `camelCase` (`bw.project.saveAs`, `bw.automation.points.set`); Python keywords take a trailing underscore (`bw.clips.import_`, `from_`, `in_`).
 - Exceptions separate clean refusals from write uncertainty: `BridgeError` means nothing changed (exposing `.code`, `.reason`, `.message`, `.next`, `.details`, `.current`, `.observed`, `.entries`, `.alternatives`), while `NotApplied` and `UnknownOutcome` do not subclass `BridgeError` so `except BridgeError:` never swallows partial or uncertain writes. A still-running job returns a `RunningJob(dict)` passed to `bw.wait(job)`.
-- `bitwig_agent.validate_batch(calls)` validates a batch offline without opening TCP. `find_one(rows, name=...)` and `ref_of(rows_or_result, name, key=...)` perform pure offline exact-name lookup and raise `LookupError` on zero or ambiguous matches.
+- `bitwig_agent.validate_batch(calls)` validates a batch offline without opening TCP. `find_one(rows, name=...)` and `ref_of(rows_or_result, name, key=...)` perform pure offline exact-name lookup and raise `LookupError` on zero or ambiguous matches. `song_intent(view)` converts a `song.view` result dict into an intent document (the Python equivalent of `--format=intent`).
 
 Ctrl-C exits with code 130. An interrupted write in flight produces an `unknown` result on stdout. Stop and inspect without resending it.
 
