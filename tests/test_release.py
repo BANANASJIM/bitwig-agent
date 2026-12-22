@@ -605,3 +605,24 @@ def test_installed_macos_assets_follow_the_host_table(tmp_path: Path, monkeypatc
         check()
     table.write_text('{"classes":{"A":"a"},"members":{"A.b":{"owner":"A","name":"b"}}}', encoding="utf-8")
     check()
+
+
+def test_build_write_resources_prepends_checkout_src_to_pythonpath(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = runpy.run_path(str(REPO_ROOT / "scripts/build.py"))
+    write_resources = module["write_resources"]
+    seen: list[str] = []
+
+    def fake_run(cmd, *, check, env):
+        assert check is True
+        seen.append(env["PYTHONPATH"])
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    write_resources(tmp_path / "a")
+    monkeypatch.setenv("PYTHONPATH", "/existing/path")
+    write_resources(tmp_path / "b")
+
+    expected_src = str(REPO_ROOT / "src")
+    assert seen == [expected_src, f"{expected_src}{os.pathsep}/existing/path"]
