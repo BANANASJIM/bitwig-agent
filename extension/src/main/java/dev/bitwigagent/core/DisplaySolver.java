@@ -236,8 +236,7 @@ public final class DisplaySolver {
         }
         result.probes++;
         long before = port.valueSeq(), shown = port.displaySeq();
-        // An end is written even when the value is within a host step of it: that step still shows its own text.
-        boolean same = endsTried || checkingEnd ? at(port.value(), x) : near(port.value(), x);
+        boolean same = holds(x);
         if (!same) {
             op.markDispatched();
             result.dispatched = true;
@@ -260,10 +259,7 @@ public final class DisplaySolver {
         scheduler.poll(
                 op,
                 scheduler.now() + PROBE_TIMEOUT_NANOS,
-                () -> !targetHolds()
-                        || port.valueSeq() > before
-                                && (port.readsBack()
-                                        || (endsTried || checkingEnd ? at(port.value(), x) : near(port.value(), x))),
+                () -> !targetHolds() || port.valueSeq() > before && (port.readsBack() || holds(x)),
                 () -> {
                     if (targetHolds()) settle(x, shown);
                     else fail("target_changed", Reason.TARGET_CHANGED);
@@ -486,6 +482,10 @@ public final class DisplaySolver {
                 ? Math.min(tol, Double.isNaN(interior) ? StepGrid.EPSILON : interior)
                 : tol;
         return Math.abs(number - target) <= limit;
+    }
+
+    private boolean holds(double x) {
+        return endsTried || checkingEnd || port.readsBack() ? at(port.value(), x) : near(port.value(), x);
     }
 
     private static boolean near(JsonElement value, double x) {
