@@ -731,3 +731,34 @@ def test_suggestion_lookups_wait_no_longer_than_their_own_ceiling():
 
     asyncio.run(diff_handler.look_up(Client(), {"catalog:Polysynth", 'parameters:{"kind":"device"}'}, 60000))
     assert waits == {m: TOOLS[m].max_timeout_ms for m in ("devices.catalog", "parameters.list")}
+
+
+@pytest.mark.parametrize(
+    "root",
+    [
+        ("C♯ / D♭", "C#", "Db", 1),
+        ("D♯ / E♭", "D#", "Eb", 3),
+        ("F♯ / G♭", "F#", "Gb", 6),
+        ("G♯ / A♭", "G#", "Ab", 8),
+        ("A♯ / B♭", "A#", "Bb", 10),
+    ],
+)
+@pytest.mark.parametrize("scale_info", [("Major", "major", "ionian"), ("Minor", "minor", "aeolian")])
+def test_unicode_black_key_signatures_match_sharp_and_flat_intents(root, scale_info):
+    label, sharp, flat, pc = root
+    scale, scale_name, mode = scale_info
+    host = Host()
+    host.key = {"root": {"value": pc, "label": label}, "scale": {"label": scale}, "scaleName": scale_name}
+    assert run({"intent": 1, "song": {"key": f"{flat}:{mode}"}}, host)["findings"] == []
+    assert run({"intent": 1, "song": {"key": f"{sharp}:{mode}"}}, host)["findings"] == []
+
+    other_mode = "aeolian" if mode == "ionian" else "ionian"
+    found = only(run({"intent": 1, "song": {"key": f"{flat}:{other_mode}"}}, host), "L0.key")
+    assert found["kind"] == "different"
+    assert found["suggestion"]["calls"][0]["params"]["root"] == pc
+    valid(found)
+
+
+def test_declared_pair_parses_unicode_label_even_without_spec():
+    declared = {"root": "A♯ / B♭", "scale": "Major", "scaleName": "major"}
+    assert diff.declared_pair(declared) == (10, "ionian")

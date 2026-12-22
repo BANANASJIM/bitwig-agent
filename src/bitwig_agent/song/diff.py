@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
@@ -47,7 +48,13 @@ def compare(id: str, path: str, values: tuple[Any, Any], same: Check, **fields: 
 def declared_pair(declared: dict[str, Any]) -> Any:
     if "unknown" in declared:
         return declared
-    return parse_key(declared["spec"]) if "spec" in declared else {"root": declared["root"], "scale": declared["scale"]}
+    if "spec" in declared:
+        return parse_key(declared["spec"])
+    root, scale = declared.get("root"), declared.get("scale")
+    if root and scale:
+        with suppress(ValueError):
+            return parse_key(f"{root}:{scale}")
+    return {"root": root, "scale": scale}
 
 
 def key_suggestion(spec: str, actual: Any) -> dict[str, Any] | None:
