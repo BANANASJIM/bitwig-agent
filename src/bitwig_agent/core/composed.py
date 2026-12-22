@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from bitwig_agent import configured_insert, device_catalog, file_import, modulator_docs, notes_voice, presets
@@ -92,6 +93,14 @@ HANDLERS = {
     "presets.search": presets_search,
     "presets.audition": audition.audition,
 }
+
+
+def is_finished_analyze_tree_run(args: Mapping[str, Any]) -> bool:
+    return execute.is_finished_run(args)
+
+
+def validate_batch(calls: Sequence[Mapping[str, Any]]) -> Any:
+    return batch.validate_batch(calls)
 
 
 async def run(method: str, client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
