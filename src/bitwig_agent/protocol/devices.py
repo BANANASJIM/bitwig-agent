@@ -16,9 +16,11 @@ from bitwig_agent.protocol.base import (
     StrictModel,
     ToolSpec,
     UnitValue,
+    long_timeout,
     omitted,
     validate_local_path,
 )
+from bitwig_agent.protocol.limits import LONG_DEFAULT_TIMEOUT_MS
 from bitwig_agent.protocol.parameters import InitialParams, check_host_value
 from bitwig_agent.protocol.positions import DeviceParent, DevicePosition
 from bitwig_agent.protocol.refs import ChainRef, DeviceRef, OwnerDeviceRef
@@ -68,7 +70,21 @@ class ChainSetArgs(StatusArgs):
         return self
 
 
+def _is_file_insert(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    insert = data.get("insert")
+    return isinstance(insert, dict) and insert.get("kind") == "file"
+
+
+def _with_long_default(data: Any, needs_long: bool) -> Any:
+    if isinstance(data, dict) and needs_long and "timeoutMs" not in data:
+        return {**data, "timeoutMs": LONG_DEFAULT_TIMEOUT_MS}
+    return data
+
+
 class ChainInsertArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
     to: DeviceRef = Field(description="Instrument Layer, FX Layer, an Instrument or FX Selector, or a Drum Machine.")
     pad: int = omitted(
         ge=0, le=127, description="Drum Machine only (required there): the MIDI pitch of the pad, 36 is C1."
@@ -138,14 +154,25 @@ class ChainInsertFillArgs(ChainInsertArgs):
         description="Fills the new chain: the insert object of a presets.search or devices.catalog row, or {kind: file, path} of an audio file (a drum pad's sample)."
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def file_insert_waits_longer(cls, data: Any) -> Any:
+        return _with_long_default(data, _is_file_insert(data))
+
 
 POSITION = '"start", "end" (default) or {before: deviceRef} / {after: deviceRef} of a device in the destination.'
 
 
 class DeviceInsertArgs(StatusArgs):
+    timeoutMs: int = long_timeout()
     to: DeviceParent = Field(description="The track or chain to insert into.")
     position: DevicePosition = omitted(description=POSITION)
     insert: Insert = Field(description="The insert object of a presets.search or devices.catalog row, unchanged.")
+
+    @model_validator(mode="before")
+    @classmethod
+    def file_insert_waits_longer(cls, data: Any) -> Any:
+        return _with_long_default(data, _is_file_insert(data))
 
 
 PARAMS = 'Initial values by parameter name or ref id (as parameters.list names them, or the id of its ref; devices.catalog {parameters: true} lists a factory device\'s names before inserting): the bare normalized 0..1 value or {display: "800 Hz"}, set with parameters.set right after the insert.'
@@ -153,6 +180,11 @@ PARAMS = 'Initial values by parameter name or ref id (as parameters.list names t
 
 class DeviceInsertParamsArgs(DeviceInsertArgs):
     params: InitialParams = omitted(description=PARAMS)
+
+    @model_validator(mode="before")
+    @classmethod
+    def configured_insert_waits_longer(cls, data: Any) -> Any:
+        return _with_long_default(data, _is_file_insert(data) or (isinstance(data, dict) and bool(data.get("params"))))
 
     @model_validator(mode="after")
     def validate_params(self) -> Self:
@@ -179,9 +211,15 @@ class DeviceDuplicateArgs(DeviceTargetArgs):
 
 
 class DeviceReplaceArgs(DeviceTargetArgs):
+    timeoutMs: int = long_timeout()
     insert: Insert = Field(
         description="What to load in the device's place: the insert object of a presets.search or devices.catalog row, unchanged."
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def file_replace_waits_longer(cls, data: Any) -> Any:
+        return _with_long_default(data, _is_file_insert(data))
 
 
 class RemoteGetArgs(StatusArgs):
@@ -206,7 +244,7 @@ CHAIN_REF = {
     "name": "Pad",
 }
 
-DEVICES_LIST_DESCRIPTION = "List the devices of a track (root chain, up to 16 observed) or of one chain (all of its devices, read natively), without changing selection. Each row has the device ref that every device method takes back, plus name and type; window says how many there are. Also returns target and scope (top_level for a track, chain for a chain); a chain lists all its devices (up to 256 rows), but a device ref carries index 0..15, so no ref for a chain device past the 16th passes validation. presetNames needs the native binding (native_unavailable without it). For the first 16 devices of a chain (index 0..15), a device ref inside a chain works like a root device ref in every device method (parameters.list/set, devices.get/set/select/insert/delete/move). A track outside the window is rejected."
+DEVICES_LIST_DESCRIPTION = "List the devices of a track (root chain, up to 16 observed) or of one chain (all of its devices, read natively), without changing selection. Each row has the device ref that every device method takes back, plus name, type and enabled (bypass state); window says how many there are. Also returns target and scope (top_level for a track, chain for a chain); a chain lists all its devices (up to 256 rows), but a device ref carries index 0..15, so no ref for a chain device past the 16th passes validation. presetNames needs the native binding (native_unavailable without it). For the first 16 devices of a chain (index 0..15), a device ref inside a chain works like a root device ref in every device method (parameters.list/set, devices.get/set/select/insert/delete/move). A track outside the window is rejected."
 DEVICES_GET_DESCRIPTION = "Read one device without selecting it: ref, name, type, enabled and whether it has Remote Controls. target is a device ref from devices.list (a root device or a device inside a chain)."
 CHAINS_LIST_DESCRIPTION = "List every chain of a device that has them (Instrument Layer, FX Layer, the Selectors, Drum Machine pads that have a chain, even an empty one, and named slot chains such as Multiband FX-2/FX-3 bands, Mid-Side/Stereo Split, Chain, and device FX slots; also a chain-bearing device inside a chain): each row has the chain ref, its name, its device count and its mixer strip: volume and pan {value 0..1, display}, mute, solo and, on a Selector's chains, active. A Drum Machine pad's chain also has pad, the pad's MIDI pitch (36 is C1). Chains are read natively on each request, so a device inside a chain stays addressable after inserts, deletes and moves. A chain ref follows its chain's UUID, so it survives reordering and renaming but not a Bitwig restart: Bitwig assigns new chain UUIDs then (an old ref is target_not_found), so re-read chains.list. Loading a preset onto the device keeps the UUIDs, so an older ref then names the new content. List a chain's devices with devices.list {target: chain}. Returns target, scope one_chain_hop, a window and rows {ref, name, channelIndex, pad?, readiness, deviceCount, window, volume, pan, mute, solo, active?} (up to 256 chains); volume, pan, mute and solo are null when the chain has no mixer (slot chains have no mixer, so chains.set and chains.insert return unsupported_scope); active is present only on a Selector's chains and is true on the one it plays; pad is found natively by pad pitch, the lookup chains.insert uses. A pad without a chain is not listed; an empty pad chain made by chains.insert is, with deviceCount 0. The strip fields use newer bindings: a host without them still lists chains, without strip fields and with stripsUnavailable saying why. Each request walks the native document (host_mismatch or native_unavailable otherwise) from the verified root device; the chain name is compared only when the chain itself is the target; a device without layers, slot chains or drum pads is unsupported_scope. A chain ref from another session is stale/target_not_found (next chains.list)."
 CHAINS_SET_DESCRIPTION = "Set only the given fields of one chain by its chains.list ref: volume and pan (the 0..1 value chains.list returned, or {display}: found by bisection on the host's own text while the transport is stopped, several fader moves), mute, solo (this chain only), active true (make it its Selector's active chain). Solo is not an Undo step in Bitwig: reverse it with solo false. All fields are read, compared, written and read back in one native pass. Returns ref, the worst field outcome and a per-field outcome. expect compares bare current values first. A chain without a mixer, or active on a chain whose device is not a Selector, is unsupported_scope, and a parameter Bitwig will not let be written now is invalid_target, both before anything is written. Every given field is checked for presence and every {display} fader for writability before the first probe; a bare fader that differs is checked for writability before the first write. Per-field result {requested, observed?, outcome, reason?, verification? native_readback}; a field already at its value is already_matched and not written; a field that reads back differently is unknown/readback_mismatch, and a solo write that changes another chain's solo too reads back as unknown. expect mismatch is target_changed with the differing values, nothing written. A display bisection is reported in displayWrite; an unreachable display puts the fields solved before it back and reports not_applied (unknown when the restore is not confirmed). Undo: volume, pan and mute written together are one step, active is one step. Never retry unknown."

@@ -34,17 +34,43 @@ public final class MixModule implements HostModule {
     static final Set<String> METHODS = Set.of("tracks.get", "tracks.set", "tracks.select", "tracks.sends.set");
 
     private static final String[] FIELDS = {
-        "name", "volume", "pan", "mute", "solo", "arm", "selected", "color", "activated", "monitorMode", "crossFadeMode"
+        "name",
+        "volume",
+        "pan",
+        "mute",
+        "solo",
+        "arm",
+        "selected",
+        "color",
+        "activated",
+        "monitorMode",
+        "crossFadeMode",
+        "groupExpanded"
     };
-    private static final int NAME = 0, VOLUME = 1, PAN = 2, SELECTED = 6, COLOR = 7, MONITOR = 9, CROSS_FADE = 10;
-    /** The first FIELDS entries every track reports; the later ones never decide observationsComplete. */
+    private static final int NAME = 0,
+            VOLUME = 1,
+            PAN = 2,
+            SELECTED = 6,
+            COLOR = 7,
+            MONITOR = 9,
+            CROSS_FADE = 10,
+            GROUP_EXPANDED = 11;
     private static final int BASE_FIELDS = 7;
 
-    /** The track types with an input chooser. */
     private static final Set<String> INPUT_TYPES = Set.of("Audio", "Instrument", "Hybrid");
 
     private static final Set<String> WRITABLE = Set.of(
-            "name", "volume", "pan", "mute", "solo", "arm", "color", "activated", "monitorMode", "crossFadeMode");
+            "name",
+            "volume",
+            "pan",
+            "mute",
+            "solo",
+            "arm",
+            "color",
+            "activated",
+            "monitorMode",
+            "crossFadeMode",
+            "groupExpanded");
     private static final Map<String, ValueMatch> TRACK_RULES = rules(Set.of("volume", "pan"), WRITABLE);
     private static final Map<String, ValueMatch> SEND_RULES =
             rules(Set.of("value"), Set.of("value", "enabled", "mode"));
@@ -89,6 +115,7 @@ public final class MixModule implements HostModule {
             track.channelId().addValueObserver((StringValueChangedCallback) value -> state.identity((String) value));
             track.exists().addValueObserver((BooleanValueChangedCallback) state::existence);
             observe(state, "type", track.trackType());
+            observe(state, "isGroup", track.isGroup());
             observe(state, "index", track.position());
             observe(state, "audioInput", track.sourceSelector().hasAudioInputSelected());
             observe(state, "noteInput", track.sourceSelector().hasNoteInputSelected());
@@ -106,6 +133,7 @@ public final class MixModule implements HostModule {
             track.isActivated().addValueObserver((BooleanValueChangedCallback) v -> state.seen(8));
             track.monitorMode().addValueObserver((EnumValueChangedCallback) v -> state.seen(MONITOR));
             track.crossFadeMode().addValueObserver((EnumValueChangedCallback) v -> state.seen(CROSS_FADE));
+            track.isGroupExpanded().addValueObserver((BooleanValueChangedCallback) v -> state.seen(GROUP_EXPANDED));
             observe(state, "volumeDisplay", track.volume().displayedValue());
             observe(state, "panDisplay", track.pan().displayedValue());
             SendBank sends = track.sendBank();
@@ -176,6 +204,8 @@ public final class MixModule implements HostModule {
         for (String key : WRITABLE) if (p.has(key)) changes.add(key, p.get(key));
         if (changes.has("color"))
             changes.addProperty("color", changes.get("color").getAsString().toLowerCase(Locale.ROOT));
+        if (changes.has("groupExpanded")
+                || (p.has("expect") && p.getAsJsonObject("expect").has("groupExpanded"))) requireGroup(target);
         if (p.has("expect")) requireExpected(target, p.getAsJsonObject("expect"));
         if (changes.has("arm") && changes.get("arm").getAsBoolean()) requireInput(target);
         // The host's own option list validates the enums before any write or display probe.
@@ -351,10 +381,30 @@ public final class MixModule implements HostModule {
         ValueMatch.requireExpected(lowered, observed, TRACK_RULES);
     }
 
-    /**
-     * Bitwig will not arm an audio, instrument or hybrid track whose input is none (natively the arm stays off), so arm
-     * true is refused before anything is written.
-     */
+    private void requireGroup(Target target) {
+        guard(null, target);
+        State state = target.state;
+        JsonElement type = state.meta("type");
+        JsonElement group = state.meta("isGroup");
+        if (type.isJsonNull() && group.isJsonNull())
+            throw Errors.notApplied(
+                    Reason.NOT_READY, "The track's group state is not observed yet, so groupExpanded was not sent.");
+        if (!isGroup(state))
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "groupExpanded applies to group tracks only; this track is "
+                            + (type.isJsonNull() ? "not a group" : type.getAsString())
+                            + ".");
+    }
+
+    private static boolean isGroup(State state) {
+        JsonElement type = state.meta("type");
+        JsonElement group = state.meta("isGroup");
+        boolean byType = !type.isJsonNull() && "Group".equals(type.getAsString());
+        boolean byFlag = !group.isJsonNull() && group.getAsBoolean();
+        return byType || byFlag;
+    }
+
     private void requireInput(Target target) {
         guard(null, target);
         State state = target.state;
@@ -431,6 +481,9 @@ public final class MixModule implements HostModule {
                         break;
                     case CROSS_FADE:
                         track.crossFadeMode().set(next.getAsString());
+                        break;
+                    case GROUP_EXPANDED:
+                        track.isGroupExpanded().set(next.getAsBoolean());
                         break;
                     default:
                         throw new IllegalArgumentException(key);
@@ -1040,6 +1093,8 @@ public final class MixModule implements HostModule {
                 complete &= !state.meta(key + "Display").isJsonNull();
             } else if (i == MONITOR || i == CROSS_FADE) {
                 result.add(key, Results.unit(observed, null, EnumOptions.json(enumValue(state.track, i))));
+            } else if (i == GROUP_EXPANDED) {
+                result.add(key, isGroup(state) ? observed : JsonNull.INSTANCE);
             } else result.add(key, observed);
             if (i < BASE_FIELDS) complete &= !observed.isJsonNull();
         }
@@ -1205,6 +1260,8 @@ public final class MixModule implements HostModule {
                 return new JsonPrimitive(track.monitorMode().get());
             case CROSS_FADE:
                 return new JsonPrimitive(track.crossFadeMode().get());
+            case GROUP_EXPANDED:
+                return new JsonPrimitive(track.isGroupExpanded().get());
             default:
                 throw new IllegalArgumentException("field");
         }

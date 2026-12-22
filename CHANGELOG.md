@@ -12,6 +12,15 @@ The Python package and the Java extension are released as a matched pair: update
 - Client-side read-only mode across the Python API (`connect(read_only=True)`), CLI (`bitwig-agent --read-only`), and MCP (`bitwig-agent-mcp --read-only`, filtering write tools from `list_tools`) refusing Bitwig-mutating calls with `refused`/`read_only` before opening TCP, while optionally allowing offline local-file tools (`allow_local_files=True`) and already-finished `project.analyzeTree` runs (#442).
 - Offline batch validation (`bitwig_agent.validate_batch`, `bitwig-agent batch --check`) and optional `expectViewHash` compare-and-set on `batch` (checking `song.view` level 0 before dispatching writes and refusing mismatches with `stale`/`target_changed`) (#442).
 
+### Changed
+
+- CLI `batch` (including `batch --check`) now reports every refused line with line numbers and full structured `entries` on stderr while preserving exit code 2, instead of discarding all refusals after the first (#445).
+- `devices.list` exposes `enabled` on root and chain device rows, and `song.view` level 3 / `song.diff` read device bypass from `devices.list` directly (falling back to `devices.get` only when a row omits `enabled`), eliminating N sequential `devices.get` calls (#445).
+- `tracks.set` accepts writable `groupExpanded` (with `expect.groupExpanded` compare-and-set and `api_readback` verification; refused `unsupported_scope` on non-group tracks), and `tracks.get` reports `groupExpanded` (null on non-group tracks) (#445).
+- `devices.insert`, `devices.replace`, `tracks.insert`, and `chains.insert` accept `timeoutMs` up to 60000 ms and default to 30000 ms for file or configured (`params`) inserts, matching `clips.insert`, while bounding composed child calls to each child method's timeout ceiling (#445).
+- CLI invocations accept `--wait` to follow a running job handle (`jobs.get` / composed `run=` resume) until a terminal outcome (preserving exit 3 without retries on `unknown`, exit 4 without `--wait` unchanged) (#445).
+- `audio.analyze` (and offline audio tools) accept all `soundfile`-readable audio extensions (`.wav`, `.flac`, `.ogg`, `.opus`, `.aiff`, `.aif`, `.mp3`); `mode=loudness` reports `truePeakAtSeconds` (plus `truePeakAtBeat` / `truePeakAtBar` when tempo is known) and `truePeakOvers` for top exceedances above `-1.0 dBTP`; sectioned `audio.analyze` calls include the whole-span `overall` summary alongside `sections` (#445).
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

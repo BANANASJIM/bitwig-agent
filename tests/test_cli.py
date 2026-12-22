@@ -12,7 +12,7 @@ from fakes import execute_cli as execute
 from pydantic import ValidationError
 from replay import Replay
 
-from bitwig_agent.core import views
+from bitwig_agent.core import composed, views
 from bitwig_agent.core.invoke import Result
 from bitwig_agent.frontends import cli
 from bitwig_agent.frontends.cli import main
@@ -1421,3 +1421,141 @@ def test_ctrl_c_in_a_batch_names_the_call_in_flight_and_counts_only_calls_that_r
     rows.put(Result({"outcome": "not_applied", "reason": "not_reached"}))
     assert (progress.inflight, progress.completed) == (None, 2)
     assert "no write was in flight" in json.loads(cli.interrupted(progress).stderr)["message"]
+
+
+async def test_batch_reports_all_refused_lines_with_line_numbers_and_entries(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    stdin = "\n".join(
+        [
+            json.dumps({"method": "nope"}),
+            json.dumps({"method": "transport.set", "params": {"playing": False}}),
+            "",
+            json.dumps({"method": "status"}),
+            json.dumps({"method": "transport.set", "params": {"tempo": 19}}),
+        ]
+    )
+    out = await cli.execute(["batch"], stdin=lambda: stdin)
+    assert (out.code, out.stdout) == (2, "")
+    err = json.loads(out.stderr)
+    assert err["code"] == "invalid_params"
+    assert "3 of 4 calls refused, nothing ran." in err["message"]
+    assert "line 1:" in err["message"]
+    assert "line 4:" in err["message"]
+    assert "line 5:" in err["message"]
+    entries = err["entries"]
+    assert len(entries) == 4
+    assert [entries[i]["line"] for i in (0, 2, 3)] == [1, 4, 5]
+    assert entries[1]["reason"] == "not_reached"
+    assert host.connections == 0
+
+
+async def test_batch_reports_all_overlapping_arranger_clips_with_exit_two(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+
+    def clip(start, name):
+        return {
+            "method": "clips.insert",
+            "params": {"to": {"track": TRACK_REF, "start": start}, "name": name, "length": 8},
+        }
+
+    stdin = "\n".join(
+        [
+            json.dumps(clip(0, "A")),
+            json.dumps(clip(4, "B")),
+            "",
+            json.dumps(clip(6, "C")),
+        ]
+    )
+    for argv in (["batch"], ["batch", "--check"]):
+        out = await cli.execute(argv, stdin=lambda: stdin)
+        assert (out.code, out.stdout) == (2, "")
+        err = json.loads(out.stderr)
+        assert (err["code"], err["reason"]) == ("conflict", "overlap")
+        assert "2 of 3 calls refused, nothing ran." in err["message"]
+        assert "line 2:" in err["message"]
+        assert "line 4:" in err["message"]
+        assert [err["entries"][1]["line"], err["entries"][2]["line"]] == [2, 4]
+    assert host.connections == 0
+
+
+async def test_wait_follows_running_host_job_until_terminal_outcome(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    monkeypatch.setattr(cli.core_jobs, "sleep", lambda _: asyncio.sleep(0))
+    running = {"job": {"id": "render:s1:1", "method": "export.audio", "state": "running"}, "next": "jobs.get"}
+    done = {"outcome": "applied", "verification": "file_readback", "job": {"id": "render:s1:1", "state": "completed"}}
+    export_args = [
+        '--sources=["master"]',
+        "--directory=/tmp",
+        "--baseName=mix",
+        "--start=0",
+        "--end=8",
+        "--fileType=wav",
+    ]
+    for argv in (["--wait", "export", "audio", *export_args], ["export", "audio", "--wait", *export_args]):
+        replies = iter([running, running, done])
+        host.reply = lambda request, r=replies: {"id": request["id"], "result": next(r)}
+        out = await cli.execute(argv)
+        assert (out.code, out.stderr) == (0, "")
+        assert json.loads(out.stdout) == done
+
+
+async def test_wait_preserves_unknown_without_retry_and_handles_acknowledged_and_error(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    monkeypatch.setattr(cli.core_jobs, "sleep", lambda _: asyncio.sleep(0))
+    running = {"job": {"id": "render:s1:2", "method": "project.save", "state": "running"}, "next": "jobs.get"}
+    unknown = {"outcome": "unknown", "reason": "not_observed", "next": "status"}
+    replies = iter([running, unknown])
+    host.reply = lambda request: {"id": request["id"], "result": next(replies)}
+    out = await cli.execute(["project", "save", "--wait"])
+    assert (out.code, out.stderr) == (3, "")
+    assert json.loads(out.stdout) == unknown
+    assert [r["method"] for r in host.requests] == ["project.save", "jobs.get"]
+
+    acked = {"job": {"id": "render:s1:3", "method": "project.save", "state": "running", "acknowledged": True}}
+    host.requests.clear()
+    host.reply = lambda request: {"id": request["id"], "result": acked}
+    out_ack = await cli.execute(["project", "save", "--wait"])
+    assert (out_ack.code, out_ack.stderr) == (4, "")
+    assert [r["method"] for r in host.requests] == ["project.save"]
+
+    host.requests.clear()
+    responses: list[dict[str, object]] = [
+        {"result": running},
+        {"error": {"code": "unavailable", "reason": "transport", "message": "lost"}},
+    ]
+    response_iter = iter(responses)
+    host.reply = lambda request: {"id": request["id"], **next(response_iter)}
+    out_err = await cli.execute(["project", "save", "--wait"])
+    assert (out_err.code, out_err.stdout) == (1, "")
+    assert json.loads(out_err.stderr)["reason"] == "transport"
+
+
+async def test_wait_resumes_composed_run_and_refuses_batch(monkeypatch):
+    seen: list[dict[str, object]] = []
+    run_id = "20261222T010203000000Z-deadbeef"
+    running = {
+        "job": {"id": "render:s1:9", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id}",
+    }
+    finished = {"runId": run_id, "findings": [], "nodes": []}
+    outcomes = iter([running, finished])
+
+    async def fake_tree(client, args, timeout_ms):
+        seen.append(dict(args))
+        return next(outcomes)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", fake_tree)
+    out = await cli.execute(["project", "analyzeTree", "--wait", "--cacheDir=/tmp/tree", "--limit=5", "--start=0"])
+    assert (out.code, out.stderr) == (0, "")
+    assert json.loads(out.stdout) == finished
+    assert seen == [
+        {"cacheDir": "/tmp/tree", "limit": 5, "start": 0},
+        {"run": run_id, "cacheDir": "/tmp/tree", "limit": 5},
+    ]
+
+    out_batch = await cli.execute(
+        ["--wait", "batch"], stdin=lambda: '{"method":"transport.set","params":{"playing":false}}\n'
+    )
+    assert (out_batch.code, out_batch.stdout) == (2, "")
+    assert "--wait" in json.loads(out_batch.stderr)["message"]

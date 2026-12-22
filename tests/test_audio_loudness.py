@@ -190,3 +190,55 @@ def test_length_cap_names_the_fix(tmp_path, monkeypatch):
     with pytest.raises(BridgeError) as error:
         analyze(tmp_path / "long.wav")
     assert "skipSeconds" in str(error.value)
+
+
+def test_true_peak_location_and_exceedances_report_exact_timestamps_and_bars(tmp_path):
+    clean = sine(-6, 440, 2)
+    write_float_wav(tmp_path / "clean.wav", [clean, clean])
+    out_clean = analyze(tmp_path / "clean.wav", bpm=120)
+    assert out_clean["truePeakAtSeconds"] is not None
+    assert out_clean["truePeakAtBeat"] is not None
+    assert out_clean["truePeakAtBar"] >= 1
+    assert "truePeakOvers" not in out_clean
+
+    silent = [0.0] * RATE
+    write_float_wav(tmp_path / "silent.wav", [silent, silent])
+    out_silent = analyze(tmp_path / "silent.wav", bpm=120)
+    assert out_silent["truePeakAtSeconds"] is None
+    assert out_silent["truePeakAtBeat"] is None
+    assert out_silent["truePeakAtBar"] is None
+    assert "truePeakOvers" not in out_silent
+
+    x = np.zeros(4 * RATE)
+    x[int(0.5 * RATE)] = 0.95
+    x[int(2.0 * RATE)] = 0.99
+    x[int(2.01 * RATE)] = 0.96
+    write_float_wav(tmp_path / "hot.wav", [x.tolist(), np.zeros(4 * RATE).tolist()])
+    out = analyze(tmp_path / "hot.wav", bpm=120, beatsPerBar=4)
+    assert out["truePeakAtSeconds"] == pytest.approx(2.0, abs=0.01)
+    assert out["truePeakAtBeat"] == pytest.approx(4.0, abs=0.02)
+    assert out["truePeakAtBar"] == 2
+    overs = out["truePeakOvers"]
+    assert len(overs) == 2
+    assert overs[0]["t"] == pytest.approx(0.5, abs=0.01)
+    assert overs[0]["bar"] == 1
+    assert overs[1]["t"] == pytest.approx(2.0, abs=0.01)
+    assert overs[1]["bar"] == 2
+    assert overs[1]["truePeakDbtp"] > overs[0]["truePeakDbtp"] > -1.0
+
+    span = analyze(tmp_path / "hot.wav", startSeconds=1.0, endSeconds=3.0, bpm=120)
+    assert span["truePeakAtSeconds"] == pytest.approx(2.0, abs=0.01)
+    assert span["truePeakAtBar"] == 2
+    assert len(span["truePeakOvers"]) == 1
+    assert span["truePeakOvers"][0]["t"] == pytest.approx(2.0, abs=0.01)
+
+    many = np.zeros(3 * RATE)
+    for idx in range(15):
+        many[int((0.1 + idx * 0.15) * RATE)] = 0.95 + idx * 0.002
+    write_float_wav(tmp_path / "many.wav", [many.tolist(), many.tolist()])
+    out_many = analyze(tmp_path / "many.wav")
+    assert len(out_many["truePeakOvers"]) == loudness.TP_OVER_MAX
+    assert [row["t"] for row in out_many["truePeakOvers"]] == sorted(row["t"] for row in out_many["truePeakOvers"])
+
+    short = np.full(15, 0.95)
+    assert loudness.analyze([short], 100)["truePeakOvers"][0]["truePeakDbtp"] > -1.0
