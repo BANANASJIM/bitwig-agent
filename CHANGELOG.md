@@ -12,6 +12,7 @@ The Python package and the Java extension are released as a matched pair: update
 - `chains.list` now lists direct slot chains on non-layered devices (such as Multiband FX-2/FX-3 band chains, Mid-Side/Stereo Split, Chain, and device FX slots) with `null` mixer fields, so `devices.*` and `parameters.*` can inspect and edit devices inside them; `chains.set` and `chains.insert` continue to return `unsupported_scope` for slot chains (#425).
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
+- `automation.lanes.list` now maps direct parameters of devices inside chains (indices 0..15, including nested chains) to parameter refs accepted by `automation.points.get` and `automation.points.set`; chain devices past index 15 remain unmapped with `target: null` (#425).
 
 ### Fixed
 

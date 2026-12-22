@@ -44,9 +44,10 @@ public final class AutomationModule implements HostModule {
             LANES = "automation.lanes.list";
     static final Set<String> METHODS = Set.of(GET, SET, INSERT, LANES);
     static final String UNMAPPED =
-            "parameter of a device inside a chain, a Remote Controls page, a modulator, a Grid module, a send outside the"
-                    + " observed send window, a device outside the observed device window or a track control other than"
-                    + " volume, pan, a send level or a MIDI lane: not mapped in this version";
+            "parameter of a Remote Controls page, a modulator, a Grid module, a device inside a chain past index "
+                    + (HostLimits.DEVICES - 1)
+                    + ", a send outside the observed send window, a device outside the observed device window or a track"
+                    + " control other than volume, pan, a send level or a MIDI lane: not mapped in this version";
     static final String UNREAD_BOOLEAN = "boolean values, which automation.points.get does not read";
 
     /**
@@ -186,10 +187,6 @@ public final class AutomationModule implements HostModule {
         /** The ref ids of the track's MIDI automation lanes, in Bitwig's order (a group's are on its own channel). */
         List<String> midiLanes(Object trackProxy, String trackId, Runnable check);
 
-        /**
-         * The track's arranger lanes in Bitwig's order, each matched by identity to the native parameter of one of
-         * {@code candidates} or of a direct parameter of one of {@code devices} (root devices of the track).
-         */
         Lanes lanes(
                 Object trackProxy,
                 String trackId,
@@ -209,25 +206,17 @@ public final class AutomationModule implements HostModule {
         }
     }
 
-    /**
-     * One lane: the candidate it is the lane of (an index, or -1), or the root device and direct parameter id it is
-     * the lane of (both null when it is no candidate's), the parameter's own name (null when unreadable), its points
-     * and its arranger automation clips. {@code pointsHash} is null when the lane's values are of a kind {@code
-     * automation.points.get} does not read.
-     */
     public static final class Listed {
         final int candidate;
-        final DeviceSources.Source device;
+        final JsonObject device;
         final String id, name;
         final int count, clips;
-        /** The lane's points as automation.points.get reads them; null when they were not read (see {@link #hash}). */
         final List<AutomationLane.Point> points;
-        /** Whether the lane's values are of a kind automation.points.get reads (a boolean parameter's are not). */
         final boolean readable;
 
         public Listed(
                 int candidate,
-                DeviceSources.Source device,
+                JsonObject device,
                 String id,
                 String name,
                 int count,
@@ -672,11 +661,6 @@ public final class AutomationModule implements HostModule {
         return new Target(kind, null, Refs.parameter(owner, id, null), null, null, null, send);
     }
 
-    /**
-     * The arranger lanes of the track a ref names: one native pass over its lane set, each lane matched to the
-     * parameter ref {@code automation.points.get} takes (volume, pan, a send level of the observed window, a MIDI lane,
-     * a direct parameter of a root device) or listed with a null target and why.
-     */
     private void lanes(HostOperation op, JsonObject trackRef) {
         ParameterResolver.TrackParameter at =
                 (ParameterResolver.TrackParameter) resolver.resolve(Refs.parameter(trackRef, "volume", null));
@@ -719,14 +703,13 @@ public final class AutomationModule implements HostModule {
                 out -> out.add("ref", trackRef));
     }
 
-    /** The lane rows: the ref each lane maps to, or null with why. */
     static JsonArray lanes(List<Target> candidates, List<Listed> read) {
         JsonArray rows = new JsonArray();
         for (Listed lane : read) {
             JsonObject row = new JsonObject();
             JsonElement target = JsonNull.INSTANCE;
             if (lane.candidate >= 0) target = candidates.get(lane.candidate).ref;
-            else if (lane.device != null) target = Refs.parameter(lane.device.ref(), lane.id, lane.name);
+            else if (lane.device != null) target = Refs.parameter(lane.device, lane.id, lane.name);
             row.add("target", target);
             row.addProperty("name", lane.name);
             row.addProperty("count", lane.count);
