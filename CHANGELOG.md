@@ -11,6 +11,10 @@ The Python package and the Java extension are released as a matched pair: update
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
 
+### Fixed
+
+- `parameters.set` with `{display}` finds values whose display text covers less than one host step, such as `20 st` on Polysynth `Filter Envelope Depth`. Before, it reported `display_not_reachable` and restored the original value (#432).
+
 ## [0.8.0] - 2026-12-20
 
 ### Added
