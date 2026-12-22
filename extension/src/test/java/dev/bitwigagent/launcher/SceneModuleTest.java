@@ -561,6 +561,58 @@ public final class SceneModuleTest {
     }
 
     @Test
+    void deletingTheLastSceneAtOffsetZeroAndPastZeroCompletesApplied() {
+        LauncherFake atZero = world(3, "Intro", "Verse", "Outro");
+        atZero.slots[2].content = true;
+        JsonObject out = atZero.call("scenes.delete", params("target", atZero.scene(2)));
+        assertEquals("applied", outcome(out));
+        assertEquals("Outro", out.get("deletedName").getAsString());
+        assertEquals(1, out.get("clipsDeleted").getAsInt());
+        assertEquals(3, out.get("sceneCountBefore").getAsInt());
+        assertEquals(2, out.get("sceneCount").getAsInt());
+
+        LauncherFake unshifted = world(40);
+        unshifted.sceneNames[38] = "Penultimate";
+        unshifted.sceneNames[39] = "Finale";
+        JsonObject late = unshifted.call("scenes.delete", params("target", unshifted.scene(39)));
+        assertEquals("applied", outcome(late));
+        assertEquals("Finale", late.get("deletedName").getAsString());
+        assertEquals(39, late.get("sceneCount").getAsInt());
+        assertEquals(24, unshifted.bankOffset);
+
+        LauncherFake shifted = world(40);
+        shifted.clampScrollOnDelete = true;
+        shifted.sceneNames[38] = "Penultimate";
+        shifted.sceneNames[39] = "Finale";
+        JsonObject clamped = shifted.call("scenes.delete", params("target", shifted.scene(39)));
+        assertEquals("applied", outcome(clamped));
+        assertEquals("Finale", clamped.get("deletedName").getAsString());
+        assertEquals(39, clamped.get("sceneCount").getAsInt());
+        assertEquals(23, shifted.bankOffset);
+
+        LauncherFake middleShifted = world(40);
+        middleShifted.clampScrollOnDelete = true;
+        middleShifted.sceneNames[35] = "Middle";
+        middleShifted.sceneNames[36] = "After";
+        JsonObject mid = middleShifted.call("scenes.delete", params("target", middleShifted.scene(35)));
+        assertEquals("applied", outcome(mid));
+        assertEquals("Middle", mid.get("deletedName").getAsString());
+        assertEquals(39, mid.get("sceneCount").getAsInt());
+        assertEquals("After", middleShifted.sceneNames[35]);
+        assertEquals(23, middleShifted.bankOffset);
+
+        LauncherFake resetScroll = world(20);
+        resetScroll.resetScrollOnDelete = true;
+        resetScroll.sceneNames[18] = "Penultimate";
+        resetScroll.sceneNames[19] = "ScrolledLast";
+        JsonObject resetOut = resetScroll.call("scenes.delete", params("target", resetScroll.scene(19)));
+        assertEquals("applied", outcome(resetOut));
+        assertEquals("ScrolledLast", resetOut.get("deletedName").getAsString());
+        assertEquals(19, resetOut.get("sceneCount").getAsInt());
+        assertEquals(0, resetScroll.bankOffset);
+    }
+
+    @Test
     void aWriteFacingAnotherHeldWindowIsBusy() {
         LauncherFake f = world(40);
         holdWindow(f, 0);

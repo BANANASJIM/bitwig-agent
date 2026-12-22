@@ -42,8 +42,8 @@ public final class BitwigAgentExtension extends ControllerExtension {
 
     @Override
     public void exit() {
-        if (bridge != null) bridge.close();
         if (server != null) server.close();
+        if (bridge != null) bridge.close();
     }
 
     @Override

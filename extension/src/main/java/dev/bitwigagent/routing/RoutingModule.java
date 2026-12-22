@@ -1,6 +1,5 @@
 package dev.bitwigagent.routing;
 
-import com.bitwig.extension.callback.*;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
@@ -9,6 +8,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
+import dev.bitwigagent.core.NativeTask;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Results;
@@ -16,12 +16,12 @@ import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.core.SharedData;
 import dev.bitwigagent.host.DeviceSources;
 import dev.bitwigagent.host.RequestSnapshot;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.routing.RoutingPort.TrackRef;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Track input/output choosers and device sidechain sources through the {@link RoutingPort}: validation, bank and
@@ -40,13 +40,14 @@ public final class RoutingModule implements HostModule {
     private final PortHandle<RoutingPort> access;
     private final Holds holds;
     private final MethodSpecs specs;
-    private final AtomicLong epoch = new AtomicLong();
+    private final TrackEpochs epochs;
     private static final String PENDING = "routing.pending", QUARANTINE = "routing.quarantine";
     private static final String HOLD = "A routing or sidechain write is pending or unresolved.";
 
     public RoutingModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             TrackRefs trackRefs,
             DeviceSources sources,
             TransportSafety transportSafety,
@@ -55,18 +56,13 @@ public final class RoutingModule implements HostModule {
             MethodSpecs specs) {
         this.scheduler = scheduler;
         this.window = window;
+        this.epochs = epochs;
         this.trackRefs = trackRefs;
         this.sources = sources;
         this.transportSafety = transportSafety;
         this.access = access;
         this.holds = holds;
         this.specs = specs;
-        for (int i = 0; i < HostLimits.TRACKS; i++) {
-            Track track = window.at(i);
-            track.channelId().addValueObserver((StringValueChangedCallback) v -> epoch.incrementAndGet());
-            track.exists().addValueObserver((BooleanValueChangedCallback) v -> epoch.incrementAndGet());
-            track.trackType().addValueObserver((StringValueChangedCallback) v -> epoch.incrementAndGet());
-        }
     }
 
     @Override
@@ -114,10 +110,10 @@ public final class RoutingModule implements HostModule {
         }
         Runnable safety = () -> transportSafety.recheck(op);
         RoutingPort bridge = access.get(op);
-        long generation = epoch.get();
+        long generation = epochs.any();
         Runnable check = () -> {
             scheduler.check(op);
-            if (epoch.get() != generation)
+            if (epochs.any() != generation)
                 throw Errors.notApplied(
                         Reason.TARGET_CHANGED, "Track bank changed while the routing operation was queued.");
             if (snapshot != null) snapshot.require(op);
@@ -130,42 +126,31 @@ public final class RoutingModule implements HostModule {
         };
         TrackRef target = self;
         boolean choices = p.has("includeChoices") && p.get("includeChoices").getAsBoolean();
-        holds.inFlight(PENDING, HOLD);
-        try {
-            bridge.execute(() -> {
-                try {
+        NativeTask.run(
+                scheduler,
+                holds,
+                op,
+                PENDING,
+                HOLD,
+                bridge::execute,
+                () -> {
                     check.run();
                     JsonObject result = run(bridge, method, p, target, device, bank, choices, check, beforeWrite);
                     bridge.provenance().write(result);
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                check.run();
-                                if (!sidechain && !window.trackMatches(id, window.at(slot)))
-                                    throw Errors.notApplied(
-                                            Reason.TARGET_CHANGED, "Track target changed after native access.");
-                                if (write && Results.outcomeOf(result).succeeded()) holds.release(QUARANTINE);
-                                holds.release(PENDING);
-                                nameTracks(result, trackNames());
-                                if (method.equals("devices.sidechain.get")) hintWhenEmpty(result);
-                                if (!sidechain) result.add("ref", trackRefs.ref(slot));
-                                else if (write)
-                                    result.add(
-                                            "ref",
-                                            result.getAsJsonObject("component").get("ref"));
-                                op.result.complete(result);
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    holds.release(PENDING);
-                    op.fail(error);
-                }
-            });
-        } catch (RuntimeException | Error error) {
-            holds.release(PENDING);
-            throw error;
-        }
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+                    return result;
+                },
+                result -> {
+                    check.run();
+                    if (!sidechain && !window.trackMatches(id, window.at(slot)))
+                        throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
+                    if (write && Results.outcomeOf(result).succeeded()) holds.release(QUARANTINE);
+                    nameTracks(result, trackNames());
+                    if (method.equals("devices.sidechain.get")) hintWhenEmpty(result);
+                    if (!sidechain) result.add("ref", trackRefs.ref(slot));
+                    else if (write)
+                        result.add("ref", result.getAsJsonObject("component").get("ref"));
+                    op.result.complete(result);
+                });
     }
 
     /** One routing call on the document thread: read, or plan, write and read back through the port. */

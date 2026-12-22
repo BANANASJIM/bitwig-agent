@@ -12,6 +12,7 @@ public final class HostOperation {
     private volatile boolean dispatched;
 
     private boolean expired;
+    private volatile boolean terminal;
     private final HostOperation parent;
     public volatile SafetyObservation safetyAtEnqueue;
     /** The transport state the method declares in its requires; admitted before dispatch, re-checked by modules. */
@@ -51,29 +52,48 @@ public final class HostOperation {
         return new HostOperation(deadline, inspect, this);
     }
 
-    /** The future the transport waits on; at its deadline it may expire an operation that never dispatched. */
     private final class Result extends CompletableFuture<JsonObject> implements RpcServer.Expiring {
         @Override
         public boolean complete(JsonObject value) {
             assert Results.leafRuleHolds(value) : "an applied result carries verification: " + value;
-            Witness seeing = witness;
-            if (seeing == null || isDone() || !value.has("outcome") || Results.outcomeOf(value) != Outcome.UNKNOWN)
-                return super.complete(value);
-            witness = null;
+            Witness seeing = null;
+            synchronized (HostOperation.this) {
+                if (terminal || isDone()) return false;
+                terminal = true;
+                if (witness != null && value.has("outcome") && Results.outcomeOf(value) == Outcome.UNKNOWN) {
+                    seeing = witness;
+                    witness = null;
+                }
+            }
+            if (seeing == null) return super.complete(value);
             seeing.annotate(HostOperation.this, value, () -> super.complete(value));
             return true;
         }
 
         @Override
+        public boolean completeExceptionally(Throwable ex) {
+            synchronized (HostOperation.this) {
+                if (terminal || isDone()) return false;
+                terminal = true;
+            }
+            return super.completeExceptionally(ex);
+        }
+
+        @Override
         public boolean expire() {
             synchronized (HostOperation.this) {
-                if (dispatched) return false;
+                if (dispatched || terminal || isDone()) return false;
                 expired = true;
+                terminal = true;
             }
-            completeExceptionally(
+            super.completeExceptionally(
                     Errors.notApplied(Reason.DEADLINE, "Nothing was dispatched before the deadline; nothing changed."));
             return true;
         }
+    }
+
+    public boolean isTerminal() {
+        return terminal || result.isDone();
     }
 
     public boolean dispatched() {

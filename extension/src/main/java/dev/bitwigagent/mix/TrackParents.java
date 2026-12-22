@@ -41,11 +41,8 @@ public final class TrackParents {
         return READERS.contains(method);
     }
 
-    /**
-     * Runs {@code then} once the parents of those groups are read, at once when there are none or this host
-     * cannot read them (the tree then stays as the public proxies leave it).
-     */
     public void refresh(HostOperation op, Runnable then) {
+        window.pruneGroupParents();
         List<TrackTree.Node> open = TrackTree.capture(window).nativeOnly();
         if (open.isEmpty()) {
             then.run();
@@ -67,6 +64,7 @@ public final class TrackParents {
         }
         Access bound = native_;
         scheduler.afterNative(op, bound::execute, () -> bound.parents(proxies, ids), parents -> {
+            window.pruneGroupParents();
             window.rememberGroupParents(parents);
             then.run();
         });

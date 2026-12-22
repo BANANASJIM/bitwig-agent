@@ -69,11 +69,10 @@ public final class NativeGridModuleAccess implements GridModuleWriter.Access {
         bindings.execute(observation);
     }
 
-    /** Only primitive capture inside native callback; no native payload is inspected or exported. */
     public static final class MoveCallback implements InvocationHandler {
         private final Method success, exception, message;
-        private int successes;
-        private boolean failed;
+        private volatile int successes;
+        private volatile boolean failed;
 
         public MoveCallback(Method success, Method exception, Method message) {
             this.success = success;

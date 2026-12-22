@@ -350,11 +350,17 @@ public final class TrackLifecycleModule implements HostModule {
                     op.markDispatched();
                     holds.place(GROUP, "A prior tracks.group operation remains unattributed.");
                 });
-                window.rememberGroupParents(TrackTree.reportedParents(nativeInfo));
-                long until = Math.min(scheduler.deadlineUntil(op), scheduler.now() + GROUP_OBSERVE_NANOS);
-                scheduler.schedule(op, () -> awaitGroup(op, p, before, ordered, parent, nativeInfo, until), 0);
+                Map<String, String> reported = TrackTree.reportedParents(nativeInfo);
+                long until = Scheduler.earlier(scheduler.deadlineUntil(op), scheduler.now() + GROUP_OBSERVE_NANOS);
+                scheduler.schedule(
+                        op,
+                        () -> {
+                            window.rememberGroupParents(reported);
+                            awaitGroup(op, p, before, ordered, parent, nativeInfo, until);
+                        },
+                        0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }

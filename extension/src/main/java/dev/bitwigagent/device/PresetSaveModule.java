@@ -128,16 +128,29 @@ public final class PresetSaveModule implements HostModule {
                     if (params.has("description")) set.accept(Field.COMMENT, optional(params, "description"));
                     walk.dispatch(() -> FileJobs.refuseUnwritable(file, METHOD, true));
                     bridge.save(document, file);
-                    AtomicBoolean ended = new AtomicBoolean();
+                    AtomicBoolean ended = new AtomicBoolean(), checking = new AtomicBoolean();
                     scheduler.schedule(
                             op,
                             () -> scheduler.poll(
                                     op,
                                     scheduler.deadlineUntil(op),
                                     () -> {
-                                        bridge.execute(() -> {
-                                            if (bridge.ended(document)) ended.set(true);
-                                        });
+                                        if (!ended.get() && checking.compareAndSet(false, true)) {
+                                            try {
+                                                bridge.execute(() -> {
+                                                    try {
+                                                        if (bridge.ended(document)) ended.set(true);
+                                                    } catch (RuntimeException error) {
+                                                        scheduler.fail(op, error);
+                                                    } finally {
+                                                        checking.set(false);
+                                                    }
+                                                });
+                                            } catch (RuntimeException error) {
+                                                checking.set(false);
+                                                throw error;
+                                            }
+                                        }
                                         return ended.get();
                                     },
                                     done -> finish(op, bridge, target, file, written, done)),

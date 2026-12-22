@@ -324,6 +324,7 @@ public final class GridModule implements HostModule {
                 if (topology) {
                     java.util.function.Consumer<JsonObject> complete =
                             value -> deliver(op, target, safety, true, check, GridDiff.shape(value, fullGraph));
+                    java.util.function.Consumer<Throwable> fail = error -> scheduler.fail(op, error);
                     Runnable dispatch = () -> {
                         check.run();
                         op.markDispatched();
@@ -332,27 +333,26 @@ public final class GridModule implements HostModule {
                         adapter.insertModules(
                                 source,
                                 insertions,
-                                () -> op.deadline - scheduler.now(),
+                                () -> scheduler.remaining(op.deadline),
                                 check,
                                 dispatch,
                                 complete,
-                                op::fail);
+                                fail);
                     else if (inserting || replacing)
-                        adapter.insertModule(source, insertion, check, dispatch, complete, op::fail);
-                    else if (renaming)
-                        adapter.renameModule(source, moduleId, name, check, dispatch, complete, op::fail);
+                        adapter.insertModule(source, insertion, check, dispatch, complete, fail);
+                    else if (renaming) adapter.renameModule(source, moduleId, name, check, dispatch, complete, fail);
                     else if (cableBatch)
                         adapter.setConnections(
                                 source,
                                 cables,
-                                () -> op.deadline - scheduler.now(),
+                                () -> scheduler.remaining(op.deadline),
                                 check,
                                 dispatch,
                                 complete,
-                                op::fail);
-                    else if (connection) adapter.setConnection(source, cable, check, dispatch, complete, op::fail);
-                    else if (moving) adapter.moveModule(source, moduleId, move, check, dispatch, complete, op::fail);
-                    else adapter.deleteModule(source, moduleId, check, dispatch, complete, op::fail);
+                                fail);
+                    else if (connection) adapter.setConnection(source, cable, check, dispatch, complete, fail);
+                    else if (moving) adapter.moveModule(source, moduleId, move, check, dispatch, complete, fail);
+                    else adapter.deleteModule(source, moduleId, check, dispatch, complete, fail);
                     return;
                 }
                 JsonObject value = target == null
@@ -416,7 +416,8 @@ public final class GridModule implements HostModule {
                     value.remove("editContext");
                 deliver(op, target, safety, writing, check, value);
             } catch (RuntimeException error) {
-                op.fail(
+                scheduler.fail(
+                        op,
                         error instanceof RpcException
                                 ? error
                                 : Errors.notApplied(
@@ -424,15 +425,16 @@ public final class GridModule implements HostModule {
                                         "Grid operation failed: "
                                                 + error.getClass().getSimpleName()
                                                 + "; inspect the exact host binding."));
-            } catch (Error error) {
-                op.fail(Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE,
-                        "Native Grid operation failed; inspect the loaded host binding and current state."));
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native Grid operation failed; inspect the loaded host binding and current state."));
             }
         });
     }
 
-    /** Releases the topology hold of {@code device} (track UUID/graph identity) after today's consistency check. */
     public void ackTopology(HostOperation op, String device) {
         scheduler.check(op);
         String trackId = device.substring(0, device.indexOf('/'));
@@ -452,12 +454,14 @@ public final class GridModule implements HostModule {
                         return;
                     }
                 }
-                op.fail(Errors.notApplied(
-                        Reason.UNKNOWN_HOLD,
-                        "No observed Grid device on track " + trackId + " has this topology hold.",
-                        "status lists the holds, including the held devices."));
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.UNKNOWN_HOLD,
+                                "No observed Grid device on track " + trackId + " has this topology hold.",
+                                "status lists the holds, including the held devices."));
             } catch (RuntimeException error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }

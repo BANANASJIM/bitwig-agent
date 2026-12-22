@@ -177,4 +177,56 @@ public final class SchedulerTest {
         assertEquals(tight.deadline - Scheduler.DEADLINE_MARGIN_NANOS, scheduler.observeUntil(tight));
         assertEquals(tight.deadline - Scheduler.DEADLINE_MARGIN_NANOS, scheduler.deadlineUntil(tight));
     }
+
+    @Test
+    void afterNativeMarshalsFailureToControllerThreadAndGuardsClosed() {
+        HostOperation op = new HostOperation(tasks.after(1000));
+        scheduler.afterNative(
+                op,
+                Runnable::run,
+                () -> {
+                    throw Errors.notApplied(Reason.NOT_READY, "native boom");
+                },
+                v -> fail("never succeeds"));
+        assertFalse(op.result.isDone());
+        assertEquals(1, tasks.size());
+        drain();
+        assertRpcError("not_ready", op);
+
+        HostOperation terminal = new HostOperation(tasks.after(1000));
+        List<Runnable> deliveries = new ArrayList<>();
+        terminal.witness = (o, unknown, deliver) -> deliveries.add(deliver);
+        JsonObject unknown = new JsonObject();
+        unknown.addProperty("outcome", Outcome.UNKNOWN.wire());
+        terminal.result.complete(unknown);
+        scheduler.schedule(terminal, () -> fail("must not run while annotating"), 0);
+        scheduler.fail(terminal, Errors.notApplied(Reason.INTERNAL, "late"));
+        assertTrue(tasks.isEmpty());
+        deliveries.get(0).run();
+
+        scheduler.close();
+        assertFalse(scheduler.post(() -> fail("closed"), 0));
+        HostOperation closedOp = new HostOperation(tasks.after(1000));
+        scheduler.schedule(closedOp, () -> fail("closed"), 0);
+        assertRpcError("not_ready", closedOp);
+        HostOperation nativeClosed = new HostOperation(tasks.after(1000));
+        scheduler.fail(nativeClosed, Errors.notApplied(Reason.INTERNAL, "closed fail"));
+        assertRpcError("internal", nativeClosed);
+    }
+
+    @Test
+    void timeComparisonsHandleSignedLongWraparoundAndImmediateAwaitDeadline() {
+        long[] clock = {Long.MAX_VALUE - 10};
+        Scheduler wrapped = new Scheduler(host.proxy(ControllerHost.class), () -> clock[0]);
+        long future = clock[0] + 50;
+        assertEquals(50, wrapped.remaining(future));
+        assertFalse(wrapped.expired(future));
+        assertEquals(clock[0], Scheduler.earlier(clock[0], future));
+        assertEquals(clock[0], Scheduler.earlier(future, clock[0]));
+        clock[0] = future;
+        assertTrue(wrapped.expired(future));
+
+        HostOperation alreadyExpired = new HostOperation(tasks.now());
+        assertThrows(RpcException.class, () -> scheduler.await(alreadyExpired, () -> false, () -> fail("never done")));
+    }
 }

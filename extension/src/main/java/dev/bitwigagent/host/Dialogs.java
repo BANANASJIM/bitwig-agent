@@ -96,7 +96,6 @@ public final class Dialogs {
         });
     }
 
-    /** Adds the dialog open now to an unknown result, then delivers it. */
     public void annotate(HostOperation op, JsonObject unknown, Runnable deliver) {
         Access port = port(op);
         if (port == null) {
@@ -106,8 +105,11 @@ public final class Dialogs {
         try {
             port.execute(() -> {
                 Seen seen = seen(port);
-                if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
-                deliver.run();
+                Runnable finish = () -> {
+                    if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
+                    deliver.run();
+                };
+                if (!scheduler.post(finish, 0)) finish.run();
             });
         } catch (RuntimeException notScheduled) {
             deliver.run();

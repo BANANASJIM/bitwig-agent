@@ -39,6 +39,7 @@ import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.SelectionLease;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
@@ -104,6 +105,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         Transport transport = host.createTransport();
         Project project = host.getProject();
         TrackWindow window = new TrackWindow(host);
+        TrackEpochs epochs = new TrackEpochs(window);
         projectState = new ProjectState(application, project, window, scheduler);
         transportSafety = new TransportSafety(transport);
         TrackRefs trackRefs = new TrackRefs(window);
@@ -180,6 +182,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         RenderModule render = new RenderModule(
                 scheduler,
                 window,
+                epochs,
                 trackRefs,
                 project,
                 transportSafety,
@@ -201,6 +204,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         ArrangerModule arranger = new ArrangerModule(
                 scheduler,
                 window,
+                epochs,
                 trackRefs,
                 projectState,
                 transportSafety,
@@ -217,7 +221,8 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 launcher,
                 trackRefs,
                 notes,
-                new LauncherSettingsModule(scheduler, window, transportSafety, natives.launcherSettings(), holds),
+                new LauncherSettingsModule(
+                        scheduler, window, epochs, transportSafety, natives.launcherSettings(), holds),
                 arranger,
                 new ClipCommands(launcher, application, natives.clipCommands(), natives.noteWrites(), specs.clipOps()),
                 new ArrangerEdits(
@@ -246,6 +251,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(new AutomationModule(
                 scheduler,
                 window,
+                epochs,
                 project,
                 launcher,
                 parameterResolver,
@@ -255,7 +261,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                 mix::send,
                 mix::sendRefs));
         register(new RoutingModule(
-                scheduler, window, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
+                scheduler, window, epochs, trackRefs, sources, transportSafety, natives.routing(), holds, specs));
         register(render);
         register(new ProjectReadModule(scheduler, this::read, notes::readArranger));
         register(new ContextModule(scheduler, window, projectState, transportSafety, transportModule, mix, launcher));

@@ -108,6 +108,7 @@ public final class DialogsTest {
                 JsonObject unknown = new JsonObject();
                 boolean[] delivered = {false};
                 dialogs.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> delivered[0] = true);
+                f.drain();
                 assertTrue(delivered[0], "the held unknown result reaches the caller: " + failure);
                 assertEquals(new JsonObject(), unknown);
             }
@@ -135,6 +136,8 @@ public final class DialogsTest {
         JsonObject unknown = new JsonObject();
         boolean[] delivered = {false};
         dialogs.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> delivered[0] = true);
+        assertFalse(delivered[0]);
+        f.drain();
         assertTrue(delivered[0]);
         assertEquals(FakeDialogs.TEMPO.json(), unknown.get("dialog"));
         assertEquals(
@@ -148,8 +151,20 @@ public final class DialogsTest {
             JsonObject unknown = new JsonObject();
             boolean[] delivered = {false};
             host.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> delivered[0] = true);
+            f.drain();
             assertTrue(delivered[0]);
             assertEquals(new JsonObject(), unknown);
         }
+    }
+
+    @Test
+    void annotateDeliversInlineWhenSchedulerIsClosed() {
+        fake.shown = FakeDialogs.TEMPO;
+        f.services.scheduler.close();
+        JsonObject unknown = new JsonObject();
+        boolean[] delivered = {false};
+        dialogs.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> delivered[0] = true);
+        assertTrue(delivered[0]);
+        assertEquals(FakeDialogs.TEMPO.json(), unknown.get("dialog"));
     }
 }

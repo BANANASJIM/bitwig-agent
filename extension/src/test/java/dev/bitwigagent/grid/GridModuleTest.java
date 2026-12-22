@@ -103,12 +103,14 @@ public final class GridModuleTest {
         f.device.child("name").emit("Other");
         f.device.child("name").emit("Poly Grid");
         f.adapter.next();
+        f.host.next();
         assertRpcError("target_changed", op);
         assertTrue(f.adapter.reads == 0, "generation change detects ABA name transition before native read");
         Fixture type = new Fixture();
         op = type.start(target());
         type.device.child("deviceType").emit("Instrument");
         type.adapter.next();
+        type.host.next();
         assertRpcError("target_changed", op);
         assertTrue(type.adapter.reads == 0, "device-type replacement retires a queued Grid read (shared root target)");
         Fixture track = new Fixture();
@@ -116,6 +118,7 @@ public final class GridModuleTest {
         track.host.tracks[0].child("channelId").emit(HostFixture.B);
         track.host.tracks[0].child("channelId").emit(HostFixture.A);
         track.adapter.next();
+        track.host.next();
         assertRpcError("target_changed", op);
         assertTrue(track.adapter.reads == 0, "track ABA detected independently of device callbacks");
     }
@@ -188,6 +191,7 @@ public final class GridModuleTest {
         errors.adapter.fail = true;
         op = errors.start(target());
         errors.adapter.next();
+        errors.host.next();
         assertRpcError("kind_mismatch", op);
         assertTrue(errors.host.tasks.isEmpty(), "nonGrid error does not deliver a fake empty graph");
     }
@@ -360,6 +364,7 @@ public final class GridModuleTest {
             op = queued.startWrite();
             queued.host.transport.child(key).emit(true);
             queued.adapter.next();
+            queued.host.next();
             assertTrue(
                     !assertRpcError("unsafe_state", op).unknown && queued.adapter.writer.calls == 0 && !op.dispatched(),
                     "recording enabled in document queue prevents invocation");
@@ -378,6 +383,7 @@ public final class GridModuleTest {
         changed.device.child("name").emit("Other");
         changed.device.child("name").emit("Poly Grid");
         changed.adapter.next();
+        changed.host.next();
         assertTrue(
                 !assertRpcError("target_changed", op).unknown && changed.adapter.writer.calls == 0,
                 "target ABA before mutation is not-applied");
@@ -386,6 +392,7 @@ public final class GridModuleTest {
         immediate.adapter.beforeWrite =
                 () -> immediate.host.transport.child("isArrangerRecordEnabled").emit(true);
         immediate.adapter.next();
+        immediate.host.next();
         assertTrue(
                 !assertRpcError("unsafe_state", op).unknown && immediate.adapter.writer.calls == 0,
                 "changed safety at writer entry is rechecked, not cached permission");
@@ -427,6 +434,7 @@ public final class GridModuleTest {
         };
         HostOperation op = nativeFailure.startWrite();
         nativeFailure.adapter.next();
+        nativeFailure.host.next();
         assertTrue(
                 assertUnknown("native_unavailable", op) != null && nativeFailure.adapter.writer.calls == 1,
                 "document callback normalizes partial native failures without retry");
@@ -436,6 +444,7 @@ public final class GridModuleTest {
         };
         op = linkage.startWrite();
         linkage.adapter.next();
+        linkage.host.next();
         assertTrue(
                 assertUnknown("native_unavailable", op) != null && linkage.adapter.writer.calls == 1,
                 "native Error completes uncertain result instead of escaping the callback");
@@ -444,6 +453,7 @@ public final class GridModuleTest {
                 () -> serialization.adapter.last.addProperty("oversized", "x".repeat(HostLimits.RESPONSE_CHARS));
         op = serialization.startWrite();
         serialization.adapter.next();
+        serialization.host.next();
         assertTrue(
                 assertUnknown("out_of_bounds", op) != null,
                 "serialization failure after mutation cannot become not-applied");
@@ -591,8 +601,10 @@ public final class GridModuleTest {
                 if (boundary > 1) f.adapter.next();
                 f.host.transport.child("isPlaying").emit(true);
                 f.host.transport.child("isPlaying").emit(false);
-                if (boundary < 2) f.adapter.next();
-                else f.host.next();
+                if (boundary < 2) {
+                    f.adapter.next();
+                    f.host.next();
+                } else f.host.next();
                 assertTrue(
                         failed("unsafe_state", op, boundary == 0)
                                 && f.adapter.topology.calls == (boundary == 0 ? 0 : 1),
@@ -604,6 +616,7 @@ public final class GridModuleTest {
             target.device.child("name").emit("Other");
             target.device.child("name").emit("Poly Grid");
             target.adapter.next();
+            target.host.next();
             assertTrue(
                     !assertRpcError("target_changed", op).unknown && target.adapter.topology.calls == 0,
                     "observed target ABA blocks topology before native dispatch");
@@ -791,8 +804,10 @@ public final class GridModuleTest {
                     f.device.child("name").emit("Other");
                     f.device.child("name").emit("Poly Grid");
                 }
-                if (boundary < 2) f.adapter.next();
-                else f.host.next();
+                if (boundary < 2) {
+                    f.adapter.next();
+                    f.host.next();
+                } else f.host.next();
                 assertTrue(
                         failed(safety ? "unsafe_state" : "target_changed", op, boundary == 0)
                                 && f.adapter.connections.calls == (boundary == 0 ? 0 : 1),
@@ -1130,6 +1145,7 @@ public final class GridModuleTest {
         f.adapter.insertion.deliver();
         f.adapter.insertion.incoming.put(GridSnapshotReader.Field.Y, 9);
         f.adapter.next();
+        f.host.next();
         assertTrue(
                 f.adapter.insertion.guard.quarantined() && assertUnknown("readback_mismatch", op) != null,
                 "settlement mismatch holds the device with an unknown request");
@@ -1168,12 +1184,14 @@ public final class GridModuleTest {
         HostOperation again = f.host.submit(ack, "ack", id);
         f.host.next();
         f.adapter.next();
+        f.host.next();
         assertRpcError("unknown_hold", again);
         JsonObject elsewhere = new JsonObject();
         elsewhere.addProperty("id", GridTopologyQuarantine.holdId(HostFixture.A + "/0"));
         HostOperation missing = f.host.submit(ack, "ack", elsewhere);
         f.host.next();
         f.adapter.next();
+        f.host.next();
         assertTrue(
                 assertRpcError("unknown_hold", missing).getMessage().contains("No observed Grid device"),
                 "a hold id naming no observed device on the track releases nothing");
@@ -1281,6 +1299,7 @@ public final class GridModuleTest {
                     f.adapter.insertion.cleanups == 1 && f.adapter.insertion.placements == 0,
                     "late public epoch/cancel/close rejects via delivered cleanup");
             f.adapter.next();
+            f.host.drain();
             f.adapter.insertion.guard.requireAvailable(GridInsertionWriterTest.ANY);
             assertTrue(
                     (op.result.isCancelled() || assertOutcome("unknown", op) != null) && f.host.tasks.isEmpty(),
@@ -1395,6 +1414,7 @@ public final class GridModuleTest {
         HostOperation stale = f.host.submit(f.module, "grid.modules.set", renameTarget("Union", ""));
         f.host.next();
         f.adapter.next();
+        f.host.next();
         assertTrue(
                 !assertRpcError("target_changed", stale).unknown && f.adapter.naming.calls == 2,
                 "effective name cannot authorize even an otherwise matching raw no-op");
@@ -1452,8 +1472,10 @@ public final class GridModuleTest {
                     f.host.tracks[0].child("channelId").emit(HostFixture.B);
                     f.host.tracks[0].child("channelId").emit(HostFixture.A);
                 }
-                if (boundary < 2) f.adapter.next();
-                else f.host.next();
+                if (boundary < 2) {
+                    f.adapter.next();
+                    f.host.next();
+                } else f.host.next();
                 assertTrue(
                         failed(transition == 0 ? "unsafe_state" : "target_changed", op, boundary == 0)
                                 && f.adapter.naming.calls == (boundary == 0 ? 0 : 1),
@@ -1468,6 +1490,7 @@ public final class GridModuleTest {
         immediate.host.next();
         immediate.adapter.next();
         if (!immediate.adapter.tasks.isEmpty()) immediate.adapter.next();
+        immediate.host.next();
         JsonObject settled = assertUnknown("unsafe_state", changed);
         assertFalse(
                 settled.get("message").getAsString().contains("nothing was written"),

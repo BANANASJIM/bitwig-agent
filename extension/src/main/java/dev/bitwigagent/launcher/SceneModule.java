@@ -385,23 +385,27 @@ public final class SceneModule implements HostModule {
         scheduler.check(op);
         op.markDispatched();
         window.scene(at.position()).deleteObject();
-        scheduler.poll(
-                op, scheduler.observeUntil(op), () -> shown(at) && deleted(offset, index, count, before), done -> {
-                    JsonObject out = result(done);
-                    out.addProperty("sceneCountBefore", count);
-                    out.addProperty("deletedName", before.get(index - offset));
-                    out.addProperty("clipsDeleted", clips.size());
-                    op.result.complete(out);
-                });
+        scheduler.poll(op, scheduler.observeUntil(op), () -> deleted(offset, index, count, before), done -> {
+            JsonObject out = result(done);
+            out.addProperty("sceneCountBefore", count);
+            out.addProperty("deletedName", before.get(index - offset));
+            out.addProperty("clipsDeleted", clips.size());
+            op.result.complete(out);
+        });
     }
 
     private boolean deleted(int offset, int index, int count, List<String> before) {
-        if (window.sceneCount() != count - 1) return false;
-        List<String> now = shown(offset);
+        int remaining = count - 1;
+        if (window.sceneCount() != remaining) return false;
+        int nowOffset = window.sceneOffset();
+        if (nowOffset < 0 || nowOffset > offset) return false;
+        int visible = Math.min(HostLimits.SCENES, remaining - nowOffset);
+        for (int j = 0; j < visible; j++) if (window.scene(j).sceneIndex().get() != nowOffset + j) return false;
+        List<String> now = shown(nowOffset);
         for (int j = 0; j < now.size(); j++) {
-            int scene = offset + j;
-            if (scene < index && !now.get(j).equals(before.get(j))) return false;
-            if (scene >= index && j + 1 < before.size() && !now.get(j).equals(before.get(j + 1))) return false;
+            int scene = nowOffset + j;
+            int prev = (scene < index ? scene : scene + 1) - offset;
+            if (prev >= 0 && prev < before.size() && !now.get(j).equals(before.get(prev))) return false;
         }
         return true;
     }

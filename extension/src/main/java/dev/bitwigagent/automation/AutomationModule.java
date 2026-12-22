@@ -9,6 +9,7 @@ import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.NativeTask;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
@@ -289,6 +290,7 @@ public final class AutomationModule implements HostModule {
     public AutomationModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             Project project,
             LauncherState launcher,
             ParameterResolver resolver,
@@ -305,7 +307,7 @@ public final class AutomationModule implements HostModule {
         this.transportSafety = transportSafety;
         this.access = access;
         this.holds = holds;
-        this.epochs = new TrackEpochs(window);
+        this.epochs = epochs;
         this.sends = sends;
         this.sendRefs = sendRefs;
     }
@@ -723,11 +725,6 @@ public final class AutomationModule implements HostModule {
         return rows;
     }
 
-    /**
-     * Runs one native task for a read or write: {@code compute} runs on the document thread and returns the bounded
-     * result, {@code check} before every native step and {@code after} then {@code finish} once it is back on the
-     * controller thread.
-     */
     private void task(
             HostOperation op,
             String what,
@@ -736,34 +733,24 @@ public final class AutomationModule implements HostModule {
             Runnable after,
             Supplier<String> compute,
             Consumer<JsonObject> finish) {
-        holds.inFlight(PENDING, "A native automation operation on " + what + " is running.");
-        try {
-            bridge.execute(() -> {
-                try {
+        NativeTask.run(
+                scheduler,
+                holds,
+                op,
+                PENDING,
+                "A native automation operation on " + what + " is running.",
+                bridge::execute,
+                () -> {
                     check.run();
-                    String serialized = compute.get();
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                check.run();
-                                after.run();
-                                holds.release(PENDING);
-                                JsonObject out =
-                                        JsonParser.parseString(serialized).getAsJsonObject();
-                                finish.accept(out);
-                                op.result.complete(out);
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    holds.release(PENDING);
-                    op.fail(error);
-                }
-            });
-        } catch (RuntimeException | Error error) {
-            holds.release(PENDING);
-            throw error;
-        }
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+                    return compute.get();
+                },
+                serialized -> {
+                    check.run();
+                    after.run();
+                    JsonObject out = JsonParser.parseString(serialized).getAsJsonObject();
+                    finish.accept(out);
+                    op.result.complete(out);
+                });
     }
 
     /**

@@ -133,7 +133,7 @@ public final class TrackReshapeModule implements HostModule {
                 });
                 scheduler.schedule(op, () -> observe.accept(info), 0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }

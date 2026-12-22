@@ -52,4 +52,30 @@ public final class HostOperationTest {
         assertFalse(op.result.complete(result(Outcome.UNKNOWN)));
         assertEquals(1, seen[0]);
     }
+
+    @Test
+    void isTerminalDuringWitnessAnnotationBlocksCompetingCompletionsAndExpiry() {
+        HostOperation op = new HostOperation(Long.MAX_VALUE);
+        List<Runnable> deliveries = new ArrayList<>();
+        op.witness = (operation, unknown, deliver) -> {
+            unknown.addProperty("witnessed", true);
+            deliveries.add(deliver);
+        };
+        assertFalse(op.isTerminal());
+        assertTrue(op.result.complete(result(Outcome.UNKNOWN)));
+        assertTrue(op.isTerminal());
+        assertFalse(op.result.isDone());
+        assertFalse(op.result.complete(result(Outcome.NOT_APPLIED)));
+        assertFalse(op.result.completeExceptionally(Errors.notApplied(Reason.CANCELLED, "late")));
+        assertFalse(((dev.bitwigagent.rpc.RpcServer.Expiring) op.result).expire());
+        deliveries.get(0).run();
+        assertTrue(op.result.join().get("witnessed").getAsBoolean());
+
+        HostOperation failed = new HostOperation(Long.MAX_VALUE);
+        assertTrue(failed.result.completeExceptionally(Errors.notApplied(Reason.CANCELLED, "stopped")));
+        assertTrue(failed.isTerminal());
+        assertFalse(failed.result.complete(result(Outcome.NOT_APPLIED)));
+        assertFalse(failed.result.completeExceptionally(Errors.notApplied(Reason.DEADLINE, "late")));
+        assertFalse(((dev.bitwigagent.rpc.RpcServer.Expiring) failed.result).expire());
+    }
 }

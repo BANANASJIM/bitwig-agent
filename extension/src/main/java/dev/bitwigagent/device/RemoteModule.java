@@ -74,7 +74,7 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
         this.transportSafety = transportSafety;
         for (int t = 0; t < HostLimits.TRACKS; t++) {
             for (int d = 0; d < HostLimits.DEVICES; d++) {
-                Remote source = new Remote(deviceSources.roots[t][d], d);
+                Remote source = new Remote(deviceSources.roots[t][d]);
                 sources[t][d] = source;
                 remoteSources.put(source.identity, source);
                 source.identity.listeners.add((structural, name) -> {
@@ -257,16 +257,19 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
         result.add("ref", deviceRef);
         result.addProperty("scope", "independent_device_remote_page");
         result.addProperty("followsUiPageSelection", false);
+        int pageCount = source.page.pageCount().get();
         int selected = source.page.selectedPageIndex().get();
         String[] pageNames = source.page.pageNames().get();
-        JsonObject pageRef = Refs.remotePage(
-                deviceRef,
-                selected,
-                selected < pageNames.length
-                        ? pageNames[selected]
-                        : source.page.getName().get());
-        result.add("page", pageRef);
-        result.addProperty("pageCount", source.page.pageCount().get());
+        JsonObject pageRef = selected >= 0 && selected < pageCount
+                ? Refs.remotePage(
+                        deviceRef,
+                        selected,
+                        selected < pageNames.length
+                                ? pageNames[selected]
+                                : source.page.getName().get())
+                : null;
+        result.add("page", pageRef == null ? JsonNull.INSTANCE : pageRef);
+        result.addProperty("pageCount", pageCount);
         JsonArray pages = new JsonArray();
         String[] names = source.page.pageNames().get();
         for (int i = 0; i < Math.min(names.length, 4096); i++) pages.add(Refs.remotePage(deviceRef, i, names[i]));
@@ -297,7 +300,8 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
                     && !control.isBeingMapped().get()
                     && Double.isFinite(control.value().get());
             item.addProperty("value", valueKnown ? control.value().get() : null);
-            if (name != null && !name.isEmpty()) item.add("ref", Refs.parameter(pageRef, Integer.toString(i), name));
+            if (pageRef != null && name != null && !name.isEmpty())
+                item.add("ref", Refs.parameter(pageRef, Integer.toString(i), name));
             complete &= source.controlExistsObserved[i]
                     && (!control.exists().get()
                             || (source.controlNamesObserved[i] && source.controlMappingObserved[i] && valueKnown));
@@ -536,13 +540,10 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
                         || !source.identity.present()
                         || !window.trackMatches(source.identity.track.id, source.track)
                         || !source.device.exists().get()
-                        || source.device.position().get() != source.deviceIndex
+                        || source.device.position().get() != source.identity.position
                         || !java.util.Objects.equals(
                                 source.identity.type, source.device.deviceType().get())
                         || source.device.name().get().isEmpty()) continue;
-                // Host flush is the interested-value update boundary, not a timer or replayed callback.
-                // Reads use current getters only for previously observed sources. Do not advance any
-                // observer sequence or fresh-write flag: unchanged getters cannot acknowledge a write.
                 source.remoteRebindPending = false;
                 source.remoteFlushPending = false;
                 if (source.pageIndexObserved)
@@ -564,7 +565,6 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
         final DeviceSources.Source identity;
         final Track track;
         final Device device;
-        final int deviceIndex;
         CursorRemoteControlsPage page;
         final RemoteControl[] controls = new RemoteControl[GridRemotePageWriter.SLOTS];
         final boolean[] controlExistsObserved = new boolean[8],
@@ -580,11 +580,10 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
         long remoteGeneration, pageSequence;
         int lastPageIndex;
 
-        Remote(DeviceSources.Source identity, int deviceIndex) {
+        Remote(DeviceSources.Source identity) {
             this.identity = identity;
             this.track = identity.track.proxy;
             this.device = identity.device;
-            this.deviceIndex = deviceIndex;
         }
     }
 }

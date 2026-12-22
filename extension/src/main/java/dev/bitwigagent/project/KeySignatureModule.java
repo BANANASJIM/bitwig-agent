@@ -10,6 +10,7 @@ import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
+import dev.bitwigagent.core.NativeTask;
 import dev.bitwigagent.core.Outcome;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.PortHandle;
@@ -31,7 +32,7 @@ public final class KeySignatureModule implements HostModule {
     /** Write order: the fields of project.key.set, each one host enum parameter. */
     static final List<String> FIELDS = List.of("root", "scale");
 
-    private static final String HOLD = "project.key";
+    private static final String HOLD = "project.key", PENDING = "project.key.pending";
     private static final String HOLD_TEXT = "A project.key.set was dispatched and its readback did not confirm it.";
 
     /** One option of a host enum parameter: the raw value a write takes and the label Bitwig shows. */
@@ -142,6 +143,8 @@ public final class KeySignatureModule implements HostModule {
     public void dispatch(HostOperation op, String method, JsonObject params) {
         scheduler.check(op);
         boolean write = method.equals(SET);
+        if (holds.held(PENDING))
+            throw Errors.notApplied(Reason.BUSY, "Another native project key operation is pending.");
         if (write && holds.held(HOLD)) throw holds.blocked(HOLD, HOLD_TEXT, "Inspect project.key.get");
         Runnable guard = write ? () -> transportSafety.recheck(op) : () -> {};
         Access bridge = access.get(op);
@@ -149,17 +152,21 @@ public final class KeySignatureModule implements HostModule {
             scheduler.check(op);
             guard.run();
         };
-        bridge.execute(() -> {
-            try {
-                check.run();
-                State before = bridge.read(project);
-                JsonObject result = write ? set(op, bridge, before, params, check) : snapshot(before);
-                bridge.provenance(result);
-                scheduler.schedule(op, () -> op.result.complete(result), 0);
-            } catch (RuntimeException | Error error) {
-                op.fail(error);
-            }
-        });
+        NativeTask.run(
+                scheduler,
+                holds,
+                op,
+                PENDING,
+                "A native project.key operation is running.",
+                bridge::execute,
+                () -> {
+                    check.run();
+                    State before = bridge.read(project);
+                    JsonObject result = write ? set(op, bridge, before, params, check) : snapshot(before);
+                    bridge.provenance(result);
+                    return result;
+                },
+                op.result::complete);
     }
 
     /** Plans against the read state, writes the changed fields in one transaction, then compares a fresh read. */

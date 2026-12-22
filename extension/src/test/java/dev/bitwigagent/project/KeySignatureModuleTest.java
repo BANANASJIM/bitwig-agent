@@ -157,4 +157,45 @@ final class KeySignatureModuleTest {
         assertInvalidParams(() -> KeySignatureModule.validateParams("project.key.get", HostFixture.json("{\"x\":1}")));
         assertRpcError("unknown_method", () -> KeySignatureModule.validateParams("project.key.list", new JsonObject()));
     }
+
+    @Test
+    void pendingHoldRefusesConcurrentKeySignatureOperations() {
+        java.util.List<Runnable> queue = new java.util.ArrayList<>();
+        KeySignatureModule queued = f.services.keySignature(new KeySignatureModule.Access() {
+            @Override
+            public void execute(Runnable work) {
+                queue.add(work);
+            }
+
+            @Override
+            public void provenance(JsonObject out) {
+                key.provenance(out);
+            }
+
+            @Override
+            public KeySignatureModule.State read(Object projectProxy) {
+                return key.read(projectProxy);
+            }
+
+            @Override
+            public void write(Object projectProxy, Map<String, Integer> values, Runnable beforeWrite) {
+                key.write(projectProxy, values, beforeWrite);
+            }
+        });
+        HostOperation first = f.submit(queued, "project.key.set", HostFixture.json("{\"root\":\"D\"}"));
+        f.next();
+        assertEquals(1, queue.size());
+        HostOperation second = f.submit(queued, "project.key.get", new JsonObject());
+        f.next();
+        assertRpcError("busy", second);
+        queue.remove(0).run();
+        f.drain();
+        assertOutcome("applied", first);
+        HostOperation third = f.submit(queued, "project.key.get", new JsonObject());
+        f.next();
+        queue.remove(0).run();
+        f.drain();
+        assertEquals(
+                "D", third.result.join().getAsJsonObject("root").get("label").getAsString());
+    }
 }

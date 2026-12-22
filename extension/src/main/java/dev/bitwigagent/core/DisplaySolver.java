@@ -251,7 +251,8 @@ public final class DisplaySolver {
             port.guard();
             return true;
         } catch (RpcException error) {
-            return false;
+            if (error.is(Reason.TARGET_CHANGED)) return false;
+            throw error;
         }
     }
 
@@ -277,7 +278,7 @@ public final class DisplaySolver {
         int[] polls = {0};
         scheduler.poll(
                 op,
-                counted ? scheduler.now() + PROBE_TIMEOUT_NANOS : Long.MAX_VALUE,
+                counted ? scheduler.now() + PROBE_TIMEOUT_NANOS : op.deadline,
                 () -> !targetHolds() || (counted ? port.displaySeq() > shown : polls[0]++ >= SETTLE_POLLS),
                 reported -> {
                     if (targetHolds()) evaluate(x, reported || !counted);

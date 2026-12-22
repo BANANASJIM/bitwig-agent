@@ -566,4 +566,50 @@ public final class MixDisplayWriteTest {
         JsonObject result = run(f, op);
         assertTrue(result.get("reason").getAsString().equals("not_observed"), "probe never observed: " + result);
     }
+
+    @Test
+    void displaySolverRethrowsNonTargetChangedGuardErrors() {
+        HostFixture f = new HostFixture();
+        HostOperation op = new HostOperation(f.tasks.after(5000));
+        int[] guards = {0};
+        DisplaySolver.Port port = new DisplaySolver.Port() {
+            @Override
+            public long valueSeq() {
+                return 0;
+            }
+
+            @Override
+            public JsonElement value() {
+                return new JsonPrimitive(0.8);
+            }
+
+            @Override
+            public JsonElement display() {
+                return new JsonPrimitive("-1.0 dB");
+            }
+
+            @Override
+            public void write(double normalized) {}
+
+            @Override
+            public void guard() {
+                if (++guards[0] >= 3)
+                    throw dev.bitwigagent.core.Errors.notApplied(
+                            dev.bitwigagent.core.Reason.UNSAFE_STATE, "recording started");
+            }
+        };
+        f.services.scheduler.schedule(
+                op,
+                () -> new DisplaySolver(
+                                f.services.scheduler,
+                                op,
+                                port,
+                                dev.bitwigagent.core.DisplayScale.Kind.DB,
+                                -6.0,
+                                r -> fail("non-target_changed error must propagate"))
+                        .start(),
+                0);
+        f.drain();
+        assertUnknown("unsafe_state", op);
+    }
 }

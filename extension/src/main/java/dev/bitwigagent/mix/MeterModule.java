@@ -148,6 +148,7 @@ public final class MeterModule implements HostModule {
                 w.rmsMax[t][c] = rms[t][c];
             }
         windows.add(w);
+        op.result.whenComplete((r, e) -> scheduler.post(() -> windows.remove(w), 0));
         Boolean playingAtStart = transportSafety.playing();
         scheduler.sample(op, end, () -> w.tick(rms), () -> finish(op, w, windowMs, playingAtStart));
     }

@@ -125,4 +125,20 @@ public final class TrackParentsTest {
         for (String method : List.of("tracks.set", "tracks.select", "devices.list"))
             assertFalse(TrackParents.reads(method), method);
     }
+
+    @Test
+    void refreshPrunesRememberedParentsNoLongerInTheTrackWindow() {
+        HostFixture f = layout();
+        FakeAccess access = new FakeAccess();
+        TrackParents parents = new TrackParents(f.services.scheduler, f.services.window, PortHandle.of(access));
+        assertTrue(refresh(f, parents));
+        assertEquals(TrackWindow.ROOT_PARENT, f.services.window.groupParent(MUSIC));
+        f.services.window.rememberGroupParents(Map.of("00000000-0000-0000-0000-000000000099", TrackWindow.ROOT_PARENT));
+        assertTrue(refresh(f, parents));
+        assertEquals(TrackWindow.ROOT_PARENT, f.services.window.groupParent(MUSIC));
+        assertNull(f.services.window.groupParent("00000000-0000-0000-0000-000000000099"));
+        f.tracks[2].child("exists").emit(false);
+        assertTrue(refresh(f, parents));
+        assertNull(f.services.window.groupParent(MUSIC));
+    }
 }
