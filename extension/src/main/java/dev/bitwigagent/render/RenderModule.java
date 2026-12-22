@@ -241,18 +241,20 @@ public final class RenderModule implements HostModule, JobsModule.Source {
     public RenderModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             TrackRefs trackRefs,
             Project project,
             TransportSafety transportSafety,
             PortHandle<Access> access,
             Holds holds,
             String session) {
-        this(scheduler, window, trackRefs, project, transportSafety, access, holds, null, null, session);
+        this(scheduler, window, epochs, trackRefs, project, transportSafety, access, holds, null, null, session);
     }
 
     public RenderModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             TrackRefs trackRefs,
             Project project,
             TransportSafety transportSafety,
@@ -277,7 +279,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                 this::abandonedRendering,
                 "Nothing to release: this hold clears when Bitwig's native render ends or the extension restarts; follow it with jobs.get.");
         this.access = access;
-        this.epochs = new TrackEpochs(window);
+        this.epochs = epochs;
     }
 
     @Override
@@ -485,6 +487,20 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                             Reason.TARGET_CHANGED,
                             "Track bank changed while the render was queued (" + ids.get(i) + ").");
         };
+        Layout exportLayout = export && launcher != null ? layout() : null;
+        boolean[][] launcherState = new boolean[ids.size()][];
+        if (export && launcher != null) {
+            for (int i = 0; i < ids.size(); i++) {
+                if (slots[i] >= 0) {
+                    launcherState[i] = new boolean[] {
+                        Boolean.TRUE.equals(launcher.playing(slots[i])),
+                        Boolean.TRUE.equals(launcher.stopped(slots[i])),
+                        Boolean.TRUE.equals(launcher.hasContent(slots[i]))
+                    };
+                }
+            }
+        }
+        Double positionBefore = export && playhead != null ? playhead.beats() : null;
         job = next;
         op.result.whenComplete((result, error) -> next.returned = true);
         try {
@@ -493,14 +509,15 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     check.run();
                     Runnable before = () -> {
                         check.run();
-                        if (export) next.positionBefore = playhead == null ? null : playhead.beats();
+                        if (export) next.positionBefore = positionBefore;
                         op.markDispatched();
                         op.job = JobsModule.job(next.id, next.method, "unknown");
                         next.dispatched = true;
                     };
                     if (export) {
                         for (int i = 0; i < ids.size(); i++)
-                            if (slots[i] >= 0 && launcher != null) warnOverride(next, bridge, check, i, slots[i]);
+                            if (launcherState[i] != null)
+                                warnOverride(next, bridge, check, exportLayout, i, launcherState[i]);
                         next.plan.refresh(next.export.overwrite);
                         next.plan.stage();
                         next.handle =
@@ -515,7 +532,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                     scheduler.schedule(op, () -> await(op, next, bridge, scheduler.deadlineUntil(op)), 0);
                 } catch (RuntimeException | Error error) {
                     settle(next, previous);
-                    op.fail(error);
+                    scheduler.fail(op, error);
                 }
             });
         } catch (RuntimeException | Error error) {
@@ -524,18 +541,11 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
     }
 
-    /**
-     * Warns, per requested track, when its render differs from the arranger content in range or is silent: it plays a
-     * launcher clip (renders that), it was stopped from the launcher (silent), or it follows an arranger holding no clip in
-     * range (on none of a group's tracks) while only the launcher has clips (silent).
-     */
-    private void warnOverride(Job job, Access bridge, Runnable check, int i, int slot) {
+    private void warnOverride(Job job, Access bridge, Runnable check, Layout now, int i, boolean[] state) {
         String id = job.ids.get(i);
-        boolean playing = Boolean.TRUE.equals(launcher.playing(slot)),
-                stopped = Boolean.TRUE.equals(launcher.stopped(slot)),
-                content = Boolean.TRUE.equals(launcher.hasContent(slot));
+        boolean playing = state[0], stopped = state[1], content = state[2];
         if (!playing && !stopped && !content) return;
-        boolean empty = !arranged(job, bridge, check, i);
+        boolean empty = !arranged(job, bridge, check, now, i);
         if (playing) {
             job.fixes.add("switch");
             if (empty) job.fixes.add("copy");
@@ -559,12 +569,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         }
     }
 
-    /**
-     * Whether the track or a track inside it (a group renders its tracks; its own lane holds no clip) has an arranger clip
-     * overlapping the range.
-     */
-    private boolean arranged(Job job, Access bridge, Runnable check, int i) {
-        Layout now = layout();
+    private boolean arranged(Job job, Access bridge, Runnable check, Layout now, int i) {
         int at = now.ids.indexOf(job.ids.get(i));
         for (int slot = at; slot < now.after(job.ids.get(i)); slot++)
             if (overlaps(bridge.clips(now.proxies.get(slot), now.ids.get(slot), check).rows, job.start, job.end))
@@ -622,7 +627,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         op,
                         () -> {
                             boolean waiting = waiting(current, evaluation);
-                            if (waiting && scheduler.now() < until) {
+                            if (waiting && !scheduler.expired(until)) {
                                 scheduler.schedule(op, () -> await(op, current, bridge, until), Scheduler.POLL_MS);
                                 return;
                             }
@@ -634,7 +639,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         },
                         0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }
@@ -1116,7 +1121,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
                         },
                         0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }

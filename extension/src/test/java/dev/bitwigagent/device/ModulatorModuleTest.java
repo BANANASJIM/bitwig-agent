@@ -109,6 +109,7 @@ public final class ModulatorModuleTest {
         gone.add("target", Refs.modulator(f.ref, new UUID(7, 9).toString(), "Gone"));
         HostOperation missing = f.start("modulators.get", gone);
         f.adapter.next();
+        f.host.next();
         assertEquals("modulators.list", assertRpcError("target_not_found", missing).next);
     }
 
@@ -241,6 +242,7 @@ public final class ModulatorModuleTest {
             HostOperation op = f.start("modulators.list", f.list());
             change.accept(f);
             f.adapter.next();
+            f.host.next();
             assertRpcError("target_changed", op);
             assertTrue(
                     f.adapter.reads == 0 && f.host.tasks.isEmpty() && !op.dispatched(),
@@ -257,6 +259,7 @@ public final class ModulatorModuleTest {
             during.device.child("name").emit("Tool");
         };
         during.adapter.next();
+        during.host.next();
         assertRpcError("target_changed", op);
         assertTrue(
                 during.host.tasks.isEmpty() && !op.dispatched(),
@@ -684,6 +687,7 @@ public final class ModulatorModuleTest {
         f.adapter.strings.put("LABEL", "x".repeat(ModulatorModule.MAX_RESPONSE_CHARS));
         HostOperation op = f.start("modulators.list", f.list());
         f.adapter.next();
+        f.host.next();
         assertRpcError("out_of_bounds", op);
         assertTrue(f.host.tasks.isEmpty() && !op.dispatched(), "oversized complete response fails without delivery");
         JsonObject exact = new JsonObject();

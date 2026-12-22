@@ -19,6 +19,7 @@ public final class TrackWindow {
     private SceneBank scenes;
     private int scrollTarget = -1;
     private volatile boolean observed, scenesObserved;
+    private volatile int observedSceneOffset;
 
     public TrackWindow(ControllerHost host) {
         bank = host.createTrackBank(TRACKS, SENDS, SCENES, true);
@@ -75,6 +76,19 @@ public final class TrackWindow {
         groupParents.putAll(parents);
     }
 
+    public void pruneGroupParents() {
+        if (groupParents.isEmpty()) return;
+        java.util.Set<String> present = new java.util.HashSet<>();
+        for (int i = 0; i < TRACKS; i++) {
+            Track track = at(i);
+            if (track.exists().get()) {
+                String id = track.channelId().get();
+                if (id != null && !id.isEmpty()) present.add(id);
+            }
+        }
+        groupParents.keySet().retainAll(present);
+    }
+
     /** Public createParentTrack proxy of a bank slot, for TrackTree. */
     public Track parent(int slot) {
         return parents[slot];
@@ -96,10 +110,9 @@ public final class TrackWindow {
         return bank.scrollPosition().get();
     }
 
-    /** Registers the scene bank's observers; the scene window lease does it once while the extension initialises. */
     public void observeScenes() {
         scenes = bank.sceneBank();
-        scenes.scrollPosition().markInterested();
+        scenes.scrollPosition().addValueObserver((IntegerValueChangedCallback) value -> observedSceneOffset = value);
         scenes.itemCount().addValueObserver((IntegerValueChangedCallback) count -> scenesObserved = true);
         for (int j = 0; j < SCENES; j++) {
             Scene scene = (Scene) scenes.getItemAt(j);
@@ -107,6 +120,10 @@ public final class TrackWindow {
             scene.name().markInterested();
             scene.sceneIndex().markInterested();
         }
+    }
+
+    public int observedSceneOffset() {
+        return observedSceneOffset;
     }
 
     public Scene scene(int position) {

@@ -52,6 +52,10 @@ public final class ScheduledTasks {
         return queue.isEmpty();
     }
 
+    public synchronized boolean hasImmediate() {
+        return !queue.isEmpty() && queue.peek().due <= now;
+    }
+
     public synchronized int size() {
         return queue.size();
     }

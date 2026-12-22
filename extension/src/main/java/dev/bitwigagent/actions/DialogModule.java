@@ -1,5 +1,6 @@
 package dev.bitwigagent.actions;
 
+import com.bitwig.extension.controller.api.Action;
 import com.bitwig.extension.controller.api.Application;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.core.Errors;
@@ -48,12 +49,20 @@ public final class DialogModule implements HostModule {
         if (params.has("expect")) Params.fields(params.getAsJsonObject("expect"), Set.of("title"), Set.of());
     }
 
+    private void requireFree() {
+        if (!holds.held(HOLD)) return;
+        for (Holds.View hold : holds.list())
+            if (hold.id.equals(HOLD) && !hold.ackable)
+                throw Errors.notApplied(Reason.BUSY, "Another dialog.answer is waiting for a dialog to close.");
+        throw holds.blocked(HOLD, "An earlier dialog.answer has an unknown outcome.", "Inspect status.dialog");
+    }
+
     @Override
     public void dispatch(HostOperation op, String method, JsonObject params) {
-        if (holds.held(HOLD))
-            throw holds.blocked(HOLD, "An earlier dialog.answer has an unknown outcome.", "Inspect status.dialog");
+        requireFree();
         String button = params.get("button").getAsString();
         dialogs.read(op, seen -> {
+            requireFree();
             if (!seen.observed)
                 throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "This host's dialogs cannot be read natively.");
             Dialogs.Dialog dialog = seen.dialog;
@@ -61,10 +70,21 @@ public final class DialogModule implements HostModule {
             if (params.has("expect")) expect(dialog, params.getAsJsonObject("expect"));
             if (!dialog.buttons.contains(button))
                 throw Errors.invalid("The dialog \"" + dialog.title + "\" shows the buttons " + dialog.buttons + ".");
+            String actionName = ACTIONS.get(button);
+            Action action = application.getAction(actionName);
+            if (action == null)
+                throw Errors.notApplied(
+                        Reason.UNKNOWN_NAME, "Dialog action \"" + actionName + "\" is absent from the host catalog.");
+            String unresolved =
+                    "dialog.answer " + button + " on \"" + dialog.title + "\" was not observed to close it.";
             op.markDispatched();
-            holds.place(HOLD, "dialog.answer " + button + " on \"" + dialog.title + "\" was not observed to close it.");
-            application.getAction(ACTIONS.get(button)).invoke();
-            awaitClosed(op, dialog, button, scheduler.observeUntil(op));
+            holds.inFlight(
+                    HOLD, op, "dialog.answer " + button + " on \"" + dialog.title + "\" is waiting for it to close.");
+            op.result.whenComplete((result, error) -> {
+                if (holds.release(HOLD, op)) holds.place(HOLD, unresolved);
+            });
+            action.invoke();
+            awaitClosed(op, dialog, button, unresolved, scheduler.observeUntil(op));
         });
     }
 
@@ -75,24 +95,25 @@ public final class DialogModule implements HostModule {
         throw Errors.expectMismatch("The open dialog is another one: \"" + dialog.title + "\".", observed);
     }
 
-    /** Reads the open dialog every poll until {@code dialog} is no longer it, or until {@code until}. */
-    private void awaitClosed(HostOperation op, Dialogs.Dialog dialog, String button, long until) {
+    private void awaitClosed(HostOperation op, Dialogs.Dialog dialog, String button, String unresolved, long until) {
         dialogs.read(op, seen -> {
-            if (seen.dialog == null || seen.dialog.identity != dialog.identity) {
-                holds.release(HOLD);
+            if (seen.observed && (seen.dialog == null || seen.dialog.identity != dialog.identity)) {
+                holds.release(HOLD, op);
                 JsonObject out = new JsonObject();
                 Results.stamp(out, Outcome.APPLIED, Verification.NATIVE_READBACK);
                 out.addProperty("button", button);
                 out.add("answered", dialog.json());
                 if (seen.dialog != null) out.add("dialog", seen.dialog.json());
                 op.result.complete(out);
-            } else if (scheduler.now() >= until) {
+            } else if (scheduler.expired(until)) {
+                holds.release(HOLD, op);
+                holds.place(HOLD, unresolved);
                 throw Errors.unknown(
                         Reason.NOT_OBSERVED,
                         "Bitwig's \"" + ACTIONS.get(button) + "\" was invoked once, but the dialog \"" + dialog.title
                                 + "\" was not observed closed.",
                         "Inspect status.dialog, then ack " + HOLD + "; never answer again blindly.");
-            } else scheduler.schedule(op, () -> awaitClosed(op, dialog, button, until), Scheduler.POLL_MS);
+            } else scheduler.schedule(op, () -> awaitClosed(op, dialog, button, unresolved, until), Scheduler.POLL_MS);
         });
     }
 }

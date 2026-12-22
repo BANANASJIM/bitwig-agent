@@ -486,6 +486,7 @@ public final class ParameterModuleTest {
         f.plugin();
         f.compParameters.displays.clear();
         f.refused("not_ready", "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"2 dB\"}"));
+        f.host.drain();
         assertNull(f.compParameters.observed, "the observation is released when the request fails");
     }
 

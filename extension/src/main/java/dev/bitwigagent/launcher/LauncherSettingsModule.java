@@ -1,21 +1,20 @@
 package dev.bitwigagent.launcher;
 
-import com.bitwig.extension.callback.*;
 import com.bitwig.extension.controller.api.*;
 import com.google.gson.*;
 import dev.bitwigagent.core.Errors;
 import dev.bitwigagent.core.Holds;
-import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
+import dev.bitwigagent.core.NativeTask;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.LauncherStructureLock;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Consumer;
 
 public final class LauncherSettingsModule {
@@ -43,10 +42,10 @@ public final class LauncherSettingsModule {
 
     private final Scheduler scheduler;
     private final TrackWindow window;
+    private final TrackEpochs epochs;
     private final TransportSafety transportSafety;
     private final PortHandle<Access> port;
     private final Holds holds;
-    private final AtomicLongArray epochs = new AtomicLongArray(HostLimits.TRACKS);
     private static final String PENDING = LauncherStructureLock.SETTINGS_PENDING,
             QUARANTINE = LauncherStructureLock.SETTINGS;
     private static final String PENDING_HOLD = "A clips.set settings write is pending.",
@@ -55,20 +54,16 @@ public final class LauncherSettingsModule {
     public LauncherSettingsModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             TransportSafety transportSafety,
             PortHandle<Access> port,
             Holds holds) {
         this.scheduler = scheduler;
         this.window = window;
+        this.epochs = epochs;
         this.transportSafety = transportSafety;
         this.port = port;
         this.holds = holds;
-        for (int i = 0; i < HostLimits.TRACKS; i++) {
-            final int index = i;
-            Track t = window.at(i);
-            t.channelId().addValueObserver((StringValueChangedCallback) v -> epochs.incrementAndGet(index));
-            t.exists().addValueObserver((BooleanValueChangedCallback) v -> epochs.incrementAndGet(index));
-        }
     }
 
     public static boolean matches(JsonElement a, JsonElement b) {
@@ -80,7 +75,6 @@ public final class LauncherSettingsModule {
         return a.equals(b);
     }
 
-    /** Reads, or writes {@code changes} to, the clip in the target's slot; {@code done} gets the native result. */
     void run(
             HostOperation op,
             LauncherState.Target target,
@@ -101,45 +95,40 @@ public final class LauncherSettingsModule {
         Runnable safety = write ? transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED) : null;
         Access access = port.get(op);
         long epoch = epochs.get(index);
-        holds.inFlight(PENDING, PENDING_HOLD);
         Runnable check = () -> {
             scheduler.check(op);
-            if (epochs.get(index) != epoch || window.sceneOffset() != offset)
+            if (epochs.get(index) != epoch || window.observedSceneOffset() != offset)
                 throw Errors.notApplied(
                         Reason.TARGET_CHANGED,
                         "The launcher track or scene window changed while the operation was queued");
             if (write) safety.run();
         };
-        try {
-            // A failure fails op, whose completion releases PENDING below.
-            scheduler.afterNative(
-                    op,
-                    access::execute,
-                    () -> {
+        NativeTask.run(
+                scheduler,
+                holds,
+                op,
+                PENDING,
+                PENDING_HOLD,
+                access::execute,
+                () -> {
+                    check.run();
+                    JsonObject result = access.apply(slot, id, expected, changes, check, () -> {
                         check.run();
-                        JsonObject result = access.apply(slot, id, expected, changes, check, () -> {
-                            check.run();
-                            op.markDispatched();
-                            holds.place(QUARANTINE, QUARANTINE_HOLD);
-                        });
-                        check.run();
-                        return result;
-                    },
-                    result -> {
-                        check.run();
-                        if (!window.trackMatches(id, track)
-                                || slot.sceneIndex().get() != scene
-                                || !expected.equals(slot.name().get()))
-                            throw Errors.notApplied(
-                                    Reason.TARGET_CHANGED, "Launcher public target changed after native access");
-                        if (write) holds.release(QUARANTINE);
-                        holds.release(PENDING);
-                        done.accept(result);
+                        op.markDispatched();
+                        holds.place(QUARANTINE, QUARANTINE_HOLD);
                     });
-        } catch (RuntimeException | Error e) {
-            holds.release(PENDING);
-            throw e;
-        }
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+                    check.run();
+                    return result;
+                },
+                result -> {
+                    check.run();
+                    if (!window.trackMatches(id, track)
+                            || slot.sceneIndex().get() != scene
+                            || !expected.equals(slot.name().get()))
+                        throw Errors.notApplied(
+                                Reason.TARGET_CHANGED, "Launcher public target changed after native access");
+                    if (write) holds.release(QUARANTINE);
+                    done.accept(result);
+                });
     }
 }

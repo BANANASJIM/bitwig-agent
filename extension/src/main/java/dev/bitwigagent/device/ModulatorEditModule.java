@@ -125,7 +125,7 @@ public final class ModulatorEditModule implements HostModule {
                     op.markDispatched();
                 };
                 Consumer<JsonObject> complete = value -> deliver(op, target, safety, check, value);
-                Consumer<Throwable> fail = error -> op.fail(failure(error));
+                Consumer<Throwable> fail = error -> scheduler.fail(op, failure(error));
                 switch (method) {
                     case "modulators.map":
                     case "modulators.unmap":
@@ -149,11 +149,13 @@ public final class ModulatorEditModule implements HostModule {
                         throw Errors.notApplied(Reason.UNKNOWN_METHOD, "Unknown modulator edit.");
                 }
             } catch (RuntimeException error) {
-                op.fail(failure(error));
-            } catch (Error error) {
-                op.fail(Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE,
-                        "Native modulator operation failed; inspect the loaded host binding and current state."));
+                scheduler.fail(op, failure(error));
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native modulator operation failed; inspect the loaded host binding and current state."));
             }
         });
     }
@@ -244,11 +246,13 @@ public final class ModulatorEditModule implements HostModule {
                 JsonObject value = write.run(edits, deviceRef, check, dispatch);
                 deliver(op, ticket, safety, check, value);
             } catch (RuntimeException error) {
-                op.fail(failure(error));
-            } catch (Error error) {
-                op.fail(Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE,
-                        "Native modulator operation failed; inspect the loaded host binding and current state."));
+                scheduler.fail(op, failure(error));
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native modulator operation failed; inspect the loaded host binding and current state."));
             }
         });
     }

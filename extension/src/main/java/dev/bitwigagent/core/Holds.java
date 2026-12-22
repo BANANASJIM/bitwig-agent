@@ -64,28 +64,31 @@ public final class Holds {
         put(domain, key, description, () -> true, null);
     }
 
-    /** An in-flight hold: {@code ack} refuses it, its owner releases it when the work settles. */
     public void inFlight(String domain, String description) {
-        put(domain, domain, () -> description, () -> false, null);
+        put(domain, domain, null, () -> description, () -> false, null, WAIT_NEXT);
     }
 
-    /** A long job: in flight while {@code returned} is false; then {@code ack} calls {@code abandon} instead of waiting. */
+    public void inFlight(String domain, Object owner, String description) {
+        put(domain, owner, domain, () -> description, () -> false, null, WAIT_NEXT);
+    }
+
     public void job(String domain, Supplier<String> description, BooleanSupplier returned, Runnable abandon) {
         put(domain, domain, description, returned, abandon);
     }
 
     public void watch(String domain, Supplier<String> description, String next) {
-        put(domain, domain, description, () -> false, null, next);
+        put(domain, domain, null, description, () -> false, null, next);
     }
 
     private void put(
             String domain, Object key, Supplier<String> description, BooleanSupplier ackable, Runnable abandon) {
-        put(domain, key, description, ackable, abandon, WAIT_NEXT);
+        put(domain, key, null, description, ackable, abandon, WAIT_NEXT);
     }
 
     private synchronized void put(
             String domain,
             Object key,
+            String explicitId,
             Supplier<String> description,
             BooleanSupplier ackable,
             Runnable abandon,
@@ -97,7 +100,7 @@ public final class Holds {
                 return;
             }
         }
-        String id = key.equals(domain) ? domain : domain + ":" + ++sequence;
+        String id = explicitId != null ? explicitId : key.equals(domain) ? domain : domain + ":" + ++sequence;
         holds.add(new Hold(domain, id, key, description, ackable, abandon, waitNext));
     }
 
@@ -105,8 +108,8 @@ public final class Holds {
         release(domain, domain);
     }
 
-    public synchronized void release(String domain, Object key) {
-        holds.removeIf(hold -> hold.domain.equals(domain) && hold.key.equals(key));
+    public synchronized boolean release(String domain, Object key) {
+        return holds.removeIf(hold -> hold.domain.equals(domain) && hold.key.equals(key));
     }
 
     public synchronized boolean held(String domain) {

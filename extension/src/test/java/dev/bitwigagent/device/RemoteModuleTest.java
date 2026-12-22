@@ -942,4 +942,39 @@ public final class RemoteModuleTest {
         HostOperation c = f.run(f.parameters(), "parameters.set", write(gain(f, 1), .3));
         assertEquals("applied", f.finish(c).get("outcome").getAsString());
     }
+
+    @Test
+    void zeroRemotePagesWithNegativeSelectedIndexDoesNotThrow() {
+        DeviceFixture f = DeviceFixture.twins();
+        f.pages[1].child("pageNames").emit(new String[0]);
+        f.pages[1].child("pageCount").emit(0);
+        f.pages[1].child("selectedPageIndex").emit(-1);
+        f.pages[1].child("getName").emit("");
+        f.controls[1][0].child("exists").emit(false);
+        f.flush();
+        JsonObject listing = get(f, 1);
+        assertTrue(listing.get("page").isJsonNull());
+        assertEquals(0, listing.get("pageCount").getAsInt());
+        assertEquals(0, listing.getAsJsonArray("pages").size());
+        assertFalse(control(listing, 0).has("ref"));
+
+        f.pages[1].child("selectedPageIndex").emit(0);
+        JsonObject zeroSelected = get(f, 1);
+        assertTrue(zeroSelected.get("page").isJsonNull());
+        assertEquals(0, zeroSelected.get("pageCount").getAsInt());
+        assertFalse(control(zeroSelected, 0).has("ref"));
+    }
+
+    @Test
+    void flushRecoversRemoteSourceOnScrolledDeviceBank() {
+        DeviceFixture f = DeviceFixture.twins();
+        f.bank.child("scrollPosition").emit(4);
+        f.bank.child("itemCount").emit(6);
+        f.devices[1].child("position").emit(5);
+        f.flush();
+        JsonObject scrolled = Refs.device(f.trackRef, 5, "Twin");
+        JsonObject listing = f.call(f.remote, "devices.remote.get", params("target", scrolled));
+        assertTrue(listing.get("complete").getAsBoolean());
+        assertEquals(.6, value(listing));
+    }
 }

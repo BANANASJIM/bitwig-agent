@@ -394,7 +394,6 @@ public final class NativeChains {
 
     // ---------------------------------------------------------------- requests
 
-    /** Reads (or writes and reads back at once) on the document thread; the result completes {@code op}. */
     void run(HostOperation op, JsonObject ref, Function<Walk, JsonObject> work) {
         Access a = access.get(op);
         Root root = root(op, ref);
@@ -402,8 +401,8 @@ public final class NativeChains {
             try {
                 JsonObject result = work.apply(new Walk(op, a, root, null));
                 complete(op, root, result);
-            } catch (RuntimeException | Error error) {
-                op.fail(translated(error));
+            } catch (RuntimeException | LinkageError error) {
+                scheduler.fail(op, translated(error));
             }
         });
     }
@@ -433,8 +432,8 @@ public final class NativeChains {
                 JsonObject done = verify.done(walk);
                 if (done != null) complete(op, root, done);
                 else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | Error error) {
-                op.fail(translated(error));
+            } catch (RuntimeException | LinkageError error) {
+                scheduler.fail(op, translated(error));
             }
         });
     }
@@ -464,13 +463,12 @@ public final class NativeChains {
                             op.result.complete(result);
                         },
                         0);
-            } catch (RuntimeException | Error error) {
-                op.fail(translated(error));
+            } catch (RuntimeException | LinkageError error) {
+                scheduler.fail(op, translated(error));
             }
         });
     }
 
-    /** Whether this host binds native chain access; without it a root device's public features use the API. */
     boolean bound(HostOperation op) {
         try {
             access.get(op);
@@ -481,31 +479,27 @@ public final class NativeChains {
         }
     }
 
-    /** Native work for a request that completes elsewhere (a display write's probes); failures go to {@code failed}. */
     void async(HostOperation op, JsonObject ref, Consumer<Walk> work, Consumer<RuntimeException> failed) {
         Access a = access.get(op);
         Root root = root(op, ref);
         a.execute(() -> {
             try {
                 work.accept(new Walk(op, a, root, null));
-            } catch (RuntimeException error) {
-                failed.accept(translated(error));
-            } catch (Error error) {
-                failed.accept(translated(error));
+            } catch (RuntimeException | LinkageError error) {
+                RuntimeException ex = translated(error);
+                if (!scheduler.post(() -> failed.accept(ex), 0)) failed.accept(ex);
             }
         });
     }
 
-    /** How an edit is proven: {@code done} concludes from the chain as it is now, null while it may still change. */
     interface Verify {
         JsonObject done(Walk walk);
 
-        /** The conclusion when the observation window ended before {@link #done} did. */
         JsonObject timeout(Walk walk);
     }
 
     private void poll(HostOperation op, Access a, Root root, Verify verify, long until) {
-        boolean last = scheduler.now() >= until;
+        boolean last = scheduler.expired(until);
         a.execute(() -> {
             try {
                 Walk walk = new Walk(op, a, root, null);
@@ -513,8 +507,8 @@ public final class NativeChains {
                 if (done == null && last) done = verify.timeout(walk);
                 if (done != null) complete(op, root, done);
                 else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | Error error) {
-                op.fail(translated(error));
+            } catch (RuntimeException | LinkageError error) {
+                scheduler.fail(op, translated(error));
             }
         });
     }

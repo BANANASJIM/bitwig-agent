@@ -8,6 +8,7 @@ import dev.bitwigagent.HostFixture;
 import dev.bitwigagent.grid.GridTopologyQuarantine;
 import dev.bitwigagent.project.DiscoveryModule;
 import dev.bitwigagent.recovery.AckModule;
+import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -146,5 +147,79 @@ public final class HoldsTest {
         f.next();
         assertRpcError("unknown_hold", op);
         assertInvalidParams(() -> ack.validate("ack", new JsonObject()));
+    }
+
+    @Test
+    void ownerScopedInFlightReleaseNeverWipesASuccessorHold() {
+        Holds holds = new Holds();
+        HostOperation opA = new HostOperation(Long.MAX_VALUE), opB = new HostOperation(Long.MAX_VALUE);
+        holds.inFlight("routing.pending", opA, "opA");
+        assertEquals(1, holds.list().size());
+        assertEquals("routing.pending", holds.list().get(0).id);
+        assertFalse(holds.list().get(0).ackable);
+        assertTrue(holds.release("routing.pending", opA));
+        holds.inFlight("routing.pending", opB, "opB");
+        assertFalse(holds.release("routing.pending", opA));
+        assertTrue(holds.held("routing.pending"));
+        assertEquals("opB", holds.list().get(0).description);
+        assertTrue(holds.release("routing.pending", opB));
+        assertFalse(holds.held("routing.pending"));
+    }
+
+    @Test
+    void nativeTaskMarshalsFailuresAndScopesPendingHoldsPerOperation() {
+        HostFixture f = new HostFixture();
+        Holds holds = f.services.holds;
+        Scheduler scheduler = f.services.scheduler;
+        List<Runnable> nativeQueue = new ArrayList<>();
+
+        HostOperation opA = new HostOperation(f.tasks.after(100));
+        NativeTask.run(
+                scheduler,
+                holds,
+                opA,
+                "routing.pending",
+                "opA",
+                nativeQueue::add,
+                () -> {
+                    throw Errors.notApplied(Reason.INTERNAL, "late A failure");
+                },
+                v -> fail("never runs"));
+        assertTrue(holds.held("routing.pending"));
+        opA.result.completeExceptionally(Errors.notApplied(Reason.DEADLINE, "A timed out"));
+        assertFalse(holds.held("routing.pending"));
+
+        HostOperation opB = new HostOperation(f.tasks.after(1000));
+        NativeTask.run(scheduler, holds, opB, "routing.pending", "opB", nativeQueue::add, () -> "ok", value -> {
+            JsonObject out = new JsonObject();
+            out.addProperty("value", value);
+            opB.result.complete(out);
+        });
+        assertTrue(holds.held("routing.pending"));
+
+        nativeQueue.remove(0).run();
+        assertTrue(holds.held("routing.pending"));
+        assertEquals("opB", holds.list().get(0).description);
+
+        nativeQueue.remove(0).run();
+        f.drain();
+        assertEquals("ok", opB.result.join().get("value").getAsString());
+        assertFalse(holds.held("routing.pending"));
+
+        HostOperation syncThrow = new HostOperation(f.tasks.after(1000));
+        assertThrows(
+                IllegalStateException.class,
+                () -> NativeTask.run(
+                        scheduler,
+                        holds,
+                        syncThrow,
+                        "routing.pending",
+                        "sync",
+                        work -> {
+                            throw new IllegalStateException("executor rejected");
+                        },
+                        () -> "x",
+                        v -> {}));
+        assertFalse(holds.held("routing.pending"));
     }
 }

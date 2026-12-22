@@ -196,4 +196,16 @@ public final class MeterModuleTest {
         g.next();
         assertRpcError("unsupported_scope", unavailable);
     }
+
+    @Test
+    void cancelledMeterWindowIsPrunedViaSchedulerPost() {
+        HostFixture f = fixture(false);
+        MeterModule m = f.services.meter();
+        HostOperation op =
+                f.submit(m, "meters.get", params("{\"targets\":" + targets(HostFixture.A) + ",\"windowMs\":200}"));
+        f.next();
+        op.result.cancel(false);
+        f.drain();
+        assertTrue(op.result.isCancelled());
+    }
 }

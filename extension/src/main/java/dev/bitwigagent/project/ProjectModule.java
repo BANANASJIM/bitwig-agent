@@ -311,7 +311,8 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             try {
                 scheduler.check(op);
                 if (file.equals(bridge.projectFile(project))) {
-                    op.result.complete(opened(Results.alreadyMatched(), name, file, bridge));
+                    scheduler.schedule(
+                            op, () -> op.result.complete(opened(Results.alreadyMatched(), name, file, bridge)), 0);
                     return;
                 }
                 bridge.open(
@@ -321,15 +322,20 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                             op.markDispatched();
                         },
                         opening);
-                scheduler.poll(
+                scheduler.schedule(
                         op,
-                        scheduler.deadlineUntil(op),
-                        () -> opening.done
-                                && (opening.failure != null
-                                        || name.equals(application.projectName().get())),
-                        done -> finishOpen(op, opening, name, file, bridge));
+                        () -> scheduler.poll(
+                                op,
+                                scheduler.deadlineUntil(op),
+                                () -> opening.done
+                                        && (opening.failure != null
+                                                || name.equals(application
+                                                        .projectName()
+                                                        .get())),
+                                done -> finishOpen(op, opening, name, file, bridge)),
+                        0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }
@@ -350,9 +356,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         if (opening.done && name.equals(application.projectName().get())) {
             bridge.execute(() -> {
                 try {
-                    selected(op, file, name, bridge);
+                    Path selected = bridge.projectFile(project);
+                    scheduler.schedule(op, () -> completeSelected(op, file, name, selected, bridge), 0);
                 } catch (RuntimeException | Error error) {
-                    op.fail(error);
+                    scheduler.fail(op, error);
                 }
             });
             return;
@@ -366,12 +373,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         op.result.complete(opened(result, name, file, bridge));
     }
 
-    /**
-     * Applied only when the selected project is the file itself: a project already selected may carry the same name
-     * (another folder). Native document thread.
-     */
-    private void selected(HostOperation op, Path file, String name, SaveAsAccess bridge) {
-        Path selected = bridge.projectFile(project);
+    private void completeSelected(HostOperation op, Path file, String name, Path selected, SaveAsAccess bridge) {
         JsonObject result = file.equals(selected)
                 ? Results.outcome(Outcome.APPLIED, Verification.NATIVE_READBACK)
                 : Errors.unknownResult(Errors.unknown(
@@ -495,12 +497,15 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(op, SAVE, "the open project's file", Collect.NONE, bridge -> {
             Path file = bridge.projectFile(project);
-            if (file == null) return null; // untitled: no file, nothing saved before either
+            if (file == null) return null;
             try {
                 return ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false);
             } catch (RpcException refused) {
-                op.result.complete(
-                        unwritten("the pipeline cannot save this file in place (" + refused.getMessage() + ")"));
+                scheduler.schedule(
+                        op,
+                        () -> op.result.complete(unwritten(
+                                "the pipeline cannot save this file in place (" + refused.getMessage() + ")")),
+                        0);
                 return null;
             }
         });
@@ -538,11 +543,16 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 try {
                     scheduler.check(op);
                     next.plan = planner.apply(bridge);
-                    if (next.plan == null) { // nothing to write: the planner completed op, or it stays already_matched
+                    if (next.plan == null) {
                         abandon(next, previous);
-                        JsonObject done = Results.alreadyMatched();
-                        done.addProperty("projectModified", false);
-                        op.result.complete(done);
+                        scheduler.schedule(
+                                op,
+                                () -> {
+                                    JsonObject done = Results.alreadyMatched();
+                                    done.addProperty("projectModified", false);
+                                    op.result.complete(done);
+                                },
+                                0);
                         return;
                     }
                     bridge.save(
@@ -562,11 +572,12 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 } catch (RuntimeException | Error error) {
                     if (!next.dispatched) {
                         abandon(next, previous);
-                        op.fail(error);
+                        scheduler.fail(op, error);
                         return;
                     }
                     next.failed(Errors.diagnostic(error), false);
-                    finishSaveAs(op, next, bridge);
+                    Runnable finish = () -> finishSaveAs(op, next, bridge);
+                    if (!scheduler.post(finish, 0)) finish.run();
                 }
             });
         } catch (RuntimeException | Error error) {

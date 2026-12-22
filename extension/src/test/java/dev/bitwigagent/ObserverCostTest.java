@@ -60,4 +60,19 @@ public final class ObserverCostTest {
                         .calls("setObservedParameterIds"),
                 "nothing is observed until a request asks for a parameter");
     }
+
+    @Test
+    void sharedTrackEpochsReusesSingleObserverSetAcrossNativeModules() {
+        HostFixture f = new HostFixture();
+        f.services.launcherState();
+        int channelBefore = f.tracks[0].child("channelId").observers.size();
+        int existsBefore = f.tracks[0].child("exists").observers.size();
+        f.services.arranger(null);
+        f.services.launcherSettings(null);
+        f.services.routing(HostFixture.SPECS, null);
+        f.services.render(null);
+        f.services.automation(null);
+        assertEquals(channelBefore, f.tracks[0].child("channelId").observers.size());
+        assertEquals(existsBefore, f.tracks[0].child("exists").observers.size());
+    }
 }
