@@ -219,7 +219,7 @@ public final class LauncherModule implements HostModule {
             HostOperation op, int t, JsonObject trackRef, int from, int scene, int total, JsonArray rows, long until) {
         int offset = window.sceneOffset(), end = Math.min(total, offset + HostLimits.SCENES);
         for (int s = scene; s < end; s++) rows.add(row(t, trackRef, s, offset));
-        if (end < total && scheduler.now() < until) {
+        if (end < total && !scheduler.expired(until)) {
             state.targets.lease.move(
                     op, window.sceneWindowFor(end), () -> page(op, t, trackRef, from, end, total, rows, until));
             return;

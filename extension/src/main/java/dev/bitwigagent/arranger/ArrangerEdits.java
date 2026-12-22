@@ -396,7 +396,7 @@ public final class ArrangerEdits {
         long until = scheduler.deadlineUntil(step);
         scheduler.afterNative(step, access::execute, () -> access.markers(s.track, ref, s.check), now -> {
             boolean set = now.stream().allMatch(marker -> marker[1] > 0);
-            if (set || scheduler.now() >= until) step.result.complete(quantized(s, before, now, set));
+            if (set || scheduler.expired(until)) step.result.complete(quantized(s, before, now, set));
             else scheduler.schedule(step, () -> awaitMarkers(step, s, ref, access, before), Scheduler.POLL_MS);
         });
     }
@@ -514,7 +514,7 @@ public final class ArrangerEdits {
         scheduler.afterNative(step, access::execute, () -> access.locate(s.track, ref, s.check), located -> {
             JsonObject now = grooved(located);
             if (matches(p, now)) step.result.complete(matched.apply(now));
-            else if (scheduler.now() >= until) step.result.complete(unmatched(s, p, now));
+            else if (scheduler.expired(until)) step.result.complete(unmatched(s, p, now));
             else scheduler.schedule(step, () -> awaitRow(step, s, ref, access, p, matched), Scheduler.POLL_MS);
         });
     }
@@ -1055,7 +1055,7 @@ public final class ArrangerEdits {
         long until = scheduler.deadlineUntil(step) - RESTORE_NANOS;
         scheduler.afterNative(step, reader::execute, () -> read(reader, s, ref), now -> {
             if (done.test(now)) step.result.complete(matched.apply(now));
-            else if (scheduler.now() >= until) step.result.complete(unmatched.apply(now));
+            else if (scheduler.expired(until)) step.result.complete(unmatched.apply(now));
             else
                 scheduler.schedule(
                         step, () -> awaitNotes(step, s, ref, reader, done, matched, unmatched), Scheduler.POLL_MS);

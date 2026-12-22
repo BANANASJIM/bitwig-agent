@@ -230,7 +230,7 @@ public final class DisplaySolver {
     private void probe(double x) {
         port.guard();
         // The scheduler throws deadline_exceeded once the deadline passes, so stop while a restore still fits.
-        if (op.deadline - scheduler.now() < 2 * PROBE_TIMEOUT_NANOS + Scheduler.DEADLINE_MARGIN_NANOS) {
+        if (scheduler.remaining(op.deadline) < 2 * PROBE_TIMEOUT_NANOS + Scheduler.DEADLINE_MARGIN_NANOS) {
             fail("deadline", Reason.DEADLINE);
             return;
         }

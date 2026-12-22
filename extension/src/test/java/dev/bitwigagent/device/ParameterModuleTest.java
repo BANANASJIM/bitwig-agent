@@ -1086,6 +1086,67 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void pluginAndPublicDisplaySolvesReleaseDisplaysSynchronouslyForImmediateFollowUp() {
+        Fixture plugin = new Fixture();
+        plugin.plugin();
+        HostOperation pluginSolve =
+                plugin.start("parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        plugin.finish(pluginSolve);
+        assertEquals("applied", pluginSolve.result.join().get("outcome").getAsString());
+        assertNull(plugin.compParameters.observed);
+        HostOperation pluginFollow = new HostOperation(plugin.host.tasks.after(5000));
+        plugin.parameters.dispatch(
+                pluginFollow,
+                "parameters.set",
+                params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-12 dB\"}"));
+        plugin.finish(pluginFollow);
+        assertEquals("applied", pluginFollow.result.join().get("outcome").getAsString());
+        assertEquals("-12.00 dB", solvedDisplay(pluginFollow.result.join()));
+
+        Fixture pluginSilent = new Fixture();
+        pluginSilent.plugin();
+        DoubleFunction<String> ratioDisplay = pluginSilent.compParameters.displays.remove("ratio");
+        HostOperation pluginMissing = pluginSilent.start(
+                "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-3 dB\"}"));
+        pluginSilent.finish(pluginMissing);
+        assertRpcError("not_ready", pluginMissing);
+        assertNull(pluginSilent.compParameters.observed);
+        pluginSilent.compParameters.displays.put("ratio", ratioDisplay);
+        HostOperation pluginRetry = new HostOperation(pluginSilent.host.tasks.after(5000));
+        pluginSilent.parameters.dispatch(
+                pluginRetry, "parameters.set", params(Refs.parameter(comp, "ratio", null), "{\"display\":\"-6 dB\"}"));
+        pluginSilent.finish(pluginRetry);
+        assertEquals("applied", pluginRetry.result.join().get("outcome").getAsString());
+
+        Fixture pub = new Fixture(HostFixture.withoutNativeAccess());
+        HostOperation publicSolve =
+                pub.start("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        pub.finish(publicSolve);
+        assertEquals("applied", publicSolve.result.join().get("outcome").getAsString());
+        assertNull(pub.eqParameters.observed);
+        HostOperation publicFollow = new HostOperation(pub.host.tasks.after(5000));
+        pub.parameters.dispatch(
+                publicFollow, "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"400 Hz\"}"));
+        pub.finish(publicFollow);
+        assertEquals("applied", publicFollow.result.join().get("outcome").getAsString());
+        assertEquals("400 Hz", solvedDisplay(publicFollow.result.join()));
+
+        Fixture pubSilent = new Fixture(HostFixture.withoutNativeAccess());
+        DoubleFunction<String> freqDisplay = pubSilent.eqParameters.displays.remove("freq");
+        HostOperation publicMissing =
+                pubSilent.start("parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"800 Hz\"}"));
+        pubSilent.finish(publicMissing);
+        assertRpcError("not_ready", publicMissing);
+        assertNull(pubSilent.eqParameters.observed);
+        pubSilent.eqParameters.displays.put("freq", freqDisplay);
+        HostOperation publicRetry = new HostOperation(pubSilent.host.tasks.after(5000));
+        pubSilent.parameters.dispatch(
+                publicRetry, "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"500 Hz\"}"));
+        pubSilent.finish(publicRetry);
+        assertEquals("applied", publicRetry.result.join().get("outcome").getAsString());
+    }
+
+    @Test
     void aTrackVolumeAndAGridParameterAreNotWrittenHere() {
         Fixture f = new Fixture();
         RpcException wrongOwner = assertThrows(

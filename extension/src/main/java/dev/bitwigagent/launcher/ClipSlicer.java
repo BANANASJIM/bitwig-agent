@@ -297,7 +297,7 @@ public final class ClipSlicer {
                             made.slices = placed;
                             next.run();
                         });
-            else if (now >= scheduler.deadlineUntil(step))
+            else if (scheduler.expired(scheduler.deadlineUntil(step)))
                 step.result.complete(write.unresolved(
                         Reason.NOT_OBSERVED,
                         "The sliced Sampler track was made, but its slices had not settled (" + count[0]

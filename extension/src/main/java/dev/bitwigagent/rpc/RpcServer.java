@@ -164,7 +164,7 @@ public final class RpcServer implements AutoCloseable {
             }
             extendExpiry.accept(timeout);
             long deadline = acceptedAt + TimeUnit.MILLISECONDS.toNanos(timeout);
-            if (System.nanoTime() >= deadline)
+            if (deadline - System.nanoTime() <= 0)
                 throw Errors.notApplied(
                         Reason.DEADLINE, "Request expired before dispatch; no host operation was scheduled.");
             dispatched = true;
@@ -242,7 +242,7 @@ public final class RpcServer implements AutoCloseable {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         while (true) {
-            if (System.nanoTime() >= deadline) throw invalid("Request read deadline exceeded");
+            if (deadline - System.nanoTime() <= 0) throw invalid("Request read deadline exceeded");
             int b = input.read();
             if (b == -1) throw invalid("Request must end with newline");
             if (b == '\n') break;

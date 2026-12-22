@@ -383,7 +383,7 @@ public final class GridModule implements HostModule {
                                                                         ? adapter.setParameters(
                                                                                 source,
                                                                                 entries,
-                                                                                () -> op.deadline - scheduler.now(),
+                                                                                () -> scheduler.remaining(op.deadline),
                                                                                 check,
                                                                                 () -> {
                                                                                     check.run();

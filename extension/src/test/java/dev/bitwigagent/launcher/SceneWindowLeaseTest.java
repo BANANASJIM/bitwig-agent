@@ -217,4 +217,18 @@ public final class SceneWindowLeaseTest {
         assertFalse(ready[0]);
         assertEquals(0, f.bankOffset);
     }
+
+    @Test
+    void aSoleHolderReScrollsWhenTheHostResetTheBankOffset() {
+        LauncherFake f = world();
+        HostOperation a = operation(f);
+        assertTrue(enter(f, a, 16, false, false)[0]);
+        assertEquals(16, f.bankOffset);
+        f.bankOffset = 0;
+        boolean[] moved = new boolean[1];
+        lease(f).move(a, 16, () -> moved[0] = true);
+        settle(f, () -> moved[0]);
+        assertTrue(moved[0]);
+        assertEquals(16, f.bankOffset);
+    }
 }

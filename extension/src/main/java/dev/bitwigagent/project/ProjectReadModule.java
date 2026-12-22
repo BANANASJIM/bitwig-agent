@@ -165,7 +165,7 @@ public final class ProjectReadModule implements HostModule {
         }
 
         void start() {
-            long wait = Math.max(0, scheduler.deadlineUntil(op) - scheduler.now());
+            long wait = Math.max(0, scheduler.remaining(scheduler.deadlineUntil(op)));
             scheduler.post(this::expire, (wait + 999_999) / 1_000_000);
             read(
                     "tracks.list",
@@ -358,7 +358,7 @@ public final class ProjectReadModule implements HostModule {
         }
 
         private void issue(JsonObject entry, String method, JsonObject params, Lane lane, Consumer<JsonObject> then) {
-            if (scheduler.now() >= scheduler.deadlineUntil(op)) {
+            if (scheduler.expired(scheduler.deadlineUntil(op))) {
                 settle(entry, null, Errors.notApplied(Reason.DEADLINE, DEADLINE_MESSAGE), lane, then);
                 return;
             }

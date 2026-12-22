@@ -613,6 +613,21 @@ public final class SceneModuleTest {
     }
 
     @Test
+    void aSceneSetAfterResetScrollOnDeleteReScrollsAndApplies() {
+        LauncherFake f = world(33);
+        f.resetScrollOnDelete = true;
+        f.sceneNames[16] = "Keep";
+        f.sceneNames[17] = "Remove";
+        JsonObject deleted = f.call("scenes.delete", params("target", f.scene(17)));
+        assertEquals("applied", outcome(deleted));
+        assertEquals(0, f.bankOffset);
+        JsonObject renamed = f.call("scenes.set", params("target", f.scene(16), "name", "Renamed"));
+        assertEquals("applied", outcome(renamed));
+        assertEquals("Renamed", f.sceneNames[16]);
+        assertEquals(16, f.bankOffset);
+    }
+
+    @Test
     void aWriteFacingAnotherHeldWindowIsBusy() {
         LauncherFake f = world(40);
         holdWindow(f, 0);

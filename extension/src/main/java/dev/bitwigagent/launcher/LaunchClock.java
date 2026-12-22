@@ -100,7 +100,7 @@ public final class LaunchClock {
         requireAhead(at, latest);
         double wait = Math.max(0, at + step / 2 - position());
         long waitNanos = (long) (TimeUnit.MINUTES.toNanos(1) * wait / number("tempo"));
-        if (scheduler.now() + waitNanos + Scheduler.OBSERVE_WINDOW_NANOS > scheduler.deadlineUntil(op))
+        if (scheduler.remaining(scheduler.deadlineUntil(op)) < waitNanos + Scheduler.OBSERVE_WINDOW_NANOS)
             throw Errors.notApplied(
                     Reason.DEADLINE,
                     "at " + at + " is about " + TimeUnit.NANOSECONDS.toMillis(waitNanos)

@@ -167,4 +167,21 @@ public final class DialogsTest {
         assertTrue(delivered[0]);
         assertEquals(FakeDialogs.TEMPO.json(), unknown.get("dialog"));
     }
+
+    @Test
+    void annotateBindsLazilyThroughCheckedPortOnFirstUnknownWrite() {
+        fake.shown = FakeDialogs.TEMPO;
+        Dialogs checked = new Dialogs(f.services.scheduler, op -> {
+            f.services.scheduler.check(op);
+            return fake;
+        });
+        HostOperation op = new HostOperation(f.tasks.after(5000));
+        op.witness = checked::annotate;
+        op.markDispatched();
+        op.fail(Errors.of(Reason.NOT_OBSERVED, "not observed", true));
+        f.drain();
+        JsonObject result = op.result.join();
+        assertEquals("unknown", result.get("outcome").getAsString());
+        assertEquals(FakeDialogs.TEMPO.json(), result.get("dialog"));
+    }
 }

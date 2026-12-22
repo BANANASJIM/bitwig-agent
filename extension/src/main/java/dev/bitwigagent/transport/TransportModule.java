@@ -325,7 +325,7 @@ public final class TransportModule implements HostModule {
         scheduler.poll(
                 request.op,
                 request.until,
-                () -> scheduler.now() < request.until
+                () -> !scheduler.expired(request.until)
                         && verified("playing", request.p.get("playing"), request.writes.get("playing")),
                 () -> writeRemaining(request),
                 () -> finish(request, null));

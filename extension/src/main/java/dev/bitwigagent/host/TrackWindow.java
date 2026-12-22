@@ -152,6 +152,10 @@ public final class TrackWindow {
         scenes.scrollPosition().set(offset);
     }
 
+    public void clearScrollTarget() {
+        scrollTarget = -1;
+    }
+
     /** The first scene of the window that shows scene {@code index}, kept inside the scene list. */
     public int sceneWindowFor(int index) {
         return Math.min(index - index % SCENES, Math.max(0, sceneCount() - SCENES));

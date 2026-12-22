@@ -317,6 +317,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     input.text,
                     expect,
                     true,
+                    () -> {},
                     safety ->
                             new NativeParameterPort(chains, scheduler, op, owner, walk -> walk.parameter(ref), safety));
         else chains.run(op, owner, walk -> write(walk, ref, bare(walk, ref, input), input.bare, expect, true));
@@ -334,14 +335,17 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         ParameterState shown = source.parameter(ref.get("id").getAsString());
         observeDisplay(op, source, shown, reported -> {
             if (input.form == ValueInput.Form.DISPLAY) {
-                if (!reported)
+                if (!reported) {
+                    releaseDisplays(op, source);
                     throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+                }
                 solve(
                         op,
                         ref,
                         input.text,
                         expect,
                         false,
+                        () -> releaseDisplays(op, source),
                         safety ->
                                 new NativeParameterPort(
                                         chains, scheduler, op, owner, walk -> walk.parameter(ref), safety) {
@@ -428,7 +432,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         String[] last = {before};
         scheduler.poll(
                 op,
-                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                Scheduler.earlier(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> {
                     if (shown.displaySequence > seen[0]) {
                         seen[0] = shown.displaySequence;
@@ -585,9 +589,16 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             String text,
             JsonObject expect,
             boolean stepped,
+            Runnable release,
             Function<Runnable, NativeParameterPort> ports) {
         DisplayScale.Quantity wanted = DisplayScale.quantity(text);
-        Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
+        Runnable safety;
+        try {
+            safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
+        } catch (RuntimeException error) {
+            release.run();
+            throw error;
+        }
         NativeParameterPort port = ports.apply(safety);
         chains.async(
                 op,
@@ -602,24 +613,25 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                         throw DisplaySolver.unsupportedUnit(unparsed(text), port.value(), port.display());
                     scheduler.schedule(
                             op,
-                            () -> new DisplaySolver(
-                                            scheduler,
-                                            op,
-                                            port,
-                                            wanted,
-                                            outcome -> finishSolve(
-                                                    op,
-                                                    ref,
-                                                    text,
-                                                    wanted,
-                                                    port.observed(),
-                                                    outcome,
-                                                    Verification.NATIVE_READBACK,
-                                                    port::provenance))
+                            () -> new DisplaySolver(scheduler, op, port, wanted, outcome -> {
+                                        release.run();
+                                        finishSolve(
+                                                op,
+                                                ref,
+                                                text,
+                                                wanted,
+                                                port.observed(),
+                                                outcome,
+                                                Verification.NATIVE_READBACK,
+                                                port::provenance);
+                                    })
                                     .start(),
                             0);
                 },
-                op::fail);
+                error -> {
+                    release.run();
+                    op.fail(error);
+                });
     }
 
     private static String unparsed(String text) {
@@ -767,7 +779,10 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     parameter.display == null ? null : new JsonPrimitive(parameter.display));
         Runnable safety = transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED);
         observeDisplay(op, source, parameter, shown -> {
-            if (!shown) throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+            if (!shown) {
+                releaseDisplays(op, source);
+                throw Errors.notApplied(Reason.NOT_READY, "The host did not report this parameter's display.");
+            }
             DisplaySolver.Port port = new DisplaySolver.Port() {
                 @Override
                 public long valueSeq() {
@@ -801,20 +816,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
                     snapshot.require(op);
                 }
             };
-            new DisplaySolver(
-                            scheduler,
-                            op,
-                            port,
-                            wanted,
-                            outcome -> finishSolve(
-                                    op,
-                                    ref,
-                                    text,
-                                    wanted,
-                                    parameter.value,
-                                    outcome,
-                                    Verification.API_READBACK,
-                                    r -> {}))
+            new DisplaySolver(scheduler, op, port, wanted, outcome -> {
+                        releaseDisplays(op, source);
+                        finishSolve(
+                                op, ref, text, wanted, parameter.value, outcome, Verification.API_READBACK, r -> {});
+                    })
                     .start();
         });
     }

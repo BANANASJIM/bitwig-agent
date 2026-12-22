@@ -179,7 +179,7 @@ public final class ContextModule implements HostModule {
 
     /** A window that cannot be reached before the deadline leaves cursorClip null instead of failing the read. */
     private void scan(HostOperation op, JsonObject out, int t, List<Integer> visit, int i, long until) {
-        if (i == visit.size() || scheduler.now() >= until) {
+        if (i == visit.size() || scheduler.expired(until)) {
             op.result.complete(out);
             return;
         }
