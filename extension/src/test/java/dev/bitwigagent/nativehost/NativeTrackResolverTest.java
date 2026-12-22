@@ -110,6 +110,8 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeArrangerAccess) ports.arranger().get(op)).follow(),
                 "the automation clips that follow an arranger clip bind on first use");
+        assertNotNull(((NativeArrangerAccess) ports.arranger().get(op)).seed());
+        assertNotNull(((NativeLauncherSettingsAccess) ports.launcherSettings().get(op)).seed());
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(

@@ -79,6 +79,12 @@ public final class ClipEditTest {
                 params("target", ref, "launchMode", ""),
                 params("target", ref, "launchQuantization", 1),
                 params("target", ref, "useLoopStartAsQuantizationReference", "yes"),
+                params("target", ref, "seed", 0),
+                params("target", ref, "seed", 2147483648L),
+                params("target", ref, "seed", -2147483649L),
+                params("target", ref, "seed", 1.5),
+                params("target", ref, "seed", "42"),
+                params("target", ref, "seed", true),
                 params("target", ref, "force", true))) assertRpcError("invalid_params", f.start("clips.set", bad));
         for (String[] ok : List.of(new String[] {"name", "a".repeat(128)}, new String[] {"color", "#aB09fF"})) {
             LauncherFake fresh = riff();
@@ -382,6 +388,42 @@ public final class ClipEditTest {
         assertEquals("applied", renamed.get("outcome").getAsString(), "a rename needs no stopped transport");
     }
 
+    @Test
+    void seedIsWrittenAndReadBackOnLauncherClipsWithoutCursorSelection() {
+        LauncherFake f = riff();
+        f.selected = 5;
+        JsonObject fixed = f.call("clips.set", set(f, "seed", 42));
+        assertEquals("applied", fixed.get("outcome").getAsString());
+        assertEquals("applied", outcomeOf(fixed, "seed"));
+        assertEquals(5, f.selected);
+        assertEquals(1, f.settings.writes);
+        JsonObject read = f.call("clips.get", params("target", f.clip(0)));
+        assertEquals(42, read.get("seed").getAsInt());
+
+        JsonObject same = f.call("clips.set", set(f, "seed", 42));
+        assertEquals("already_matched", same.get("outcome").getAsString());
+        assertEquals(1, f.settings.writes);
+
+        JsonObject negative = f.call("clips.set", set(f, "seed", Integer.MIN_VALUE));
+        assertEquals("applied", negative.get("outcome").getAsString());
+        assertEquals(
+                Integer.MIN_VALUE,
+                f.call("clips.get", params("target", f.clip(0))).get("seed").getAsInt());
+
+        JsonObject resetParams = params("target", f.clip(0));
+        resetParams.add("seed", JsonNull.INSTANCE);
+        JsonObject cleared = f.call("clips.set", resetParams);
+        assertEquals("applied", cleared.get("outcome").getAsString());
+        assertTrue(f.call("clips.get", params("target", f.clip(0))).get("seed").isJsonNull());
+
+        JsonObject alreadyRandom = f.call("clips.set", resetParams);
+        assertEquals("already_matched", alreadyRandom.get("outcome").getAsString());
+
+        f.base.transport.live("isPlaying", () -> true);
+        f.base.transport.child("isPlaying").emit(true);
+        assertRpcError("unsafe_state", f.startAndDrain("clips.set", set(f, "seed", 7)));
+    }
+
     // ---- Next Action, native settings ----
 
     private static JsonObject nextAction(LauncherFake f) {
@@ -486,13 +528,14 @@ public final class ClipEditTest {
                         loop(8),
                         "launchMode",
                         "gate",
+                        "seed",
+                        99,
                         "nextAction",
                         "stop"));
         assertEquals("applied", r.get("outcome").getAsString());
         assertEquals(
-                List.of("nextAction", "launchMode", "name", "color", "loop"),
-                List.copyOf(r.getAsJsonObject("fields").keySet()),
-                "the order is next action, launch, clip");
+                List.of("nextAction", "seed", "launchMode", "name", "color", "loop"),
+                List.copyOf(r.getAsJsonObject("fields").keySet()));
         assertEquals("Verse", f.slots[0].name);
         assertEquals(8, f.slots[0].length);
         assertEquals("gate", f.launchMode);
@@ -626,6 +669,32 @@ public final class ClipEditTest {
         assertEquals(arrangerRef(f, 8, "Bridge"), renamed.getAsJsonObject("ref"));
         assertEquals(
                 List.of("name"), List.copyOf(renamed.getAsJsonObject("fields").keySet()));
+    }
+
+    @Test
+    void anArrangerClipSeedIsSetRenamedAndResetToRandom() {
+        LauncherFake f = lane();
+        JsonObject ref = arrangerRef(f, 8, "Verse");
+        assertRpcError("invalid_params", f.start("clips.set", params("target", ref, "seed", 0)));
+
+        JsonObject combined = f.call("clips.set", params("target", ref, "name", "Chorus", "seed", -12345));
+        assertEquals("applied", combined.get("outcome").getAsString());
+        assertEquals("applied", outcomeOf(combined, "name"));
+        assertEquals("applied", outcomeOf(combined, "seed"));
+        assertEquals(-12345, f.lane.seeds.get(0).getAsInt());
+        JsonObject nextRef = combined.getAsJsonObject("ref");
+        assertEquals(arrangerRef(f, 8, "Chorus"), nextRef);
+
+        JsonObject same = f.call("clips.set", params("target", nextRef, "seed", -12345));
+        assertEquals("already_matched", same.get("outcome").getAsString());
+        assertEquals("already_matched", outcomeOf(same, "seed"));
+
+        JsonObject reset = params("target", nextRef);
+        reset.add("seed", JsonNull.INSTANCE);
+        JsonObject cleared = f.call("clips.set", reset);
+        assertEquals("applied", cleared.get("outcome").getAsString());
+        assertEquals("applied", outcomeOf(cleared, "seed"));
+        assertTrue(f.lane.seeds.get(0).isJsonNull());
     }
 
     @Test

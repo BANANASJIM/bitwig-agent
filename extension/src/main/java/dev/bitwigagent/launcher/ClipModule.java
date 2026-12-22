@@ -56,7 +56,8 @@ public final class ClipModule implements HostModule {
             "clips.gain",
             "clips.split",
             "clips.consolidate");
-    static final List<String> NEXT_ACTION = LauncherSettingsModule.WRITE_ORDER;
+    static final List<String> NEXT_ACTION = LauncherSettingsModule.NEXT_ACTION;
+    static final List<String> NATIVE_SETTINGS = LauncherSettingsModule.WRITE_ORDER;
     static final List<String> LAUNCH_FIELDS =
             List.of("launchQuantization", "launchMode", "useLoopStartAsQuantizationReference");
     /** The clip's own groove settings (Inspector: Shuffle on/off, Accent amount), through the cursor clip. */
@@ -331,6 +332,7 @@ public final class ClipModule implements HostModule {
         edits.put("length", "resize");
         edits.put("name", "rename");
         edits.put("muted", "mute");
+        edits.put("seed", "seed");
         return Collections.unmodifiableMap(edits);
     }
 
@@ -355,6 +357,9 @@ public final class ClipModule implements HostModule {
                                 + " clip");
         if (!arranger && p.has("loop") && !p.getAsJsonObject("loop").keySet().equals(Set.of("length")))
             throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, "a launcher clip takes loop:{length}");
+        if (p.has("seed") && !p.get("seed").isJsonNull() && p.get("seed").getAsInt() == 0)
+            throw Errors.invalid(
+                    "seed 0 is Bitwig's Random (unset) sentinel; pass null for Random or a nonzero 32-bit integer for a fixed seed");
         if (p.keySet().stream()
                 .allMatch(key -> Set.of("target", "expect", "timeoutMs").contains(key)))
             throw Errors.invalid("supply at least one clip setting");
@@ -983,16 +988,16 @@ public final class ClipModule implements HostModule {
         Runnable[] next = new Runnable[1];
         next[0] = () -> {
             String key = keys.poll();
+            JsonObject current = last[0] == null ? ref : last[0].getAsJsonObject("ref");
             if (key == null) {
-                JsonElement current = last[0] == null ? ref : last[0].get("ref");
                 if (order.size() == fields.size()) finishSet(op, fields, order, current, null, nativeEvidence(last[0]));
-                else timing(op, current.getAsJsonObject(), p, expect, fields, order);
+                else timing(op, current, p, expect, fields, order);
                 return;
             }
             JsonObject args = new JsonObject();
             args.add(key, p.get(key));
             if (expect != null && fields.size() == 0) args.add("expect", expect);
-            arranger.edit(op, ref, ARRANGER_EDITS.get(key), args, result -> {
+            arranger.edit(op, current, ARRANGER_EDITS.get(key), args, result -> {
                 last[0] = result;
                 JsonObject clip = result.getAsJsonObject("clip");
                 fields.add(
@@ -1046,24 +1051,24 @@ public final class ClipModule implements HostModule {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
             LauncherState.requireContent(target.slot);
-            boolean nextAction = NEXT_ACTION.stream().anyMatch(p::has),
+            boolean nativeSettings = NATIVE_SETTINGS.stream().anyMatch(p::has),
                     launch = LAUNCH_FIELDS.stream().anyMatch(p::has);
             boolean cursor = launch || CURSOR_FIELDS.stream().anyMatch(p::has);
             state.requireResolved(target.id(), target.scene());
-            if (nextAction) state.lock.requireNoCursorOperation();
+            if (nativeSettings) state.lock.requireNoCursorOperation();
             if (cursor) state.acquire(op);
-            // Options are the host's own list; reject before the selection moves.
             for (String key : List.of("launchQuantization", "launchMode"))
                 if (p.has(key))
                     EnumOptions.require(
                             key,
                             key.equals("launchMode") ? state.clip.launchMode() : state.clip.launchQuantization(),
                             p.get(key).getAsString());
-            Runnable safety = nextAction || launch ? transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED) : null;
+            Runnable safety =
+                    nativeSettings || launch ? transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED) : null;
             checkExpect(op, target, p.has("expect") ? p.getAsJsonObject("expect") : null, () -> {
                 JsonObject fields = new JsonObject(), changes = new JsonObject();
                 JsonObject[] settingsEvidence = new JsonObject[1];
-                for (String key : NEXT_ACTION) if (p.has(key)) changes.add(key, p.get(key));
+                for (String key : NATIVE_SETTINGS) if (p.has(key)) changes.add(key, p.get(key));
                 List<String> order = setOrder(p);
                 Runnable finish = () -> finishSet(
                         op,
@@ -1083,7 +1088,7 @@ public final class ClipModule implements HostModule {
                                 state.until(op),
                                 (o, t, end, w) -> cursorSteps(o, t, p, safety, fields, finish));
                 };
-                if (!nextAction) {
+                if (!nativeSettings) {
                     runCursor.run();
                     return;
                 }
@@ -1100,7 +1105,7 @@ public final class ClipModule implements HostModule {
 
     private static List<String> setOrder(JsonObject p) {
         List<String> order = new ArrayList<>();
-        for (String key : NEXT_ACTION) if (p.has(key)) order.add(key);
+        for (String key : NATIVE_SETTINGS) if (p.has(key)) order.add(key);
         for (String key : LAUNCH_FIELDS) if (p.has(key)) order.add(key);
         for (String key : CURSOR_FIELDS) if (p.has(key)) order.add(key);
         return order;

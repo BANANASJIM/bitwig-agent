@@ -18,6 +18,7 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
     private final NativeLauncherClip launcher;
     private final Method actionString;
     private final NativeClipTiming clipTiming;
+    private final NativeClipSeed seed;
     private final Map<String, Method> getters = new LinkedHashMap<>(), setters = new LinkedHashMap<>();
     private final Map<String, Object> actions = new LinkedHashMap<>();
 
@@ -25,6 +26,7 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
         this.a = a;
         launcher = new NativeLauncherClip(a);
         clipTiming = new NativeClipTiming(a);
+        seed = new NativeClipSeed(a);
         Class<?> action = a.type("clip.followAction");
         bind("nextAction", "clip.launch.nextAction", "clip.launch.setNextAction", action);
         bind("nextActionEnabled", "clip.launch.nextActionEnabled", "clip.launch.setNextActionEnabled", boolean.class);
@@ -50,6 +52,10 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
         setters.put(field, a.exactMethod(set, void.class, false, type));
     }
 
+    Object seed() {
+        return seed.bind();
+    }
+
     @Override
     public void execute(Runnable work) {
         a.execute(work);
@@ -64,6 +70,7 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
             Runnable check,
             Runnable beforeWrite) {
         NativeLauncherClip.Bound bound = launcher.clip(proxy, trackId, expectedName, check);
+        if (changes.has("seed")) seed.bind();
         Object value = bound.clip;
         Object timing = a.invoke(clipTiming.timing, value), loopRange = a.invoke(clipTiming.loop, timing);
         Map<String, Object> properties = new LinkedHashMap<>();
@@ -82,7 +89,9 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
             if (!LauncherSettingsModule.matches(original, requested)) {
                 guard.run();
                 beforeWrite.run();
-                {
+                if (key.equals("seed")) {
+                    seed.write(value, NativeClipSeed.wireToNative(requested));
+                } else {
                     Object input;
                     if (key.equals("nextAction")) input = actions.get(requested.getAsString());
                     else if (key.equals("nextActionLoopCount")) input = Integer.valueOf(requested.getAsInt());
@@ -131,6 +140,7 @@ public final class NativeLauncherSettingsAccess implements LauncherSettingsModul
             else if (v instanceof Boolean) r.addProperty(e.getKey(), (Boolean) v);
             else r.addProperty(e.getKey(), (Number) v);
         }
+        if (seed.available()) r.add("seed", seed.read(value));
         return r;
     }
 }

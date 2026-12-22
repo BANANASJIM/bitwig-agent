@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `clips.set` takes `seed` (nonzero 32-bit signed integer for a deterministic note-operator PRNG seed, or `null` for Random; `0` is refused) on both launcher and arranger clips, read back natively by `clips.get` and `arranger.list` (omitted where the host lacks the seed binding) (#424).
+
 ### Changed
 
 - `chains.list` now lists direct slot chains on non-layered devices (such as Multiband FX-2/FX-3 band chains, Mid-Side/Stereo Split, Chain, and device FX slots) with `null` mixer fields, so `devices.*` and `parameters.*` can inspect and edit devices inside them; `chains.set` and `chains.insert` continue to return `unsupported_scope` for slot chains (#425).
