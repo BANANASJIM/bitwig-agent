@@ -1057,3 +1057,15 @@ def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pyte
                 seen.clear()
                 target_fn(**escaped)
                 assert seen == [(name, example)]
+
+
+def test_close_runner_safe_inside_active_event_loop():
+    runner = asyncio.Runner()
+    loop = runner.get_loop()
+
+    async def inside_other_loop() -> None:
+        py_frontend._close_runner(runner)
+        assert asyncio.get_running_loop() is not loop
+
+    asyncio.run(inside_other_loop())
+    assert loop.is_closed()

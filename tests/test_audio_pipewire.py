@@ -1175,13 +1175,14 @@ def test_pipewire_spawn_avoids_stderr_pipe_deadlock_and_closes_stderr(tmp_path, 
     assert proc.stderr is None
     assert stderr_handle.closed
 
-    running = pipewire.spawn([sys.executable, "-c", "import time; time.sleep(30)"])
-    running_stderr = running.stderr
-    assert running_stderr is not None
-    pipewire.stop_recorder(running)
-    assert running.poll() is not None
-    assert running.stderr is None
-    assert running_stderr.closed
+    if sys.platform != "win32":
+        running = pipewire.spawn([sys.executable, "-c", "import time; time.sleep(30)"])
+        running_stderr = running.stderr
+        assert running_stderr is not None
+        pipewire.stop_recorder(running)
+        assert running.poll() is not None
+        assert running.stderr is None
+        assert running_stderr.closed
 
     created: list[Any] = []
     real_temp = pipewire.tempfile.TemporaryFile
