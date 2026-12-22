@@ -81,30 +81,55 @@ def _saved_target(target: object) -> bool:
     return bool(node and port and node != SINK and not any(c in target for c in "\0\r\n"))
 
 
-def load_state() -> dict[str, list[str]]:
+def _read_state() -> dict[str, Any] | None:
     path = state_path()
     try:
-        previous = load_json(path.read_text(encoding="utf-8"))["previous"]
+        state = load_json(path.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or "previous" not in state:
+            raise KeyError("previous")
     except FileNotFoundError:
-        return {}
+        return None
     except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         raise bridge_error("unsafe_state", f"Cannot read the saved PipeWire route. Inspect {path}.") from exc
+    return state
+
+
+def load_state() -> dict[str, list[str]]:
+    state = _read_state()
+    if state is None:
+        return {}
+    previous = state["previous"]
     if not isinstance(previous, dict) or any(
         out not in OUT_PORTS or not isinstance(targets, list) or not targets or not all(map(_saved_target, targets))
         for out, targets in previous.items()
     ):
-        raise bridge_error("unsafe_state", f"Invalid saved PipeWire route. Inspect {path} before changing links.")
+        raise bridge_error(
+            "unsafe_state", f"Invalid saved PipeWire route. Inspect {state_path()} before changing links."
+        )
     return previous
 
 
-def save_state(previous: dict[str, list[str]]) -> None:
+def load_sink_module() -> int | None:
+    """The pactl module index of the null sink that mode=silent created, or None (no state, or the sink was there)."""
+    state = _read_state()
+    module = None if state is None else state.get("sinkModule")
+    if module is not None and (not isinstance(module, int) or isinstance(module, bool) or module < 0):
+        raise bridge_error("unsafe_state", f"Invalid saved sink module. Inspect {state_path()} before changing links.")
+    return module
+
+
+def save_state(previous: dict[str, list[str]], sink_module: int | None = None) -> None:
+    """Write the saved route; with no route and no pending sink module the file is removed."""
     path = state_path()
-    if not previous:
+    if not previous and sink_module is None:
         path.unlink(missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    state: dict[str, Any] = {"previous": previous}
+    if sink_module is not None:
+        state["sinkModule"] = sink_module
     with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as handle:
-        json.dump({"previous": previous}, handle)
+        json.dump(state, handle)
     os.replace(handle.name, path)
 
 
@@ -133,21 +158,77 @@ def current_links() -> list[tuple[str, str]]:
     return parse_links(out)
 
 
+def _lists_sink(text: str) -> bool:
+    """Whether `pactl list short sinks` output names the bwtest sink."""
+    return any(len(cols := line.split("\t")) > 1 and cols[1] == SINK for line in text.splitlines())
+
+
 def sink_exists() -> bool:
     code, out, _ = run(["pactl", "list", "short", "sinks"])
-    return code == 0 and any(len(cols := line.split("\t")) > 1 and cols[1] == SINK for line in out.splitlines())
+    return code == 0 and _lists_sink(out)
 
 
-def ensure_sink() -> bool:
-    """Create the null sink if absent; True when this call created it."""
+def ensure_sink() -> tuple[bool, int | None]:
+    """Create the null sink if absent: (created by this call, its pactl module index if pactl printed one)."""
     if sink_exists():
-        return False
-    code, _, err = run(
+        return False, None
+    code, out, err = run(
         ["pactl", "load-module", "module-null-sink", f"sink_name={SINK}", f"sink_properties=device.description={SINK}"]
     )
     if code != 0:
         raise bridge_error("job_failed", f"Cannot create the {SINK} null sink: {err.strip() or code}")
-    return True
+    index = out.strip()
+    return True, int(index) if index.isdigit() else None
+
+
+def _names_own_sink(modules: str, index: int) -> bool:
+    """Whether `pactl list short modules` output still has `index` as the bwtest null sink.
+
+    An index can be reused after a PipeWire restart, so the module name and sink_name must match too.
+    """
+    for line in modules.splitlines():
+        number, _, rest = line.partition("\t")
+        name, _, arguments = rest.partition("\t")
+        if number == str(index) and name == "module-null-sink":
+            return f"sink_name={SINK}" in arguments.split()
+    return False
+
+
+REMOVED, ABSENT, KEPT = "removed", "absent", "kept"
+
+
+def remove_own_sink(index: int | None) -> str:
+    """Unload the null sink mode=silent created, once nothing links to it.
+
+    Returns REMOVED (unloaded, and a successful listing no longer shows it), ABSENT (no saved index, or the index
+    no longer names the bwtest null sink: nothing left to clean up) or KEPT (still linked, or a pactl/pw-link call
+    failed or timed out: the caller keeps the index so a later restore can retry). A sink that existed before
+    mode=silent has no saved index. The links are already restored when this runs, so no failure here turns a
+    restore into an unknown outcome.
+    """
+    if index is None:
+        return ABSENT
+    try:
+        code, out, _ = run(["pactl", "list", "short", "modules"])
+        if code != 0:
+            return KEPT
+        if not _names_own_sink(out, index):
+            return ABSENT
+        return REMOVED if _unload_when_unused(index) else KEPT
+    except BridgeError:
+        return KEPT
+
+
+def _unload_when_unused(index: int) -> bool:
+    """Unload module `index` when no link touches a bwtest port; True once a successful listing no longer shows it."""
+    code, out, _ = run(["pw-link", "-l"])
+    if code != 0 or any(p.startswith(f"{SINK}:") for link in all_links(out) for p in link):
+        return False
+    code, _, _ = run(["pactl", "unload-module", str(index)])
+    if code != 0:
+        return False
+    code, out, _ = run(["pactl", "list", "short", "sinks"])
+    return code == 0 and not _lists_sink(out)
 
 
 _INSPECT_ROUTE = "Inspect the links with audio.route mode=status before another change."
@@ -200,17 +281,20 @@ def _read_back(confirmed: bool, moved: bool, mode: str) -> dict[str, Any]:
     }
 
 
-def _route_silent(links: list[tuple[str, str]], saved: dict[str, list[str]]) -> dict[str, Any]:
+def _route_silent(
+    links: list[tuple[str, str]], saved: dict[str, list[str]], saved_module: int | None
+) -> dict[str, Any]:
     if not links and not saved:
         raise bridge_error("not_ready", f"No '{NODE}' output links in PipeWire; is Bitwig running and playing out?")
     if any(not _saved_target(target) for _, target in links if not target.startswith(f"{SINK}:")):
         raise bridge_error("unsafe_state", "Cannot safely restore a current PipeWire target. Inspect pw-link -l.")
-    created = ensure_sink()
+    created, module = ensure_sink()
     previous = {k: list(v) for k, v in saved.items()}
     for out, target in links:
         if not target.startswith(f"{SINK}:") and target not in previous.setdefault(out, []):
             previous[out].append(target)
-    save_state(previous)  # persist before touching any link so restore can always undo
+    # persist before touching any link so restore can always undo; keep the index of a sink silent created
+    save_state(previous, module if created else saved_module)
     moved = created
     for out, target in links:
         if not target.startswith(f"{SINK}:"):
@@ -231,12 +315,20 @@ def _route_silent(links: list[tuple[str, str]], saved: dict[str, list[str]]) -> 
     }
 
 
-def _route_restore(links: list[tuple[str, str]], saved: dict[str, list[str]]) -> dict[str, Any]:
+def _route_restore(
+    links: list[tuple[str, str]], saved: dict[str, list[str]], saved_module: int | None
+) -> dict[str, Any]:
     if not saved:
+        # links unchanged; a sink an earlier restore could not unload is retried here
+        cleanup = remove_own_sink(saved_module) if saved_module is not None else ABSENT
+        if saved_module is not None:
+            save_state({}, saved_module if cleanup == KEPT else None)
         return {
-            "outcome": "already_matched",
+            "outcome": Outcome.APPLIED if cleanup == REMOVED else Outcome.ALREADY_MATCHED,
+            **({"verification": Verification.SYSTEM_READBACK} if cleanup == REMOVED else {}),
             "mode": "restore",
             "restored": [],
+            "sinkRemoved": cleanup == REMOVED,
             "note": "nothing saved; links unchanged",
             **describe(links),
         }
@@ -252,9 +344,17 @@ def _route_restore(links: list[tuple[str, str]], saved: dict[str, list[str]]) ->
             moved = True
     now = _verify_links(moved)
     confirmed = all((r["from"], r["to"]) in now for r in restored) and not any(t.startswith(f"{SINK}:") for _, t in now)
+    cleanup = ABSENT
     if confirmed:  # an unconfirmed restore keeps what it saved, so it can run again after inspection
-        save_state({})
-    return {**_read_back(confirmed, True, "restore"), "mode": "restore", "restored": restored, **describe(now)}
+        cleanup = remove_own_sink(saved_module)
+        save_state({}, saved_module if cleanup == KEPT else None)  # a sink still in use is retried later
+    return {
+        **_read_back(confirmed, True, "restore"),
+        "mode": "restore",
+        "restored": restored,
+        "sinkRemoved": cleanup == REMOVED,
+        **describe(now),
+    }
 
 
 async def route(bridge: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
@@ -265,13 +365,20 @@ def _route(args: dict[str, Any]) -> dict[str, Any]:
     mode = args["mode"]
     links = current_links()
     saved = load_state()
+    saved_module = load_sink_module()
     if mode == "silent" or (mode == "restore" and saved):
         bitwig_outputs()
     if mode == "status":
-        return {"mode": "status", **describe(links), "sinkExists": sink_exists(), "savedPrevious": saved}
+        return {
+            "mode": "status",
+            **describe(links),
+            "sinkExists": sink_exists(),
+            "savedPrevious": saved,
+            "savedSinkModule": saved_module,
+        }
     if mode == "silent":
-        return _route_silent(links, saved)
-    return _route_restore(links, saved)
+        return _route_silent(links, saved, saved_module)
+    return _route_restore(links, saved, saved_module)
 
 
 def bitwig_outputs() -> list[str]:

@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Changed
+
+- On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

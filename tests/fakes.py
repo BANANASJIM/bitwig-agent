@@ -731,6 +731,7 @@ class FakePW:
     def __init__(self, links, sink=False):
         self.links = set(links)
         self.sink = sink
+        self.module = 42  # the pactl module index of the bwtest null sink
         self.extra_outputs = ""
         self.calls = []
 
@@ -764,11 +765,24 @@ class FakePW:
                 return 1, "", "failed to link ports: File exists"
             self.links.add((args[1], args[2]))
             return 0, "", ""
+        if args[0] == "pactl":
+            return self.pactl(args)
+        raise AssertionError(args)
+
+    def pactl(self, args):
+        if args[:4] == ["pactl", "list", "short", "modules"]:
+            own = f"{self.module}\tmodule-null-sink\tsink_name=bwtest sink_properties=device.description=bwtest\n"
+            return 0, "3\tmodule-other\t\n" + (own if self.sink else ""), ""
         if args[:3] == ["pactl", "list", "short"]:
             return 0, ("7\tbwtest\tmodule\tfmt\tRUNNING\n" if self.sink else "1\tother\tm\tf\tIDLE\n"), ""
         if args[:2] == ["pactl", "load-module"]:
             self.sink = True
-            return 0, "42\n", ""
+            return 0, f"{self.module}\n", ""
+        if args[:2] == ["pactl", "unload-module"]:
+            if not self.sink or args[2] != str(self.module):
+                return 1, "", "Failed to unload module: Module not found"
+            self.sink = False
+            return 0, "", ""
         raise AssertionError(args)
 
 
