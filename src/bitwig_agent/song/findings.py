@@ -38,14 +38,9 @@ class Scope:
 
 @dataclass(frozen=True)
 class Reads:
-    """What a comparison needs beyond the view's records, each read once by the handler."""
-
-    clips: dict[str, list[Region]] = field(default_factory=dict)
-    """Per track name, its arranger clips (span, passes, content hash): where a note is placed and who may be an alias."""
+    clips: dict[str, list[Region]] | None = None
     lanes: dict[str, Lane] = field(default_factory=dict)
-    """The automation lanes by their parameter ref (as JSON): the points a lane's shape over some bars is measured from."""
     lookups: dict[str, Any] = field(default_factory=dict)
-    """What the handler read for suggestions (`catalog:<name>`, `parameters:<device ref>`): rows, or {unknown: reason}."""
 
 
 @dataclass
@@ -63,7 +58,8 @@ class Context:
     """Track names that cannot be compared (absent or shared by two tracks): already reported once."""
 
     def __post_init__(self) -> None:
-        self.clips: dict[str, list[Region]] = self.reads.clips
+        self.clips_known: bool = self.reads.clips is not None
+        self.clips: dict[str, list[Region]] = self.reads.clips or {}
         self.lanes: dict[str, Lane] = self.reads.lanes
         self.lookups: dict[str, Any] = self.reads.lookups
         song = self.view["song"]
@@ -74,10 +70,15 @@ class Context:
         self.gaps: list[tuple[str, float, float]] = [
             (g["track"], g["startBeat"], g["endBeat"]) for g in source["unknown"] if g.get("element") == "clipNotes"
         ]
-        for part in source.get("partialClips", []):  # a notes.get that answered complete:false
-            self.gaps += [
-                (part["track"], r.start, r.end) for r in self.clips.get(part["track"], []) if r.start == part["start"]
-            ]
+        for part in source.get("partialClips", []):
+            if self.clips_known:
+                self.gaps += [
+                    (part["track"], r.start, r.end)
+                    for r in self.clips.get(part["track"], [])
+                    if r.start == part["start"]
+                ]
+            else:
+                self.gaps.append((part["track"], float(part["start"]), float(song["endBeat"])))
 
     def tol(self, name: str) -> float:
         """A tolerance of the document; without one the comparison is exact."""

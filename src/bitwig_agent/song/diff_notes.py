@@ -276,10 +276,8 @@ def compare_note(
 def missing_notes(
     c: Context, ix: Index, where: tuple[str, int, str], want: list[dict[str, Any]], left: list[int]
 ) -> None:
-    """Each expected note with no match: placed through the passes of the clip under its beat, or, where no clip lies
-    under the bar, by one new clip that holds the whole list (the call carried by the first finding)."""
     track, bar, key = where
-    bar_free = not ix.place.covering(track, c.bar_start(bar), c.bar_start(bar) + c.beats_per_bar)
+    bar_free = c.clips_known and not ix.place.covering(track, c.bar_start(bar), c.bar_start(bar) + c.beats_per_bar)
     first: dict[str, Any] | None = None
     for i in left:
         found = finding(
@@ -291,20 +289,23 @@ def missing_notes(
             expected={k: want[i][k] for k in ("beat", "pitch", "duration", "velocity", "channel") if k in want[i]},
             refs={"track": c.track_rows(track)[0]["ref"]},
         )
-        placed = ix.place.locate(track, c.bar_start(bar) + want[i]["beat"], want[i]["duration"])
-        if isinstance(placed, tuple):
-            region, content = placed
-            call = suggest.call("notes.set", target=region.ref, notes=[new_note(want[i], round(content, 9))])
-            offer_edit(ix, found, [call], [(region, content)])
-        elif placed == NO_CLIP and bar_free and first is not None:
-            found["suggestedBy"] = first["id"]
-        elif placed == NO_CLIP and bar_free:
-            first = found
+        if not c.clips_known:
+            withhold(found, "scope unresolved: the clip's placement was not read")
         else:
-            withhold(
-                found,
-                f"not placed: {'a clip covers part of the bar but not this beat' if placed == NO_CLIP else placed}",
-            )
+            placed = ix.place.locate(track, c.bar_start(bar) + want[i]["beat"], want[i]["duration"])
+            if isinstance(placed, tuple):
+                region, content = placed
+                call = suggest.call("notes.set", target=region.ref, notes=[new_note(want[i], round(content, 9))])
+                offer_edit(ix, found, [call], [(region, content)])
+            elif placed == NO_CLIP and bar_free and first is not None:
+                found["suggestedBy"] = first["id"]
+            elif placed == NO_CLIP and bar_free:
+                first = found
+            else:
+                withhold(
+                    found,
+                    f"not placed: {'a clip covers part of the bar but not this beat' if placed == NO_CLIP else placed}",
+                )
         c.add(found)
     if first is not None:
         ref = c.track_rows(track)[0]["ref"]

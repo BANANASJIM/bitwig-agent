@@ -1,13 +1,13 @@
-"""The song.diff handler: one acquisition (the view's), the pure comparison, a page of findings."""
-
 from __future__ import annotations
 
 import json
 from dataclasses import replace
-from typing import Any
+from typing import Any, cast
 
 from bitwig_agent.analysis.paging import page
 from bitwig_agent.errors import BridgeError, bridge_error
+from bitwig_agent.project_analysis import acquire
+from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
 from bitwig_agent.song import diff, view
@@ -16,11 +16,11 @@ from bitwig_agent.song.constants import GRID_LEVEL, LEVELS, MIX_LEVEL, NOTES_LEV
 from bitwig_agent.song.findings import Reads, Scope
 from bitwig_agent.song.mix import ref_key
 
-ALL_NOTES = 100000  # the most song.view maxNotes takes: a cut view is reported unknown past the cut, never compared
+ALL_NOTES = 100000
+LEVEL_KEYS = ((GRID_LEVEL, "bars"), (NOTES_LEVEL, "notes"), (MIX_LEVEL, "mix"))
 
 
 def view_args(intent: dict[str, Any], args: dict[str, Any], levels: list[int]) -> dict[str, Any]:
-    """What the view needs to show for what the intent asks about (the deepest level with something to compare)."""
     level = (
         MIX_LEVEL
         if MIX_LEVEL in levels and "mix" in intent
@@ -34,9 +34,70 @@ def view_args(intent: dict[str, Any], args: dict[str, Any], levels: list[int]) -
     return {"level": level, "maxNotes": ALL_NOTES, **({"originBeat": origin} if origin is not None else {})}
 
 
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _valid_view(seen: Any) -> bool:
+    if not isinstance(seen, dict):
+        return False
+    level = seen.get("level")
+    if isinstance(level, bool) or level not in LEVELS:
+        return False
+    song, source = seen.get("song"), seen.get("source")
+    if not isinstance(song, dict) or not isinstance(source, dict):
+        return False
+    if not (
+        _number(song.get("originBeat"))
+        and _number(song.get("beatsPerBar"))
+        and _number(song.get("endBeat"))
+        and isinstance(song.get("key"), dict)
+        and isinstance(song["key"].get("declared"), dict)
+    ):
+        return False
+    if not (
+        isinstance(source.get("viewHash"), str)
+        and isinstance(source.get("complete"), bool)
+        and isinstance(source.get("unknown"), list)
+    ):
+        return False
+    tracks = seen.get("tracks")
+    return (
+        isinstance(seen.get("sections"), list)
+        and isinstance(seen.get("markers"), list)
+        and isinstance(tracks, list)
+        and all(
+            isinstance(t, dict) and isinstance(t.get("name"), str) and isinstance(t.get("ref"), dict) for t in tracks
+        )
+    )
+
+
+async def load_view_file(path: str, view_for: dict[str, Any]) -> dict[str, Any]:
+    seen = await acquire.load_json_file(path, "viewFile")
+    if not _valid_view(seen):
+        raise bridge_error("invalid_file", "viewFile is not a usable song.view result.")
+    need = view_for["level"]
+    if seen["level"] < need:
+        raise bridge_error("invalid_file", f"viewFile has level {seen['level']}, but this intent needs level {need}.")
+    for level, key in LEVEL_KEYS:
+        if need >= level and not isinstance(seen.get(key), list):
+            raise bridge_error("invalid_file", f"viewFile lacks the {key} array required for level {need}.")
+    if "originBeat" in view_for and seen["song"]["originBeat"] != view_for["originBeat"]:
+        raise bridge_error(
+            "invalid_params",
+            f"viewFile has originBeat {seen['song']['originBeat']}, but originBeat {view_for['originBeat']} was requested.",
+        )
+    return cast(dict[str, Any], seen)
+
+
+def _reads_of(song: Song) -> Reads:
+    return Reads(
+        {t.name: list(t.regions) for t in song.tracks},
+        {ref_key(lane.target): lane for lane in song.lanes or () if lane.target is not None},
+    )
+
+
 async def look_up(client: Any, wanted: set[str], timeout_ms: int) -> dict[str, Any]:
-    """The reads suggestions asked for: devices.catalog by name, parameters.list of a device ref. A read that fails is
-    {unknown: reason}: the finding then has no suggestion."""
     out: dict[str, Any] = {}
     for key in sorted(wanted):
         kind, _, what = key.partition(":")
@@ -60,9 +121,20 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     intent = args["intent"]
     levels = sorted(set(args.get("levels", LEVELS)))
     view_for = view_args(intent, args, levels)
-    reading = await view.read(client, timeout_ms, view_for["level"] >= MIX_LEVEL)
-    song = reading.song
-    seen = view.build(reading, view_for)
+    if "viewFile" in args:
+        seen = await load_view_file(args["viewFile"], view_for)
+        reads = Reads()
+        lookup_client: Any = acquire.Saved([])
+    elif "file" in args:
+        reading, saved = await view.read_file(args["file"], timeout_ms, view_for["level"] >= MIX_LEVEL)
+        seen = view.build(reading, view_for)
+        reads = _reads_of(reading.song)
+        lookup_client = saved
+    else:
+        reading = await view.read(client, timeout_ms, view_for["level"] >= MIX_LEVEL)
+        seen = view.build(reading, view_for)
+        reads = _reads_of(reading.song)
+        lookup_client = client
     names = [t["name"] for t in seen["tracks"]]
     absent = [n for n in args.get("tracks", []) if n not in names]
     if absent:
@@ -72,15 +144,11 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         view.parse_bars(args["bars"]) if "bars" in args else None,
         frozenset(args["tracks"]) if "tracks" in args else None,
     )
-    reads = Reads(
-        {t.name: list(t.regions) for t in song.tracks},
-        {ref_key(lane.target): lane for lane in song.lanes or () if lane.target is not None},
-    )
     lookups: dict[str, Any] = {}
     try:
         done, wanted = diff.diff(intent, seen, scope, reads)
         if wanted:
-            lookups = await look_up(client, wanted, timeout_ms)
+            lookups = await look_up(lookup_client, wanted, timeout_ms)
             done, _ = diff.diff(intent, seen, scope, replace(reads, lookups=lookups))
     except ChordError as exc:
         raise bridge_error("invalid_params", str(exc)) from exc
