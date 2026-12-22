@@ -26,7 +26,7 @@ from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
-from bitwig_agent.core.serialize import load_json
+from bitwig_agent.core.serialize import canonical_key, is_number, load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
     Channel,
@@ -384,11 +384,10 @@ async def _track(
         if read.get("complete") is False:
             tally.partial.append({"track": name, "clip": clip.get("name"), "start": clip["start"], "ref": clip["ref"]})
         notes += placed(clip, read.get("notes", []))
-        slots[json.dumps(clip["ref"], sort_keys=True)] = tuple(
-            (float(n["beat"]), int(n["pitch"])) for n in read.get("notes", [])
-        )
-        contents[json.dumps(clip["ref"], sort_keys=True)] = hashlib.sha256(
-            json.dumps(sorted(json.dumps(n, sort_keys=True) for n in read.get("notes", []))).encode()
+        key = canonical_key(clip["ref"])
+        slots[key] = tuple((float(n["beat"]), int(n["pitch"])) for n in read.get("notes", []))
+        contents[key] = hashlib.sha256(
+            json.dumps(sorted(canonical_key(n) for n in read.get("notes", []))).encode()
         ).hexdigest()
     drums = False
     if notes:
@@ -404,8 +403,8 @@ async def _track(
             float(c["start"]) + float(c["length"]),
             c["ref"],
             tuple(segments(c)) if c.get("kind") == "instrument" else (),
-            slots.get(json.dumps(c["ref"], sort_keys=True), ()),
-            contents.get(json.dumps(c["ref"], sort_keys=True)),
+            slots.get(canonical_key(c["ref"]), ()),
+            contents.get(canonical_key(c["ref"])),
         )
         for c in clips
     )
@@ -422,16 +421,12 @@ NOTE_FIELDS = ("beat", "duration", "pitch", "velocity")
 
 
 def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
-    return method, json.dumps(params.get("target"), sort_keys=True)
+    return method, canonical_key(params.get("target"))
 
 
 class _NoHost:
     async def call(self, method: str, _params: dict[str, Any], _timeout_ms: int) -> dict[str, Any]:
         raise bridge_error("limit_reached", f"{method} was left out of the saved page")
-
-
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def snapshot_defect(method: str, result: Any) -> str | None:
@@ -442,7 +437,7 @@ def snapshot_defect(method: str, result: Any) -> str | None:
         return None
     if not isinstance(result.get("complete", True), bool):
         return "complete is not a boolean"
-    if not all(isinstance(n, dict) and all(_number(n.get(f)) for f in NOTE_FIELDS) for n in result[key]):
+    if not all(isinstance(n, dict) and all(is_number(n.get(f)) for f in NOTE_FIELDS) for n in result[key]):
         return f"a note lacks a numeric {'/'.join(NOTE_FIELDS)}"
     return None
 

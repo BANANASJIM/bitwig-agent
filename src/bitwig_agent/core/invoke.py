@@ -19,7 +19,7 @@ from bitwig_agent.protocol import (
     validate_call,
 )
 from bitwig_agent.protocol.alternatives import alternatives_for
-from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome
+from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome, timeout_default
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 
 __all__ = [
@@ -336,9 +336,14 @@ async def _resume_loop(target: str, envelope: Running, opts: FollowOptions) -> E
     ):
         before = jobs.clock()
         call_args = jobs.resume_args(target, current.result, opts.params)
+        remaining_ms = int((until - before) * 1000)
+        capped_ms = max(MIN_TIMEOUT_MS, min(remaining_ms, TOOLS[target].max_timeout_ms))
         if opts.timeout_ms is not None:
-            remaining_ms = int((until - before) * 1000)
-            call_args["timeoutMs"] = max(MIN_TIMEOUT_MS, min(remaining_ms, TOOLS[target].max_timeout_ms))
+            call_args["timeoutMs"] = capped_ms
+        else:
+            effective = call_args.get("timeoutMs", timeout_default(TOOLS[target].model))
+            if isinstance(effective, int) and not isinstance(effective, bool) and remaining_ms < effective:
+                call_args["timeoutMs"] = capped_ms
         current = await invoke(
             target,
             call_args,

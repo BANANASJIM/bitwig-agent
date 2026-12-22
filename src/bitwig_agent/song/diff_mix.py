@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.project_analysis.metrics import mixer
 from bitwig_agent.project_analysis.metrics.automation import movement
 from bitwig_agent.protocol.limits import DEVICE_WINDOW, POINT_BEAT_DIVISOR
@@ -13,7 +14,7 @@ from bitwig_agent.protocol.refs import MIDI_ID
 from bitwig_agent.song import suggest
 from bitwig_agent.song.diff_notes import withhold
 from bitwig_agent.song.findings import Context, finding, span, within
-from bitwig_agent.song.mix import ref_key, source_name
+from bitwig_agent.song.mix import source_name
 
 POINT_TICK = 1 / POINT_BEAT_DIVISOR
 PARAMETER_DECIMALS = 4
@@ -650,7 +651,7 @@ def automation_findings(c: Context, at: At, want: dict[str, Any]) -> None:
     if "unknown" in lane:
         c.add(finding(key, 3, "unknown", **fields, reason=lane["unknown"], refs=refs))
         return
-    points = c.lanes.get(ref_key(lane["target"]))
+    points = c.lanes.get(canonical_key(lane["target"]))
     if points is None:
         c.add(finding(key, 3, "unknown", **fields, reason="not_in_file", refs=refs))
         return
@@ -695,7 +696,7 @@ def ends(want: dict[str, Any]) -> tuple[float, float] | None:
 
 
 def device_parameter_target(c: Context, found: dict[str, Any], want: dict[str, Any], device: dict[str, Any]) -> Any:
-    rows = lookup(c, f"parameters:{ref_key(device['ref'])}")
+    rows = lookup(c, f"parameters:{canonical_key(device['ref'])}")
     if rows is None:
         return None
     if isinstance(rows, dict):

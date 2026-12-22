@@ -15,13 +15,13 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 from typing import IO, Any
 
+from bitwig_agent.core.fs import atomic_write_text
 from bitwig_agent.errors import bridge_error
 
 if sys.platform == "win32":  # pragma: no cover
@@ -126,13 +126,6 @@ def load_metric(project: Path, key: str) -> dict[str, Any] | None:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
-def write_atomic(path: Path, text: str) -> None:
-    """The file at path, never seen half written."""
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False) as partial:
-        partial.write(text)
-    Path(partial.name).replace(path)
-
-
 @contextlib.contextmanager
 def exclusive(folder: Path, follow: str) -> Iterator[None]:
     """The run folder held by this call alone: a second resume of the same run is refused as busy, so one stored write
@@ -153,7 +146,7 @@ def exclusive(folder: Path, follow: str) -> Iterator[None]:
 def store_metric(project: Path, key: str, results: Mapping[str, Any]) -> None:
     folder = project / METRICS
     folder.mkdir(exist_ok=True)
-    write_atomic(folder / f"{key}.json", json.dumps(results))
+    atomic_write_text(folder / f"{key}.json", json.dumps(results))
 
 
 def find_run(parent: Path, run_id: str) -> Path | None:

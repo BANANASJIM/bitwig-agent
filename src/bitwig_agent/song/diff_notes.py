@@ -21,13 +21,13 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.analysis.pitch import note_name, parse_key, pitch_class
+from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.project_analysis.model import Region
 from bitwig_agent.song import suggest
 from bitwig_agent.song.constants import DEFAULT_VELOCITY
 from bitwig_agent.song.findings import EPS, Context, bars_of, finding, within
 from bitwig_agent.song.placement import NO_CLIP, Placement
 from bitwig_agent.song.suggest import NOTE_TICK
-from bitwig_agent.song.view import clip_key
 
 NAME = re.compile(r"([A-G][#b]?)(-?\d)")
 GRID_STEP = re.compile(r"1/(\d+)")
@@ -57,7 +57,7 @@ class Index:
             self.tracks.append(entry["track"])
             for row in entry["bars"]:
                 self.by[entry["track"], row["bar"]] = row["notes"]
-                self.all += [(clip_key(n["clip"]), row["bar"], n) for n in row["notes"] if "clip" in n]
+                self.all += [(canonical_key(n["clip"]), row["bar"], n) for n in row["notes"] if "clip" in n]
         cut = c.view.get("truncated")
         self.cut: int | None = int(cut["nextBars"].split("-")[0]) if cut else None
 
@@ -380,7 +380,7 @@ def rule_findings(c: Context, ix: Index, at: tuple[str, int, str], rule: dict[st
             if name == "operators":
                 by_clip: dict[str, list[dict[str, Any]]] = {}
                 for note in bad:
-                    by_clip.setdefault(clip_key(note["clip"]), []).append(note)
+                    by_clip.setdefault(canonical_key(note["clip"]), []).append(note)
                 calls = [
                     suggest.call(
                         "notes.set",

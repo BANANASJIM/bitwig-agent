@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.analysis_tree import cache
+from bitwig_agent.core.fs import atomic_write_text
 
 MANIFEST = "manifest.json"
 WRITING, DISPATCHING, EXPORTING, RENDERED, DONE = "writing", "dispatching", "exporting", "rendered", "done"
@@ -42,7 +42,7 @@ class Manifest:
         self.save()
 
     def save(self) -> None:
-        cache.write_atomic(self.path, json.dumps(self.data))
+        atomic_write_text(self.path, json.dumps(self.data))
 
 
 def finished(run: Path) -> bool:

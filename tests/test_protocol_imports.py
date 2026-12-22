@@ -6,7 +6,10 @@ from typing import Any, cast
 
 import pytest
 
-from bitwig_agent.core import views
+from bitwig_agent.analysis.sections import ConstantMeter
+from bitwig_agent.core import fs, serialize, views
+from bitwig_agent.project_analysis.model import Song
+from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import view as song_view
 
 PROTOCOL = Path(__file__).resolve().parents[1] / "src" / "bitwig_agent" / "protocol"
@@ -118,10 +121,23 @@ def test_core_has_no_top_level_import_cycles():
     assert _find_cycles(_core_import_edges()) == []
 
 
-def test_views_cache_returns_isolated_copies_and_view_hash_for_rejects_mix_level():
+def test_views_cache_returns_isolated_copies_and_view_hash_for_fails_closed():
     first_help = views.help("tracks.set")
     first_help["inputSchema"]["properties"]["target"]["poisoned"] = True
-    assert "poisoned" not in views.help("tracks.set")["inputSchema"]["properties"]["target"]
+    first_help["example"]["target"]["poisoned"] = True
+    first_help["example"]["extra"] = 1
+    fresh_help = views.help("tracks.set")
+    assert "poisoned" not in fresh_help["inputSchema"]["properties"]["target"]
+    assert "poisoned" not in fresh_help["example"]["target"]
+    assert "extra" not in fresh_help["example"]
+    assert "poisoned" not in TOOLS["tracks.set"].examples[0]["target"]
+
+    first_method = views.method("tracks.set")
+    first_method["examples"][0]["target"]["poisoned"] = True
+    first_method["examples"].append({"injected": True})
+    fresh_method = views.method("tracks.set")
+    assert "poisoned" not in fresh_method["examples"][0]["target"]
+    assert len(fresh_method["examples"]) == len(TOOLS["tracks.set"].examples)
 
     first_tools = views.tools(profile="compact")
     first_tools[0].input_schema["poisoned"] = True
@@ -129,3 +145,37 @@ def test_views_cache_returns_isolated_copies_and_view_hash_for_rejects_mix_level
 
     with pytest.raises(ValueError, match="below mix"):
         asyncio.run(song_view.view_hash_for(cast(Any, None), None, 1000, {"level": 3}))
+
+    midi_song = Song((), (), ConstantMeter(4.0), None, 0.0, {"kind": "midi"})
+    with pytest.raises(ValueError, match="include_muted=True"):
+        asyncio.run(song_view.view_hash_for(midi_song, None, 1000))
+
+    excluded_song = Song(
+        (), (), ConstantMeter(4.0), None, 0.0, {"kind": "project", "excluded": [{"track": "Pad", "reason": "muted"}]}
+    )
+    with pytest.raises(ValueError, match="include_muted=True"):
+        asyncio.run(song_view.view_hash_for(excluded_song, None, 1000))
+
+
+def test_core_serialize_and_fs_helpers(tmp_path, monkeypatch):
+    assert serialize.canonical_key({"b": 1, "a": [2, {"d": 3, "c": 4}]}) == '{"a":[2,{"c":4,"d":3}],"b":1}'
+    assert serialize.is_number(0) is True
+    assert serialize.is_number(1.5) is True
+    assert serialize.is_number(True) is False
+    assert serialize.is_number(False) is False
+    assert serialize.is_number("1") is False
+    assert serialize.is_number(None) is False
+
+    target = tmp_path / "state.json"
+    fs.atomic_write_text(target, '{"ok":true}')
+    assert target.read_text(encoding="utf-8") == '{"ok":true}'
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+    def boom(self: Path, dst: Path) -> Path:
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(Path, "replace", boom)
+    with pytest.raises(OSError, match="replace failed"):
+        fs.atomic_write_text(target, '{"ok":false}')
+    assert target.read_text(encoding="utf-8") == '{"ok":true}'
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]

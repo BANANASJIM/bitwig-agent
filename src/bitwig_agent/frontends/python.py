@@ -356,7 +356,7 @@ class _ClientBase(_NamespaceOwner):
         envelope = wrap(raw)
         if not isinstance(envelope, Running):
             return _unwrap(envelope, method=origin_method, params=origin_params)
-        resolved_method = origin_method or jobs.resume_method(raw)
+        resolved_method = jobs.resume_method(raw, origin_method) or origin_method
         client = self._get_client()
         settled = await follow_running(
             envelope,
