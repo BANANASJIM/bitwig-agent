@@ -68,6 +68,15 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
             chains.add(chain);
             return chain;
         }
+
+        Chain slotChain(String id, String name, Node... devices) {
+            if (chains == null) chains = new ArrayList<>();
+            Chain chain = new Chain(UUID.fromString(id), name, chains.size());
+            chain.mixer = false;
+            chain.devices.addAll(Arrays.asList(devices));
+            chains.add(chain);
+            return chain;
+        }
     }
 
     static final class Chain {
@@ -311,6 +320,7 @@ public final class FakeChains implements NativeChains.Access, DeviceModule.Selec
             copy.chains = new ArrayList<>();
             for (Chain chain : source.chains) {
                 Chain inner = new Chain(UUID.randomUUID(), chain.name, chain.index);
+                inner.mixer = chain.mixer;
                 for (Node device : chain.devices) inner.devices.add(copy(device));
                 copy.chains.add(inner);
             }

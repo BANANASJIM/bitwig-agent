@@ -379,4 +379,58 @@ public final class ChainModuleTest {
         JsonObject reordered = x.f.finish(x.submit("chains.insert", params("to", x.rack.ref())));
         assertEquals("readback_mismatch", reordered.get("reason").getAsString());
     }
+
+    @Test
+    void slotChainDeviceListsBandsWithNullMixerAndRefusesChainWrites() {
+        DeviceFixture f = new DeviceFixture();
+        f.top.seed("Multiband FX-3");
+        FakeChains.Node multiband = f.natives.root(0, 0, FakeChains.device("Multiband FX-3"));
+        multiband.slotChain(LAYER_A, "Low");
+        multiband.slotChain(LAYER_B, "Mid", FakeChains.device("EQ-5"));
+        multiband.slotChain(LAYER_C, "High");
+        f.start();
+        ChainModule module = f.services.chainEdits();
+        JsonObject mbRef = f.device(0, "Multiband FX-3");
+
+        JsonObject listed = f.finish(f.submit(f.chains(), "chains.list", params("target", mbRef)));
+        JsonArray rows = listed.getAsJsonArray("chains");
+        assertEquals(3, rows.size());
+        String[] expectedNames = {"Low", "Mid", "High"};
+        String[] expectedIds = {LAYER_A, LAYER_B, LAYER_C};
+        int[] expectedCounts = {0, 1, 0};
+        for (int i = 0; i < 3; i++) {
+            JsonObject row = rows.get(i).getAsJsonObject();
+            assertEquals(expectedNames[i], row.get("name").getAsString());
+            assertEquals(Refs.chain(mbRef, expectedIds[i], expectedNames[i]), row.get("ref"));
+            assertEquals(expectedCounts[i], row.get("deviceCount").getAsInt());
+            assertTrue(row.get("volume").isJsonNull());
+            assertTrue(row.get("pan").isJsonNull());
+            assertTrue(row.get("mute").isJsonNull());
+            assertTrue(row.get("solo").isJsonNull());
+            assertFalse(row.has("active"));
+            assertFalse(row.has("pad"));
+        }
+
+        JsonObject midRef = Refs.chain(mbRef, LAYER_B, "Mid");
+        for (JsonObject setParams : new JsonObject[] {
+            params("target", midRef, "volume", .5),
+            params("target", midRef, "pan", .5),
+            params("target", midRef, "mute", true),
+            params("target", midRef, "solo", true),
+            params("target", midRef, "active", true),
+            params("target", midRef, "volume", params("display", "-6 dB"))
+        })
+            assertRpcError(
+                    "unsupported_scope",
+                    f.finishOrError(f.submit(module, "chains.set", setParams, f.host.tasks.after(5000))));
+
+        assertRpcError(
+                "unsupported_scope",
+                f.finishOrError(f.submit(module, "chains.insert", params("to", mbRef), f.host.tasks.after(5000))));
+        assertRpcError(
+                "unsupported_scope",
+                f.finishOrError(
+                        f.submit(module, "chains.insert", params("to", mbRef, "pad", 36), f.host.tasks.after(5000))));
+        assertEquals(0, f.natives.newChains);
+    }
 }

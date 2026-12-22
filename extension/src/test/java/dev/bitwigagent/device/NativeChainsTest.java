@@ -218,4 +218,116 @@ public final class NativeChainsTest {
         loud.add("value", JsonParser.parseString("{\"display\":\"loud\"}"));
         assertRpcError("unsupported_unit", x.f.finishOrError(x.f.submit(x.f.parameters(), "parameters.set", loud)));
     }
+
+    @Test
+    void slotChainDeviceSupportsDeviceAndParameterOperationsInsideBands() {
+        DeviceFixture f = new DeviceFixture();
+        f.top.seed("Multiband FX-3");
+        FakeChains.Node multiband = f.natives.root(0, 0, FakeChains.device("Multiband FX-3"));
+        FakeChains.Node eq = FakeChains.device("EQ-5");
+        FakeChains.Param freq = eq.param("FREQ", "Frequency", .25);
+        multiband.slotChain(LAYER_A, "Low");
+        multiband.slotChain(LAYER_B, "Mid", eq, FakeChains.device("Tool"));
+        multiband.slotChain(LAYER_C, "High");
+        f.start();
+
+        JsonObject mbRef = f.device(0, "Multiband FX-3");
+        JsonObject midRef = Refs.chain(mbRef, LAYER_B, "Mid");
+
+        JsonObject devices = f.finish(f.submit(f.list(), "devices.list", params("target", midRef)));
+        JsonArray listed = devices.getAsJsonArray("devices");
+        assertEquals(2, listed.size());
+        JsonObject eqRef = Refs.device(midRef, 0, "EQ-5");
+        assertEquals(eqRef, listed.get(0).getAsJsonObject().get("ref"));
+        assertEquals(
+                Refs.device(midRef, 1, "Tool"), listed.get(1).getAsJsonObject().get("ref"));
+
+        JsonObject paramList = f.finish(f.submit(f.parameters(), "parameters.list", params("target", eqRef)));
+        assertEquals(eqRef, paramList.getAsJsonObject("target"));
+        assertEquals(
+                "FREQ",
+                paramList
+                        .getAsJsonArray("parameters")
+                        .get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("ref")
+                        .get("id")
+                        .getAsString());
+
+        JsonObject paramSet = f.finish(f.submit(
+                f.parameters(), "parameters.set", params("target", Refs.parameter(eqRef, "FREQ", null), "value", .6)));
+        assertEquals("applied", paramSet.get("outcome").getAsString());
+        assertEquals(.6, freq.value, 1e-4);
+
+        JsonObject inserted = f.finish(f.submit(
+                f.chains(),
+                "devices.insert",
+                params("to", midRef, "insert", params("kind", "clap", "id", "org.example.comp"))));
+        assertEquals("applied", inserted.get("outcome").getAsString());
+        assertEquals("native_readback", inserted.get("verification").getAsString());
+        assertEquals(3, inserted.get("afterCount").getAsInt());
+
+        JsonObject moved = f.finish(f.submit(
+                f.chains(), "devices.move", params("target", Refs.device(midRef, 2, "Inserted"), "position", "start")));
+        assertEquals("applied", moved.get("outcome").getAsString());
+        assertEquals(Refs.device(midRef, 0, "Inserted"), moved.get("ref"));
+
+        JsonObject deleted =
+                f.finish(f.submit(f.chains(), "devices.delete", params("target", Refs.device(midRef, 0, "Inserted"))));
+        assertEquals("applied", deleted.get("outcome").getAsString());
+        assertEquals(2, deleted.get("afterCount").getAsInt());
+    }
+
+    @Test
+    void nestedSlotChainDeviceInsideALayerChainWorks() {
+        Fixture x = new Fixture();
+        String lowId = "00000000-0000-4000-8000-0000000000e1";
+        String midId = "00000000-0000-4000-8000-0000000000e2";
+        String highId = "00000000-0000-4000-8000-0000000000e3";
+        FakeChains.Node multiband = FakeChains.device("Multiband FX-3");
+        FakeChains.Node limiter = FakeChains.device("Peak Limiter");
+        FakeChains.Param ceiling = limiter.param("CEIL", "Ceiling", .8);
+        multiband.slotChain(lowId, "Low");
+        multiband.slotChain(midId, "Mid");
+        multiband.slotChain(highId, "High", limiter);
+        x.rack.chains.get(1).devices.add(multiband);
+
+        JsonObject nestedMb = Refs.device(x.rack.chainRef(1), 1, "Multiband FX-3");
+        JsonObject listed = x.call(x.f.chains(), "chains.list", params("target", nestedMb));
+        JsonArray bands = listed.getAsJsonArray("chains");
+        assertEquals(3, bands.size());
+        JsonObject highRow = bands.get(2).getAsJsonObject();
+        assertEquals("High", highRow.get("name").getAsString());
+        assertTrue(highRow.get("volume").isJsonNull());
+        assertTrue(highRow.get("mute").isJsonNull());
+
+        JsonObject highRef = Refs.chain(nestedMb, highId, "High");
+        JsonObject limiterRef = Refs.device(highRef, 0, "Peak Limiter");
+        JsonObject devices = x.call(x.f.list(), "devices.list", params("target", highRef));
+        assertEquals(
+                limiterRef,
+                devices.getAsJsonArray("devices").get(0).getAsJsonObject().get("ref"));
+
+        JsonObject set = x.call(
+                x.f.parameters(),
+                "parameters.set",
+                params("target", Refs.parameter(limiterRef, "CEIL", null), "value", .4));
+        assertEquals("applied", set.get("outcome").getAsString());
+        assertEquals(.4, ceiling.value, 1e-4);
+
+        JsonObject inserted = x.call(
+                x.f.chains(),
+                "devices.insert",
+                params("to", highRef, "insert", params("kind", "clap", "id", "org.example.sat")));
+        assertEquals("applied", inserted.get("outcome").getAsString());
+        assertEquals(2, inserted.get("afterCount").getAsInt());
+
+        ChainModule chainModule = x.f.services.chainEdits();
+        assertRpcError(
+                "unsupported_scope",
+                x.f.finishOrError(x.f.submit(chainModule, "chains.set", params("target", highRef, "mute", true))));
+        assertRpcError(
+                "unsupported_scope",
+                x.f.finishOrError(x.f.submit(chainModule, "chains.insert", params("to", nestedMb))));
+    }
 }
