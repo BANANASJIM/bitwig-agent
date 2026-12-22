@@ -834,6 +834,7 @@ public final class TransportModuleTest {
         assertEquals("applied", appliedField.get("outcome").getAsString());
         assertEquals("api_readback", appliedField.get("verification").getAsString());
         assertFalse(appliedField.has("observed"));
+        assertFalse(applied.has("observedSideEffects"));
         assertEquals(1, f.transport.actions);
 
         for (String bad : List.of("{\"resetAutomationOverrides\":false}", "{\"resetAutomationOverrides\":1}")) {

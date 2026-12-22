@@ -5,7 +5,7 @@ from pydantic import ValidationError
 
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.annotations import ADD, resolve
-from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS
+from bitwig_agent.protocol.limits import DEFAULT_TIMEOUT_MS, LONG_DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS
 from bitwig_agent.protocol.tracks import METERS_DEFAULT_WINDOW_MS, MetersGetArgs
 
 TRACK = {"kind": "track", "id": "12345678-1234-1234-1234-123456789abc", "name": "Lead"}
@@ -205,3 +205,28 @@ def test_duplicate_convert_and_ungroup_take_a_track_ref():
     assert resolve("tracks.convert", TOOLS["tracks.convert"].annotations).destructive
     assert resolve("tracks.ungroup", TOOLS["tracks.ungroup"].annotations).destructive
     assert TOOLS["tracks.convert"].inspect == "tracks.get"
+
+
+def test_group_expanded_and_file_track_insert_timeout():
+    assert validate_call("tracks.set", {"target": TRACK, "groupExpanded": True, "expect": {"groupExpanded": False}})[
+        0
+    ] == {
+        "target": TRACK,
+        "groupExpanded": True,
+        "expect": {"groupExpanded": False},
+    }
+    for bad in (
+        {"target": TRACK, "groupExpanded": 1},
+        {"target": TRACK, "groupExpanded": "true"},
+        {"target": TRACK, "mute": True, "expect": {"groupExpanded": 0}},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("tracks.set", bad)
+    assert validate_call("tracks.insert", {"type": "audio", "name": "Vocals"})[1] == DEFAULT_TIMEOUT_MS
+    assert validate_call("tracks.insert", {"file": "/samples/Kick.wav"})[1] == LONG_DEFAULT_TIMEOUT_MS
+    assert (
+        validate_call("tracks.insert", {"file": "/samples/Kick.wav", "timeoutMs": LONG_TIMEOUT_MS})[1]
+        == LONG_TIMEOUT_MS
+    )
+    with pytest.raises(ValidationError):
+        validate_call("tracks.insert", {"file": "/samples/Kick.wav", "timeoutMs": LONG_TIMEOUT_MS + 1})

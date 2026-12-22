@@ -505,7 +505,9 @@ public final class TransportModule implements HostModule {
         JsonObject effects = new JsonObject();
         for (Map.Entry<String, JsonElement> seen : request.before.entrySet()) {
             JsonElement now = values.get(seen.getKey()).value;
-            if (p.has(seen.getKey()) || now.equals(seen.getValue())) continue;
+            if (p.has(seen.getKey())
+                    || (AUTOMATION_OVERRIDE.equals(seen.getKey()) && p.has(RESET_AUTOMATION_OVERRIDES))
+                    || now.equals(seen.getValue())) continue;
             JsonObject change = new JsonObject();
             change.add("before", seen.getValue());
             change.add("after", now);

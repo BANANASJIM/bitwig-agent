@@ -26,8 +26,13 @@ LRA_REL_GATE_LU = -20.0  # EBU TECH 3342
 SUB_BLOCK_SECONDS = 0.1  # 400 ms block = 4 sub-blocks (75 % overlap), 3 s window = 30
 MOMENTARY_SUB, SHORT_TERM_SUB = 4, 30
 TP_OVERSAMPLE = 4
-TP_EDGE = 10  # input samples at each end that resample_poly's default filter (half length 10 per phase) pads with zeros
-TP_CHUNK = 1 << 20  # oversample this many input samples at a time to bound memory
+TP_EDGE = 10
+TP_CHUNK = 1 << 20
+TP_OVER_THRESHOLD_DB = -1.0
+TP_OVER_THRESHOLD = 10 ** (TP_OVER_THRESHOLD_DB / 20)
+TP_OVER_WINDOW_SECONDS = 0.05
+TP_OVER_BIN_SECONDS = 0.001
+TP_OVER_MAX = 10
 MAX_SECONDS = 1800
 
 
@@ -134,20 +139,74 @@ def loudness_range(short_term_energies: Energies) -> float | None:
     return float(high - low)
 
 
-def true_peak(x: NDArray[np.float64]) -> tuple[float, float]:
-    """(samplePeak, truePeakEstimate), both linear: the peak of the signal oversampled 4x with scipy's polyphase FIR
-    (the BS.1770-4 Annex 2 method; scipy's Kaiser filter, not the standard's example filter). TP_EDGE samples at each
-    end are left out because the filter sees zero padding there. An estimate, not a certified meter."""
+def _record_bin(bins: dict[int, tuple[float, float]], bin_id: int, amp: float, offset_s: float) -> None:
+    prev = bins.get(bin_id)
+    if prev is None or amp > prev[0]:
+        bins[bin_id] = (amp, offset_s)
+
+
+def _true_peak_profile(
+    x: NDArray[np.float64], rate: int
+) -> tuple[float, float, float | None, dict[int, tuple[float, float]]]:
     n = len(x)
-    peak = float(np.max(np.abs(x))) if n else 0.0
-    if peak == 0 or n <= 2 * TP_EDGE:
-        return peak, peak
+    if not n:
+        return 0.0, 0.0, None, {}
+    abs_x = np.abs(x)
+    sample_idx = int(np.argmax(abs_x))
+    peak = float(abs_x[sample_idx])
+    if peak == 0.0:
+        return 0.0, 0.0, None, {}
     best = peak
+    best_seconds = sample_idx / rate
+    bins: dict[int, tuple[float, float]] = {}
+    hop = max(1, round(TP_OVER_BIN_SECONDS * rate * TP_OVERSAMPLE))
+    if peak > TP_OVER_THRESHOLD:
+        _record_bin(bins, (sample_idx * TP_OVERSAMPLE) // hop, peak, best_seconds)
+    if n <= 2 * TP_EDGE:
+        return peak, best, best_seconds, bins
     edge = TP_EDGE * TP_OVERSAMPLE
+    up_rate = rate * TP_OVERSAMPLE
     for start in range(0, n - 2 * TP_EDGE, TP_CHUNK):
-        seg = x[start : start + TP_CHUNK + 2 * TP_EDGE]  # chunks overlap by 2 * TP_EDGE so every interior sample counts
-        up = resample_poly(seg, TP_OVERSAMPLE, 1)[edge:-edge]
-        best = max(best, float(np.max(np.abs(up))))
+        seg = x[start : start + TP_CHUNK + 2 * TP_EDGE]
+        up = np.abs(resample_poly(seg, TP_OVERSAMPLE, 1)[edge:-edge])
+        idx = int(np.argmax(up))
+        val = float(up[idx])
+        if val > best:
+            best = val
+            best_seconds = (start + TP_EDGE + idx / TP_OVERSAMPLE) / rate
+        over = np.flatnonzero(up > TP_OVER_THRESHOLD)
+        if not len(over):
+            continue
+        abs_pos = (start + TP_EDGE) * TP_OVERSAMPLE + over
+        vals = up[over]
+        bin_ids = abs_pos // hop
+        splits = np.flatnonzero(np.diff(bin_ids)) + 1
+        starts = np.concatenate(([0], splits))
+        ends = np.concatenate((splits, [len(bin_ids)]))
+        for s, e in zip(starts, ends, strict=True):
+            local = int(np.argmax(vals[s:e]))
+            _record_bin(bins, int(bin_ids[s]), float(vals[s + local]), int(abs_pos[s + local]) / up_rate)
+    return peak, best, best_seconds, bins
+
+
+def _select_overs(channel_bins: list[dict[int, tuple[float, float]]]) -> list[tuple[float, float]]:
+    merged: dict[int, tuple[float, float]] = {}
+    for bins in channel_bins:
+        for bin_id, (amp, offset_s) in bins.items():
+            _record_bin(merged, bin_id, amp, offset_s)
+    chosen: list[tuple[float, float]] = []
+    for amp, offset_s in sorted(merged.values(), key=lambda item: (-item[0], item[1])):
+        if any(abs(offset_s - kept_s) < TP_OVER_WINDOW_SECONDS for _, kept_s in chosen):
+            continue
+        chosen.append((amp, offset_s))
+        if len(chosen) >= TP_OVER_MAX:
+            break
+    chosen.sort(key=lambda item: item[1])
+    return chosen
+
+
+def true_peak(x: NDArray[np.float64]) -> tuple[float, float]:
+    peak, best, _, _ = _true_peak_profile(x, 48000)
     return peak, best
 
 
@@ -171,7 +230,7 @@ def integrated_lufs(channels: list[NDArray[np.float64]], rate: int) -> float | N
     return None if value is None else round(value, 2)
 
 
-def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
+def analyze(channels: list[NDArray[np.float64]], rate: int, *, round_peaks: bool = True) -> dict[str, Any]:
     if not channels or not len(channels[0]):
         raise ValueError("no samples to measure")
     seconds = len(channels[0]) / rate
@@ -185,17 +244,20 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
     short = _windows(weighted, SHORT_TERM_SUB)
     value, gating = integrated(momentary)
     lra = loudness_range(short)
-    peaks = [true_peak(ch) for ch in channels]
-    sample_peak = max(p for p, _ in peaks)
-    tp = max(t for _, t in peaks)
-    return {
+    profiles = [_true_peak_profile(ch, rate) for ch in channels]
+    sample_peak = max(p for p, _, _, _ in profiles)
+    tp = max(t for _, t, _, _ in profiles)
+    peak_offset = next((offset for _, t, offset, _ in profiles if t == tp and offset is not None), None)
+    overs = _select_overs([bins for _, _, _, bins in profiles])
+    out: dict[str, Any] = {
         "integratedLufs": None if value is None else round(value, 2),
         "momentaryMaxLufs": max_lufs(momentary),
         "shortTermMaxLufs": max_lufs(short),
         "loudnessRangeLu": None if lra is None else round(lra, 2),
         "truePeakDbtp": db(tp),
+        "truePeakAtSeconds": None if peak_offset is None else (round(peak_offset, 3) if round_peaks else peak_offset),
         "samplePeakDbfs": db(sample_peak),
-        "perChannelTruePeakDbtp": [db(t) for _, t in peaks],
+        "perChannelTruePeakDbtp": [db(t) for _, t, _, _ in profiles],
         "gating": gating,
         **({"silenceNote": SILENCE_NOTE} if sample_peak == 0 else {}),
         "channelWeights": weights,
@@ -209,3 +271,8 @@ def analyze(channels: list[NDArray[np.float64]], rate: int) -> dict[str, Any]:
             "The whole file counts (use skipSeconds to drop a warm-up); this is a file measurement, not Bitwig's own meter.",
         ],
     }
+    if overs:
+        out["truePeakOvers"] = [
+            {"t": round(offset_s, 3) if round_peaks else offset_s, "truePeakDbtp": db(amp)} for amp, offset_s in overs
+        ]
+    return out

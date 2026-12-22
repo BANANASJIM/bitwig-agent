@@ -21,18 +21,23 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from bitwig_agent.core import batch as core_batch
+from bitwig_agent.core import jobs as core_jobs
 from bitwig_agent.core import shaping, text_views, views
 from bitwig_agent.core.invoke import (
+    BridgeError,
     Envelope,
     Error,
     Result,
     Running,
     check,
     decode,
+    follow,
     invalid_params,
     invoke,
+    make_client,
     stopped,
     unknown_method,
+    wrap,
 )
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.core.shaping import Shape
@@ -40,7 +45,11 @@ from bitwig_agent.core.shaping import Shape
 SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s")
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
 OWN_FLAGS = {"format": "string", "fields": "string"}
-START_FLAGS = ("-h", "--help", "--version", "--read-only")
+START_FLAGS = ("-h", "--help", "--version", "--read-only", "--wait")
+RESUME_FIELDS: dict[str, tuple[str, ...]] = {
+    "project.analyzeTree": ("cacheDir", "limit", "offset", "nodeLimit", "nodeOffset", "timeoutMs"),
+    "presets.audition": ("directory", "limit", "offset", "reveal", "timeoutMs"),
+}
 VERSION_FLAGS = frozenset({"--verbose", "-v"})
 VERSION_PROBE_TIMEOUT_MS = 500
 VERSION_USAGE = "bitwig-agent --version [--verbose|-v]\nbitwig-agent version [--verbose|-v]"
@@ -75,7 +84,7 @@ EXIT_TABLE = (
     "1  error other than invalid_params/unknown_method, or outcome not_applied (nothing changed, or not every entry)",
     "2  usage: invalid_params or unknown_method; fix the command",
     "3  outcome unknown: stop, inspect the real state and never resend",
-    "4  still running: a long job outlived its wait, not an error; follow next (usually jobs get --id=ID)",
+    "4  still running: a long job outlived its wait, not an error; follow next (usually jobs get --id=ID) or pass --wait",
     "130  interrupted (Ctrl-C): if a write was in flight its state is unknown; inspect and never resend",
     "141  stdout closed during batch: no further call was sent; the last result was not delivered",
 )
@@ -197,7 +206,7 @@ def overview() -> str:
             f"bitwig-agent {views.version()}: control Bitwig Studio from a shell",
             "",
             "Usage:",
-            "  bitwig-agent [--read-only] <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set = tracks set)",
+            "  bitwig-agent [--read-only] [--wait] <resource> <verb> [--field=value]... [--] [ARGS]   (tracks.set = tracks set)",
             "  bitwig-agent <resource> --help | <resource> <verb> --help | help <resource> <verb>",
             f"  bitwig-agent help <topic>   topics: {', '.join(views.help()['topics'])}",
             "",
@@ -397,16 +406,15 @@ def respond(method: str, envelope: Envelope, view: Shape, pretty: bool) -> Outpu
 
 @dataclass
 class Progress:
-    """What has happened so far, for an interrupt: finished output, finished calls, the write in flight."""
-
     inflight: str | None = None
+    running: dict[str, Any] | None = None
     completed: int = 0
     stdout: list[str] = field(default_factory=list)
     emit: Callable[[str], None] | None = None
     read_only: bool = False
+    wait: bool = False
 
     def put(self, line: str) -> None:
-        """A finished result line: streamed at once when there is a sink, else collected for the Output."""
         if self.emit is not None:
             self.emit(line)
         else:
@@ -428,21 +436,84 @@ def stop_output(envelope: Envelope, code: int, progress: Progress) -> Output:
     return Output(stdout="".join(progress.stdout) + text_line(envelope.result), code=code)
 
 
+def _running_handle(running: dict[str, Any]) -> str | None:
+    job = running.get("job")
+    if isinstance(job, dict) and isinstance(job.get("id"), str):
+        return f"job {job['id']}"
+    run_id = running.get("runId")
+    if isinstance(run_id, str):
+        return f"run {run_id}"
+    return None
+
+
 def interrupted(progress: Progress) -> Output:
     method = progress.inflight
     done = f"; {progress.completed} call(s) finished" if progress.completed else ""
-    message = (
-        f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state and never resend{done}"
-        if method
-        else f"Interrupted: no write was in flight, nothing changed{done}"
-    )
-    return stop_output(stopped(method, "cancelled", message), EXIT_INTERRUPTED, progress)
+    running = progress.running
+    handle = _running_handle(running) if isinstance(running, dict) else None
+    if method and handle:
+        message = (
+            f"Interrupted while waiting on {method} ({handle}); the job may still be running and its outcome is "
+            f"unknown: inspect the job/real state and never resend{done}"
+        )
+    elif method:
+        message = f"Interrupted: {method} was in flight and its outcome is unknown: inspect the real state and never resend{done}"
+    else:
+        message = f"Interrupted: no write was in flight, nothing changed{done}"
+    envelope = stopped(method, "cancelled", message)
+    if isinstance(running, dict) and not isinstance(envelope, Error):
+        extra = dict(envelope.result)
+        for key in ("job", "runId", "next"):
+            if key in running:
+                extra[key] = running[key]
+        envelope = wrap(extra)
+    return stop_output(envelope, EXIT_INTERRUPTED, progress)
+
+
+async def follow_running(method: str, arguments: dict[str, Any], envelope: Running, progress: Progress) -> Envelope:
+    if core_jobs.is_acknowledged(envelope.result):
+        return envelope
+    progress.inflight = method
+    progress.running = envelope.result
+    if method in RESUME_FIELDS and isinstance(envelope.result.get("runId"), str):
+        until = core_jobs.clock() + core_jobs.FOLLOW_TIMEOUT_SECONDS
+        current: Envelope = envelope
+        while (
+            isinstance(current, Running)
+            and not core_jobs.is_acknowledged(current.result)
+            and isinstance(current.result.get("runId"), str)
+            and core_jobs.clock() < until
+        ):
+            resume_args: dict[str, Any] = {"run": current.result["runId"]}
+            for key in RESUME_FIELDS[method]:
+                if key in arguments:
+                    resume_args[key] = arguments[key]
+            current = await invoke(method, resume_args, read_only=progress.read_only)
+            progress.completed += 1
+            if isinstance(current, Running):
+                progress.running = current.result
+        progress.inflight = None
+        progress.running = None
+        return current
+    client = make_client(read_only=progress.read_only)
+    try:
+        settled = await follow(client, envelope.result)
+    except BridgeError as exc:
+        progress.inflight = None
+        progress.running = None
+        return Error(exc.error)
+    progress.inflight = None
+    progress.running = None
+    return wrap(settled)
 
 
 async def call(method: str, rest: list[str], inputs: Inputs, pretty: bool, progress: Progress) -> Output:
     parsed = parse_options(method, rest, inputs)
     shaping.check(method, parsed.view)
-    return respond(method, await run(method, parsed.arguments, progress), parsed.view, pretty)
+    envelope = await run(method, parsed.arguments, progress)
+    if progress.wait and isinstance(envelope, Running):
+        envelope = await follow_running(method, parsed.arguments, envelope, progress)
+    return respond(method, envelope, parsed.view, pretty)
 
 
 def parse_batch(text: str) -> list[tuple[int, str, dict[str, Any]]]:
@@ -538,28 +609,38 @@ def parse_batch_options(rest: list[str]) -> tuple[str, bool, str | None]:
     return source or "-", check_only, expect_view_hash
 
 
-def _batch_check(calls: list[dict[str, Any]], pretty: bool) -> Output:
+def _batch_refusal(envelope: Error, numbers: list[int]) -> Output:
+    entries = envelope.error.get("entries")
+    if not isinstance(entries, list):
+        return failure(envelope)
+    failed = [(i, entry) for i, entry in enumerate(entries) if isinstance(entry, dict) and "code" in entry]
+    if not failed:
+        return failure(envelope)
+    annotated = [
+        {**entry, "line": numbers[i]} if isinstance(entry, dict) and "code" in entry else entry
+        for i, entry in enumerate(entries)
+    ]
+    details = "; ".join(f"line {numbers[i]}: {entry['message']}" for i, entry in failed)
+    message = details if len(failed) == 1 else f"{len(failed)} of {len(entries)} calls refused, nothing ran. {details}"
+    return Output(stderr=text_line({**envelope.error, "message": message, "entries": annotated}), code=EXIT_USAGE)
+
+
+def _batch_check(calls: list[dict[str, Any]], numbers: list[int], pretty: bool) -> Output:
     error = core_batch.validate_batch(calls)
     if error is not None:
-        return Output(stderr=text_line(error.error), code=EXIT_USAGE)
+        return _batch_refusal(error, numbers)
     return Output(stdout=text_line({"valid": True, "calls": len(calls)}, pretty), code=EXIT_OK)
 
 
-def _batch_error(envelope: Error, rows: BatchRows) -> Output:
-    entries = envelope.error.get("entries")
-    if isinstance(entries, list):
-        index, err = next((i, e) for i, e in enumerate(entries) if "code" in e)
-        return failure(at_line(rows.numbers[index], Error(err)))
-    return failure(envelope)
-
-
 async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: bool = False) -> Output:
-    """JSON Lines in, the core batch out: one row per line, as the MCP batch tool returns its entries."""
+    if progress.wait:
+        raise ValueError("--wait applies to single method calls, not batch")
     source, check_only, expect_view_hash = parse_batch_options(rest)
     numbered = parse_batch(inputs.text(source))
+    numbers = [number for number, _, _ in numbered]
     calls: list[dict[str, Any]] = [{"method": method, "params": params} for _, method, params in numbered]
     if check_only:
-        return _batch_check(calls, pretty)
+        return _batch_check(calls, numbers, pretty)
     if progress.read_only:
         refused_ro = await invoke("batch", {"calls": calls}, read_only=True)
         if isinstance(refused_ro, Error):
@@ -570,13 +651,13 @@ async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: 
     shape = check("batch", batch_args)
     if shape is not None:
         return failure(shape)
-    rows = BatchRows([number for number, _, _ in numbered], [method for _, method, _ in numbered], progress)
+    rows = BatchRows(numbers, [method for _, method, _ in numbered], progress)
     try:
         envelope = await core_batch.run(calls, emit=rows.put, start=rows.start, expect_view_hash=expect_view_hash)
     except BrokenPipeError:
         return pipe_closed(calls[rows.ran]["method"], rows.numbers[rows.ran])
     if isinstance(envelope, Error):
-        return _batch_error(envelope, rows)
+        return _batch_refusal(envelope, rows.numbers)
     return Output(stdout="".join(progress.stdout), stderr=rows.stderr, code=exit_code(rows.verdict or envelope))
 
 
@@ -682,18 +763,22 @@ def refused(argv: list[str], path: str, rest: list[str]) -> Output | None:
     return None
 
 
-def _strip_read_only(argv: list[str]) -> tuple[list[str], bool]:
+def _strip_global_flags(argv: list[str]) -> tuple[list[str], bool, bool]:
     split = argv.index("--") if "--" in argv else len(argv)
     head, tail = argv[:split], argv[split:]
-    if "--read-only" not in head:
-        return argv, False
-    return [token for token in head if token != "--read-only"] + tail, True
+    read_only = "--read-only" in head
+    wait = "--wait" in head
+    if not read_only and not wait:
+        return argv, False, False
+    return [token for token in head if token not in ("--read-only", "--wait")] + tail, read_only, wait
 
 
 async def dispatch(argv: list[str], inputs: Inputs, pretty: bool, progress: Progress) -> Output:
-    argv, read_only = _strip_read_only(argv)
+    argv, read_only, wait = _strip_global_flags(argv)
     if read_only:
         progress.read_only = True
+    if wait:
+        progress.wait = True
     start, count = split_path(argv)
     path, rest = ".".join(argv[start:count]), argv[count:]
     early = refused(argv, path, rest)
