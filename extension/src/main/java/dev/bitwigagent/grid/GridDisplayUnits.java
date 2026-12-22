@@ -10,30 +10,27 @@ import java.util.*;
 import java.util.function.DoubleUnaryOperator;
 import java.util.regex.*;
 
-/**
- * Display-text writes for the few numericUnit tokens whose raw-to-display relation is verified. The unit table, quantity
- * grammar and tolerance are bitwig_agent/shared/display.json, the same file the Python side reads; only the formulas live here.
- * A token alone does not fix the scale (Detune is hertz-token but linear), so the current raw/display pair of the very
- * parameter must reproduce under the model before any display text is converted.
- */
 final class GridDisplayUnits {
     private static final class Unit {
         final Map<String, Double> suffixes;
         final DoubleUnaryOperator toRaw, toNatural;
 
-        Unit(Map<String, Double> suffixes, DoubleUnaryOperator toRaw, DoubleUnaryOperator toNatural) {
+        Unit(Map<String, Double> suffixes, DoubleUnaryOperator[] pair) {
             this.suffixes = suffixes;
-            this.toRaw = toRaw;
-            this.toNatural = toNatural;
+            this.toRaw = pair[0];
+            this.toNatural = pair[1];
         }
     }
 
     private static final JsonObject DATA = SharedData.read("display");
-    /** Natural value is what the display text measures: Hz, percent points, dB. */
     private static final Map<String, Unit> UNITS = units(DATA.getAsJsonObject("units"));
+    private static final Map<String, String> DOMAINS = formulaNames(DATA.getAsJsonObject("domains"));
+    private static final Map<String, Map<String, Double>> DOMAIN_UNITS = Map.of(
+            "none", Collections.<String, Double>emptyMap(), "seconds", suffixes(DATA.getAsJsonObject("seconds")));
 
     private static final JsonObject QUANTITY = DATA.getAsJsonObject("quantity");
     private static final Pattern TEXT = Pattern.compile(QUANTITY.get("pattern").getAsString());
+    private static final Pattern BARE = Pattern.compile(QUANTITY.get("bare").getAsString());
     private static final double TOLERANCE_RELATIVE =
             QUANTITY.get("toleranceRelative").getAsDouble();
     private static final double TOLERANCE_ABSOLUTE =
@@ -49,23 +46,43 @@ final class GridDisplayUnits {
                 return new DoubleUnaryOperator[] {p -> p / factor, raw -> raw * factor};
             case "identity":
                 return new DoubleUnaryOperator[] {d -> d, raw -> raw};
+            case "cbrt":
+                return new DoubleUnaryOperator[] {Math::cbrt, raw -> raw * raw * raw};
+            case "log10":
+                return new DoubleUnaryOperator[] {Math::log10, raw -> Math.pow(10, raw)};
+            case "log":
+                return new DoubleUnaryOperator[] {Math::log, Math::exp};
+            case "reciprocal":
+                return new DoubleUnaryOperator[] {d -> 1 / d, raw -> 1 / raw};
             default:
                 throw new IllegalStateException("Unknown display formula " + name);
         }
+    }
+
+    private static Map<String, Double> suffixes(JsonObject row) {
+        Map<String, Double> suffixes = new HashMap<>();
+        for (Map.Entry<String, JsonElement> suffix :
+                row.getAsJsonObject("suffixes").entrySet())
+            suffixes.put(suffix.getKey(), suffix.getValue().getAsDouble());
+        return suffixes;
     }
 
     private static Map<String, Unit> units(JsonObject table) {
         Map<String, Unit> out = new TreeMap<>();
         for (Map.Entry<String, JsonElement> entry : table.entrySet()) {
             JsonObject row = entry.getValue().getAsJsonObject();
-            Map<String, Double> suffixes = new HashMap<>();
-            for (Map.Entry<String, JsonElement> suffix :
-                    row.getAsJsonObject("suffixes").entrySet())
-                suffixes.put(suffix.getKey(), suffix.getValue().getAsDouble());
             double factor = row.has("factor") ? row.get("factor").getAsDouble() : 1.0;
-            DoubleUnaryOperator[] pair = formula(row.get("formula").getAsString(), factor);
-            out.put(entry.getKey(), new Unit(suffixes, pair[0], pair[1]));
+            out.put(
+                    entry.getKey(),
+                    new Unit(suffixes(row), formula(row.get("formula").getAsString(), factor)));
         }
+        return Collections.unmodifiableMap(out);
+    }
+
+    private static Map<String, String> formulaNames(JsonObject table) {
+        Map<String, String> out = new HashMap<>();
+        for (Map.Entry<String, JsonElement> entry : table.entrySet())
+            out.put(entry.getKey(), entry.getValue().getAsString());
         return Collections.unmodifiableMap(out);
     }
 
@@ -82,9 +99,10 @@ final class GridDisplayUnits {
 
     private static Quantity parse(Unit unit, String text) {
         if (text == null) return null;
-        Matcher m = TEXT.matcher(text.replace('−', '-').trim());
+        boolean bare = unit.suffixes.isEmpty();
+        Matcher m = (bare ? BARE : TEXT).matcher(text.replace('−', '-').trim());
         if (!m.matches()) return null;
-        Double scale = unit.suffixes.get(m.group(4).toLowerCase(Locale.ROOT));
+        Double scale = bare ? Double.valueOf(1) : unit.suffixes.get(m.group(4).toLowerCase(Locale.ROOT));
         if (scale == null) return null;
         String fraction = m.group(2) != null ? m.group(2) : m.group(3) != null ? m.group(3) : "";
         return new Quantity(Double.parseDouble(m.group(1)) * scale, 0.5 * Math.pow(10, -fraction.length()) * scale);
@@ -103,7 +121,9 @@ final class GridDisplayUnits {
     private static RpcException unsupported(String why) {
         return Errors.notApplied(
                 Reason.UNSUPPORTED_UNIT,
-                why + " Supported display units: " + new TreeSet<>(UNITS.keySet()) + "; write the raw value instead.");
+                why + " Supported display units: " + new TreeSet<>(UNITS.keySet()) + "; "
+                        + new TreeSet<>(DOMAIN_UNITS.keySet()) + " with a numeric domain in "
+                        + new TreeSet<>(DOMAINS.keySet()) + "; write the raw value instead.");
     }
 
     private static String text(JsonObject row, String key) {
@@ -115,13 +135,26 @@ final class GridDisplayUnits {
                 : null;
     }
 
-    /** Converts requested display text to the raw value, after the row's own raw/display pair confirms the model. */
+    private static Unit unit(JsonObject row) {
+        String token = text(row, "numericUnit");
+        if (token == null) return null;
+        Unit unit = UNITS.get(token);
+        if (unit != null) return unit;
+        String formula = DOMAINS.get(text(row, "numericDomain"));
+        Map<String, Double> suffixes = DOMAIN_UNITS.get(token);
+        return formula == null || suffixes == null ? null : new Unit(suffixes, formula(formula, 1.0));
+    }
+
     static double toRaw(JsonObject current, String requested) {
         String token = text(current, "numericUnit");
-        Unit unit = token == null ? null : UNITS.get(token);
+        Unit unit = unit(current);
         if (unit == null)
             throw unsupported("Parameter numericUnit "
-                    + (token == null ? "is unavailable" : "'" + token + "' has no verified display conversion") + ".");
+                    + (token == null
+                            ? "is unavailable"
+                            : "'" + token + "' (numeric domain " + text(current, "numericDomain")
+                                    + ") has no verified display conversion")
+                    + ".");
         Quantity shown = parse(unit, text(current, "display"));
         if (shown == null
                 || !near(
@@ -135,8 +168,10 @@ final class GridDisplayUnits {
         if (wanted == null)
             throw Errors.notApplied(
                     Reason.INVALID_PARAMS,
-                    "display must be a number with an explicit unit suffix " + new TreeSet<>(unit.suffixes.keySet())
-                            + ", e.g. \"1.2 kHz\".");
+                    unit.suffixes.isEmpty()
+                            ? "display must be the bare number the host shows, e.g. \"0.20\"."
+                            : "display must be a number with an explicit unit suffix "
+                                    + new TreeSet<>(unit.suffixes.keySet()) + ", e.g. \"1.2 kHz\".");
         double raw = unit.toRaw.applyAsDouble(wanted.natural);
         if (!Double.isFinite(raw))
             throw Errors.notApplied(
@@ -144,10 +179,8 @@ final class GridDisplayUnits {
         return raw;
     }
 
-    /** True when the post-write display text does not read back as the requested one (to the shown precision). */
     static boolean mismatch(JsonObject after, String requested) {
-        String token = text(after, "numericUnit");
-        Unit unit = token == null ? null : UNITS.get(token);
+        Unit unit = unit(after);
         if (unit == null) return true;
         Quantity shown = parse(unit, text(after, "display")), wanted = parse(unit, requested);
         return shown == null || wanted == null || !near(shown, wanted.natural);
