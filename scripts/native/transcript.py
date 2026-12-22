@@ -120,7 +120,8 @@ class _Relay(socketserver.StreamRequestHandler):
         try:
             with socket.create_connection((LOOPBACK, self.server.upstream)) as upstream:
                 upstream.sendall(line)
-                answer = upstream.makefile("rb").readline(MAX_MESSAGE_BYTES + 1)
+                with upstream.makefile("rb") as response:
+                    answer = response.readline(MAX_MESSAGE_BYTES + 1)
         except OSError:
             answer = b""
         self.server.add(start, line, answer)

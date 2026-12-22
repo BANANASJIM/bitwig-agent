@@ -295,22 +295,24 @@ async def _record(
         elapsed = time.monotonic() - started
         completed = True
     finally:
-        if writes.stop_needed:
-            try:
-                require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
-            except (BridgeError, HostChanged) as exc:
-                writes.unsettled = checks.failure(exc)
-                writes.unsettled["outcome"] = "unknown"
-                writes.unsettled.setdefault("next", _INSPECT_TRANSPORT)
         try:
-            await recorder.stop()
-        except BridgeError:
-            if completed:
-                raise
+            if writes.stop_needed:
+                try:
+                    require_success("transport.set", await bridge.call("transport.set", {"playing": False}, timeout_ms))
+                except (BridgeError, HostChanged) as exc:
+                    writes.unsettled = checks.failure(exc)
+                    writes.unsettled["outcome"] = "unknown"
+                    writes.unsettled.setdefault("next", _INSPECT_TRANSPORT)
         finally:
-            if previous_solo:
-                solo_block.update(await restore_solo(bridge, previous_solo, changed, timeout_ms))
-                writes.restore_failed = solo_block.get("restoreFailed", [])
+            try:
+                await recorder.stop()
+            except BridgeError:
+                if completed:
+                    raise
+            finally:
+                if previous_solo:
+                    solo_block.update(await restore_solo(bridge, previous_solo, changed, timeout_ms))
+                    writes.restore_failed = solo_block.get("restoreFailed", [])
     stats = await _readback(recorder, args, isolation)
     unsettled = writes.unsettled
     if solo_block.get("restoreFailed") and not unsettled:

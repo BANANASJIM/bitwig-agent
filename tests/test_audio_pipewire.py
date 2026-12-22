@@ -5,8 +5,10 @@ import math
 import re
 import struct
 import subprocess
+import sys
 import threading
 import wave
+from typing import Any
 
 import pytest
 from fakes import (
@@ -27,7 +29,7 @@ from fakes import (
     execute_cli as execute,
 )
 
-from bitwig_agent.audio import checks, live, offline, pipewire
+from bitwig_agent.audio import analysis, checks, live, offline, pipewire
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
@@ -1145,3 +1147,80 @@ async def test_cancel_during_recorder_setup_settles_before_cleanup(pw, monkeypat
     assert len(proc.signals) == 1
     assert pw.links == SINK_LINKS
     assert not any(method == "transport.set" for method, _ in host.calls)
+
+
+def test_mono_pitch_handles_low_frequency_and_dc_without_domain_error(tmp_path, monkeypatch):
+    p = tmp_path / "low_dc.wav"
+    samples = [0.0] * (RATE // 10) + [0.5 + 0.4 * math.sin(2 * math.pi * 5 * i / RATE) for i in range(RATE)]
+    write_wav(p, samples)
+    result = run_analyze(p, mode="mono_pitch")
+    assert "notes" in result
+    assert analysis._parabolic(2.0, 1.0, 0.0) == 0.0
+    assert analysis._parabolic(1.0, 1.0, 1.0) == 0.0
+    monkeypatch.setattr(analysis, "_parabolic", lambda _a, _b, _c: -100.0)
+    assert analysis.pitch_at(analysis.np.array(samples, dtype=analysis.np.float64), RATE, RATE // 10) is None
+
+
+def test_pipewire_spawn_avoids_stderr_pipe_deadlock_and_closes_stderr(tmp_path, monkeypatch):
+    proc = pipewire.spawn([sys.executable, "-c", "import sys; sys.stderr.write('x' * 80000 + 'boom'); sys.exit(1)"])
+    stderr_handle = proc.stderr
+    assert stderr_handle is not None
+    assert proc.wait(timeout=5) == 1
+    recorder = pipewire.Recorder(str(tmp_path / "out.wav"), ["Bitwig Studio:out1", "Bitwig Studio:out2"], True)
+    recorder.proc = proc
+    with pytest.raises(BridgeError) as exc:
+        recorder._connect(["n:input_FL", "n:input_FR"])
+    assert "boom" in exc.value.error["message"]
+    pipewire.stop_recorder(proc)
+    assert proc.stderr is None
+    assert stderr_handle.closed
+
+    if sys.platform != "win32":
+        running = pipewire.spawn([sys.executable, "-c", "import time; time.sleep(30)"])
+        running_stderr = running.stderr
+        assert running_stderr is not None
+        pipewire.stop_recorder(running)
+        assert running.poll() is not None
+        assert running.stderr is None
+        assert running_stderr.closed
+
+    created: list[Any] = []
+    real_temp = pipewire.tempfile.TemporaryFile
+
+    def track_temp():
+        handle = real_temp()
+        created.append(handle)
+        return handle
+
+    monkeypatch.setattr(pipewire.tempfile, "TemporaryFile", track_temp)
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: (_ for _ in ()).throw(OSError("spawn failed")))
+    with pytest.raises(OSError, match="spawn failed"):
+        pipewire.spawn(["pw-record"])
+    assert len(created) == 1
+    assert created[0].closed
+
+    class StuckProc(FakeProc):
+        def __init__(self):
+            super().__init__(str(tmp_path / "stuck.wav"))
+            self.stderr = real_temp()
+            self.killed = False
+
+        def send_signal(self, sig):
+            self.signals.append(sig)
+
+        def wait(self, timeout=None):
+            if timeout is not None:
+                raise subprocess.TimeoutExpired("pw-record", timeout)
+            return self.returncode
+
+        def kill(self):
+            self.killed = True
+            self.returncode = -9
+
+    stuck = StuckProc()
+    stuck_stderr = stuck.stderr
+    assert stuck_stderr is not None
+    pipewire.stop_recorder(stuck)
+    assert stuck.killed is True
+    assert stuck.stderr is None
+    assert stuck_stderr.closed

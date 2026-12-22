@@ -3,7 +3,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, RENDER_TIMEOUT_MS
+from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS, RENDER_TIMEOUT_MS
 
 POLL_SECONDS = 1.0
 FOLLOW_TIMEOUT_SECONDS = RENDER_TIMEOUT_MS / 1000
@@ -65,7 +65,8 @@ def is_acknowledged(result: dict[str, Any]) -> bool:
 async def _poll(client: Any, job_id: Any, until: float, stop: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
     """Read the job until it ends, `stop` accepts a row, or the absolute deadline passes."""
     while True:
-        row: dict[str, Any] = await client.call("jobs.get", {"id": job_id}, LONG_TIMEOUT_MS)
+        budget_ms = max(MIN_TIMEOUT_MS, min(LONG_TIMEOUT_MS, int((until - clock()) * 1000)))
+        row: dict[str, Any] = await client.call("jobs.get", {"id": job_id}, budget_ms)
         remaining = until - clock()
         if not is_running(row) or stop(row) or remaining <= 0:
             return row

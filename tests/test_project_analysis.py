@@ -1327,3 +1327,57 @@ def test_folded_group_rows_and_child_tracks_acquire_cleanly_through_project_read
     assert model.track_rows[0]["ref"] == bus
     assert model.track_rows[0]["groupExpanded"] is False
     assert model.track_rows[1]["parent"] == bus
+
+
+@pytest.mark.usefixtures("music21")
+def test_harmony_normalizes_single_note_flat_spelling_without_touching_triads():
+    track = Track("k", "Keys", "instrument", chords([(63,), (70,), (64, 68, 71)]))
+    out = run("harmony", song([track], end=12))
+    assert [bar["chord"] for bar in out["bars"]] == ["Eb", "Bb", "E-major triad"]
+
+
+@pytest.mark.parametrize(
+    "bad_truncated", [{"nextOffset": 0}, {"nextOffset": -1}, {"nextOffset": True}, {"nextOffset": "5"}, "bad"]
+)
+def test_read_project_rejects_non_advancing_offset(bad_truncated):
+    class StalledClient:
+        async def call(self, method, params, timeout_ms):
+            return {"reads": [], "truncated": bad_truncated}
+
+    with pytest.raises(BridgeError) as raised:
+        asyncio.run(acquire.read_project(StalledClient(), False, frozenset()))
+    assert raised.value.error["reason"] == "internal"
+
+
+def test_replay_falls_back_to_live_client_and_keeps_key_error_offline():
+    calls = []
+
+    class LiveClient:
+        async def call(self, method, params, timeout_ms):
+            calls.append((method, params, timeout_ms))
+            return {"tracks": []}
+
+    live_replay = acquire.Replay([], LiveClient())
+    assert asyncio.run(live_replay.call("tracks.list", {}, 5000)) == {"tracks": []}
+    assert calls == [("tracks.list", {}, 5000)]
+
+    for offline_client in (acquire._NoHost(), None):
+        offline_replay = acquire.Replay([], offline_client)
+        with pytest.raises(KeyError):
+            asyncio.run(offline_replay.call("tracks.list", {}, 5000))
+
+
+def test_mixer_guards_parent_cycles_and_missing_send_effect_tracks():
+    a = strip("a", "A", "Group", "-2.0 dB", parent=track_ref("b", "B"))
+    b = strip(
+        "b",
+        "B",
+        "Group",
+        "-3.0 dB",
+        parent=track_ref("a", "A"),
+        sends=[Send(Control({"id": "s0"}, 0.5, "-6.0 dB"), "Verb", True, False, None)],
+    )
+    case = song([KEYS], TWO)
+    out = run("mixer", Case(replace(case.song, channels=(a, b)), case.sections))
+    assert [row["pathDb"] for row in out["channels"]] == [None, None]
+    assert out["sends"] == []

@@ -335,3 +335,27 @@ def test_batch_combines_schema_and_overlap_refusals_under_invalid_params():
     assert envelope.error["entries"][1] == NOT_REACHED
     assert envelope.error["entries"][2]["reason"] == "overlap"
     assert "2 of 3 calls refused, nothing ran." in envelope.error["message"]
+
+
+@pytest.mark.anyio
+async def test_refuse_call_timeouts_handles_missing_and_invalid_methods():
+    refused = batch.refuse_call_timeouts(
+        {"calls": [{"params": {"timeoutMs": 1000}}, {"method": 123, "params": {"timeoutMs": 500}}]}
+    )
+    assert refused is not None
+    assert refused.error["code"] == "invalid_params"
+    assert "Call 1 (<missing>): timeoutMs is not accepted" in refused.error["message"]
+    assert "Call 2 (<missing>): timeoutMs is not accepted" in refused.error["message"]
+
+    non_mapping = batch.refused([123], [batch.call_path.invalid_params_error("bad")])
+    assert "Call 1 (<invalid>): bad" in non_mapping.error["message"]
+
+    context: Any = None
+    response = await mcp.call_tool(
+        context,
+        CallToolRequestParams(name="batch", arguments={"calls": [{"params": {"timeoutMs": 1000}}]}),
+    )
+    assert response.is_error is True
+    assert response.structured_content is not None
+    assert response.structured_content["code"] == "invalid_params"
+    assert "<missing>" in response.structured_content["message"]

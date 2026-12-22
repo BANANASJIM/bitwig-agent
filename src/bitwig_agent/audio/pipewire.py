@@ -14,6 +14,7 @@ import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -57,7 +58,12 @@ def run(args: list[str], timeout: float = RUN_TIMEOUT) -> tuple[int, str, str]:
 
 
 def spawn(args: list[str]) -> subprocess.Popen[bytes]:
-    return subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    with contextlib.ExitStack() as stack:
+        stderr = stack.enter_context(tempfile.TemporaryFile())
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
+        proc.stderr = stderr
+        stack.pop_all()
+        return proc
 
 
 sleep = asyncio.sleep
@@ -430,15 +436,32 @@ async def prepare(
     yield Recorder(args["outPath"], await asyncio.to_thread(bitwig_outputs), audible)
 
 
+def _read_stderr(proc: Any) -> str:
+    stream = getattr(proc, "stderr", None)
+    if stream is None:
+        return ""
+    if stream.seekable():
+        stream.seek(0)
+    return (stream.read() or b"").decode(errors="replace").strip()
+
+
 def stop_recorder(proc: Any) -> None:
-    if proc is None or proc.poll() is not None:
+    if proc is None:
         return
-    proc.send_signal(signal.SIGINT)
     try:
-        proc.wait(3)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.wait()
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGINT)
+            try:
+                proc.wait(3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+    finally:
+        stream = getattr(proc, "stderr", None)
+        if stream is not None:
+            with contextlib.suppress(OSError):
+                stream.close()
+            proc.stderr = None
 
 
 async def _complete(operation: Callable[..., None], *args: Any) -> None:
@@ -490,7 +513,7 @@ class Recorder:
 
     def _connect(self, inputs: list[str]) -> None:
         if self.proc.poll() is not None:
-            err = (self.proc.stderr.read() or b"").decode(errors="replace").strip() if self.proc.stderr else ""
+            err = _read_stderr(self.proc)
             raise bridge_error("job_failed", f"pw-record exited early: {err or self.proc.returncode}")
         for src, dst in zip(self.sources, inputs, strict=False):
             link([src, dst], "connect")

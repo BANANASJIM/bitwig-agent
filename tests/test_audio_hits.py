@@ -7,6 +7,7 @@ import pytest
 from audio_support import RATE, run, tone, write
 from pydantic import ValidationError
 
+from bitwig_agent.audio import hits
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.protocol import validate_call
 
@@ -383,3 +384,18 @@ def test_pump_fields_that_depend_on_tempo_stay_in_each_section_when_the_tempos_d
     )
     assert same["windowMs"] == 250.0
     assert all("windowMs" not in s for s in same["sections"])
+
+
+def test_median_row_handles_mixed_silent_empty_and_normal_spectral_rows():
+    rows = [
+        {},
+        {"peakDb": -6.0, "thirdOctaveDb": [], "bandShares": {"low": 0.2, "high": 0.8}},
+        {"peakDb": -10.0, "thirdOctaveDb": [-12.0, -6.0], "bandShares": {"low": 0.4, "high": 0.6}},
+        {"peakDb": -8.0, "thirdOctaveDb": [-10.0], "bandShares": {"low": 0.6, "high": 0.4}},
+        {"peakDb": -12.0, "thirdOctaveDb": [-8.0, -4.0], "bandShares": {"low": 0.8, "high": 0.2}},
+    ]
+    median = hits._median_row(rows)
+    assert median["peakDb"] == -9.0
+    assert median["thirdOctaveDb"] == [-10.0, -5.0]
+    assert median["bandShares"] == {"low": 0.5, "high": 0.5}
+    assert hits._median_row([{}]) == {}

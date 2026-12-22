@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import pickle
@@ -185,6 +186,35 @@ def test_sync_lifecycle_lazy_enter_runner_reuse_and_close():
         bw.tracks.list()
 
 
+def test_sync_client_gc_closes_runner_and_explicit_close_detaches_finalizer():
+    bw = connect(client=cast(Any, FakeClient(lambda *_: {"tracks": []})))
+    assert bw.tracks.list() == {"tracks": []}
+    runner = bw._runner
+    finalizer = bw._runner_finalizer
+    assert runner is not None
+    assert finalizer is not None
+    loop = runner.get_loop()
+    assert finalizer.alive
+    assert not loop.is_closed()
+    del runner
+    del bw
+    gc.collect()
+    assert loop.is_closed()
+    assert not finalizer.alive
+
+    bw2 = connect(client=cast(Any, FakeClient(lambda *_: {"tracks": []})))
+    assert bw2.tracks.list() == {"tracks": []}
+    runner2 = bw2._runner
+    finalizer2 = bw2._runner_finalizer
+    assert runner2 is not None
+    assert finalizer2 is not None
+    loop2 = runner2.get_loop()
+    bw2.close()
+    assert bw2._runner_finalizer is None
+    assert not finalizer2.alive
+    assert loop2.is_closed()
+
+
 @pytest.mark.anyio
 async def test_sync_client_refuses_running_event_loop():
     fake = FakeClient()
@@ -282,28 +312,32 @@ def test_keyboard_interrupt_during_write_becomes_unknown_and_reads_reraise():
             bw.tracks.list()
 
 
-def test_zero_retries_on_write_transport_timeout(monkeypatch):
+def test_zero_retries_on_write_transport_timeout():
     async def run_test() -> None:
         connections = 0
+        release = asyncio.Event()
 
         async def slow_handler(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             nonlocal connections
             connections += 1
             await reader.readline()
-            await asyncio.sleep(0.3)
-            writer.close()
+            try:
+                await release.wait()
+            finally:
+                writer.close()
 
         server = await asyncio.start_server(slow_handler, "127.0.0.1", 0)
         port = server.sockets[0].getsockname()[1]
-        try:
-            async with server, AsyncBitwig(port, response_grace_seconds=0.05) as bw:
-                with pytest.raises(UnknownOutcome) as caught:
-                    await bw.transport.set(tempo=120.0, timeoutMs=100)
-                assert caught.value.reason == "deadline"
-                assert caught.value.next == "transport.get"
-                assert connections == 1
-        finally:
-            server.close()
+        async with server:
+            try:
+                async with AsyncBitwig(port, response_grace_seconds=0.05) as bw:
+                    with pytest.raises(UnknownOutcome) as caught:
+                        await bw.transport.set(tempo=120.0, timeoutMs=100)
+                    assert caught.value.reason == "deadline"
+                    assert caught.value.next == "transport.get"
+                    assert connections == 1
+            finally:
+                release.set()
 
     asyncio.run(run_test())
 
@@ -1023,3 +1057,15 @@ def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pyte
                 seen.clear()
                 target_fn(**escaped)
                 assert seen == [(name, example)]
+
+
+def test_close_runner_safe_inside_active_event_loop():
+    runner = asyncio.Runner()
+    loop = runner.get_loop()
+
+    async def inside_other_loop() -> None:
+        py_frontend._close_runner(runner)
+        assert asyncio.get_running_loop() is not loop
+
+    asyncio.run(inside_other_loop())
+    assert loop.is_closed()

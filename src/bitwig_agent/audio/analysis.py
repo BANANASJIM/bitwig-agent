@@ -120,8 +120,10 @@ def _spectra(x: Signal, starts: Any, size: int) -> NDArray[np.complex128]:
 
 def _parabolic(a: float, b: float, c: float) -> float:
     """Offset (-0.5..0.5 bins) of the vertex of the parabola through three equally spaced points."""
+    if b < a or b < c:
+        return 0.0
     denom = a - 2 * b + c
-    return 0.5 * (a - c) / denom if denom else 0.0
+    return max(-0.5, min(0.5, 0.5 * (a - c) / denom)) if denom < 0 else 0.0
 
 
 def pitch_at(x: Signal, rate: int, start: int) -> float | None:
@@ -136,6 +138,8 @@ def pitch_at(x: Signal, rate: int, start: int) -> float | None:
         return None
     a, b, c = np.log(np.maximum(mags[k - 1 : k + 2], 1e-12))
     hz = (k + _parabolic(a, b, c)) * rate / FFT_SIZE
+    if hz <= 0:
+        return None
     return 69 + 12 * math.log2(hz / 440)
 
 

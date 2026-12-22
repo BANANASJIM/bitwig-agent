@@ -25,6 +25,11 @@ def usable_cpus() -> int:
     return os.cpu_count() or 1
 
 
+def _consume(task: asyncio.Task[Any]) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
 async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]) -> AsyncGenerator[tuple[str, Any]]:
     """(key, fn(*args)) of each task as it finishes; one task or one usable CPU runs in this process."""
     workers = min(len(tasks), usable_cpus())
@@ -40,8 +45,15 @@ async def completed(fn: Callable[..., Any], tasks: Mapping[str, tuple[Any, ...]]
     async def run(key: str, args: tuple[Any, ...]) -> tuple[str, Any]:
         return key, await loop.run_in_executor(pool, fn, *args)
 
+    pending = [asyncio.create_task(run(key, args)) for key, args in tasks.items()]
     try:
-        for done in asyncio.as_completed([run(key, args) for key, args in tasks.items()]):
+        for done in asyncio.as_completed(pending):
             yield await done
     finally:
+        for task in pending:
+            if task.done():
+                _consume(task)
+            else:
+                task.cancel()
+                task.add_done_callback(_consume)
         pool.shutdown(wait=False, cancel_futures=True)

@@ -1,12 +1,13 @@
 """Interrupted audio writes through the public clients and the shared capture path."""
 
+import asyncio
 import contextlib
 import json
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from fakes import SINK_LINKS, FakeBridge, FakePW
+from fakes import SINK_LINKS, FakeBridge, FakePW, track_ref
 from mcp.types import CallToolRequestParams
 
 from bitwig_agent.audio import coreaudio, live, pipewire
@@ -29,7 +30,7 @@ class InterruptedHost(FakeBridge):
         if method == "transport.set":
             self.writes.append(params)
             if len(self.writes) == self.turn:
-                if isinstance(self.failure, Exception):
+                if isinstance(self.failure, BaseException):
                     raise self.failure
                 return self.failure
         result = await super().call(method, params, timeout_ms)
@@ -193,3 +194,14 @@ async def test_interrupted_audio_recovery_hint_survives_clients(monkeypatch, tmp
     else:
         assert "transport.get" in result["next"]
         assert host.writes == [STOP]
+
+
+@pytest.mark.anyio
+async def test_cancelled_cleanup_stop_still_stops_recorder_and_restores_solo(recorder, take):
+    solo_id = "00000000-0000-0000-0000-000000000001"
+    host = InterruptedHost(4, asyncio.CancelledError())
+    host.solo = {solo_id: False, "b": True}
+    with pytest.raises(asyncio.CancelledError):
+        await live.capture(host, {**take, "soloTrack": track_ref(solo_id)}, 1000)
+    recorder.stop.assert_awaited_once()
+    assert host.solo == {solo_id: False, "b": True}

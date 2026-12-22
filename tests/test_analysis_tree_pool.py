@@ -1,6 +1,7 @@
 """The measurement of a tree's files in a process pool: the same envelopes and cache as one file after another."""
 
 import asyncio
+import gc
 import os
 import pickle
 import sys
@@ -97,10 +98,10 @@ def test_workers_are_niced_below_the_parent():
 @pytest.mark.usefixtures("two_cpus")
 def test_abandoning_the_measurement_does_not_block_the_event_loop():
     async def abandon():
-        started = time.monotonic()
-        finished = pool.completed(time.sleep, {"a": (3,), "b": (3,)})
+        finished = pool.completed(time.sleep, {"a": (5,), "b": (5,)})
         task = asyncio.ensure_future(finished.__anext__())
         await asyncio.sleep(0.5)
+        started = time.monotonic()
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -108,6 +109,27 @@ def test_abandoning_the_measurement_does_not_block_the_event_loop():
         return time.monotonic() - started
 
     assert asyncio.run(abandon()) < 2.5
+
+
+def _fail_after(delay: float, label: str) -> None:
+    if delay:
+        time.sleep(delay)
+    raise ValueError(label)
+
+
+@pytest.mark.usefixtures("two_cpus")
+def test_sibling_failure_logs_no_unretrieved_task_exceptions():
+    async def run() -> list[dict[str, object]]:
+        errors: list[dict[str, object]] = []
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: errors.append(context))
+        with pytest.raises(ValueError, match="boom"):
+            await collect(_fail_after, {"a": (0.0, "boom-a"), "b": (0.0, "boom-b"), "c": (0.05, "boom-c")})
+        await asyncio.sleep(0.1)
+        gc.collect()
+        return errors
+
+    assert asyncio.run(run()) == []
 
 
 def test_a_bridge_error_survives_the_trip_between_processes():

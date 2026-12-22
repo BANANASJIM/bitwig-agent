@@ -478,16 +478,15 @@ def ab(args: Mapping[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
     }
     _check_free([path, manifest_path], overwrite)
-    publish(
-        [
-            (_stage_wav(path, out, rate), path),
-            (
-                _stage(manifest_path, lambda p: p.write_text(json.dumps(manifest, indent=1), encoding="utf-8")),
-                manifest_path,
-            ),
-        ],
-        overwrite,
-    )
+    staged_wav = _stage_wav(path, out, rate)
+    try:
+        staged_manifest = _stage(
+            manifest_path, lambda p: p.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        )
+    except BaseException:
+        staged_wav.unlink(missing_ok=True)
+        raise
+    publish([(staged_wav, path), (staged_manifest, manifest_path)], overwrite)
     hidden = ("file", "gainDb", "lufs", "sourceStartFrame", "sourceEndFrame", "sourceStartSeconds", "sourceEndSeconds")
     shown = (
         {k: v for k, v in manifest.items() if k not in ("labels", "loudness", "gain", "offsetsSeconds")}

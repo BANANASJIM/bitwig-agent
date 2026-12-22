@@ -389,3 +389,21 @@ def test_replay_without_offset_shows_the_delay(tmp_path):
     rows = result["segments"]
     onsets = [int(np.argmax(np.abs(out[r["outStartFrame"] : r["outEndFrame"]]) > 0.01)) for r in rows[2:]]
     assert onsets[1] - onsets[0] == 24000
+
+
+def test_ab_unlinks_staged_wav_when_manifest_staging_fails(tmp_path, monkeypatch):
+    a, b = pair(tmp_path)
+    real_stage = listen._stage
+
+    def fail_manifest(path, write):
+        if path.suffix == ".json":
+            raise OSError("disk full")
+        return real_stage(path, write)
+
+    monkeypatch.setattr(listen, "_stage", fail_manifest)
+    out = tmp_path / "fail.wav"
+    with pytest.raises(OSError, match="disk full"):
+        call("audio.ab", a=a, b=b, startSeconds=0, endSeconds=16, segmentSeconds=4, outPath=str(out))
+    assert not out.exists()
+    assert not out.with_suffix(".json").exists()
+    assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".part")] == []

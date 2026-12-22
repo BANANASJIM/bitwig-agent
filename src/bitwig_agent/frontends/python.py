@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import difflib
 import keyword
+import weakref
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -402,8 +403,20 @@ class AsyncBitwig(_AsyncBase, _ClientBase):
         return _AsyncBatcher(self, expect_view_hash=expectViewHash, timeout_ms=timeoutMs)
 
 
+def _close_runner(runner: asyncio.Runner) -> None:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        runner.close()
+        return
+    loop = getattr(runner, "_loop", None)
+    if loop is not None and not loop.is_closed() and not loop.is_running():
+        loop.close()
+
+
 class Bitwig(_SyncBase, _ClientBase):
     _runner: asyncio.Runner | None = None
+    _runner_finalizer: weakref.finalize[Any, Any] | None = None
     _closed: bool = False
 
     def _run(self, coro: Coroutine[Any, Any, Any]) -> Any:
@@ -418,10 +431,15 @@ class Bitwig(_SyncBase, _ClientBase):
             coro.close()
             raise RuntimeError("Bitwig client is closed.")
         if self._runner is None:
-            self._runner = asyncio.Runner()
+            runner = asyncio.Runner()
+            self._runner = runner
+            self._runner_finalizer = weakref.finalize(self, _close_runner, runner)
         return self._runner.run(coro)
 
     def close(self) -> None:
+        if self._runner_finalizer is not None:
+            self._runner_finalizer.detach()
+            self._runner_finalizer = None
         if self._runner is not None:
             self._runner.close()
             self._runner = None
