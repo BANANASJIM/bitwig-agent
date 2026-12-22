@@ -181,10 +181,9 @@ final class DeviceFixture {
         return run(module, method, params, Long.MAX_VALUE);
     }
 
-    /** {@link #submit} followed by the first host task, which is where most refusals are raised. */
     HostOperation run(HostModule module, String method, JsonObject params, long deadline) {
         HostOperation op = submit(module, method, params, deadline);
-        if (!op.result.isDone()) host.next();
+        while (!op.result.isDone() && host.tasks.hasImmediate()) host.next();
         return op;
     }
 

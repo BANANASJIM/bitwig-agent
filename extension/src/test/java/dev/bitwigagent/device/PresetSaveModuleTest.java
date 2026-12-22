@@ -199,4 +199,85 @@ public final class PresetSaveModuleTest {
                 f.finishOrError(f.submit(ungated, "presets.save", save(f.device(0, "Polymer"), file))));
         assertFalse(Files.exists(file));
     }
+
+    private PresetSaveModule.Access wrapped(
+            java.util.function.Consumer<Runnable> exec, java.util.function.BooleanSupplier ended) {
+        return new PresetSaveModule.Access() {
+            @Override
+            public void execute(Runnable work) {
+                exec.accept(work);
+            }
+
+            @Override
+            public Object document(Object device) {
+                return job.document(device);
+            }
+
+            @Override
+            public String creator(Object document) {
+                return job.creator(document);
+            }
+
+            @Override
+            public String defaultCreator() {
+                return job.defaultCreator();
+            }
+
+            @Override
+            public void set(Object document, PresetSaveModule.Field field, String value) {
+                job.set(document, field, value);
+            }
+
+            @Override
+            public void save(Object document, Path file) {
+                job.save(document, file);
+            }
+
+            @Override
+            public boolean ended(Object document) {
+                return ended.getAsBoolean();
+            }
+
+            @Override
+            public void provenance(JsonObject out) {
+                job.provenance(out);
+            }
+        };
+    }
+
+    @Test
+    void pollGatesOverlappingExecuteCallsAndMarshalsCheckFailures() {
+        java.util.List<Runnable> deferred = new java.util.ArrayList<>();
+        boolean[] throwOnEnded = {false};
+        PresetSaveModule.Access gated = wrapped(deferred::add, () -> {
+            if (throwOnEnded[0]) throw new IllegalStateException("ended check failed");
+            return job.ended(job.last);
+        });
+        PresetSaveModule m = f.services.presetSave(gated);
+        Path file = folder.resolve("Gated.bwpreset");
+        HostOperation op = f.submit(m, "presets.save", save(f.device(0, "Polymer"), file));
+        f.host.next();
+        f.host.next();
+        f.host.next();
+        f.host.next();
+        assertEquals(1, deferred.size());
+        deferred.remove(0).run();
+        f.host.next();
+        assertEquals(1, deferred.size());
+        throwOnEnded[0] = true;
+        deferred.remove(0).run();
+        f.finishOrError(op);
+        assertUnknown("internal", op);
+
+        PresetSaveModule.Access syncThrow = wrapped(
+                work -> {
+                    throw new IllegalStateException("queue unavailable");
+                },
+                () -> false);
+        HostOperation failed = f.finishOrError(f.submit(
+                f.services.presetSave(syncThrow),
+                "presets.save",
+                save(f.device(0, "Polymer"), folder.resolve("Sync.bwpreset"))));
+        assertUnknown("internal", failed);
+    }
 }

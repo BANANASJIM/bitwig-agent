@@ -92,7 +92,7 @@ public final class MidiExportModule implements HostModule {
                                 op, scheduler.deadlineUntil(op), done::get, ended -> finish(op, bridge, file, ended)),
                         0);
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
             }
         });
     }

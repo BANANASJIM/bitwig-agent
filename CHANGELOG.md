@@ -29,6 +29,13 @@ The Python package and the Java extension are released as a matched pair: update
 - CLI invocations accept `--wait` to follow a running job handle (`jobs.get` / composed `run=` resume) until a terminal outcome (preserving exit 3 without retries on `unknown`, exit 4 without `--wait` unchanged) (#445).
 - `audio.analyze` (and offline audio tools) accept all `soundfile`-readable audio extensions (`.wav`, `.flac`, `.ogg`, `.opus`, `.aiff`, `.aif`, `.mp3`); `mode=loudness` reports `truePeakAtSeconds` (plus `truePeakAtBeat` / `truePeakAtBar` when tempo is known) and `truePeakOvers` for top exceedances above `-1.0 dBTP`; sectioned `audio.analyze` calls include the whole-span `overall` summary alongside `sections` (#445).
 
+### Fixed
+
+- `scenes.delete` verifies deletion of the last scene cleanly at both scene offset 0 and scrolled scene offsets (including when the scene window clamps down or the vacated slot reports `sceneIndex == -1`), instead of timing out with `unknown` / `not_observed`.
+- `dialog.answer` requires an observed native dialog read before confirming closure (instead of treating an unreadable `UNOBSERVED` check as `applied`), resolves and validates the Bitwig dialog action before dispatching or placing a hold, and holds the dialog domain in-flight until it resolves or promotes to an ackable hold on unresolved failure.
+- `devices.remote.get` guards negative `selectedPageIndex` values when a device has zero Remote Controls pages (returning `page: null` instead of throwing `ArrayIndexOutOfBoundsException`), and `RemoteModule.flush()` matches scrolled root-device positions so remote recovery succeeds past device offset 0.
+- Hardened controller-thread vs. native document-thread concurrency across `HostOperation`, `Scheduler`, `Holds`, `Dialogs`, `TrackWindow`, `TrackParents`, `ParameterModule`, `RenderModule`, `ProjectModule`, `PresetSaveModule`, `DisplaySolver`, `MeterModule`, `MixModule`, and native write modules: failures and dialog annotations marshal back onto the controller thread, pending holds are scoped per operation (including `project.key.*`), `TrackEpochs` is shared across modules to eliminate thousands of redundant track-bank observers, `groupParents` updates stay on the controller thread with stale-entry pruning, and `BitwigAgentExtension.exit()` closes the RPC server before shutting down the bridge.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

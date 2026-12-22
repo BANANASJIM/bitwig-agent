@@ -31,11 +31,27 @@ public final class Scheduler implements AutoCloseable {
         return clock.getAsLong();
     }
 
+    public long remaining(long until) {
+        return until - now();
+    }
+
+    public boolean expired(long until) {
+        return remaining(until) <= 0;
+    }
+
+    public static long earlier(long a, long b) {
+        return a - b <= 0 ? a : b;
+    }
+
     public void schedule(HostOperation operation, Runnable task, long delayMs) {
-        if (operation.result.isDone()) return;
+        if (operation.isTerminal()) return;
+        if (closed) {
+            operation.fail(Errors.of(Reason.NOT_READY, "Extension has stopped.", operation.dispatched()));
+            return;
+        }
         host.scheduleTask(
                 () -> {
-                    if (operation.result.isDone()) return;
+                    if (operation.isTerminal()) return;
                     try {
                         check(operation);
                         task.run();
@@ -46,16 +62,17 @@ public final class Scheduler implements AutoCloseable {
                 delayMs);
     }
 
-    /** Runs {@code task} on the controller thread after {@code delayMs} without the request's deadline check, for
-     *  settling what a request already holds when one of its steps finishes late. */
-    public void post(Runnable task, long delayMs) {
+    public boolean post(Runnable task, long delayMs) {
+        if (closed) return false;
         host.scheduleTask(task, delayMs);
+        return true;
     }
 
-    /**
-     * Runs {@code work} through {@code executor} (onto a native thread), then {@code then} with its value back on the
-     * controller thread; a failure in either fails {@code operation}.
-     */
+    public void fail(HostOperation operation, Throwable failure) {
+        if (operation.isTerminal()) return;
+        if (!post(() -> operation.fail(failure), 0)) operation.fail(failure);
+    }
+
     public <T> void afterNative(
             HostOperation operation, Consumer<Runnable> executor, Supplier<T> work, Consumer<T> then) {
         executor.accept(() -> {
@@ -63,35 +80,30 @@ public final class Scheduler implements AutoCloseable {
                 T value = work.get();
                 schedule(operation, () -> then.accept(value), 0);
             } catch (RuntimeException | Error failure) {
-                operation.fail(failure);
+                fail(operation, failure);
             }
         });
     }
 
-    /** Samples now and then every {@link #POLL_MS} until {@code done} holds or {@code until} passes. */
     public void poll(HostOperation operation, long until, BooleanSupplier done, Runnable onDone, Runnable onTimeout) {
         if (done.getAsBoolean()) onDone.run();
-        else if (now() >= until) onTimeout.run();
+        else if (expired(until)) onTimeout.run();
         else schedule(operation, () -> poll(operation, until, done, onDone, onTimeout), POLL_MS);
     }
 
-    /** {@link #poll} with one finisher that reads the final state and is told whether {@code done} held. */
     public void poll(HostOperation operation, long until, BooleanSupplier done, Consumer<Boolean> finish) {
         poll(operation, until, done, () -> finish.accept(true), () -> finish.accept(false));
     }
 
-    /** Polls {@code step} until it returns the conclusion to run; {@code onTimeout} runs if {@code until} passes first. */
     public void conclude(HostOperation operation, long until, Supplier<Runnable> step, Runnable onTimeout) {
         Runnable[] conclusion = new Runnable[1];
         poll(operation, until, () -> (conclusion[0] = step.get()) != null, () -> conclusion[0].run(), onTimeout);
     }
 
-    /** Polls until {@code done}; the request deadline, enforced by every scheduled step, is the only timeout. */
     public void await(HostOperation operation, BooleanSupplier done, Runnable onDone) {
-        poll(operation, Long.MAX_VALUE, done, onDone, () -> {});
+        poll(operation, operation.deadline, done, onDone, () -> check(operation));
     }
 
-    /** Takes {@code sample} now and every {@link #POLL_MS} until {@code until}, then {@code onEnd}. */
     public void sample(HostOperation operation, long until, Runnable sample, Runnable onEnd) {
         poll(
                 operation,
@@ -105,19 +117,18 @@ public final class Scheduler implements AutoCloseable {
     }
 
     public long observeUntil(HostOperation operation) {
-        return Math.min(operation.deadline - DEADLINE_MARGIN_NANOS, now() + OBSERVE_WINDOW_NANOS);
+        return earlier(deadlineUntil(operation), now() + OBSERVE_WINDOW_NANOS);
     }
 
-    /** The whole request deadline minus the shared margin, for waits that may legitimately outlast one window. */
     public long deadlineUntil(HostOperation operation) {
         return operation.deadline - DEADLINE_MARGIN_NANOS;
     }
 
     public void check(HostOperation operation) {
         if (closed) throw Errors.of(Reason.NOT_READY, "Extension has stopped.", operation.dispatched());
-        if (operation.result.isDone())
+        if (operation.isTerminal())
             throw Errors.of(Reason.CANCELLED, "Operation is no longer awaiting a result.", operation.dispatched());
-        if (now() >= operation.deadline)
+        if (expired(operation.deadline))
             throw Errors.of(
                     Reason.DEADLINE, "Deadline expired; inspect state before another write.", operation.dispatched());
     }

@@ -88,7 +88,8 @@ public final class ModulatorModule implements HostModule {
                         },
                         0);
             } catch (RuntimeException error) {
-                op.fail(
+                scheduler.fail(
+                        op,
                         error instanceof RpcException
                                 ? error
                                 : Errors.notApplied(
@@ -96,9 +97,12 @@ public final class ModulatorModule implements HostModule {
                                         "Modulator read failed: "
                                                 + error.getClass().getSimpleName()
                                                 + "; inspect the exact host binding."));
-            } catch (Error error) {
-                op.fail(Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE, "Native modulator read failed; inspect the loaded host binding."));
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native modulator read failed; inspect the loaded host binding."));
             }
         });
     }

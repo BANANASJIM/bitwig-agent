@@ -534,7 +534,7 @@ public final class LauncherFake {
             final int position = j;
             FakeHost scene = sceneNodes[j] = bank.item(j);
             scene.live("exists", () -> bankOffset + position < scenes);
-            scene.live("sceneIndex", () -> bankOffset + position);
+            scene.live("sceneIndex", () -> bankOffset + position < scenes ? bankOffset + position : -1);
             FakeHost name = nameNodes[j] = scene.child("name").reading(() -> sceneNames[bankOffset + position]);
             name.on("set", a -> {
                 sceneRenames++;
@@ -583,6 +583,8 @@ public final class LauncherFake {
                     sceneNames[scenes - 1] = "";
                     slots[scenes - 1] = new SlotData();
                     scenes--;
+                    if (clampScrollOnDelete && bankOffset > 0 && bankOffset + HostLimits.SCENES > scenes)
+                        bankOffset = Math.max(0, scenes - HostLimits.SCENES);
                     relabel();
                     publishScenes();
                 }
@@ -596,7 +598,7 @@ public final class LauncherFake {
     /** The cursor slot reports no usable scene index of its own. */
     public boolean cursorSceneUnknown;
 
-    boolean applyDuplicate = true, applyRename = true, applySceneLaunch = true, positionalLabels;
+    boolean applyDuplicate = true, applyRename = true, applySceneLaunch = true, positionalLabels, clampScrollOnDelete;
 
     /** Bitwig labels an unnamed scene by its position, so every default label shifts after a duplicate or delete. */
     private void relabel() {
@@ -613,6 +615,7 @@ public final class LauncherFake {
     }
 
     private void publishScenes() {
+        base.bank.child("sceneBank").child("scrollPosition").emit(bankOffset);
         base.bank.child("sceneBank").child("itemCount").emit(scenes);
         for (FakeHost name : nameNodes) name.emit(name.data);
     }

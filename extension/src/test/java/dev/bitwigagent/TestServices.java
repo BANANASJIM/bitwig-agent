@@ -40,6 +40,7 @@ import dev.bitwigagent.host.Dialogs;
 import dev.bitwigagent.host.LauncherStructureLock;
 import dev.bitwigagent.host.ProjectState;
 import dev.bitwigagent.host.SelectionLease;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
@@ -93,6 +94,7 @@ public final class TestServices {
     final Transport transport;
     final Project project;
     public final TrackWindow window;
+    public final TrackEpochs epochs;
     final ProjectState projectState;
     public final TransportSafety transportSafety;
     public final TrackRefs trackRefs;
@@ -126,6 +128,7 @@ public final class TestServices {
         transport = host.createTransport();
         project = host.getProject();
         window = new TrackWindow(host);
+        epochs = new TrackEpochs(window);
         projectState = new ProjectState(application, project, window, scheduler);
         transportSafety = new TransportSafety(transport);
         trackRefs = new TrackRefs(window);
@@ -156,11 +159,11 @@ public final class TestServices {
         return arranger(access, signatures(Map.of()));
     }
 
-    /** {@code lanes} is the transport lane access a listing reads the time signature changes from. */
     public ArrangerModule arranger(ArrangerModule.Access access, AutomationModule.Access lanes) {
         return new ArrangerModule(
                 scheduler,
                 window,
+                epochs,
                 trackRefs,
                 projectState,
                 transportSafety,
@@ -266,6 +269,7 @@ public final class TestServices {
         return new AutomationModule(
                 scheduler,
                 window,
+                epochs,
                 project,
                 launcherState(),
                 parameterResolver(parameters(remotes), remotes),
@@ -525,7 +529,7 @@ public final class TestServices {
 
     public LauncherSettingsModule launcherSettings(LauncherSettingsModule.Access access) {
         return new LauncherSettingsModule(
-                scheduler, window, transportSafety, port(access, natives.launcherSettings()), holds);
+                scheduler, window, epochs, transportSafety, port(access, natives.launcherSettings()), holds);
     }
 
     public MarkerModule marker() {
@@ -639,7 +643,15 @@ public final class TestServices {
 
     public RenderModule render(RenderModule.Access access) {
         return new RenderModule(
-                scheduler, window, trackRefs, project, transportSafety, port(access, natives.render()), holds, "t");
+                scheduler,
+                window,
+                epochs,
+                trackRefs,
+                project,
+                transportSafety,
+                port(access, natives.render()),
+                holds,
+                "t");
     }
 
     public RenderModule render(
@@ -647,6 +659,7 @@ public final class TestServices {
         return new RenderModule(
                 scheduler,
                 window,
+                epochs,
                 trackRefs,
                 project,
                 transportSafety,
@@ -659,7 +672,15 @@ public final class TestServices {
 
     public RoutingModule routing(MethodSpecs specs, RoutingPort access) {
         return new RoutingModule(
-                scheduler, window, trackRefs, sources, transportSafety, port(access, natives.routing()), holds, specs);
+                scheduler,
+                window,
+                epochs,
+                trackRefs,
+                sources,
+                transportSafety,
+                port(access, natives.routing()),
+                holds,
+                specs);
     }
 
     public SceneModule scene() {

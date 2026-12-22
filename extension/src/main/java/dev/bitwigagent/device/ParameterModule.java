@@ -175,13 +175,17 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         source.displays.setObservedParameterIds(ids);
         scheduler.poll(
                 op,
-                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                Scheduler.earlier(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> {
                     snapshot.require(op);
                     for (String id : ids) if (source.parameter(id).displaySequence <= mark) return false;
                     return true;
                 },
-                complete -> finish(op, device, listing(device, source, mark)));
+                complete -> {
+                    JsonObject listed = listing(device, source, mark);
+                    releaseDisplays(op, source);
+                    finish(op, device, listed);
+                });
     }
 
     /**
@@ -230,10 +234,14 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
     private void claimDisplays(HostOperation op, ParameterSource source) {
         source.displayOwner = op;
         op.result.whenComplete((result, error) -> {
-            if (source.displayOwner != op) return;
-            source.displayOwner = null;
-            source.displays.setObservedParameterIds(null);
+            if (source.displayOwner == op) scheduler.post(() -> releaseDisplays(op, source), 0);
         });
+    }
+
+    private static void releaseDisplays(HostOperation op, ParameterSource source) {
+        if (source.displayOwner != op) return;
+        source.displayOwner = null;
+        source.displays.setObservedParameterIds(null);
     }
 
     /** The rows; a display is shown only when it was reported after {@code mark} (none when mark is negative). */
@@ -383,16 +391,16 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         source.displays.setObservedParameterIds(new String[] {parameter.id});
         scheduler.poll(
                 op,
-                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                Scheduler.earlier(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> parameter.displaySequence > mark,
                 then::accept);
     }
 
-    /** Completes a plug-in write with the display text the host reports when asked again after the write. */
     private void withDisplay(
             HostOperation op, ParameterSource source, ParameterState shown, boolean reported, JsonObject result) {
         if (result.get("outcome").getAsString().equals(Outcome.ALREADY_MATCHED.wire())) {
             if (reported) observed(result).addProperty("display", shown.display);
+            releaseDisplays(op, source);
             op.result.complete(result);
             return;
         }
@@ -400,6 +408,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
             JsonObject observed = observed(result);
             if (reported) observed.addProperty("display", shown.display);
             if (reported && !changed) observed.addProperty("displayStale", true);
+            releaseDisplays(op, source);
             op.result.complete(result);
         });
     }
@@ -722,10 +731,11 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         source.displays.setObservedParameterIds(new String[] {parameter.id});
         scheduler.poll(
                 op,
-                Math.min(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
+                Scheduler.earlier(scheduler.observeUntil(op), scheduler.now() + DISPLAY_WAIT_NANOS),
                 () -> parameter.displaySequence > mark,
                 reported -> {
                     if (reported) observed(result).addProperty("display", parameter.display);
+                    releaseDisplays(op, source);
                     op.result.complete(result);
                 });
     }
@@ -896,8 +906,7 @@ public final class ParameterModule implements HostModule, ParameterResolver.Dire
         Set<String> parameterIds = Collections.emptySet();
         boolean idsObserved;
         DirectParameterValueDisplayObserver displays;
-        /** The request that currently has this device's display texts observed. */
-        HostOperation displayOwner;
+        volatile HostOperation displayOwner;
 
         ParameterSource(DeviceSources.Source identity) {
             this.identity = identity;

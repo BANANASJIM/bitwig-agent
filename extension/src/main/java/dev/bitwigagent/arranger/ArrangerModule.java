@@ -11,6 +11,7 @@ import dev.bitwigagent.core.HostLimits;
 import dev.bitwigagent.core.HostModule;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.MethodSpecs;
+import dev.bitwigagent.core.NativeTask;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
@@ -18,13 +19,13 @@ import dev.bitwigagent.core.Results;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import dev.bitwigagent.host.ProjectState;
+import dev.bitwigagent.host.TrackEpochs;
 import dev.bitwigagent.host.TrackRefs;
 import dev.bitwigagent.host.TrackWindow;
 import dev.bitwigagent.host.TransportSafety;
 import dev.bitwigagent.launcher.LauncherState;
 import dev.bitwigagent.launcher.Note;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Consumer;
 
 /**
@@ -80,7 +81,7 @@ public final class ArrangerModule implements HostModule {
     private final MarkerModule markers;
     private final Project project;
     private final PortHandle<AutomationModule.Access> lanes;
-    private final AtomicLongArray epochs = new AtomicLongArray(HostLimits.TRACKS);
+    private final TrackEpochs epochs;
     private volatile String signature;
     private volatile Double tempo;
     private static final String PENDING = "arranger.pending", QUARANTINE = "arranger.quarantine";
@@ -88,6 +89,7 @@ public final class ArrangerModule implements HostModule {
     public ArrangerModule(
             Scheduler scheduler,
             TrackWindow window,
+            TrackEpochs epochs,
             TrackRefs trackRefs,
             ProjectState projectState,
             TransportSafety transportSafety,
@@ -99,6 +101,7 @@ public final class ArrangerModule implements HostModule {
             PortHandle<AutomationModule.Access> lanes) {
         this.scheduler = scheduler;
         this.window = window;
+        this.epochs = epochs;
         this.trackRefs = trackRefs;
         this.projectState = projectState;
         this.transportSafety = transportSafety;
@@ -109,12 +112,6 @@ public final class ArrangerModule implements HostModule {
         this.lanes = lanes;
         transport.tempo().value().addRawValueObserver((DoubleValueChangedCallback) v -> tempo = v);
         transport.timeSignature().addValueObserver((StringValueChangedCallback) v -> signature = (String) v);
-        for (int i = 0; i < HostLimits.TRACKS; i++) {
-            final int index = i;
-            Track track = window.at(i);
-            track.channelId().addValueObserver((StringValueChangedCallback) v -> epochs.incrementAndGet(index));
-            track.exists().addValueObserver((BooleanValueChangedCallback) v -> epochs.incrementAndGet(index));
-        }
     }
 
     @Override
@@ -187,14 +184,14 @@ public final class ArrangerModule implements HostModule {
                     changes.add(new double[] {point.beat, barBeats(read.display.apply(point.value))});
             } catch (RpcException error) {
                 if (!unread(error)) {
-                    op.fail(error);
+                    scheduler.fail(op, error);
                     return;
                 }
                 changes = null;
             } catch (NumberFormatException | ArrayIndexOutOfBoundsException unmeasured) {
                 changes = null;
             } catch (RuntimeException | Error error) {
-                op.fail(error);
+                scheduler.fail(op, error);
                 return;
             }
             List<double[]> result = changes;
@@ -477,12 +474,11 @@ public final class ArrangerModule implements HostModule {
         }
         String where = ids.size() == 1 ? "track " + ids.get(0) : ids.size() + " tracks";
         Runnable[] guards = guards(op, indexes, offset, write, where);
-        holds.inFlight(PENDING, "A native arranger operation on " + where + " is running.");
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+        holds.inFlight(PENDING, op, "A native arranger operation on " + where + " is running.");
+        op.result.whenComplete((r, e) -> holds.release(PENDING, op));
         return new Session(tracks, ids, current, guards[0], guards[1]);
     }
 
-    /** The check and the before-write step of an operation on the tracks at {@code indexes}; refuses while blocked. */
     private Runnable[] guards(HostOperation op, int[] indexes, int offset, boolean write, String where) {
         if (holds.held(PENDING)) throw Errors.notApplied(Reason.BUSY, "Another native arranger operation is pending.");
         if (write && holds.held(QUARANTINE))
@@ -497,7 +493,7 @@ public final class ArrangerModule implements HostModule {
         Runnable safety = write ? transportSafety.atLeast(op, MethodSpecs.Transport.STOPPED) : null;
         Runnable check = () -> {
             scheduler.check(op);
-            boolean moved = offset >= 0 && window.sceneOffset() != offset;
+            boolean moved = offset >= 0 && window.observedSceneOffset() != offset;
             for (int i = 0; i < indexes.length; i++) moved |= epochs.get(indexes[i]) != epoch[i];
             if (moved)
                 throw Errors.notApplied(
@@ -525,37 +521,28 @@ public final class ArrangerModule implements HostModule {
         Runnable[] guards = guards(op, indexes, offset, write, where);
         Runnable check = guards[0], beforeWrite = guards[1];
         Access bridge = access.get(op);
-        holds.inFlight(PENDING, "A native arranger operation on " + where + " is running.");
-        try {
-            bridge.execute(() -> {
-                try {
+        NativeTask.run(
+                scheduler,
+                holds,
+                op,
+                PENDING,
+                "A native arranger operation on " + where + " is running.",
+                bridge::execute,
+                () -> {
                     check.run();
                     List<JsonObject> results = new ArrayList<>();
                     for (int i = 0; i < indexes.length; i++)
                         results.add(Errors.withInspect(
                                 call.run(bridge, tracks[i], ids[i], check, beforeWrite), op.inspect));
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                check.run();
-                                for (int i = 0; i < indexes.length; i++)
-                                    if (!window.trackMatches(ids[i], tracks[i]))
-                                        throw Errors.notApplied(
-                                                Reason.TARGET_CHANGED, "Track target changed after native access.");
-                                if (write) holds.release(QUARANTINE);
-                                holds.release(PENDING);
-                                done.accept(results);
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    holds.release(PENDING);
-                    op.fail(error);
-                }
-            });
-        } catch (RuntimeException | Error error) {
-            holds.release(PENDING);
-            throw error;
-        }
-        op.result.whenComplete((r, e) -> holds.release(PENDING));
+                    return results;
+                },
+                results -> {
+                    check.run();
+                    for (int i = 0; i < indexes.length; i++)
+                        if (!window.trackMatches(ids[i], tracks[i]))
+                            throw Errors.notApplied(Reason.TARGET_CHANGED, "Track target changed after native access.");
+                    if (write) holds.release(QUARANTINE);
+                    done.accept(results);
+                });
     }
 }

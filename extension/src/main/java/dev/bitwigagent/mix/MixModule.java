@@ -814,12 +814,11 @@ public final class MixModule implements HostModule {
         }
     }
 
-    /** The refs of the armed tracks in the track window, in window order. */
     public JsonArray armed() {
         JsonArray out = new JsonArray();
+        if (!window.observed()) return out;
         for (int slot = 0; slot < states.length; slot++) {
-            Track track = states[slot].track;
-            if (track.exists().get() && track.arm().get()) out.add(trackRefs.ref(slot));
+            if (states[slot].readable() && states[slot].track.arm().get()) out.add(trackRefs.ref(slot));
         }
         return out;
     }
@@ -916,7 +915,7 @@ public final class MixModule implements HostModule {
         scheduler.afterNative(op, access::execute, only::getAsBoolean, now -> {
             guard(op, target);
             if (now) selected(op, target, Outcome.APPLIED);
-            else if (scheduler.now() < until)
+            else if (!scheduler.expired(until))
                 scheduler.schedule(op, () -> awaitSelected(op, target, access, only, until), Scheduler.POLL_MS);
             else {
                 JsonObject result = Results.unknown();
@@ -1161,6 +1160,7 @@ public final class MixModule implements HostModule {
         JsonObject ref = result.getAsJsonObject("ref");
         access.execute(() -> {
             JsonElement found;
+            RpcException skipped = null;
             try {
                 JsonArray refs = new JsonArray();
                 for (String id : access.midiLanes(track, target.id, () -> scheduler.check(op)))
@@ -1168,21 +1168,23 @@ public final class MixModule implements HostModule {
                 found = refs;
             } catch (RpcException error) {
                 if (!unavailable(error)) {
-                    op.fail(error);
+                    scheduler.fail(op, error);
                     return;
                 }
                 found = null;
-                withoutMidiLanes(result, error);
+                skipped = error;
             } catch (RuntimeException error) {
-                op.fail(error);
+                scheduler.fail(op, error);
                 return;
             }
             JsonElement lanes = found;
+            RpcException unavailable = skipped;
             scheduler.schedule(
                     op,
                     () -> {
                         guard(op, target);
                         if (lanes != null) result.add("midiLanes", lanes);
+                        else withoutMidiLanes(result, unavailable);
                         op.result.complete(result);
                     },
                     0);
