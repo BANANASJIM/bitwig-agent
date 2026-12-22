@@ -500,3 +500,55 @@ def test_bad_view_files_fail_cleanly_without_host(tmp_path):
         assert err["reason"] == "invalid_file", name
 
     assert run_ok("song.diff", {"intent": {"intent": 1}, "viewFile": l2_path}, PoisonHost())["findings"] == []
+
+
+def test_song_diff_view_file_fails_closed_on_windowed_bar_range(tmp_path):
+    host = Host()
+    windowed_view = run_ok("song.view", {"level": 2, "originBeat": 4, "bars": "5-8"}, host)
+    windowed_path = write_json(tmp_path / "view-bars-5-8.json", windowed_view)
+    notes_intent = {
+        "intent": 1,
+        "bars": {"5-8": {"layers": ["Pad", "Bass", "Lead"]}},
+        "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": 69, "duration": 16}]}}},
+    }
+
+    omitted = run_err("song.diff", {"intent": notes_intent, "originBeat": 4, "viewFile": windowed_path}, PoisonHost())
+    assert omitted["reason"] == "invalid_file"
+    assert "5-8" in omitted["message"]
+    assert "1-8" in omitted["message"]
+
+    for outside in ("1-8", "4-6", "5-9"):
+        err = run_err(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": outside, "viewFile": windowed_path},
+            PoisonHost(),
+        )
+        assert err["reason"] == "invalid_file", outside
+
+    for inside in ("5-8", "6-7", "5"):
+        ok = run_ok(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": inside, "viewFile": windowed_path},
+            PoisonHost(),
+        )
+        assert ok["summary"]["viewHash"] == windowed_view["source"]["viewHash"]
+
+    l0_only = run_ok(
+        "song.diff",
+        {"intent": {"intent": 1, "song": {"bpm": 150}}, "originBeat": 4, "viewFile": windowed_path},
+        PoisonHost(),
+    )
+    assert l0_only["findings"] == []
+
+    for name, bad_range in (
+        ("bad-range-type.json", "5-8"),
+        ("bad-range-bool.json", {"from": True, "to": 8, "songBars": [1, 8]}),
+        ("bad-range-songbars.json", {"from": 5, "to": 8, "songBars": [1]}),
+    ):
+        bad_path = write_json(tmp_path / name, {**windowed_view, "barRange": bad_range})
+        err = run_err(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": "5-8", "viewFile": bad_path},
+            PoisonHost(),
+        )
+        assert err["reason"] == "invalid_file", name

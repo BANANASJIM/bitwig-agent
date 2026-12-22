@@ -210,7 +210,7 @@ def parameter_intent(
     target = lane["target"] or {}
     owner = target.get("owner") or {}
     kind = owner.get("kind")
-    if kind == "device":
+    if kind == "device" and "chain" not in owner:
         if chain is None:
             return None
         owner_index = owner.get("index")

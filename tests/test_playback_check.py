@@ -417,3 +417,57 @@ async def test_muted_parent_group_missing_master_and_modal_read_degradation(monk
         "modal_dialog",
         "meters_unavailable",
     ]
+    assert res_modal["readErrors"] == {
+        "context.get": "modal open",
+        "transport.get": "no project",
+        "tracks.list": "no project",
+    }
+
+
+async def test_soloed_but_muted_track_and_tracks_list_failure_reporting(monkeypatch):
+    _patch_sidecars(monkeypatch)
+    solo_and_muted = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(BASS_REF, "Instrument", mute=True, solo=True),
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_solo_muted = await playback_check.check(solo_and_muted, {}, 5000)
+    assert [f["cause"] for f in res_solo_muted["diagnosis"]] == ["muted_or_solo_isolation"]
+    assert "readErrors" not in res_solo_muted
+
+    group_ref = {"kind": "track", "id": "33333333-3333-3333-3333-333333333333", "name": "Bus"}
+    solo_in_muted_group = FakePlaybackClient(
+        **{
+            "tracks.list": {
+                "tracks": [
+                    _track_row(group_ref, "Group", mute=True),
+                    {**_track_row(BASS_REF, "Instrument", solo=True), "parent": group_ref},
+                    _track_row(MASTER_REF, "Master"),
+                ]
+            },
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 0)]},
+        }
+    )
+    res_group_solo = await playback_check.check(solo_in_muted_group, {}, 5000)
+    assert [f["cause"] for f in res_group_solo["diagnosis"]] == ["muted_or_solo_isolation"]
+
+    tracks_failed = FakePlaybackClient(
+        **{
+            "tracks.list": bridge_error("not_ready", "track bank busy"),
+            "meters.get": {"tracks": [_meter_row(BASS_REF, 80), _meter_row(MASTER_REF, 92)]},
+        }
+    )
+    res_tracks_failed = await playback_check.check(tracks_failed, {}, 5000)
+    assert res_tracks_failed["master"] is None
+    assert res_tracks_failed["readErrors"] == {"tracks.list": "track bank busy"}
+    assert [row["ref"] for row in res_tracks_failed["activeTracks"]] == [BASS_REF]
+    assert res_tracks_failed["silentTracks"] == []
+    assert [f["cause"] for f in res_tracks_failed["diagnosis"]] == ["tracks_unavailable"]
+    assert "tracks.list" in res_tracks_failed["diagnosis"][0]["message"]
+    assert "meters.get" not in res_tracks_failed["diagnosis"][0]["message"]

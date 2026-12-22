@@ -41,7 +41,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Levels, routing, sidechain, groups | `bitwig-agent devices sidechain set --help` | [mixing-and-export](references/mixing-and-export.md) |
 | Bounce, export, loudness | `bitwig-agent export audio --help` | [mixing-and-export](references/mixing-and-export.md) |
 | Song structure, launcher vs arranger, automation | `bitwig-agent automation points set --help` | [arrangement-and-automation](references/arrangement-and-automation.md) |
-| Silence, refused writes, odd behavior | `bitwig-agent context get`, then `meters get` or `audio capture`; `diagnostics get` after Grid writes | [troubleshooting](references/troubleshooting.md) |
+| Silence, refused writes, odd behavior | `bitwig-agent playback check` for silence; `bitwig-agent context get` for state; `bitwig-agent diagnostics get` after Grid topology writes | [troubleshooting](references/troubleshooting.md) |
 | Read-only subagents, offline batch checks, Python scripts | `bitwig-agent --read-only song view --level=0` or `bitwig-agent batch --check @plan.jsonl` | [subagents-and-scripting](references/subagents-and-scripting.md) |
 | Install, extension or version mismatch | `bitwig-agent --version` | [setup-and-validation](references/setup-and-validation.md), [version-and-sources](references/version-and-sources.md) |
 
@@ -50,6 +50,7 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | Need | Use | Not |
 | --- | --- | --- |
 | Selection, scenes, transport safety | `context.get` (or `status`) | `tracks.list` plus `transport.get` calls |
+| Diagnose silent live playback in one read-only check (engine, dialog, transport, overrides, mute/solo, launcher, meters, route, log, optional `compareTo`) | `playback.check` | calling `status`, `transport.get`, `tracks.list`, `meters.get`, `audio.route` and `diagnostics.get` one by one |
 | Every track, clip, note, lane in one job (`include` adds mixer, devices, every device's parameters, automation) | `project.read` | per-track `tracks.get`, `notes.get`, `devices.list` and per-device `parameters.list` loops |
 | Bar-anchored song map: sections, layers, chords, onsets per bar | `song.view` (`format=intent` emits an intent document; `file` replays a saved `project.read` offline) | reading notes to reconstruct the arrangement |
 | Compare an intent document with the project | `song.diff` (`file` or `viewFile` runs offline) | diffing reads by hand |

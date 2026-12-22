@@ -1,6 +1,6 @@
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, RENDER_TIMEOUT_MS
@@ -9,6 +9,48 @@ POLL_SECONDS = 1.0
 FOLLOW_TIMEOUT_SECONDS = RENDER_TIMEOUT_MS / 1000
 sleep = asyncio.sleep
 clock = time.monotonic
+
+RESUME_FIELDS: dict[str, tuple[str, ...]] = {
+    "project.analyzeTree": ("cacheDir", "limit", "offset", "nodeLimit", "nodeOffset", "timeoutMs"),
+    "presets.audition": ("directory", "limit", "offset", "reveal", "timeoutMs"),
+}
+RESUME_DIRECTORY_KEYS: dict[str, str] = {
+    "project.analyzeTree": "cacheDir",
+    "presets.audition": "directory",
+}
+
+
+def resume_method(result: Mapping[str, Any], method: str | None = None) -> str | None:
+    run_id = result.get("runId")
+    if not isinstance(run_id, str) or not run_id:
+        return None
+    if method in RESUME_FIELDS:
+        return method
+    next_hint = result.get("next")
+    if isinstance(next_hint, str):
+        for candidate in RESUME_FIELDS:
+            if next_hint.startswith(f"{candidate} run="):
+                return candidate
+    return None
+
+
+def resume_args(
+    method: str,
+    result: Mapping[str, Any],
+    params: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    args: dict[str, Any] = {"run": result["runId"]}
+    if params:
+        for key in RESUME_FIELDS[method]:
+            if key in params:
+                args[key] = params[key]
+    dir_key = RESUME_DIRECTORY_KEYS.get(method)
+    next_hint = result.get("next")
+    if dir_key and dir_key not in args and isinstance(next_hint, str):
+        _, sep, value = next_hint.partition(f" {dir_key}=")
+        if sep and value:
+            args[dir_key] = value
+    return args
 
 
 def is_running(result: dict[str, Any]) -> bool:

@@ -513,11 +513,17 @@ def _call_annotations(*, read_only: bool, allow_local_files: bool) -> Annotation
     return EDIT if allow_local_files else READ
 
 
-def _full_schema(name: str, schema: dict[str, Any]) -> dict[str, Any]:
+def _full_schema(name: str, schema: dict[str, Any], *, include_timeout: bool = True) -> dict[str, Any]:
+    properties = dict(schema["properties"])
+    if not include_timeout:
+        properties.pop("timeoutMs", None)
     shaping = shaping_schema(name)
-    if not shaping:
-        return schema
-    return {**schema, "properties": {**schema["properties"], **shaping}}
+    if shaping:
+        properties.update(shaping)
+    result = {**schema, "properties": properties}
+    if not include_timeout and "required" in result:
+        result["required"] = [key for key in result["required"] if key != "timeoutMs"]
+    return result
 
 
 def tools(
@@ -556,7 +562,7 @@ def instructions() -> str:
     return f"{TOPICS['loop']} Call help for more: {', '.join(TOPICS)}, or any tool name. A Poly Grid bass that works: help recipes."
 
 
-def help(topic: str | None = None) -> dict[str, Any]:
+def help(topic: str | None = None, *, include_timeout: bool = True) -> dict[str, Any]:
     if topic is None:
         return {"topics": list(TOPICS), "tools": names()}
     topic = canonical(topic)
@@ -573,7 +579,7 @@ def help(topic: str | None = None) -> dict[str, Any]:
         "example": spec.examples[0],
         "requires": list(spec.requires),
         "readOnly": spec.read_only,
-        "inputSchema": _full_schema(topic, spec.model.model_json_schema()),
+        "inputSchema": _full_schema(topic, spec.model.model_json_schema(), include_timeout=include_timeout),
     }
 
 

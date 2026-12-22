@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
@@ -19,12 +19,14 @@ from bitwig_agent.protocol import (
 )
 from bitwig_agent.protocol.alternatives import alternatives_for
 from bitwig_agent.protocol.base import SUCCEEDED, InputError, Outcome
+from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
 
 __all__ = [
     "BridgeClient",
     "BridgeError",
     "Envelope",
     "Error",
+    "FollowOptions",
     "NotApplied",
     "Outcome",
     "Result",
@@ -35,6 +37,7 @@ __all__ = [
     "decode",
     "execution_failure",
     "follow",
+    "follow_running",
     "invalid_params",
     "invalid_params_error",
     "invoke",
@@ -126,7 +129,7 @@ def execution_failure(name: str, exc: Exception, *, dry_run: bool = False) -> En
     )
 
 
-def ask_help(arguments: Mapping[str, Any]) -> Envelope:
+def ask_help(arguments: Mapping[str, Any], *, include_timeout: bool = True) -> Envelope:
     topic = arguments.get("topic")
     unknown = sorted(set(arguments) - {"topic"})
     if unknown or not (topic is None or isinstance(topic, str)):
@@ -134,7 +137,7 @@ def ask_help(arguments: Mapping[str, Any]) -> Envelope:
             f"help takes only an optional string topic, got {', '.join(unknown) or type(topic).__name__}"
         )
     try:
-        return Result(views.help(topic))
+        return Result(views.help(topic, include_timeout=include_timeout))
     except ValueError as exc:
         return invalid_params_error(str(exc))
 
@@ -210,6 +213,17 @@ def _read_only_error(detail: str) -> Error:
     )
 
 
+def _check_analyze_tree_read_only(args: Mapping[str, Any]) -> tuple[dict[str, Any], int] | Error:
+    if "run" not in args:
+        return _read_only_error(
+            "project.analyzeTree is disabled in read-only mode unless reading an already-finished run."
+        )
+    prepared = prepare("project.analyzeTree", args)
+    if isinstance(prepared, Error) or composed.is_finished_analyze_tree_run(prepared[0]):
+        return prepared
+    return _read_only_error("project.analyzeTree run is not already finished and is disabled in read-only mode.")
+
+
 def _check_read_only(
     name: str,
     args: Mapping[str, Any],
@@ -217,14 +231,11 @@ def _check_read_only(
     allow_local_files: bool,
 ) -> tuple[dict[str, Any], int] | Error | None:
     if name == "project.analyzeTree":
-        if "run" not in args:
-            return _read_only_error(
-                "project.analyzeTree is disabled in read-only mode unless reading an already-finished run."
-            )
-        prepared = prepare(name, args)
-        if isinstance(prepared, Error) or composed.is_finished_analyze_tree_run(prepared[0]):
-            return prepared
-        return _read_only_error("project.analyzeTree run is not already finished and is disabled in read-only mode.")
+        return _check_analyze_tree_read_only(args)
+    if name == "audio.analyze" and not allow_local_files and args.get("spectrogramPath") is not None:
+        return _read_only_error(
+            "audio.analyze with spectrogramPath writes a local file and is disabled when allow_local_files=False."
+        )
     if views.read_only_allowed(name, allow_local_files=allow_local_files):
         return None
     if name in views.LOCAL_FILE_TOOLS:
@@ -298,3 +309,68 @@ async def _invoke(
         return wrap(exc.result)
     except Exception as exc:  # noqa: BLE001
         return execution_failure(name, exc, dry_run=arguments.get("dryRun") is True)
+
+
+@dataclass(frozen=True)
+class FollowOptions:
+    method: str | None = None
+    params: Mapping[str, Any] | None = None
+    client: BridgeClient | None = None
+    timeout_ms: int | None = None
+    read_only: bool = False
+    allow_local_files: bool = True
+    on_step: Callable[[Envelope], None] | None = None
+    follow_job: Callable[..., Coroutine[Any, Any, dict[str, Any]]] | None = None
+
+
+async def _resume_loop(target: str, envelope: Running, opts: FollowOptions) -> Envelope:
+    budget_seconds = opts.timeout_ms / 1000 if opts.timeout_ms is not None else jobs.FOLLOW_TIMEOUT_SECONDS
+    until = jobs.clock() + budget_seconds
+    current: Envelope = envelope
+    while (
+        isinstance(current, Running)
+        and not jobs.is_acknowledged(current.result)
+        and isinstance(current.result.get("runId"), str)
+        and jobs.clock() < until
+    ):
+        before = jobs.clock()
+        call_args = jobs.resume_args(target, current.result, opts.params)
+        if opts.timeout_ms is not None:
+            remaining_ms = int((until - before) * 1000)
+            call_args["timeoutMs"] = max(MIN_TIMEOUT_MS, min(remaining_ms, TOOLS[target].max_timeout_ms))
+        current = await invoke(
+            target,
+            call_args,
+            opts.client,
+            read_only=opts.read_only,
+            allow_local_files=opts.allow_local_files,
+        )
+        if opts.on_step is not None:
+            opts.on_step(current)
+        if isinstance(current, Running) and not jobs.is_acknowledged(current.result) and jobs.clock() <= before:
+            remaining = until - jobs.clock()
+            if remaining <= 0:
+                break
+            await jobs.sleep(min(jobs.POLL_SECONDS, remaining))
+    return current
+
+
+async def follow_running(envelope: Running, options: FollowOptions | None = None) -> Envelope:
+    opts = options or FollowOptions()
+    if jobs.is_acknowledged(envelope.result):
+        return envelope
+    target = jobs.resume_method(envelope.result, opts.method)
+    if target is not None:
+        return await _resume_loop(target, envelope, opts)
+    effective_read_only = opts.read_only or bool(getattr(opts.client, "read_only", False))
+    bridge = _select_bridge(opts.client, read_only=effective_read_only)
+    follower = follow if opts.follow_job is None else opts.follow_job
+    try:
+        settled = await (
+            follower(bridge, envelope.result)
+            if opts.timeout_ms is None
+            else follower(bridge, envelope.result, opts.timeout_ms)
+        )
+    except BridgeError as exc:
+        return Error(exc.error)
+    return wrap(settled)

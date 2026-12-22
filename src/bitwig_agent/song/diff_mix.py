@@ -562,7 +562,7 @@ def send_of(c: Context, at: At, want: dict[str, Any], id: str, fields: dict[str,
 def lane_of(record: dict[str, Any], device: dict[str, Any], parameter: dict[str, Any]) -> dict[str, Any] | None:
     def owned(lane: dict[str, Any]) -> bool:
         owner = (lane["target"] or {}).get("owner") or {}
-        return owner.get("kind") == "device" and owner.get("index") == device["index"]
+        return owner.get("kind") == "device" and "chain" not in owner and owner.get("index") == device["index"]
 
     def named(lane: dict[str, Any]) -> bool:
         target = lane["target"] or {}

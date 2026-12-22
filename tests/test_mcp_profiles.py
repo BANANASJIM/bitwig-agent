@@ -208,6 +208,24 @@ async def test_generic_call_writable_annotations_and_help_full_schema():
     assert "exact" in props["category"]["description"].lower()
     assert "format" in props
     assert "fields" in props
+    assert "timeoutMs" in props
+
+    mcp_help = await mcp.call_tool(NO_CONTEXT, CallToolRequestParams(name="help", arguments={"topic": "tracks.set"}))
+    assert mcp_help.is_error is False
+    assert mcp_help.structured_content is not None
+    mcp_schema = mcp_help.structured_content["inputSchema"]
+    assert "timeoutMs" not in mcp_schema["properties"]
+    assert "timeoutMs" not in mcp_schema.get("required", [])
+    assert "target" in mcp_schema["required"]
+
+    via_call = await mcp.call_tool(
+        NO_CONTEXT,
+        CallToolRequestParams(name="call", arguments={"method": "help", "params": {"topic": "batch"}}),
+    )
+    assert via_call.is_error is False
+    assert via_call.structured_content is not None
+    assert "timeoutMs" not in via_call.structured_content["inputSchema"]["properties"]
+    assert "timeoutMs" in views.help("tracks.set")["inputSchema"]["properties"]
 
 
 async def test_generic_call_dispatches_public_methods_and_supports_shaping(host, monkeypatch):

@@ -14,7 +14,7 @@
 [![Bitwig Studio 6.1.10, 6.1.7 and 6.1.4](https://img.shields.io/badge/Bitwig-6.1.10%20%7C%206.1.7%20%7C%206.1.4-orange)](#supported-bitwig-versions)
 [![MIT license](https://img.shields.io/github/license/BANANASJIM/bitwig-agent)](https://github.com/BANANASJIM/bitwig-agent/blob/main/LICENSE)
 
-Write music, build Grid patches and check your mix in Bitwig Studio on **macOS, Linux and Windows**. Connect an AI agent through MCP or use the command line.
+Write music, build Grid patches and check your mix in Bitwig Studio on **macOS, Linux and Windows**. Connect an AI agent through MCP, the command line, or the Python API.
 
 Bitwig Agent is an independent community project. It is not affiliated with or endorsed by Bitwig.
 
@@ -38,7 +38,7 @@ Found a problem? [Open an issue](https://github.com/BANANASJIM/bitwig-agent/issu
 - **Mix and render.** Volume, pan, sends, routing and sidechains; export audio and bounce tracks.
 - **Listen back.** `audio.analyze` measures a render; `project.analyzeTree` renders and measures the mix, every group and every track in one pass; `presets.audition` plays the same phrase through several presets or tracks and measures each one.
 
-Every method works from an MCP client or from the shell. Which tasks are verified on a real Bitwig, version by version, is in the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md).
+Every method works from an MCP client, from the shell, or from Python (`bitwig_agent.connect`). Which tasks are verified on a real Bitwig, version by version, is in the [capability map](https://github.com/BANANASJIM/bitwig-agent/blob/main/docs/capabilities.md).
 
 Earlier demo · [Rebuilding the instrumental of DEMON'S SHOT](https://youtu.be/gNSSVgI3Syc) by Aiobahn +81 feat. DEMONDICE with Astra 6.3 and Bitwig Agent.
 
@@ -87,7 +87,7 @@ Controller missing? See [troubleshooting](https://github.com/BANANASJIM/bitwig-a
 - **pipx or Arch Linux** — `bitwig-agent-install --mcp-config`
 - **Homebrew** — `"$prefix/bin/bitwig-agent-install" --mcp-config`
 
-Paste the printed JSON into your client's MCP configuration. The command only prints; it changes no settings. Agents that use a shell can call `bitwig-agent` directly.
+Paste the printed JSON into your client's MCP configuration. The command only prints; it changes no settings. To shrink the MCP tool list under 128 tools with a generic `call` tool, add `--profile=compact|core|mix|grid` (or set `BITWIG_AGENT_MCP_PROFILE`) to the MCP server `args` (`bitwig-agent-mcp` / `python -m bitwig_agent.frontends.mcp`), and add `--read-only` to hide and refuse mutating tools. Agents that use a shell can call `bitwig-agent` directly.
 
 ## How it works
 
@@ -104,7 +104,18 @@ bitwig-agent song view
 bitwig-agent tracks list --format=tsv --fields=ref.id,name
 ```
 
-The last command prints a table of track IDs and names. The CLI defaults to JSON on stdout, sends errors and warnings to stderr and uses stable exit codes. See the [command line guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#the-command-line).
+The last command prints a table of track IDs and names. The CLI defaults to JSON on stdout, sends errors and warnings to stderr and uses stable exit codes; pass `--read-only` to refuse mutating calls before opening TCP, or `--wait` before the subcommand to follow running jobs until completion instead of exiting 4. See the [command line guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#the-command-line).
+
+From Python (install `bitwig-agent` into your script's Python environment, e.g. `pip install bitwig-agent`, rather than an isolated `pipx` tool env), use the thin public API (`bitwig_agent.connect(read_only=...)`, `bw.batcher()`, `bitwig_agent.validate_batch`):
+
+```python
+import bitwig_agent
+
+with bitwig_agent.connect(read_only=True) as bw:
+    tracks = bw.tracks.list()
+```
+
+See the [Python API guide](https://github.com/BANANASJIM/bitwig-agent/blob/main/USAGE.md#python-api) for `AsyncBitwig`, offline batch validation, and outcome exceptions.
 
 ## Agent skill
 

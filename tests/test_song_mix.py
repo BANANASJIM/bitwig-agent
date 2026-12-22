@@ -1189,3 +1189,56 @@ def test_case_insensitive_db_disabled_send_unknown_fields_and_ambiguous_send_int
     assert [row["name"] for row in song_intent.sends_intent(colliding)] == ["S1"]
     assert song_intent.send_ref({"name": "Reverb", "index": 1}, colliding) == 1
     assert song_intent.send_ref({"name": "S1", "index": 0}, colliding) == "S1"
+
+
+def test_chain_device_automation_lane_is_not_misattributed_to_root_device():
+    chain_points = [point(20, 0.2), point(36, 0.8)]
+
+    class ChainMixHost(MixHost):
+        def points_get(self, target, key):
+            if target["id"] == "CONTENTS/FREQ":
+                return {"lane": {"pointsHash": self.hash(chain_points)}, "points": deepcopy(chain_points)}
+            return super().points_get(target, key)
+
+    host = ChainMixHost()
+    chain_owner = {
+        "kind": "device",
+        "chain": {"kind": "chain", "device": host.dref("l", 0), "index": 0, "name": "Layer 1"},
+        "index": 0,
+        "name": "EQ-2",
+    }
+    chain_ref = {"kind": "parameter", "owner": chain_owner, "id": "CONTENTS/FREQ", "name": "Freq"}
+    host.extra_lanes = [
+        {
+            "target": chain_ref,
+            "name": "Freq",
+            "count": len(chain_points),
+            "pointsHash": host.hash(chain_points),
+            "automationClips": 0,
+        }
+    ]
+
+    _, doc = locked(3, host)
+    lead_auto = doc["mix"]["Lead"]["automation"]
+    assert any(a["parameter"] == {"device": "Polymer", "name": "Cutoff"} for a in lead_auto)
+    assert not any(a["parameter"].get("name") == "Freq" for a in lead_auto)
+
+    res = diff3(
+        {
+            "mix": {
+                "Lead": {
+                    "automation": [
+                        {
+                            "parameter": {"device": "Polymer", "name": "Freq"},
+                            "bars": "5-8",
+                            "direction": "rise",
+                            "range": [0.2, 0.8],
+                        }
+                    ]
+                }
+            }
+        },
+        host,
+    )
+    missing = only(res, "L3.Lead.automation.Polymer.Freq.5-8")
+    assert missing["kind"] == "missing"
