@@ -646,6 +646,21 @@ public final class ParameterModuleTest {
     }
 
     @Test
+    void aDisplayNarrowerThanOneHostStepIsSolvedOnTheTextOfEachProbe() {
+        for (int semitones : List.of(-20, 1, 16, 18, 20, 28)) {
+            Fixture f = new Fixture();
+            f.freq.display = v -> String.format("%.2f st", 192 * v - 96);
+            f.freq.value = .5;
+            String wanted = String.format("%.2f st", (double) semitones);
+            JsonObject result = f.run(
+                    "parameters.set", params(Refs.parameter(eq, "freq", null), "{\"display\":\"" + wanted + "\"}"));
+            assertNotEquals("not_applied", result.get("outcome").getAsString(), wanted + ": " + result);
+            assertEquals(wanted, solvedDisplay(result));
+            assertEquals(wanted, f.freq.display.apply(f.freq.value), "the text belongs to the value now held");
+        }
+    }
+
+    @Test
     void aDisplayShownOnlyAtAnEndOfTheScaleIsWrittenThereDirectly() {
         Fixture f = new Fixture();
         f.freq.display = v ->
