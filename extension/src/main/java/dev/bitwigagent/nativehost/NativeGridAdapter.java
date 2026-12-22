@@ -37,6 +37,7 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     private static final int INTERNAL_CHILDREN = 8;
 
     private final EnumMap<GridSnapshotReader.Field, Method> readers = new EnumMap<>(GridSnapshotReader.Field.class);
+    private final LazyBinding<Method> floatDomain = new LazyBinding<>("Numeric domain binding unavailable: ");
     private final EnumMap<GridSnapshotReader.Kind, Class<?>> kinds = new EnumMap<>(GridSnapshotReader.Kind.class);
     private final Set<Class<?>> internalChildren = new HashSet<>();
     private final EnumMap<GridSnapshotReader.Metadata, String> metadataErrors =
@@ -841,9 +842,13 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
         return gateError == null && !metadataErrors.containsKey(metadata);
     }
 
-    /** The exact steps.array access, or null when its bindings are unavailable. */
     NativeStepArrayAccess stepArrays() {
         return stepArrays;
+    }
+
+    Method floatDomain() {
+        return floatDomain.get(
+                () -> bindings.exactMethod("parameter.unitOwner.domain", bindings.type("parameter.domain"), false));
     }
 
     @Override
@@ -880,15 +885,15 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
             if (field == PARAMETER_ID) return stringPanels.identifier(object);
             if (field == STRING_VALUE) return stringPanels.value(object);
         }
-        Method method = readers.get(field);
+        Method method = field == FLOAT_DOMAIN ? floatDomain() : readers.get(field);
         if (method == null) throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Unbound native reader: " + field);
         Object value;
         if (field == OWNER_MODULE) value = bindings.invoke(method, object, kinds.get(GridSnapshotReader.Kind.MODULE));
         else if (field == TYPE_ENTRY) value = bindings.invoke(method, null, object);
         else value = bindings.invoke(method, object);
-        if (field == ENTRY_KIND) {
+        if (field == ENTRY_KIND || field == FLOAT_DOMAIN) {
             if (!(value instanceof Enum<?>))
-                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Native catalog kind is not the mapped enum.");
+                throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "Native " + field + " is not the mapped enum.");
             return ((Enum<?>) value).name();
         }
         return value;

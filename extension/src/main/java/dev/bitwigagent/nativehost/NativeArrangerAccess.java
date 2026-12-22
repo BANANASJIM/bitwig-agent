@@ -37,6 +37,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
     private final Method setStart, setLength, insert, delete, newClip, newNote, addNote, noteTimeline, noteRows;
     private final Method rowChannel, rowKey, velocity, copy, arrangeLength, slotLane, clipSlot, begin, end;
     private final NativeClipTiming clipTiming;
+    private final NativeClipSeed seed;
     private final NativeNoteFeatures features;
     private final LazyBinding<NativeAutomationFollow> follow =
             new LazyBinding<>("Automation follow bindings unavailable: ");
@@ -106,6 +107,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
         begin = a.exactMethod("project.begin", void.class, false, String.class, boolean.class);
         end = a.exactMethod("project.end", void.class, false, boolean.class);
         clipTiming = new NativeClipTiming(a);
+        seed = new NativeClipSeed(a);
         features = new NativeNoteFeatures(a);
         copyMode = NativeHost.constant(mode, "COPY");
     }
@@ -117,6 +119,10 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
 
     NativeAutomationFollow follow() {
         return follow.get(() -> new NativeAutomationFollow(a));
+    }
+
+    Object seed() {
+        return seed.bind();
     }
 
     /**
@@ -262,6 +268,7 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
             NativeClipTiming.Read timing = clipTiming.read(clip);
             out.addProperty("loopEnabled", timing.loopEnabled);
             out.addProperty("muted", (Boolean) a.invoke(muted, clip));
+            if (seed.available()) out.add("seed", seed.read(clip));
             JsonObject loop = new JsonObject();
             loop.addProperty("start", timing.loopStart);
             loop.addProperty("length", timing.loopLength);
@@ -621,6 +628,16 @@ public final class NativeArrangerAccess implements ArrangerModule.Access {
                 lane.guard(check);
                 if (!lane.clips().contains(clip) || to != (Boolean) a.invoke(muted, clip))
                     throw mismatch("muted after mute");
+                return written(lane, op, clip, previous);
+            }
+            case "seed": {
+                int to = NativeClipSeed.wireToNative(args.get("seed"));
+                if (to == seed.readRaw(clip)) return already(lane, op, clip, previous);
+                lane.guard(check);
+                beforeWrite.run();
+                lane.transaction("Set Arranger Clip Seed", () -> seed.write(clip, to));
+                lane.guard(check);
+                if (!lane.clips().contains(clip) || to != seed.readRaw(clip)) throw mismatch("seed after seed");
                 return written(lane, op, clip, previous);
             }
             case "delete": {

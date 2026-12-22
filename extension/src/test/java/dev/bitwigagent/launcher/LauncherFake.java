@@ -1335,10 +1335,11 @@ public final class LauncherFake {
         }
     }
 
-    /** A lane of arranger clips, in memory. */
     final class LaneAccess implements ArrangerModule.Access {
         final List<double[]> clips = new ArrayList<>();
         final List<String> names = new ArrayList<>();
+        final List<JsonElement> seeds = new ArrayList<>();
+        boolean seedUnavailable;
         int created, copied, edited;
         /** Runs inside the copy, like a Bitwig model change the copy causes or races with. */
         Runnable onCopy = () -> {};
@@ -1350,12 +1351,18 @@ public final class LauncherFake {
             work.run();
         }
 
+        private JsonElement seedAt(int index) {
+            while (seeds.size() <= index) seeds.add(JsonNull.INSTANCE);
+            return seeds.get(index);
+        }
+
         private JsonObject row(int index) {
             JsonObject row = new JsonObject();
             row.addProperty("clipIndex", index);
             row.addProperty("start", clips.get(index)[0]);
             row.addProperty("length", clips.get(index)[1]);
             row.addProperty("name", names.get(index));
+            row.add("seed", seedAt(index));
             return row;
         }
 
@@ -1418,6 +1425,8 @@ public final class LauncherFake {
                 if (!names.get(i).equals(name))
                     throw Errors.targetChanged(
                             "fixture", Refs.arrangerClip(ref.getAsJsonObject("track"), at, names.get(i)));
+                if ("seed".equals(op) && seedUnavailable)
+                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: seed binding unavailable");
                 beforeWrite.run();
                 edited++;
                 switch (op) {
@@ -1430,9 +1439,16 @@ public final class LauncherFake {
                     case "rename":
                         names.set(i, args.get("name").getAsString());
                         break;
+                    case "seed": {
+                        JsonElement requested = args.get("seed");
+                        if (seedAt(i).equals(requested)) return result(Outcome.ALREADY_MATCHED, i);
+                        seeds.set(i, requested);
+                        break;
+                    }
                     default:
                         clips.remove(i);
                         names.remove(i);
+                        if (i < seeds.size()) seeds.remove(i);
                         return result(Outcome.APPLIED, null);
                 }
                 return result(Outcome.APPLIED, i);
@@ -1932,7 +1948,13 @@ public final class LauncherFake {
         public boolean content, playing, queued, recording;
         public String name = "";
         double length = 4, playStop = 4;
-        final JsonObject nextAction = new JsonObject();
+        final JsonObject nextAction = defaultSettings();
+
+        private static JsonObject defaultSettings() {
+            JsonObject settings = new JsonObject();
+            settings.add("seed", JsonNull.INSTANCE);
+            return settings;
+        }
         /** An audio clip's events: each one's sample range {start, end} and its gain curve values (empty: 0 dB). */
         public final List<double[]> ranges = new ArrayList<>(List.of(new double[] {0, 2})),
                 gains = new ArrayList<>(List.of(new double[0]));
