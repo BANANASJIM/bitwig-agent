@@ -55,7 +55,7 @@
     "https://files.pythonhosted.org/packages/ec/bc/be583006efe6a5bd50d64d3bbbea90d2bd42a5541868eda4d13359e17d18/httpx2-2.18.1-py3-none-any.whl": "72412b3d2491b60287ed0d261b197e3b1b884212a2054925cc486a8f3d878372",
     "https://files.pythonhosted.org/packages/fd/28/45deb15c11859d2f10702b32e71de9328a9fa494f989626916db39a9617f/mido-1.3.3-py3-none-any.whl": "01033c9b10b049e4436fca2762194ca839b09a4334091dd3c34e7f4ae674fd8a"
   },
-  "extension_sha": "edd4b8443f353ee1ace9c2434b27038394c3b2feb2a7a0d22610ea0aaee8ecd9",
-  "version": "0.9.0",
-  "wheel_sha": "3bb6525cf8d800cad3151187172a11286b69d66003677a9af00a9dea98a26cc1"
+  "extension_sha": "7b1ded169cd1f7075c2b4b58620a7b51ed1846406cde67ef0c49f5a045c17f01",
+  "version": "0.10.0",
+  "wheel_sha": "d6df1a92427c194655f9d9c3267966b2ace582c56b874d77fc7b960a3ea8b948"
 }
