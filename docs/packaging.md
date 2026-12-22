@@ -29,7 +29,7 @@ The package declares Python 3.11+, `mcp>=2.3.0,<3`, `pydantic>=2.12,<3` and `wcw
 
 ## Homebrew tap for Apple Silicon
 
-The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets macOS 14+ on Apple Silicon. The formula pins the released wheel, its audio and analysis dependencies and the matching controller. Users [copy the controller separately](../INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../INSTALL.md#live-capture-and-grid-probes).
+The [project tap](https://github.com/BANANASJIM/homebrew-bitwig-agent) targets macOS 14+ on Apple Silicon. The formula pins the released wheel, its audio and analysis dependencies and the matching controller. The tap's `Install.command` verifies and copies the matching controller automatically; after a manual `brew install` or `brew upgrade`, [copy the controller separately](../INSTALL.md#homebrew-on-apple-silicon). Live capture and Grid probes require [macOS 14.2+ and Core Audio setup](../INSTALL.md#live-capture-and-grid-probes).
 
 After publishing a GitHub release, [refresh the pins and test the generated formula](../packaging/homebrew/README.md) before updating the tap.
 
