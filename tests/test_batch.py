@@ -257,3 +257,81 @@ async def test_mcp_batch_tool_runs_writes_in_order_and_returns_one_entry_each(mc
 
     listed = {tool.name: tool for tool in (await mcp_session.list_tools()).tools}
     assert listed["batch"].input_schema["required"] == ["calls"]
+
+
+SECOND_TRACK = {"kind": "track", "id": "22222222-2222-2222-2222-222222222222", "name": "Bass"}
+SLOT_TARGET = {
+    "kind": "slot",
+    "track": EXAMPLE_TRACK,
+    "scene": {"kind": "scene", "index": 0, "name": "Scene 1"},
+}
+
+
+def arranger_insert(track, start, length, name):
+    return {
+        "method": "clips.insert",
+        "params": {"to": {"track": track, "start": start}, "length": length, "name": name},
+    }
+
+
+def test_batch_reports_all_overlapping_arranger_clips_without_running():
+    calls = [
+        arranger_insert(EXAMPLE_TRACK, 0, 8, "Verse A"),
+        arranger_insert(EXAMPLE_TRACK, 4, 8, "Verse B"),
+        arranger_insert(EXAMPLE_TRACK, 12, 4, "Chorus"),
+        arranger_insert(SECOND_TRACK, 0, 8, "Bass A"),
+        arranger_insert(SECOND_TRACK, 2, 4, "Bass B"),
+        arranger_insert(EXAMPLE_TRACK, 6, 4, "Bridge"),
+    ]
+    host = BatchHost(["native"] * len(calls))
+    envelope = batch_call(host, {"calls": calls})
+    assert isinstance(envelope, Error)
+    assert host.calls == []
+    assert (envelope.error["code"], envelope.error["reason"]) == ("conflict", "overlap")
+    entries = envelope.error["entries"]
+    assert [entries[0], entries[2], entries[3]] == [NOT_REACHED] * 3
+    assert (entries[1]["code"], entries[1]["reason"]) == ("conflict", "overlap")
+    assert all(part in entries[1]["message"] for part in ("Verse B", "Lead", "4..12", "call 1 ('Verse A', beats 0..8)"))
+    assert all(part in entries[4]["message"] for part in ("Bass B", "Bass", "call 4 ('Bass A', beats 0..8)"))
+    assert all(
+        part in entries[5]["message"] for part in ("call 1 ('Verse A', beats 0..8)", "call 2 ('Verse B', beats 4..12)")
+    )
+    assert all(
+        part in envelope.error["message"]
+        for part in (
+            "3 of 6 calls refused, nothing ran.",
+            "Call 2 (clips.insert):",
+            "Call 5 (clips.insert):",
+            "Call 6 (clips.insert):",
+        )
+    )
+
+
+def test_batch_allows_adjacent_clips_different_tracks_and_launcher_slots():
+    calls = [
+        arranger_insert(EXAMPLE_TRACK, 0, 4, "Part 1"),
+        arranger_insert(EXAMPLE_TRACK, 4, 4, "Part 2"),
+        arranger_insert(SECOND_TRACK, 0.1, 0.7, "Frac 1"),
+        arranger_insert(SECOND_TRACK, 0.7999999999999999, 1, "Frac 2"),
+        {"method": "clips.insert", "params": {"to": SLOT_TARGET, "loop": {"length": 4}, "name": "Loop"}},
+    ]
+    host = BatchHost(["native"] * len(calls))
+    envelope = batch_call(host, {"calls": calls})
+    assert not isinstance(envelope, Error)
+    assert envelope.result["outcome"] == "applied"
+    assert host.calls == ["clips.insert"] * 5
+
+
+def test_batch_combines_schema_and_overlap_refusals_under_invalid_params():
+    mixed = [
+        INVALID["params"],
+        arranger_insert(SECOND_TRACK, 16, 8, "Intro"),
+        arranger_insert(SECOND_TRACK, 20, 4, "Fill"),
+    ]
+    envelope = batch_call(BatchHost([]), {"calls": mixed})
+    assert isinstance(envelope, Error)
+    assert (envelope.error["code"], envelope.error["reason"]) == ("invalid_params", "invalid_params")
+    assert envelope.error["entries"][0]["code"] == "invalid_params"
+    assert envelope.error["entries"][1] == NOT_REACHED
+    assert envelope.error["entries"][2]["reason"] == "overlap"
+    assert "2 of 3 calls refused, nothing ran." in envelope.error["message"]
