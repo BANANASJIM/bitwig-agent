@@ -16,7 +16,7 @@ from typing import Any, TypeVar
 
 from bitwig_agent.grid import raw_scales
 from bitwig_agent.grid.bundled import bundled_schema, host_version
-from bitwig_agent.grid.display import SECONDS_PARAMS
+from bitwig_agent.grid.display import DOMAINS, SECONDS_PARAMS
 from bitwig_agent.grid.names import resolve
 from bitwig_agent.protocol.base import InputError
 
@@ -280,7 +280,8 @@ def raw_scale(type_name: str, pid: str) -> dict[str, Any] | None:
     """How a parameter's raw value maps to its display: client-side table, then the seconds scales."""
     block = raw_scales.describe(type_name, pid)
     if block is None and (type_name, pid) in SECONDS_PARAMS:
-        mapping, raw, display = SECONDS_PARAMS[(type_name, pid)]
+        domain, raw, display = SECONDS_PARAMS[(type_name, pid)]
+        mapping = DOMAINS[domain]
         formula = {"cbrt": "raw = cbrt(seconds)", "log10": "raw = log10(seconds)"}[mapping]
         block = {
             "scale": f"{mapping}_seconds",

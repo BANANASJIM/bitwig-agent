@@ -71,7 +71,6 @@ public final class SharedDataTest {
         for (JsonElement item : rows("convert")) {
             JsonObject row = item.getAsJsonObject();
             String formula = row.get("formula").getAsString();
-            if (formula.equals("cbrt") || formula.equals("log10")) continue;
             double factor = row.has("factor") ? row.get("factor").getAsDouble() : 1.0;
             DoubleUnaryOperator[] pair = GridDisplayUnits.formula(formula, factor);
             close(
@@ -95,6 +94,22 @@ public final class SharedDataTest {
             String requested = row.get("requested").getAsString();
             if (absent(row.get("raw")))
                 assertThrows(RpcException.class, () -> GridDisplayUnits.toRaw(current, requested));
+            else close(row.get("raw").getAsDouble(), GridDisplayUnits.toRaw(current, requested), requested);
+        }
+    }
+
+    @Test
+    void domainWrites() {
+        for (JsonElement item : rows("domain")) {
+            JsonObject row = item.getAsJsonObject();
+            JsonObject current =
+                    display(row.get("unit").getAsString(), row.get("display").getAsString());
+            current.addProperty("value", row.get("value").getAsDouble());
+            if (!absent(row.get("domain")))
+                current.addProperty("numericDomain", row.get("domain").getAsString());
+            String requested = row.get("requested").getAsString();
+            if (absent(row.get("raw")))
+                assertThrows(RpcException.class, () -> GridDisplayUnits.toRaw(current, requested), requested);
             else close(row.get("raw").getAsDouble(), GridDisplayUnits.toRaw(current, requested), requested);
         }
     }

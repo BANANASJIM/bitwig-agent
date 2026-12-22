@@ -18,10 +18,16 @@ import java.util.*;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.function.Consumer;
 
-/** Source-bound launcher clip properties (timing and Next Action), independent of the note editor cursor. */
 public final class LauncherSettingsModule {
-    public static final List<String> WRITE_ORDER = List.of(
+    public static final List<String> NEXT_ACTION = List.of(
             "nextAction", "nextActionLinkToLoop", "nextActionLoopCount", "nextActionDelay", "nextActionEnabled");
+    public static final List<String> WRITE_ORDER = List.of(
+            "nextAction",
+            "nextActionLinkToLoop",
+            "nextActionLoopCount",
+            "nextActionDelay",
+            "nextActionEnabled",
+            "seed");
 
     public interface Access {
         void execute(Runnable work);

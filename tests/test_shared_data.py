@@ -1,10 +1,11 @@
+import math
 import re
 import tomllib
 from pathlib import Path
 
 import pytest
 
-from bitwig_agent.grid import display, docs
+from bitwig_agent.grid import display, docs, raw_scales
 from bitwig_agent.grid.bundled import bundled_schema, host_version, measured_notes
 from bitwig_agent.grid.names import resolve
 from bitwig_agent.grid.spec import TypeCatalog
@@ -52,10 +53,50 @@ def test_name_vectors(row):
     assert resolve(VECTORS["nameCatalog"], str, row["query"]) == row["hits"]
 
 
+SECONDS_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "seconds"]
+BARE_DOMAIN_ROWS = [r for r in VECTORS["domain"] if r["unit"] == "none" and r["raw"] is not None]
+
+
+@pytest.mark.parametrize("row", SECONDS_DOMAIN_ROWS, ids=lambda r: f"{r['domain']}:{r['requested']}")
+def test_seconds_domain_vectors_follow_the_domain_formulas(row):
+    to_raw, to_natural = display.FORMULAS[display.DOMAINS[row["domain"]]](1.0)
+    shown = display.parse_quantity("seconds", row["display"])
+    wanted = display.parse_quantity("seconds", row["requested"])
+    assert shown is not None
+    assert wanted is not None
+    assert abs(to_natural(row["value"]) - shown[0]) <= shown[1] * 1.000001
+    assert to_raw(wanted[0]) == pytest.approx(row["raw"])
+
+
+@pytest.mark.parametrize("row", BARE_DOMAIN_ROWS, ids=lambda r: f"{r['domain']}:{r['requested']}")
+def test_bare_domain_vectors_follow_the_domain_formulas(row):
+    to_raw, to_natural = display.FORMULAS[display.DOMAINS[row["domain"]]](1.0)
+    assert math.isclose(to_natural(row["value"]), float(row["display"]), abs_tol=0.005)
+    assert to_raw(float(row["requested"])) == pytest.approx(row["raw"])
+
+
+@pytest.mark.parametrize("name", ["cbrt_seconds", "log10_seconds"])
+def test_domain_formulas_replace_the_hand_built_seconds_scales(name):
+    domain = {"cbrt_seconds": "CUBE_ROOT", "log10_seconds": "LOG10"}[name]
+    to_raw, to_natural = display.FORMULAS[display.DOMAINS[domain]](1.0)
+    scale = raw_scales.SCALES[name]
+    for raw in (-2.0, -1.0, -0.3, 0.0, 0.1, 0.5, 1.0, 2.0):
+        assert to_natural(raw) == pytest.approx(scale.from_raw(raw))
+    for seconds in (0.001, 0.01, 0.125, 1.0, 8.0):
+        assert to_raw(seconds) == pytest.approx(scale.to_raw(seconds))
+    measured = {pair for entry in raw_scales.RAW_SCALES.values() if entry.scale == name for pair in entry.evidence}
+    assert measured
+    for raw, shown in measured:
+        parsed = display.parse_quantity("seconds", shown)
+        assert parsed is not None
+        assert abs(to_natural(raw) - parsed[0]) <= parsed[1] * 1.000001
+
+
 def test_every_formula_the_data_names_is_implemented():
     data = shared("display")
-    named = {u["formula"] for u in data["units"].values()} | {p["formula"] for p in data["seconds"]["params"]}
+    named = {u["formula"] for u in data["units"].values()} | set(data["domains"].values())
     assert named <= set(display.FORMULAS)
+    assert {p["domain"] for p in data["seconds"]["params"]} <= set(data["domains"])
 
 
 def test_data_is_the_only_table():
