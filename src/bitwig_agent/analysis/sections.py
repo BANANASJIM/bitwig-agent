@@ -220,3 +220,17 @@ def tempo_from_args(args: Mapping[str, Any]) -> TempoMap | None:
     if "tempoChanges" in args:
         return PiecewiseTempo(tuple((float(b), float(bpm)) for b, bpm in args["tempoChanges"]), offset)
     return ConstantTempo(args["bpm"], offset) if "bpm" in args else None
+
+
+def tempo_to_args(tempo: TempoMap, *, include_offset: bool = False) -> dict[str, Any]:
+    if isinstance(tempo, ConstantTempo):
+        out: dict[str, Any] = {"bpm": tempo.bpm}
+        offset = tempo.offset_beats
+    elif isinstance(tempo, PiecewiseTempo):
+        out = {"tempoChanges": [[beat, bpm] for beat, bpm in tempo.changes]}
+        offset = tempo.offset_beats
+    else:
+        raise TypeError(f"Unsupported tempo map: {type(tempo).__name__}")
+    if include_offset:
+        out["offsetBeats"] = offset
+    return out

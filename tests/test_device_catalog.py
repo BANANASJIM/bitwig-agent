@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+from bitwig_agent import device_catalog
 from bitwig_agent.core.invoke import Error, invoke
 from bitwig_agent.grid.bundled import device_parameters
 from bitwig_agent.protocol import validate_call
@@ -67,3 +68,11 @@ def test_a_version_without_a_table_is_named_in_the_result(monkeypatch):
 def test_every_supported_host_has_a_measured_table():
     for host in shared("host"):
         assert device_parameters(host["version"]), host["version"]
+
+
+def test_catalog_does_not_mutate_caller_args(monkeypatch):
+    monkeypatch.setattr("bitwig_agent.device_catalog.device_parameters", lambda version: MEASURED)
+    args = {"query": "x", "parameters": True}
+    before = dict(args)
+    asyncio.run(device_catalog.catalog(Host(), args, 5000))
+    assert args == before

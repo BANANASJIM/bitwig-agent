@@ -23,7 +23,7 @@ from types import ModuleType
 from typing import Any
 
 from bitwig_agent.audio import checks, offline
-from bitwig_agent.client import load_json
+from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol.base import Outcome, Verification
 

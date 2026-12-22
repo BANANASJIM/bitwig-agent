@@ -6,6 +6,7 @@ removing the oldest runs."""
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import errno
 import functools
 import hashlib
@@ -79,9 +80,27 @@ def sha256(path: Path | str) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _canonical(value: Any) -> Any:
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {
+            "__type__": type(value).__qualname__,
+            **{field.name: _canonical(getattr(value, field.name)) for field in dataclasses.fields(value)},
+        }
+    if isinstance(value, Mapping):
+        return {str(k): _canonical(v) for k, v in sorted(value.items(), key=lambda item: str(item[0]))}
+    if isinstance(value, set | frozenset):
+        items = [_canonical(v) for v in value]
+        return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, separators=(",", ":"), default=repr))
+    if isinstance(value, list | tuple):
+        return [_canonical(v) for v in value]
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
 def fingerprint(*parts: Any) -> str:
-    """The SHA-256 of the canonical text of parts (dataclasses and dicts print in a fixed order)."""
-    return hashlib.sha256(repr(parts).encode()).hexdigest()
+    payload = json.dumps(_canonical(parts), sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=repr)
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 @functools.cache
@@ -150,9 +169,14 @@ def prune(project: Path, keep: Path, finished: Callable[[Path], bool], cap: int 
     """Remove the oldest run folders `finished` recognises as this tool's own completed runs (never keep, never any
     other folder) until the project folder fits the cap; their names."""
     runs = sorted(p for p in project.iterdir() if p.is_dir() and p.name != METRICS and p != keep and finished(p))
-    removed = []
-    while runs and size(project) > cap:
+    if not runs:
+        return []
+    removed: list[str] = []
+    total = size(project)
+    while runs and total > cap:
         oldest = runs.pop(0)
+        oldest_size = size(oldest)
         shutil.rmtree(oldest)
+        total -= oldest_size
         removed.append(oldest.name)
     return removed

@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from song_support import clip
 
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo
+from bitwig_agent.audio import analysis as audio_analysis
 from bitwig_agent.core.invoke import Error, Result, invoke
 from bitwig_agent.project_analysis.model import Note, Song, Track
 from bitwig_agent.protocol import validate_call
@@ -552,3 +553,29 @@ def test_the_call_validates_its_arguments(bad):
 def test_an_unknown_track_is_refused_with_the_tracks_there_are():
     error = refused(BeatHost({"Hats": HATS}), tracks=["Nope"])
     assert "Hats" in str(error)
+
+
+def test_beat_relay_decodes_each_stem_once_across_runs_and_caches_load_errors(tmp_path, monkeypatch):
+    host = BeatHost({"A": minus(Q, 16, 17, 18, 20, 21), "B": minus(Q, 17, 18, 19, 20)})
+    a_stem = stem(tmp_path, "a", [8.5, 10.25])
+    loads: list[str] = []
+    real_load = audio_analysis.load
+
+    def counting_load(path: str):
+        loads.append(path)
+        return real_load(path)
+
+    monkeypatch.setattr(audio_analysis, "load", counting_load)
+
+    out = relay(host, stems={"A": a_stem})
+    runs = out["findings"][0]["stopped"][0]["runs"]
+    assert len(runs) == 2
+    assert [r["audio"]["onsets"] for r in runs] == [1, 1]
+    assert loads == [a_stem]
+
+    missing = str(tmp_path / "missing.wav")
+    loads.clear()
+    err_out = relay(host, stems={"A": missing})
+    err_runs = err_out["findings"][0]["stopped"][0]["runs"]
+    assert all("skipped" in r["audio"] for r in err_runs)
+    assert loads == [missing]

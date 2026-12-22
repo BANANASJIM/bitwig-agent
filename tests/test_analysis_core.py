@@ -1,5 +1,7 @@
 """The shared analysis core: sections, tempo, registry, envelope and the span arguments every analysis tool takes."""
 
+from typing import Any, cast
+
 import pytest
 from pydantic import ValidationError
 
@@ -13,6 +15,7 @@ from bitwig_agent.analysis.sections import (
     Section,
     bars,
     sections_from_args,
+    tempo_to_args,
 )
 from bitwig_agent.protocol.sections import SpanArgs
 
@@ -204,3 +207,19 @@ def test_a_constant_meter_is_the_bar_grid_from_its_origin():
         {"bar": 1, "startBeat": 4, "endBeat": 8},
         {"bar": 2, "startBeat": 8, "endBeat": 12},
     ]
+
+
+def test_tempo_to_args_round_trips_constant_and_piecewise_tempo():
+    assert tempo_to_args(ConstantTempo(124.0, offset_beats=4.0)) == {"bpm": 124.0}
+    assert tempo_to_args(ConstantTempo(124.0, offset_beats=4.0), include_offset=True) == {
+        "bpm": 124.0,
+        "offsetBeats": 4.0,
+    }
+    piecewise = PiecewiseTempo(((0.0, 120.0), (16.0, 132.0)), offset_beats=2.0)
+    assert tempo_to_args(piecewise) == {"tempoChanges": [[0.0, 120.0], [16.0, 132.0]]}
+    assert tempo_to_args(piecewise, include_offset=True) == {
+        "tempoChanges": [[0.0, 120.0], [16.0, 132.0]],
+        "offsetBeats": 2.0,
+    }
+    with pytest.raises(TypeError, match="Unsupported tempo map"):
+        tempo_to_args(cast(Any, object()))

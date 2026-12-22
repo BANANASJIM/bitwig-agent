@@ -26,7 +26,7 @@ from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
-from bitwig_agent.client import load_json
+from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
     Channel,

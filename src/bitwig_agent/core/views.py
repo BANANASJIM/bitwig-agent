@@ -285,8 +285,54 @@ def protocol() -> str:
     return PROTOCOL
 
 
+_snapshot: dict[str, ToolSpec] = {}
+_exposed_cache: dict[str, ToolSpec] = {}
+_raw_schemas: dict[str, dict[str, Any]] = {}
+_offered_views: dict[str, ToolView] = {}
+_tools_cache: dict[tuple[bool, bool, str], tuple[ToolView, ...]] = {}
+_fields_cache: dict[str, tuple[dict[str, Any], ...]] = {}
+_field_types_cache: dict[str, dict[str, Any]] = {}
+
+
+def _sync_cache() -> None:
+    if len(_snapshot) == len(TOOLS) and all(_snapshot.get(k) is v for k, v in TOOLS.items()):
+        return
+    _snapshot.clear()
+    _snapshot.update(TOOLS)
+    _exposed_cache.clear()
+    _exposed_cache.update({name: spec for name, spec in TOOLS.items() if spec.expose})
+    _raw_schemas.clear()
+    _offered_views.clear()
+    _tools_cache.clear()
+    _fields_cache.clear()
+    _field_types_cache.clear()
+
+
 def _exposed() -> dict[str, ToolSpec]:
-    return {name: spec for name, spec in TOOLS.items() if spec.expose}
+    _sync_cache()
+    return _exposed_cache
+
+
+def _raw_schema(name: str) -> dict[str, Any]:
+    _sync_cache()
+    schema = _raw_schemas.get(name)
+    if schema is None:
+        schema = TOOLS[name].model.model_json_schema()
+        _raw_schemas[name] = schema
+    return schema
+
+
+def _tool_view(name: str, spec: ToolSpec) -> ToolView:
+    cached = _offered_views.get(name)
+    if cached is None:
+        cached = ToolView(
+            name,
+            _advertised(name, spec),
+            _offered(name, _raw_schema(name)),
+            resolve(name, spec.annotations),
+        )
+        _offered_views[name] = cached
+    return cached
 
 
 def names() -> list[str]:
@@ -430,17 +476,22 @@ def type_label(prop: dict[str, Any]) -> str:
 
 def fields(name: str) -> list[dict[str, Any]]:
     """Top-level arguments of one method: name, type label, required, description."""
-    schema = TOOLS[name].model.model_json_schema()
-    required = set(schema.get("required", ()))
-    return [
-        {
-            "name": key,
-            "type": type_label(prop),
-            "required": key in required,
-            "description": prop.get("description", ""),
-        }
-        for key, prop in sorted(schema["properties"].items(), key=lambda item: item[0] == "timeoutMs")
-    ]
+    _sync_cache()
+    cached = _fields_cache.get(name)
+    if cached is None:
+        schema = _raw_schema(name)
+        required = set(schema.get("required", ()))
+        cached = tuple(
+            {
+                "name": key,
+                "type": type_label(prop),
+                "required": key in required,
+                "description": prop.get("description", ""),
+            }
+            for key, prop in sorted(schema["properties"].items(), key=lambda item: item[0] == "timeoutMs")
+        )
+        _fields_cache[name] = cached
+    return [dict(item) for item in cached]
 
 
 def _members(label: str) -> list[str]:
@@ -513,14 +564,22 @@ def _call_annotations(*, read_only: bool, allow_local_files: bool) -> Annotation
     return EDIT if allow_local_files else READ
 
 
+def _clone_json(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _clone_json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_clone_json(item) for item in value]
+    return value
+
+
 def _full_schema(name: str, schema: dict[str, Any], *, include_timeout: bool = True) -> dict[str, Any]:
-    properties = dict(schema["properties"])
+    result: dict[str, Any] = _clone_json(schema)
+    properties = result["properties"]
     if not include_timeout:
         properties.pop("timeoutMs", None)
     shaping = shaping_schema(name)
     if shaping:
-        properties.update(shaping)
-    result = {**schema, "properties": properties}
+        properties.update(_clone_json(shaping))
     if not include_timeout and "required" in result:
         result["required"] = [key for key in result["required"] if key != "timeoutMs"]
     return result
@@ -533,29 +592,30 @@ def tools(
     profile: str = DEFAULT_PROFILE,
 ) -> list[ToolView]:
     selected = resolve_profile(profile)
-    allowed = PROFILE_METHODS.get(selected)
-    views = [
-        ToolView(
-            name,
-            _advertised(name, spec),
-            _offered(name, spec.model.model_json_schema()),
-            resolve(name, spec.annotations),
-        )
-        for name, spec in _exposed().items()
-        if (allowed is None or name in allowed)
-        and (not read_only or read_only_allowed(name, allow_local_files=allow_local_files))
-    ]
-    if selected != DEFAULT_PROFILE:
-        views.append(
-            ToolView(
-                CALL_NAME,
-                CALL_DESCRIPTION,
-                CALL_SCHEMA,
-                _call_annotations(read_only=read_only, allow_local_files=allow_local_files),
+    exposed = _exposed()
+    cache_key = (read_only, allow_local_files, selected)
+    cached = _tools_cache.get(cache_key)
+    if cached is None:
+        allowed = PROFILE_METHODS.get(selected)
+        built = [
+            _tool_view(name, spec)
+            for name, spec in exposed.items()
+            if (allowed is None or name in allowed)
+            and (not read_only or read_only_allowed(name, allow_local_files=allow_local_files))
+        ]
+        if selected != DEFAULT_PROFILE:
+            built.append(
+                ToolView(
+                    CALL_NAME,
+                    CALL_DESCRIPTION,
+                    CALL_SCHEMA,
+                    _call_annotations(read_only=read_only, allow_local_files=allow_local_files),
+                )
             )
-        )
-    views.append(ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ))
-    return views
+        built.append(ToolView(HELP_NAME, HELP_DESCRIPTION, HELP_SCHEMA, READ))
+        cached = tuple(built)
+        _tools_cache[cache_key] = cached
+    return [ToolView(view.name, view.description, _clone_json(view.input_schema), view.annotations) for view in cached]
 
 
 def instructions() -> str:
@@ -579,7 +639,7 @@ def help(topic: str | None = None, *, include_timeout: bool = True) -> dict[str,
         "example": spec.examples[0],
         "requires": list(spec.requires),
         "readOnly": spec.read_only,
-        "inputSchema": _full_schema(topic, spec.model.model_json_schema(), include_timeout=include_timeout),
+        "inputSchema": _full_schema(topic, _raw_schema(topic), include_timeout=include_timeout),
     }
 
 
@@ -606,12 +666,16 @@ def field_types(name: str) -> dict[str, Any]:
     """Field name to its JSON schema type: a StringUnion for a union with a string member, None for other unions."""
     if not exists(name):
         raise ValueError(unknown_method_message(name))
-    kinds: dict[str, Any] = {}
-    for key, prop in TOOLS[name].model.model_json_schema()["properties"].items():
-        members = [*prop.get("anyOf", ()), *prop.get("oneOf", ())]
-        has_string = any(member.get("type") == "string" for member in members)
-        kinds[key] = prop.get("type") or (StringUnion(members) if has_string else None)
-    return kinds
+    cached = _field_types_cache.get(name)
+    if cached is None:
+        kinds: dict[str, Any] = {}
+        for key, prop in _raw_schema(name)["properties"].items():
+            members = [*prop.get("anyOf", ()), *prop.get("oneOf", ())]
+            has_string = any(member.get("type") == "string" for member in members)
+            kinds[key] = prop.get("type") or (StringUnion(members) if has_string else None)
+        _field_types_cache[name] = kinds
+        cached = kinds
+    return dict(cached)
 
 
 def unknown_field_message(name: str, key: str) -> str:

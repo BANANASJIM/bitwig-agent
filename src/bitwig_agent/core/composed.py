@@ -3,45 +3,37 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping, Sequence
+import importlib
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import Any
 
-from bitwig_agent import (
-    configured_insert,
-    device_catalog,
-    file_import,
-    modulator_docs,
-    notes_voice,
-    playback_check,
-    presets,
-)
-from bitwig_agent.analysis_tree import audio_compare, execute
-from bitwig_agent.audio import live, offline
-from bitwig_agent.core import batch, jobs
-from bitwig_agent.diagnostics import diagnostics
 from bitwig_agent.errors import bridge_error
-from bitwig_agent.grid import docs as grid_docs
-from bitwig_agent.grid.apply import apply as grid_apply
-from bitwig_agent.grid.export import export as grid_export
-from bitwig_agent.grid.probe import probe as grid_probe
-from bitwig_agent.grid.render import render as grid_render
-from bitwig_agent.presets_audition import execute as audition
-from bitwig_agent.project_analysis import analyze as project_analysis
-from bitwig_agent.song import diff_handler as song_diff
-from bitwig_agent.song import relay_handler as song_relay
-from bitwig_agent.song import view as song_view
+
+Handler = Callable[[Any, dict[str, Any], int], Coroutine[Any, Any, dict[str, Any]]]
+
+
+def _lazy(module_path: str, attr: str) -> Handler:
+    async def call(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        target: Handler = getattr(importlib.import_module(module_path), attr)
+        return await target(client, args, timeout_ms)
+
+    return call
 
 
 async def batch_calls(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    # looked up per call: batch runs each call through invoke, which imports this module
-    return await batch.handle(client, args, timeout_ms)
+    batch = importlib.import_module("bitwig_agent.core.batch")
+    result: dict[str, Any] = await batch.handle(client, args, timeout_ms)
+    return result
 
 
 async def audio_analyze(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return await offline.analyze(args)
+    offline = importlib.import_module("bitwig_agent.audio.offline")
+    result: dict[str, Any] = await offline.analyze(args)
+    return result
 
 
 async def audio_listen(method: str, args: dict[str, Any]) -> dict[str, Any]:
+    offline = importlib.import_module("bitwig_agent.audio.offline")
     listen = await asyncio.to_thread(offline.load_audio_module, "listen")
     try:
         result: dict[str, Any] = await asyncio.to_thread(getattr(listen, method), args)
@@ -59,56 +51,68 @@ async def audio_ab(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[s
 
 
 async def grid_describe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return grid_docs.describe(args)  # offline: reads the local Bitwig install, never the host
+    grid_docs = importlib.import_module("bitwig_agent.grid.docs")
+    result: dict[str, Any] = grid_docs.describe(args)
+    return result
 
 
 async def modulators_describe(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return modulator_docs.describe(args)  # offline: the local Bitwig install, never the host
+    modulator_docs = importlib.import_module("bitwig_agent.modulator_docs")
+    result: dict[str, Any] = modulator_docs.describe(args)
+    return result
 
 
 async def presets_search(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    return await asyncio.to_thread(presets.search, args)  # offline: reads the local library, never the host
+    presets = importlib.import_module("bitwig_agent.presets")
+    result: dict[str, Any] = await asyncio.to_thread(presets.search, args)
+    return result
 
 
-HANDLERS = {
+_LAZY_HANDLERS: dict[str, tuple[str, str]] = {
+    "devices.catalog": ("bitwig_agent.device_catalog", "catalog"),
+    "devices.insert": ("bitwig_agent.configured_insert", "devices_insert"),
+    "chains.insert": ("bitwig_agent.configured_insert", "chains_insert"),
+    "clips.import": ("bitwig_agent.file_import", "clips_import"),
+    "notes.get": ("bitwig_agent.notes_voice", "notes_get"),
+    "modulators.insert": ("bitwig_agent.configured_insert", "modulators_insert"),
+    "grid.apply": ("bitwig_agent.grid.apply", "apply"),
+    "grid.export": ("bitwig_agent.grid.export", "export"),
+    "grid.probe": ("bitwig_agent.grid.probe", "probe"),
+    "grid.render": ("bitwig_agent.grid.render", "render"),
+    "jobs.get": ("bitwig_agent.core.jobs", "get"),
+    "audio.route": ("bitwig_agent.audio.live", "route"),
+    "audio.capture": ("bitwig_agent.audio.live", "capture"),
+    "audio.compare": ("bitwig_agent.analysis_tree.audio_compare", "compare_runs"),
+    "audio.exportReference": ("bitwig_agent.analysis_tree.audio_compare", "export_reference"),
+    "project.analyze": ("bitwig_agent.project_analysis.analyze", "handle"),
+    "project.analyzeTree": ("bitwig_agent.analysis_tree.execute", "analyze_tree"),
+    "song.view": ("bitwig_agent.song.view", "handle"),
+    "song.diff": ("bitwig_agent.song.diff_handler", "handle"),
+    "song.beatRelay": ("bitwig_agent.song.relay_handler", "handle"),
+    "diagnostics.get": ("bitwig_agent.diagnostics", "diagnostics"),
+    "playback.check": ("bitwig_agent.playback_check", "check"),
+    "presets.audition": ("bitwig_agent.presets_audition.execute", "audition"),
+}
+
+HANDLERS: dict[str, Handler] = {
     "batch": batch_calls,
-    "devices.catalog": device_catalog.catalog,
-    "devices.insert": configured_insert.devices_insert,
-    "chains.insert": configured_insert.chains_insert,
-    "clips.import": file_import.clips_import,
-    "notes.get": notes_voice.notes_get,
-    "modulators.insert": configured_insert.modulators_insert,
     "modulators.describe": modulators_describe,
-    "grid.apply": grid_apply,
-    "grid.export": grid_export,
-    "grid.probe": grid_probe,
     "grid.describe": grid_describe,
-    "grid.render": grid_render,
-    "jobs.get": jobs.get,
-    "audio.route": live.route,
-    "audio.capture": live.capture,
     "audio.analyze": audio_analyze,
     "audio.excerpt": audio_excerpt,
     "audio.ab": audio_ab,
-    "audio.compare": audio_compare.compare_runs,
-    "audio.exportReference": audio_compare.export_reference,
-    "project.analyze": project_analysis.handle,
-    "project.analyzeTree": execute.analyze_tree,
-    "song.view": song_view.handle,
-    "song.diff": song_diff.handle,
-    "song.beatRelay": song_relay.handle,
-    "diagnostics.get": diagnostics,
-    "playback.check": playback_check.check,
     "presets.search": presets_search,
-    "presets.audition": audition.audition,
+    **{name: _lazy(module_path, attr) for name, (module_path, attr) in _LAZY_HANDLERS.items()},
 }
 
 
 def is_finished_analyze_tree_run(args: Mapping[str, Any]) -> bool:
-    return execute.is_finished_run(args)
+    execute = importlib.import_module("bitwig_agent.analysis_tree.execute")
+    return bool(execute.is_finished_run(args))
 
 
 def validate_batch(calls: Sequence[Mapping[str, Any]]) -> Any:
+    batch = importlib.import_module("bitwig_agent.core.batch")
     return batch.validate_batch(calls)
 
 

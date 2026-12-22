@@ -45,19 +45,47 @@ class Reading(NamedTuple):
     enabled: dict[str, Any]
 
 
+async def _read_declared_key(extra: Any, timeout_ms: int) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    try:
+        return declared_key(await extra.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))), None
+    except BridgeError as exc:
+        return {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)
+
+
+def _base_reads(song: Song) -> Counter[str]:
+    counts: Counter[str] = Counter({"tracks.list": 1, "arranger.list": 1, "automation.points.get": 2})
+    note_reads = sum(1 for track in song.tracks for region in track.regions if region.segments)
+    if note_reads:
+        counts["notes.get"] = note_reads
+    device_reads = sum(1 for track in song.tracks if track.notes)
+    if device_reads:
+        counts["devices.list"] = device_reads
+    return counts
+
+
 async def _read_from(source: Any, extra: Any, timeout_ms: int, with_mix: bool, inputs: frozenset[str]) -> Reading:
     song = await acquire.acquire(source, timeout_ms, include_muted=True, keep_unreadable=True, inputs=inputs)
     reads = Counter(source.served)
     enabled = await mix.read_enabled(extra, song, timeout_ms, reads) if with_mix else {}
     reads["project.key.get"] += 1
-    try:
-        declared: dict[str, Any] = declared_key(
-            await extra.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))
-        )
-        gap = None
-    except BridgeError as exc:
-        declared, gap = {"unknown": exc.error["reason"]}, unread("declaredKey", "project.key.get", exc)
+    declared, gap = await _read_declared_key(extra, timeout_ms)
     return Reading(song, declared, gap, summary(reads), enabled)
+
+
+async def view_hash_for(
+    song: Song,
+    client: Any,
+    timeout_ms: int,
+    args: dict[str, Any] | None = None,
+) -> str:
+    options = {} if args is None else args
+    if options.get("level", 1) >= MIX_LEVEL:
+        raise ValueError("view_hash_for supports levels below mix")
+    reads = _base_reads(song)
+    reads["project.key.get"] += 1
+    declared, gap = await _read_declared_key(client, timeout_ms)
+    reading = Reading(song, declared, gap, summary(reads), {})
+    return str(build(reading, options)["source"]["viewHash"])
 
 
 async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:

@@ -330,3 +330,16 @@ def test_mac_unavailable_user_id_never_invokes_ps(monkeypatch):
     monkeypatch.delattr(os, "getuid", raising=False)
     monkeypatch.setattr(mac_processes.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected ps"))
     assert mac_processes.snapshot(101, 100) == (None, None)
+
+
+def test_pre_fetched_status_skips_status_rpc(log):
+    t = NOW - timedelta(seconds=10)
+    log.write_text(header(t - timedelta(seconds=5)) + line(t, "x", "error", "reused"), encoding="utf-8")
+
+    class NoCallBridge:
+        async def call(self, *args, **kwargs):
+            raise AssertionError("status RPC should not be called when status is provided")
+
+    result = asyncio.run(diagnostics.diagnostics(NoCallBridge(), {}, 5000, status={"instance": {"pid": 42}}))
+    assert [e["message"] for e in result["events"]] == ["reused"]
+    assert result["attribution"]["instance"] == {"pid": 42}

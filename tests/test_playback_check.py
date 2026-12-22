@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -7,10 +9,12 @@ from audio_golden import write as write_audio
 from fakes import write_wav
 from pydantic import ValidationError
 
+from bitwig_agent import diagnostics as diag_mod
 from bitwig_agent import playback_check
+from bitwig_agent.audio import analysis as audio_analysis
 from bitwig_agent.core import views
 from bitwig_agent.core.invoke import Error, invoke
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
 
 pytestmark = pytest.mark.anyio
@@ -111,7 +115,13 @@ def _patch_sidecars(
             raise bridge_error("unsupported_platform", "no live audio backend")
         return cast(dict[str, Any], route)
 
-    async def fake_diag(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+    async def fake_diag(
+        client: Any,
+        args: dict[str, Any],
+        timeout_ms: int,
+        *,
+        status: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         if isinstance(diag, Exception):
             raise diag
         return cast(dict[str, Any], diag if diag is not None else {"events": []})
@@ -471,3 +481,75 @@ async def test_soloed_but_muted_track_and_tracks_list_failure_reporting(monkeypa
     assert [f["cause"] for f in res_tracks_failed["diagnosis"]] == ["tracks_unavailable"]
     assert "tracks.list" in res_tracks_failed["diagnosis"][0]["message"]
     assert "meters.get" not in res_tracks_failed["diagnosis"][0]["message"]
+
+
+async def test_playback_check_reuses_status_for_diagnostics_and_decodes_stereo_compare_once(monkeypatch, tmp_path):
+    log_path = tmp_path / "BitwigStudio.log"
+    now = datetime.now().replace(microsecond=0)
+    stamp = now.strftime("%Y-%m-%d %H:%M:") + f"{now.second}.000"
+    start = now - timedelta(seconds=5)
+    start_stamp = start.strftime("%Y-%m-%d %H:%M:") + f"{start.second}.000"
+    log_path.write_text(
+        f"[{start_stamp} float-main-app info] Starting application version 6.1.10 revision abc\n"
+        f"[{stamp} float-extension-host error] Extension 'Bitwig Agent' failed to flush\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BITWIG_LOG_PATH", str(log_path))
+    monkeypatch.setattr(diag_mod, "process_start", lambda pid: None)
+    monkeypatch.setattr(diag_mod, "bitwig_processes", lambda: 1)
+
+    async def fake_route(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        return {"mode": "status", "silent": False, "links": []}
+
+    monkeypatch.setattr(playback_check.live, "route", fake_route)
+
+    stereo_wav = tmp_path / "stereo.wav"
+    left = [0.5 if i % 2 == 0 else -0.5 for i in range(4800)]
+    right = [-x for x in left]
+    write_audio(stereo_wav, [left, right], 48000, 16)
+
+    load_calls: list[str] = []
+    real_load = audio_analysis.load
+
+    def counting_load(path: str) -> Any:
+        load_calls.append(path)
+        return real_load(path)
+
+    monkeypatch.setattr(audio_analysis, "load", counting_load)
+
+    client = FakePlaybackClient(
+        status={
+            "engineActive": True,
+            "playing": True,
+            "dialogOpen": False,
+            "holds": [],
+            "instance": {"pid": 1234},
+        }
+    )
+    result = await playback_check.check(client, {"compareTo": str(stereo_wav)}, 5000)
+    assert sum(1 for method, _ in client.calls if method == "status") == 1
+    assert load_calls == [str(stereo_wav)]
+    assert result["offlineComparison"]["silent"] is False
+    assert result["offlineComparison"]["matchesLiveMaster"] is True
+    assert len(result["recentDiagnostics"]) == 1
+    assert "host_diagnostics_errors" in [f["cause"] for f in result["diagnosis"]]
+
+
+async def test_playback_check_cancels_sibling_tasks_when_compare_to_fails(monkeypatch, tmp_path):
+    cancelled = False
+
+    async def slow_route(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        nonlocal cancelled
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+        return {"mode": "status", "silent": False, "links": []}
+
+    monkeypatch.setattr(playback_check.live, "route", slow_route)
+    monkeypatch.setattr(playback_check, "diagnostics", lambda *a, **kw: asyncio.sleep(0, result={"events": []}))
+
+    with pytest.raises(BridgeError):
+        await playback_check.check(FakePlaybackClient(), {"compareTo": str(tmp_path / "missing.wav")}, 5000)
+    assert cancelled is True

@@ -1,5 +1,6 @@
 """Offline audio loading and platform boundaries."""
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -73,3 +74,19 @@ with patch.object(live, "platform", "darwin"), patch("shutil.which", side_effect
     assert asyncio.run(live.preflight()).prepare.__module__ == "bitwig_agent.audio.coreaudio"
 """
     subprocess.run([sys.executable, "-c", script, str(path)], check=True, timeout=60)
+
+
+def test_offline_source_helpers_and_wav_error_translation(tmp_path):
+    path = tmp_path / "tone.wav"
+    write_wav(path, [0.5] * 4800)
+    source = asyncio.run(offline.load_source(str(path)))
+    stats = asyncio.run(offline.analyze_source(source, {"path": str(path), "mode": "level"}))
+    assert stats["peak"] > 0.49
+
+    with pytest.raises(BridgeError) as missing:
+        offline.load_source_sync(str(tmp_path / "missing.wav"))
+    assert missing.value.error["reason"] == "invalid_params"
+
+    with pytest.raises(BridgeError) as bad_span:
+        offline.analyze_source_sync(source, {"path": str(path), "mode": "level", "startSeconds": 10.0})
+    assert bad_span.value.error["reason"] == "invalid_params"

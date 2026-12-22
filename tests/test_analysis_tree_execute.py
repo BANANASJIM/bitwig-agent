@@ -7,6 +7,7 @@ with a random element differs from the next. Reads are the ones project.analyze 
 import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -19,13 +20,16 @@ from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
 from bitwig_agent.analysis_tree.reference import Reference, Source, Stat
 from bitwig_agent.analysis_tree.taxonomy import Classified
+from bitwig_agent.audio import analysis as audio_analysis
 from bitwig_agent.core.invoke import Result, Running, invoke
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error
 from bitwig_agent.frontends.cli import exit_code
+from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Note, Region, Song, Track, TrackChain
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.analysis import DRUM_CATEGORIES, TREE_ROLES
 from bitwig_agent.protocol.base import leaf_rule_holds
+from bitwig_agent.song import view as song_view
 
 pytestmark = pytest.mark.usefixtures("in_process_pool")
 
@@ -1263,3 +1267,88 @@ def test_sections_markers_normalizes_empty_long_names_and_rejects_over_cap_befor
     with pytest.raises(BridgeError, match="at most 128"):
         run(tmp_path, crowded, modes=["loudness"], sections="markers")
     assert crowded.exports == []
+
+
+def test_analyze_tree_calls_project_read_once_and_matches_standalone_song_view_hash(tmp_path):
+    host = TreeHost(tmp_path)
+    _, result = run(tmp_path, host)
+    assert host.calls.count("project.read") == 1
+
+    standalone_default = asyncio.run(song_view.handle(TreeHost(tmp_path), {}, 5000))
+    assert result["viewHash"] == standalone_default["source"]["viewHash"]
+
+    song = asyncio.run(acquire.from_host(TreeHost(tmp_path), 5000, include_muted=True, inputs=frozenset({"devices"})))
+    l0_hash = asyncio.run(song_view.view_hash_for(song, TreeHost(tmp_path), 5000, {"level": 0}))
+    standalone_l0 = asyncio.run(song_view.handle(TreeHost(tmp_path), {"level": 0}, 5000))
+    assert l0_hash == standalone_l0["source"]["viewHash"]
+
+
+def test_analyze_modes_decodes_each_stem_once_and_matches_individual_analyze(tmp_path, monkeypatch):
+    path = tmp_path / "stem.wav"
+    sig = tone(4.0, -14.0)
+    sf.write(path, np.stack([sig, sig], axis=1), RATE, subtype="FLOAT")
+
+    loads: list[str] = []
+    real_load = audio_analysis.load
+
+    def counting_load(p: str):
+        loads.append(p)
+        return real_load(p)
+
+    monkeypatch.setattr(audio_analysis, "load", counting_load)
+
+    assert execute.analyze_modes(str(path), [], {}) == {}
+    assert loads == []
+
+    whole_req: dict[str, Any] = {"bpm": 120.0, "offsetBeats": 0.0, "endBeat": 8.0}
+    sec_req: dict[str, Any] = {
+        "bpm": 120.0,
+        "offsetBeats": 0.0,
+        "sections": [{"name": "a", "startBeat": 0.0, "endBeat": 4.0}, {"name": "b", "startBeat": 4.0, "endBeat": 8.0}],
+    }
+    requests: dict[str, dict[str, Any]] = {
+        "loudness": whole_req,
+        "spectrum": whole_req,
+        "loudness:sections": sec_req,
+        "spectrum:sections": sec_req,
+    }
+    out = execute.analyze_modes(str(path), list(requests), requests)
+    assert loads == [str(path)]
+    assert out["loudness"] == audio_analysis.analyze({**whole_req, "path": str(path), "mode": "loudness"})
+    assert out["spectrum"] == audio_analysis.analyze({**whole_req, "path": str(path), "mode": "spectrum"})
+    assert out["loudness:sections"] == audio_analysis.analyze({**sec_req, "path": str(path), "mode": "loudness"})
+
+
+def test_cache_fingerprint_is_order_independent_and_prune_tracks_running_size(tmp_path):
+    first = cache.fingerprint(
+        {"a": 1, "b": {"x": 2, "y": 3}},
+        frozenset({"z", "a"}),
+        Path("/tmp/example"),
+    )
+    second = cache.fingerprint(
+        {"b": {"y": 3, "x": 2}, "a": 1},
+        frozenset({"a", "z"}),
+        Path("/tmp/example"),
+    )
+    assert first == second
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    keep = project / "20261222T000003000000Z-keep"
+    keep.mkdir()
+    (keep / "k.bin").write_bytes(b"k" * 100)
+    assert cache.prune(project, keep, execute.finished_run, cap=50) == []
+
+    for name, nbytes in (
+        ("20261222T000001000000Z-old1", 100),
+        ("20261222T000002000000Z-old2", 100),
+    ):
+        folder = project / name
+        folder.mkdir()
+        (folder / "f.bin").write_bytes(b"x" * nbytes)
+        (folder / execute.RESULT).write_text("{}", encoding="utf-8")
+
+    removed = cache.prune(project, keep, execute.finished_run, cap=205)
+    assert removed == ["20261222T000001000000Z-old1"]
+    assert not (project / "20261222T000001000000Z-old1").exists()
+    assert (project / "20261222T000002000000Z-old2").exists()

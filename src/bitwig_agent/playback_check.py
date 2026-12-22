@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,39 +111,69 @@ async def _audio_route_status(client: Any, timeout_ms: int) -> dict[str, Any] | 
     return summary
 
 
-async def _diagnostics_events(client: Any, since_seconds: int, timeout_ms: int) -> list[dict[str, Any]]:
+async def _diagnostics_events(
+    client: Any,
+    since_seconds: int,
+    timeout_ms: int,
+    *,
+    status: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     try:
-        diag = await diagnostics(client, {"sinceSeconds": since_seconds}, TOOLS["diagnostics.get"].bound(timeout_ms))
+        diag = await diagnostics(
+            client,
+            {"sinceSeconds": since_seconds},
+            TOOLS["diagnostics.get"].bound(timeout_ms),
+            status=status,
+        )
     except BridgeError:
         return []
     return _problem_events(diag)
 
 
-async def _compare_offline(compare_to: str, master: dict[str, Any] | None) -> dict[str, Any]:
-    level = await offline.analyze({"path": compare_to, "mode": "level"})
-    if int(level.get("channels", 1)) >= STEREO_CHANNELS:
-        left = await offline.analyze({"path": compare_to, "mode": "level", "channel": "left"})
-        right = await offline.analyze({"path": compare_to, "mode": "level", "channel": "right"})
+def _offline_levels_sync(compare_to: str) -> dict[str, Any]:
+    source = offline.load_source_sync(compare_to)
+    if len(source.channels) >= STEREO_CHANNELS:
+        left = offline.analyze_source_sync(source, {"path": compare_to, "mode": "level", "channel": "left"})
+        right = offline.analyze_source_sync(source, {"path": compare_to, "mode": "level", "channel": "right"})
         peak = max(float(left["peak"]), float(right["peak"]))
         rms = max(float(left["rms"]), float(right["rms"]))
         peak_db = left.get("peakDb") if float(left["peak"]) >= float(right["peak"]) else right.get("peakDb")
         rms_db = left.get("rmsDb") if float(left["rms"]) >= float(right["rms"]) else right.get("rmsDb")
     else:
+        level = offline.analyze_source_sync(source, {"path": compare_to, "mode": "level"})
         peak = float(level["peak"])
         rms = float(level["rms"])
         peak_db = level.get("peakDb")
         rms_db = level.get("rmsDb")
-    offline_silent = peak < SILENT_PEAK
-    master_silent = master["silent"] if isinstance(master, dict) else None
     return {
         "path": compare_to,
         "peak": peak,
         "peakDb": peak_db,
         "rms": rms,
         "rmsDb": rms_db,
-        "silent": offline_silent,
-        "matchesLiveMaster": None if master_silent is None else offline_silent == master_silent,
+        "silent": peak < SILENT_PEAK,
     }
+
+
+async def _read_offline_levels(compare_to: str | None) -> dict[str, Any] | None:
+    if compare_to is None:
+        return None
+    return await asyncio.to_thread(_offline_levels_sync, compare_to)
+
+
+def _attach_live_match(levels: dict[str, Any], master: dict[str, Any] | None) -> dict[str, Any]:
+    master_silent = master["silent"] if isinstance(master, dict) else None
+    return {
+        **levels,
+        "matchesLiveMaster": None if master_silent is None else levels["silent"] == master_silent,
+    }
+
+
+async def _read_meters(client: Any, window_ms: int, timeout_ms: int) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        return await client.call("meters.get", {"targets": "all", "windowMs": window_ms}, timeout_ms), None
+    except BridgeError as exc:
+        return None, str(exc.error.get("message", exc))
 
 
 def _host_findings(snap: _Snapshot) -> list[dict[str, str]]:
@@ -388,15 +419,19 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     transport = await _safe_call(client, "transport.get", timeout_ms, read_errors)
     listed = await _safe_call(client, "tracks.list", timeout_ms, read_errors)
 
-    meters: dict[str, Any] | None = None
-    meters_error: str | None = None
+    compare_to = args.get("compareTo") if isinstance(args.get("compareTo"), str) else None
+    meters_task = asyncio.create_task(_read_meters(client, window_ms, timeout_ms))
+    route_task = asyncio.create_task(_audio_route_status(client, timeout_ms))
+    diag_task = asyncio.create_task(_diagnostics_events(client, since_seconds, timeout_ms, status=status))
+    offline_task = asyncio.create_task(_read_offline_levels(compare_to))
+    pending: tuple[asyncio.Task[Any], ...] = (meters_task, route_task, diag_task, offline_task)
     try:
-        meters = await client.call("meters.get", {"targets": "all", "windowMs": window_ms}, timeout_ms)
-    except BridgeError as exc:
-        meters_error = str(exc.error.get("message", exc))
-
-    audio_route = await _audio_route_status(client, timeout_ms)
-    recent_diagnostics = await _diagnostics_events(client, since_seconds, timeout_ms)
+        (meters, meters_error), audio_route, recent_diagnostics, offline_levels = await asyncio.gather(*pending)
+    except BaseException:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        raise
 
     tracks = list(listed.get("tracks") or [])
     master_row = _master_track(tracks)
@@ -428,9 +463,7 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     dialog_open = status.get("dialogOpen")
     holds = list(status.get("holds") or [])
 
-    offline_comparison = (
-        await _compare_offline(args["compareTo"], master) if isinstance(args.get("compareTo"), str) else None
-    )
+    offline_comparison = _attach_live_match(offline_levels, master) if offline_levels is not None else None
 
     snap = _Snapshot(
         engine_active=engine_active,
