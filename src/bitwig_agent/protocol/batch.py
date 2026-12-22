@@ -28,6 +28,8 @@ class BatchArgs(StatusArgs):
 BATCH_DESCRIPTION = (
     "Run several writes in order as one call: calls=[{method, params}]. Every call is validated first; if any is "
     "refused nothing runs and the error's entries has one row per call (the refusal, or not_applied/not_reached). "
+    "Arranger clips.insert calls in the same batch are also checked against each other before dispatch, reporting "
+    "every overlapping clip in one conflict/overlap refusal. "
     "Then they run in order, continue past applied, already_matched and sent, and stop at the first error or other "
     "outcome. The result has exactly one entry per call, in order: each call's own result, an error as not_applied "
     "with its reason and error, and not_applied/not_reached for every call after the stop. outcome is the worst "

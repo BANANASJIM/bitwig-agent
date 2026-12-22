@@ -8,15 +8,17 @@ every later call is not_reached. The result is the calls' own results in input o
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from decimal import Decimal
+from typing import Any, NamedTuple
 
 from pydantic import ValidationError
 
-from bitwig_agent.core import invoke as call_path  # invoke dispatches batch itself: a module reference, not names
+from bitwig_agent.core import invoke as call_path
 from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
 from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
 from bitwig_agent.protocol.batch import BatchCall
+from bitwig_agent.protocol.clips import plain
 
 Emit = Callable[["call_path.Envelope"], None]
 Start = Callable[[int], None]
@@ -51,14 +53,63 @@ def refusal(method: str, params: Mapping[str, Any]) -> call_path.Error | None:
     return call_path.check(method, params)
 
 
-def refused(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error | None]) -> call_path.Error:
-    """Nothing ran: one entry per call, each the refusal or not_reached; the first refusal heads the message."""
-    at, first = next((i, why.error) for i, why in enumerate(refusals) if why is not None)
-    count = sum(why is not None for why in refusals)
-    reason = first["reason"] if REASONS[first["reason"]] is ErrorCode.INVALID_PARAMS else "invalid_params"
-    message = (
-        f"{count} of {len(calls)} calls refused, nothing ran. Call {at + 1} ({calls[at]['method']}): {first['message']}"
+class _ArrangerClip(NamedTuple):
+    position: int
+    track_id: str
+    track_name: str
+    name: str
+    start: Decimal
+    end: Decimal
+
+
+def _arranger_clip(position: int, call: Mapping[str, Any]) -> _ArrangerClip | None:
+    if call["method"] != "clips.insert":
+        return None
+    params = call["params"]
+    to = params["to"]
+    if "start" not in to:
+        return None
+    track = to["track"]
+    start = Decimal(str(to["start"]))
+    return _ArrangerClip(
+        position, track["id"], track["name"], params["name"], start, start + Decimal(str(params["length"]))
     )
+
+
+def _overlap_refusals(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error | None]) -> None:
+    seen: dict[str, list[_ArrangerClip]] = {}
+    for position, call in enumerate(calls):
+        if refusals[position] is not None:
+            continue
+        clip = _arranger_clip(position, call)
+        if clip is None:
+            continue
+        hits = [prev for prev in seen.get(clip.track_id, ()) if prev.start < clip.end and clip.start < prev.end]
+        seen.setdefault(clip.track_id, []).append(clip)
+        if hits:
+            others = ", ".join(
+                f"call {prev.position + 1} ({prev.name!r}, beats {plain(prev.start)}..{plain(prev.end)})"
+                for prev in hits
+            )
+            refusals[position] = call_path.Error(
+                bridge_error(
+                    "overlap",
+                    f"Clip {clip.name!r} on track {clip.track_name!r} "
+                    f"(beats {plain(clip.start)}..{plain(clip.end)}) overlaps {others}.",
+                ).error
+            )
+
+
+def refused(calls: Sequence[Mapping[str, Any]], refusals: list[call_path.Error | None]) -> call_path.Error:
+    failed = [(i, why.error) for i, why in enumerate(refusals) if why is not None]
+    _, first = failed[0]
+    reasons = {err["reason"] for _, err in failed}
+    if reasons == {"overlap"}:
+        reason = "overlap"
+    else:
+        reason = first["reason"] if REASONS[first["reason"]] is ErrorCode.INVALID_PARAMS else "invalid_params"
+    details = "; ".join(f"Call {i + 1} ({calls[i]['method']}): {err['message']}" for i, err in failed)
+    message = f"{len(failed)} of {len(calls)} calls refused, nothing ran. {details}"
     entries = [why.error if why is not None else NOT_REACHED for why in refusals]
     return call_path.Error(
         bridge_error(
@@ -117,6 +168,7 @@ async def run(
     """The batch's envelope. A front end streaming rows gets start(index) as a call is sent and emit(envelope) for
     every row as it is final, the not_reached ones included."""
     refusals = [refusal(call["method"], call.get("params", {})) for call in calls]
+    _overlap_refusals(calls, refusals)
     if any(why is not None for why in refusals):
         return refused(calls, refusals)
     envelopes: list[call_path.Envelope] = []
