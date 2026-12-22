@@ -66,10 +66,11 @@ public final class MeterModule implements HostModule {
         validateParams(method, p);
     }
 
-    /** What the schema cannot say: each track is metered once. */
     static void validateParams(String method, JsonObject p) {
+        JsonElement targets = p.get("targets");
+        if (!targets.isJsonArray()) return;
         Set<String> seen = new HashSet<>();
-        for (JsonElement target : p.getAsJsonArray("targets"))
+        for (JsonElement target : targets.getAsJsonArray())
             if (!seen.add(target.getAsJsonObject().get("id").getAsString().toLowerCase(Locale.ROOT)))
                 throw Errors.invalid("targets must be unique.");
     }
@@ -101,17 +102,39 @@ public final class MeterModule implements HostModule {
         }
     }
 
+    private int[] resolveTargets(JsonElement requested, List<JsonObject> refsOut) {
+        if (requested.isJsonArray()) {
+            JsonArray list = requested.getAsJsonArray();
+            int[] slots = new int[list.size()];
+            for (int i = 0; i < slots.length; i++) {
+                JsonObject ref = list.get(i).getAsJsonObject();
+                slots[i] = trackRefs.resolve(ref, false);
+                refsOut.add(ref);
+            }
+            return slots;
+        }
+        if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
+        int[] found = new int[HostLimits.TRACKS];
+        int count = 0;
+        for (int t = 0; t < HostLimits.TRACKS; t++) {
+            Track track = window.at(t);
+            if (!track.exists().get()) continue;
+            String id = track.channelId().get();
+            if (id == null || id.isEmpty())
+                throw Errors.notApplied(Reason.NOT_READY, "Track identity has not been observed yet.");
+            found[count++] = t;
+            refsOut.add(trackRefs.ref(t));
+        }
+        return Arrays.copyOf(found, count);
+    }
+
     @Override
     public void dispatch(HostOperation op, String method, JsonObject p) {
         scheduler.check(op);
         if (unavailable != null) throw Errors.notApplied(Reason.UNSUPPORTED_SCOPE, unavailable);
-        JsonArray requested = p.getAsJsonArray("targets");
-        int[] slots = new int[requested.size()];
-        JsonObject[] refs = new JsonObject[requested.size()];
-        for (int i = 0; i < slots.length; i++) {
-            refs[i] = requested.get(i).getAsJsonObject();
-            slots[i] = trackRefs.resolve(refs[i], false);
-        }
+        List<JsonObject> refList = new ArrayList<>();
+        int[] slots = resolveTargets(p.get("targets"), refList);
+        JsonObject[] refs = refList.toArray(new JsonObject[0]);
         int windowMs = p.get("windowMs").getAsInt();
         long end = scheduler.now() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(windowMs);
         if (op.deadline - end < Scheduler.DEADLINE_MARGIN_NANOS)
@@ -119,7 +142,6 @@ public final class MeterModule implements HostModule {
                     Reason.INVALID_PARAMS, "timeoutMs is too short for windowMs; allow windowMs plus about 200 ms.");
         windows.removeIf(old -> old.op.result.isDone());
         Window w = new Window(op, slots, refs);
-        // Standing levels count: a steady meter fires no callback during the window.
         for (int t : slots)
             for (int c = 0; c < 2; c++) {
                 w.peakMax[t][c] = peak[t][c];

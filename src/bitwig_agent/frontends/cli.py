@@ -25,6 +25,7 @@ from bitwig_agent.core import shaping, text_views, views
 from bitwig_agent.core.invoke import (
     Envelope,
     Error,
+    Result,
     Running,
     check,
     decode,
@@ -40,6 +41,9 @@ SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s")
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
 OWN_FLAGS = {"format": "string", "fields": "string"}
 START_FLAGS = ("-h", "--help", "--version")
+VERSION_FLAGS = frozenset({"--verbose", "-v"})
+VERSION_PROBE_TIMEOUT_MS = 500
+VERSION_USAGE = "bitwig-agent --version [--verbose|-v]\nbitwig-agent version [--verbose|-v]"
 EXIT_INTERRUPTED = 130
 EXIT_PIPE_CLOSED = 141
 USAGE_CODES = frozenset({"invalid_params", "unknown_method"})
@@ -573,13 +577,50 @@ def odd_first_token(argv: list[str]) -> Error | None:
     return invalid_params("", ValueError(f"Unknown command {token!r}: {hint}"))
 
 
+def format_version_probe(result: dict[str, Any]) -> list[str]:
+    extension = result.get("extension")
+    ext_version = extension.get("version") if isinstance(extension, dict) else None
+    ext_build = extension.get("build") if isinstance(extension, dict) else None
+    ext_text = f"{ext_version or 'unknown'} (build {ext_build})" if ext_build else str(ext_version or "unknown")
+    host_version = result.get("hostVersion") or "unknown"
+    support = result.get("bitwigSupport")
+    tier = support.get("tier") if isinstance(support, dict) and support.get("tier") else "unknown"
+    mismatch = result.get("extensionMismatch")
+    if isinstance(mismatch, dict) and mismatch.get("warning"):
+        mismatch_text = f"yes ({mismatch['warning']})"
+    else:
+        mismatch_text = "yes" if mismatch else "no"
+    return [
+        f"extension: {ext_text}",
+        f"host: {host_version} (support: {tier})",
+        f"mismatch: {mismatch_text}",
+    ]
+
+
+async def version_output(rest: list[str]) -> Output:
+    if not rest:
+        return text_out(f"bitwig-agent {views.version()}")
+    if rest in (["--help"], ["-h"]):
+        return text_out(VERSION_USAGE)
+    if len(rest) != 1 or rest[0] not in VERSION_FLAGS:
+        return failure(
+            invalid_params("", ValueError(f"Unknown option for version: {' '.join(rest)}; use --verbose or -v"))
+        )
+    lines = [f"bitwig-agent {views.version()}", f"protocol: {views.protocol()}"]
+    envelope = await invoke("status", {"timeoutMs": VERSION_PROBE_TIMEOUT_MS})
+    if isinstance(envelope, Result):
+        lines.extend(format_version_probe(envelope.result))
+    else:
+        reason = envelope.error.get("reason") if isinstance(envelope, Error) else None
+        detail = f" ({reason})" if reason and reason not in ("transport", "deadline") else ""
+        lines.append(f"host: unreachable{detail}")
+    return text_out("\n".join(lines))
+
+
 def refused(argv: list[str], path: str, rest: list[str]) -> Output | None:
-    """Usage mistakes that need no host: a bad first token, --version, an unknown verb of a known resource."""
     odd = odd_first_token(argv)
     if odd is not None:
         return failure(odd)
-    if argv == ["--version"]:
-        return text_out(f"bitwig-agent {views.version()}")
     if is_resource(path) and rest and WORD.fullmatch(rest[0]):
         verbs = list(itertools.takewhile(WORD.fullmatch, rest))
         return failure(unknown_method(".".join([path, *verbs])))
@@ -592,14 +633,14 @@ async def dispatch(argv: list[str], inputs: Inputs, pretty: bool, progress: Prog
     early = refused(argv, path, rest)
     if early is not None:
         return early
+    if argv[:1] in (["--version"], ["version"]):
+        return await version_output(argv[1:])
     if argv[:1] == ["batch"] and not wants_help(argv, argv[1:]):
         return await batch(argv[1:], inputs, progress)
     if start or wants_help(argv, rest):
         return describe(path, "--schema" in rest, pretty)
-    if is_resource(path):
-        return failure(verb_needed(path))
-    if not views.exists(path):
-        return failure(unknown_method(path))
+    if is_resource(path) or not views.exists(path):
+        return failure(verb_needed(path) if is_resource(path) else unknown_method(path))
     return await call(path, rest, inputs, pretty, progress)
 
 
