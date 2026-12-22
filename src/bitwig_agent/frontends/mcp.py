@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
+from dataclasses import dataclass
 from typing import Any
 
 from mcp.server import Server, ServerRequestContext
@@ -25,9 +27,20 @@ from mcp.types import (
 )
 
 from bitwig_agent.core import batch, shaping, views
-from bitwig_agent.core.invoke import Envelope, Error, ask_help, invalid_params, invoke, refuse_timeout
+from bitwig_agent.core.invoke import (
+    BridgeClient,
+    Envelope,
+    Error,
+    ask_help,
+    invalid_params,
+    invalid_params_error,
+    invoke,
+    refuse_timeout,
+)
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.core.shaping import Shape
+
+PROFILE_ENV = "BITWIG_AGENT_MCP_PROFILE"
 
 
 def text_result(payload: dict[str, Any], is_error: bool) -> CallToolResult:
@@ -61,6 +74,7 @@ async def list_tools(
     *,
     read_only: bool = False,
     allow_local_files: bool = True,
+    profile: str = views.DEFAULT_PROFILE,
 ) -> ListToolsResult:
     return ListToolsResult(
         tools=[
@@ -75,7 +89,11 @@ async def list_tools(
                     open_world_hint=view.annotations.open_world,
                 ),
             )
-            for view in views.tools(read_only=read_only, allow_local_files=allow_local_files)
+            for view in views.tools(
+                read_only=read_only,
+                allow_local_files=allow_local_files,
+                profile=profile,
+            )
         ]
     )
 
@@ -95,15 +113,21 @@ def spell_methods(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     return arguments
 
 
-async def call_tool(
-    ctx: ServerRequestContext,
-    params: CallToolRequestParams,
+@dataclass(frozen=True)
+class _DispatchOptions:
+    client: BridgeClient | None = None
+    read_only: bool = False
+    allow_local_files: bool = True
+
+
+async def _dispatch_method(
+    name: str,
+    arguments: dict[str, Any],
+    options: _DispatchOptions,
     *,
-    read_only: bool = False,
-    allow_local_files: bool = True,
+    raise_unknown: bool,
 ) -> CallToolResult:
-    name = views.canonical(params.name)
-    arguments = spell_methods(name, params.arguments or {})
+    arguments = spell_methods(name, arguments)
     if name == views.HELP_NAME:
         return envelope_result(ask_help(arguments))
     if "timeoutMs" in arguments and views.exists(name):
@@ -114,18 +138,79 @@ async def call_tool(
         arguments, shape = shaping.split(name, arguments)
     except ValueError as exc:
         return envelope_result(invalid_params(name, exc))
-    envelope = await invoke(name, arguments, read_only=read_only, allow_local_files=allow_local_files)
-    if isinstance(envelope, Error) and envelope.error["code"] == "unknown_method":
+    envelope = await invoke(
+        name,
+        arguments,
+        client=options.client,
+        read_only=options.read_only,
+        allow_local_files=options.allow_local_files,
+    )
+    if raise_unknown and isinstance(envelope, Error) and envelope.error["code"] == "unknown_method":
         raise MCPError(INVALID_PARAMS, envelope.error["message"])
     return envelope_result(envelope, name, shape)
 
 
-def create_server(*, read_only: bool = False, allow_local_files: bool = True) -> Server:
+async def _dispatch_generic_call(
+    arguments: dict[str, Any],
+    options: _DispatchOptions,
+) -> CallToolResult:
+    unknown = sorted(set(arguments) - {"method", "params"})
+    if unknown:
+        return envelope_result(invalid_params_error(f"call takes only method and params, got {', '.join(unknown)}"))
+    method = arguments.get("method")
+    if not isinstance(method, str) or not method:
+        return envelope_result(invalid_params_error("call requires a non-empty string method"))
+    call_params = arguments.get("params", {})
+    if not isinstance(call_params, dict):
+        return envelope_result(invalid_params_error("call params must be a JSON object"))
+    target = views.canonical(method)
+    if target == views.CALL_NAME:
+        return envelope_result(invalid_params_error("call cannot invoke call recursively"))
+    return await _dispatch_method(target, call_params, options, raise_unknown=False)
+
+
+async def call_tool(
+    ctx: ServerRequestContext,
+    params: CallToolRequestParams,
+    *,
+    client: BridgeClient | None = None,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+) -> CallToolResult:
+    name = views.canonical(params.name)
+    arguments = params.arguments or {}
+    options = _DispatchOptions(client=client, read_only=read_only, allow_local_files=allow_local_files)
+    if name == views.CALL_NAME:
+        return await _dispatch_generic_call(arguments, options)
+    return await _dispatch_method(name, arguments, options, raise_unknown=True)
+
+
+def create_server(
+    client: BridgeClient | None = None,
+    *,
+    read_only: bool = False,
+    allow_local_files: bool = True,
+    profile: str = views.DEFAULT_PROFILE,
+) -> Server:
+    resolved_profile = views.resolve_profile(profile)
+
     async def _list(ctx: ServerRequestContext, params: PaginatedRequestParams | None) -> ListToolsResult:
-        return await list_tools(ctx, params, read_only=read_only, allow_local_files=allow_local_files)
+        return await list_tools(
+            ctx,
+            params,
+            read_only=read_only,
+            allow_local_files=allow_local_files,
+            profile=resolved_profile,
+        )
 
     async def _call(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
-        return await call_tool(ctx, params, read_only=read_only, allow_local_files=allow_local_files)
+        return await call_tool(
+            ctx,
+            params,
+            client=client,
+            read_only=read_only,
+            allow_local_files=allow_local_files,
+        )
 
     return Server(
         "Bitwig Agent",
@@ -136,8 +221,8 @@ def create_server(*, read_only: bool = False, allow_local_files: bool = True) ->
     )
 
 
-async def run(*, read_only: bool = False) -> None:
-    server = create_server(read_only=read_only)
+async def run(*, read_only: bool = False, profile: str = views.DEFAULT_PROFILE) -> None:
+    server = create_server(read_only=read_only, profile=profile)
     async with stdio_server() as (read_stream, write_stream):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
@@ -149,8 +234,19 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Refuse mutating calls and hide write tools from list_tools.",
     )
+    parser.add_argument(
+        "--profile",
+        choices=views.PROFILES,
+        default=None,
+        help=f"Tool surface profile (default: ${PROFILE_ENV} or {views.DEFAULT_PROFILE}).",
+    )
     args = parser.parse_args(argv)
-    asyncio.run(run(read_only=args.read_only))
+    raw_profile = args.profile if args.profile is not None else os.environ.get(PROFILE_ENV, views.DEFAULT_PROFILE)
+    try:
+        profile = views.resolve_profile(raw_profile)
+    except ValueError as exc:
+        parser.error(str(exc))
+    asyncio.run(run(read_only=args.read_only, profile=profile))
 
 
 if __name__ == "__main__":

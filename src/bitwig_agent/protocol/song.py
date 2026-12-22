@@ -9,12 +9,13 @@ from pydantic import Field, field_validator, model_validator
 from bitwig_agent.protocol.annotations import READ
 from bitwig_agent.protocol.audio import wav_path
 from bitwig_agent.protocol.base import (
+    SNAPSHOT_FILE_DESCRIPTION,
+    LocalPath,
     StatusArgs,
     StrictModel,
     ToolSpec,
     long_timeout,
     omitted,
-    validate_local_path,
 )
 from bitwig_agent.protocol.sections import Beat
 
@@ -72,6 +73,7 @@ class SongViewArgs(StatusArgs):
         description="The project beat where song bar 1 starts (default 0; 4 for a one-bar 4/4 lead-in, which is then "
         "bar 0)."
     )
+    file: LocalPath = omitted(description=SNAPSHOT_FILE_DESCRIPTION)
 
     @field_validator("bars")
     @classmethod
@@ -80,7 +82,7 @@ class SongViewArgs(StatusArgs):
 
 
 SONG_VIEW_DESCRIPTION = (
-    "The open project as one bar-anchored, deterministic view, read only (tracks.list, arranger.list, notes.get of each "
+    "The open project (or a saved project.read JSON file with file, offline with no host) as one bar-anchored, deterministic view, read only (tracks.list, arranger.list, notes.get of each "
     "arranger instrument clip, devices.list, the transport tempo and time-signature lanes, project.key.get; nothing "
     "is written or selected). Level 0 is the song map: tempo (and tempo changes), time signature, originBeat, the "
     "declared key (project.key.get) and the estimated key (project.harmony), sections (cue markers as bars, length "
@@ -110,7 +112,8 @@ SONG_VIEW_DESCRIPTION = (
     "Mix: devices is the root chain [{name, ref, type, index, bypass, sidechains}] (bypass is devices.list's enabled inverted, falling back to devices.get only when a row omits enabled; sidechains carry ref, label, kind, kinds, writable, source, sourceName); a lane's unknown is the failed read's message, truncated (automation.points.get returned fewer points than the lane counts) or no_parameter_ref; a chain, bypass, sidechain or lane list that could not be read is {unknown: reason} and listed in source.unknown; a failing tracks.get is the error it answered. "
     "Fail closed: a chord is {unknown: unsupported_platform} when the analysis extra is missing, and a layer whose clip notes could not be read, with nothing else of the track sounding, is {unknown: 'notes'}; a clip read only in part still contributes its notes and chords and sets source.complete false with partialClips; source.unknown [{element, method, reason, next?}]; source.complete is false when any read was cut or unknown (partialClips, an unobserved lane, ramps or meter changes the model does not follow). "
     "Determinism: tracks in tracks.list order, clips by start, notes by (start, channel, pitch); no randomness or clock; viewHash hashes sorted-key canonical JSON with floats at nine decimals; source.reads {total, byMethod} counts the acquisition's reads. "
-    "format=intent locks only what the level shows and what is readable (an unknown layer, a track whose notes are unknown, an unknown chord or a chord symbol that does not read back to the same tones is left out), carries no tolerances, and a windowed view gives a windowed skeleton; when cut at maxNotes it carries truncated {shown, total, nextBars} and those bars carry no expectation; chords are symbols such as Dm, Bb, Dm/F; it is a starting point to edit, not a write."
+    "format=intent locks only what the level shows and what is readable (an unknown layer, a track whose notes are unknown, an unknown chord or a chord symbol that does not read back to the same tones is left out), carries no tolerances, and a windowed view gives a windowed skeleton; when cut at maxNotes it carries truncated {shown, total, nextBars} and those bars carry no expectation; chords are symbols such as Dm, Bb, Dm/F; it is a starting point to edit, not a write. "
+    "Offline: with file, reads are replayed from the saved project.read JSON (one page or a list of pages) with no host; reads absent from the file (such as project.key.get, or devices.get at level 3) appear as {unknown: 'not_in_file'} unless present in the file, and a missing or unusable backbone or mixer read is invalid_file."
 )
 
 SPECS: dict[str, ToolSpec] = {
@@ -118,7 +121,12 @@ SPECS: dict[str, ToolSpec] = {
         SongViewArgs,
         SONG_VIEW_DESCRIPTION,
         True,
-        examples=({}, {"level": 0}, {"level": 2, "bars": "5-8", "tracks": ["Lead"], "originBeat": 4}),
+        examples=(
+            {},
+            {"level": 0},
+            {"level": 2, "bars": "5-8", "tracks": ["Lead"], "originBeat": 4},
+            {"file": "/home/me/project-read.json"},
+        ),
         host=False,
         views=("text", "intent"),
     ),
@@ -370,15 +378,26 @@ class SongDiffArgs(StatusArgs):
     )
     limit: int = omitted(ge=1, le=1000, description=f"Findings per page (default {DEFAULT_FINDINGS}).")
     offset: int = omitted(ge=0, le=1000000, description="Findings to skip; the result's truncated.nextOffset.")
+    file: LocalPath = omitted(description=f"{SNAPSHOT_FILE_DESCRIPTION} Mutually exclusive with viewFile.")
+    viewFile: LocalPath = omitted(
+        description="A saved song.view JSON result to compare against instead of the open project: no host is needed. "
+        "Mutually exclusive with file."
+    )
 
     @field_validator("bars")
     @classmethod
     def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
         return check_bars(value)
 
+    @model_validator(mode="after")
+    def validate_sources(self) -> Self:
+        if self.file is not None and self.viewFile is not None:
+            raise ValueError("file and viewFile are mutually exclusive")
+        return self
+
 
 SONG_DIFF_DESCRIPTION = (
-    "Compare an intent document (help song.intent) with the open project as song.view reads it, for levels 0-3, "
+    "Compare an intent document (help song.intent) with the open project as song.view reads it (or offline from a saved project.read JSON snapshot with file, or a saved song.view JSON result with viewFile, mutually exclusive, with no host), for levels 0-3, "
     "and return typed findings; read only, nothing is written, and a suggestion is never sent. One acquisition "
     "feeds the comparison (the same reads as song.view, each once). Every comparator is one row of a table: "
     "song.bpm (within 0.01), timeSignature and bars (exact), song.key against the declared key (project.key.get; "
@@ -406,7 +425,8 @@ SONG_DIFF_DESCRIPTION = (
     "Details. bars and tracks only narrow which findings are reported; energy is not compared yet and a mix left out of levels is not compared (both under summary.notCompared); a mix raises the view to level 3; originBeat defaults to the intent's timeline.originBeat, else 0. "
     "Comparators: a section after the song's end is unknown (the view lists only sections inside the song); tracks match by name (a name no track has is one missing finding L0.track.<name>, a name two tracks share one ambiguous finding with candidates; neither is compared further); mix.devices: a missing name is missing, one not after the device matched before it is different, extra devices are allowed; mix.sidechain: no device of that name is missing, a source set to another track is different; mix.automation compares the lane's value at the start and end of the bars (rise/fall beyond tolerance.parameter, else flat) and its lowest and highest, at the metric's four decimals; no lane or a lane without points is missing, a lane the view could not shape is unknown; flats are written Bb, Dm/F; note onsets are paired by an optimal assignment per pitch and channel. Where intent entries overlap (exact notes and rules alike) a named track beats \"*\", then the narrower bar key wins. Without a tolerance the comparison is exact to float noise; bpm is the one fixed rule (0.01). "
     "Findings also carry the comparator's fields (missing/extra names for layers, rule for rules, reason for unknown, provenance, suggestionNote, suggestedBy); source echoes the intent target's. A clip that could not be read whole (notes.get incomplete, partialClips, or failed) makes the notes, layers and chords of the bars it overlaps unknown. "
-    "Suggestions are built only from refs and values read in this call and nothing is sent: the calls are project.key.set, markers.insert (markers.delete first for a marker at the wrong bar; not at a beat where another section already starts), notes.set (addressed by clip ref and content beat; a range with pitches and no notes deletes an extra note; chance/velocitySpread null clears an operator), clips.insert (one clip for a bar no clip lies under, carried by the first missing note of the bar; the others say suggestedBy) and, at level 3, devices.insert (after the device matched before it or at start, with the one devices.catalog row named exactly so), devices.sidechain.set (the one writable sidechain component, expect the current source, source kind kept when the component accepts it, else the first of post_fader, pre_fader, track_notes it accepts) and automation.points.set (a linear point at the first bar and a hold point a tick before the next bar line, replacing the points in range, expect.pointsHash of the lane; a missing lane is addressed by its parameters.list ref). There is none for a missing track, layer, chord or a rule other than operators, nor for a note whose clip holds no note in that bar. A suggestion is withheld, with suggestionNote, when it cannot be made well-formed, when the edited clip's content equals another clip's (aliasCandidates; fix by clips.transform makeUnique and diff again), when a delete would take another note (another channel, or muted) at the same beat and pitch, when a note or longer duration would cross the end of a loop pass, and at level 3 for a device inserted after one that is missing too or into a full 16-device window, a catalog or parameter list that does not name exactly one row, a lane with automation clips, a missing range, a flat direction over a range spanning values, a sidechain component not writable or ambiguous, and a track that would feed itself. A note is placed through the clip's play start and loop passes, and affects lists every bar that content sounds in."
+    "Suggestions are built only from refs and values read in this call and nothing is sent: the calls are project.key.set, markers.insert (markers.delete first for a marker at the wrong bar; not at a beat where another section already starts), notes.set (addressed by clip ref and content beat; a range with pitches and no notes deletes an extra note; chance/velocitySpread null clears an operator), clips.insert (one clip for a bar no clip lies under, carried by the first missing note of the bar; the others say suggestedBy) and, at level 3, devices.insert (after the device matched before it or at start, with the one devices.catalog row named exactly so), devices.sidechain.set (the one writable sidechain component, expect the current source, source kind kept when the component accepts it, else the first of post_fader, pre_fader, track_notes it accepts) and automation.points.set (a linear point at the first bar and a hold point a tick before the next bar line, replacing the points in range, expect.pointsHash of the lane; a missing lane is addressed by its parameters.list ref). There is none for a missing track, layer, chord or a rule other than operators, nor for a note whose clip holds no note in that bar. A suggestion is withheld, with suggestionNote, when it cannot be made well-formed, when the edited clip's content equals another clip's (aliasCandidates; fix by clips.transform makeUnique and diff again), when a delete would take another note (another channel, or muted) at the same beat and pitch, when a note or longer duration would cross the end of a loop pass, and at level 3 for a device inserted after one that is missing too or into a full 16-device window, a catalog or parameter list that does not name exactly one row, a lane with automation clips, a missing range, a flat direction over a range spanning values, a sidechain component not writable or ambiguous, and a track that would feed itself. A note is placed through the clip's play start and loop passes, and affects lists every bar that content sounds in. "
+    "Offline: with file, reads and lookups replay from the saved project.read JSON with no host; with viewFile, the saved song.view JSON is compared directly (its level must cover the intent and an explicit originBeat must match), clip-placement edit suggestions are withheld and level 3 automation comparisons on present lanes report unknown with reason not_in_file."
 )
 
 SPECS["song.diff"] = ToolSpec(
@@ -416,6 +436,8 @@ SPECS["song.diff"] = ToolSpec(
     examples=(
         {"intent": {"intent": 1, "song": {"bpm": 150}}},
         {"intent": INTENT_EXAMPLE, "levels": [0, 1, 2], "bars": "5-8", "tracks": ["Lead"]},
+        {"intent": {"intent": 1, "song": {"bpm": 150}}, "file": "/home/me/project-read.json"},
+        {"intent": {"intent": 1, "song": {"bpm": 150}}, "viewFile": "/home/me/song-view.json"},
     ),
     host=False,
 )
@@ -450,10 +472,7 @@ class SongBeatRelayArgs(StatusArgs):
         "eighths and sixteenths). A grid that does not divide the bar evenly is refused with the grids that do."
     )
     originBeat: Beat = omitted(description="The project beat where song bar 1 starts (default 0, as song.view).")
-    file: str = omitted(
-        description="A saved project.read result (one page or a list of pages, JSON) to read instead of the open "
-        "project: no host is needed."
-    )
+    file: LocalPath = omitted(description=SNAPSHOT_FILE_DESCRIPTION)
     stems: dict[TrackName, str] = omitted(
         description="Per track (a name only one track has, or a track id), a stem WAV rendered from project beat 0: "
         "every run of that track counts the onsets audio.analyze finds in the run's window, each onset moved to its "
@@ -501,12 +520,6 @@ class SongBeatRelayArgs(StatusArgs):
     @classmethod
     def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
         return check_bars(value)
-
-    @field_validator("file")
-    @classmethod
-    def validate_file(cls, value: str) -> str:
-        validate_local_path(value)
-        return value
 
     @field_validator("stems")
     @classmethod

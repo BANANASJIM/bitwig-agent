@@ -72,18 +72,19 @@ def test_tools_that_write_files_or_retrigger_are_not_read_only_or_idempotent():
 
 
 @pytest.mark.parametrize("name", EXPOSED)
-def test_advertised_description_is_the_whole_description_and_first_example(name):
+def test_advertised_description_is_compact_and_points_to_help_when_shortened(name):
     spec = TOOLS[name]
     advertised = next(view.description for view in views.tools() if view.name == name)
-    assert advertised.startswith(spec.description)
+    cleaned = " ".join(spec.description.split())
+    assert len(advertised) <= 220
     assert "Full guide" not in advertised
-    if spec.examples[0]:
-        assert advertised.endswith(json.dumps(spec.examples[0], ensure_ascii=False))
+    if len(cleaned) <= 220:
+        assert advertised == cleaned
     else:
-        assert advertised == spec.description
+        assert advertised.endswith(f'Call help(topic="{name}") for full contract.')
 
 
-def test_core_write_tools_advertise_their_call_critical_facts():
+def test_core_write_tools_keep_their_call_critical_facts_in_help():
     expected = {
         "notes.set": ("velocity", "range", "already_matched"),
         "clips.set": ("stopped",),
@@ -93,9 +94,11 @@ def test_core_write_tools_advertise_their_call_critical_facts():
         "grid.apply": ("dryRun", "customName"),
     }
     for name, words in expected.items():
-        advertised = next(view.description for view in views.tools() if view.name == name)
+        full = views.help(name)["description"]
         for word in words:
-            assert word in advertised, (name, word)
+            assert word in full, (name, word)
+        advertised = next(view.description for view in views.tools() if view.name == name)
+        assert f'help(topic="{name}")' in advertised
 
 
 def agent_texts(with_help=False):

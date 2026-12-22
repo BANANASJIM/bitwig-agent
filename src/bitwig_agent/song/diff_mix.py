@@ -58,7 +58,21 @@ def mix_findings(c: Context) -> None:
         if name in c.skip or not c.scope.track(name):
             continue
         row = c.track_rows(name)[0]
-        at = At(name, row, by_id[row["ref"]["id"]], want.get("source"))
+        record = by_id.get(row["ref"]["id"])
+        if record is None:
+            c.add(
+                finding(
+                    f"L3.{name}.mix",
+                    3,
+                    "unknown",
+                    path=f"mix.{name}",
+                    reason="not_in_file",
+                    source=want.get("source"),
+                    refs={"track": row["ref"]},
+                )
+            )
+            continue
+        at = At(name, row, record, want.get("source"))
         if "devices" in want:
             device_findings(c, at, want["devices"])
         if "sidechain" in want:
@@ -287,7 +301,10 @@ def automation_findings(c: Context, at: At, want: dict[str, Any]) -> None:
     if "unknown" in lane:
         c.add(finding(key, 3, "unknown", **fields, reason=lane["unknown"], refs=refs))
         return
-    points = c.lanes[ref_key(lane["target"])]
+    points = c.lanes.get(ref_key(lane["target"]))
+    if points is None:
+        c.add(finding(key, 3, "unknown", **fields, reason="not_in_file", refs=refs))
+        return
     if not points.points:
         empty = finding(key, 3, "missing", **fields, refs=refs)
         build_suggestion(c, empty, want, device, lane)
