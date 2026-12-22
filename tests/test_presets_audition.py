@@ -243,9 +243,57 @@ def test_an_insert_that_ends_unknown_stops_the_writes_and_the_render_and_keeps_t
     assert [r["outcome"] for r in result["items"]] == ["not_applied", "unknown", "not_applied"]
     assert [r["reason"] for r in result["items"]] == ["not_rendered", "not_observed", "not_reached"]
     assert result["cleanup"]["leftovers"] == [
-        {"item": 1, "step": "tracks.insert", "reason": "not_observed", "next": "tracks.list"}
+        {"item": 1, "step": "tracks.insert", "reason": "not_observed", "next": "tracks.list"},
+        {"track": result["tracks"][0], "reason": "not_observed", "next": "tracks.list"},
     ]
     assert [t["name"] for t in result["tracks"]] == ["Audition 1"]
+
+
+def test_devices_insert_unknown_records_orphaned_tracks_in_manifest_and_result(tmp_path):
+    presets = [POLYMER_A, DRUMS]
+    host = host_for(tmp_path, presets)
+    host.unknown_insert_device = {"Kit"}
+    result = run(tmp_path, host, presets)
+    assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
+    assert "tracks.delete" not in host.methods()
+    assert [t["name"] for t in result["tracks"]] == ["Audition 1", "Audition 2"]
+    audition_1, audition_2 = result["tracks"]
+    expected_leftovers = [
+        {
+            "item": 1,
+            "step": "devices.insert",
+            "reason": "not_observed",
+            "next": "tracks.list",
+            "track": audition_2,
+        },
+        {"track": audition_1, "reason": "not_observed", "next": "tracks.list"},
+    ]
+    assert result["cleanup"]["leftovers"] == expected_leftovers
+    stored = Manifest.load(Path(result["folder"])).data
+    assert stored["cleanup"]["leftovers"] == expected_leftovers
+    assert stored["result"]["cleanup"]["leftovers"] == expected_leftovers
+    assert "Audition 1" in result["next"]
+    assert "Audition 2" in result["next"]
+
+
+def test_single_item_devices_insert_unknown_records_audition_1_leftover(tmp_path):
+    host = host_for(tmp_path, [DRUMS])
+    host.unknown_insert_device = {"Kit"}
+    result = run(tmp_path, host, [DRUMS])
+    assert result["outcome"] == "unknown"
+    (audition_1,) = result["tracks"]
+    expected = [
+        {
+            "item": 0,
+            "step": "devices.insert",
+            "reason": "not_observed",
+            "next": "tracks.list",
+            "track": audition_1,
+        }
+    ]
+    assert result["cleanup"]["leftovers"] == expected
+    assert Manifest.load(Path(result["folder"])).data["cleanup"]["leftovers"] == expected
+    assert "Audition 1" in result["next"]
 
 
 def test_a_render_that_ends_not_applied_deletes_the_tracks_and_marks_every_row_not_rendered(tmp_path):
@@ -359,9 +407,10 @@ def test_a_write_whose_answer_was_never_seen_is_unknown_listed_and_not_done_agai
     before = list(host.methods())
     result = resume(tmp_path, host, run_id)
     assert (result["outcome"], result["reason"]) == ("unknown", "not_observed")
-    assert result["cleanup"]["leftovers"] == [
-        {"item": 0, "step": step, "reason": "not_observed", "next": "tracks.list"}
-    ]
+    expected_entry = {"item": 0, "step": step, "reason": "not_observed", "next": "tracks.list"}
+    if step != "tracks.insert":
+        expected_entry["track"] = result["tracks"][0]
+    assert result["cleanup"]["leftovers"] == [expected_entry]
     assert "tracks.list" in result["next"]
     assert host.methods() == before
     assert result["items"][0]["outcome"] == "unknown"

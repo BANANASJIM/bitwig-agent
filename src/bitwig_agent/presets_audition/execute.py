@@ -271,6 +271,8 @@ def accumulated(before: dict[str, Any] | None, host: Host, started: float) -> di
 
 def conclude(manifest: Manifest, result: dict[str, Any]) -> dict[str, Any]:
     """The run ends without a render's stems: the host's own answer and what the run holds are its stored result."""
+    if result.get("outcome") == Outcome.UNKNOWN:
+        steps.record_leftovers(manifest, steps.reason_of(result))
     manifest.data["result"] = {
         **settled(manifest, result),
         "runId": manifest.data["runId"],
