@@ -1530,7 +1530,7 @@ public final class ClipModule implements HostModule {
             ClipCommands.Command command,
             ClipCommands.Restore restore) {
         // Past the deadline the entries written so far are the answer; the rest are not_reached.
-        if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
+        if (i == refs.size() || i > 0 && scheduler.expired(scheduler.deadlineUntil(op))) {
             op.result.complete(batch.result());
             return;
         }

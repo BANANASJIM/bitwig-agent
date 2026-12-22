@@ -75,7 +75,7 @@ final class ArrangerBatch {
             Batch batch,
             Entry write,
             Consumer<JsonObject> done) {
-        if (i == refs.size() || i > 0 && scheduler.now() >= scheduler.deadlineUntil(op)) {
+        if (i == refs.size() || i > 0 && scheduler.expired(scheduler.deadlineUntil(op))) {
             done.accept(batch.result());
             return;
         }

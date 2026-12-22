@@ -577,7 +577,7 @@ public final class ClipCommands {
                     op, access::execute, () -> access.snapshot(target.slot.api, id, name, check), now -> {
                         JsonObject done = concluded(now);
                         if (done != null) finish.accept(done);
-                        else if (state.scheduler.now() < until)
+                        else if (!state.scheduler.expired(until))
                             state.scheduler.schedule(op, () -> awaitSnapshot(until), Scheduler.POLL_MS);
                         else if (read.verify == Verify.NORMALIZED) {
                             state.release(hold);
@@ -663,7 +663,7 @@ public final class ClipCommands {
                             JsonObject out = applied(Verification.NATIVE_READBACK);
                             out.add("compared", compared);
                             finish.accept(out);
-                        } else if (state.scheduler.now() >= until) unobserved();
+                        } else if (state.scheduler.expired(until)) unobserved();
                         else state.scheduler.schedule(op, () -> awaitNotes(until), Scheduler.POLL_MS);
                     });
         }

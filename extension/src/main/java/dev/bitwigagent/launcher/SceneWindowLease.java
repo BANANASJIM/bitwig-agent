@@ -30,7 +30,10 @@ public final class SceneWindowLease {
 
     private void prune() {
         holders.removeIf(holder -> holder.result.isDone());
-        if (holders.isEmpty()) exclusive = false;
+        if (holders.isEmpty()) {
+            exclusive = false;
+            window.clearScrollTarget();
+        }
     }
 
     /** Whether {@code operation} could hold the window at {@code position} now. */
@@ -83,7 +86,7 @@ public final class SceneWindowLease {
     }
 
     private void scroll(HostOperation operation, int position, Runnable ready, Runnable unsettled) {
-        boolean moved = window.scrollTarget() != position;
+        boolean moved = window.scrollTarget() != position || holders.size() == 1 && window.sceneOffset() != position;
         if (moved) window.scrollScenes(position);
         scheduler.poll(
                 operation,

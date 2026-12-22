@@ -133,7 +133,7 @@ public final class SceneModule implements HostModule {
             row.addProperty("clipCount", occupied(s - offset).size());
             rows.add(row);
         }
-        if (end < total && scheduler.now() < until) {
+        if (end < total && !scheduler.expired(until)) {
             targets.lease.move(op, window.sceneWindowFor(end), () -> page(op, from, end, total, rows, until));
             return;
         }
