@@ -52,6 +52,7 @@ public final class TransportModule implements HostModule {
         "accentAmount",
         "accentRate",
         "accentPhase",
+        "resetAutomationOverrides",
         "playing",
         "arrangerRecordEnabled",
         "arrangerOverdubEnabled",
@@ -71,6 +72,9 @@ public final class TransportModule implements HostModule {
      * may switch any of them along with a requested field (Global Record also turns automation write on).
      */
     private static final String LAUNCHER_AUTOMATION_WRITE = "clipLauncherAutomationWriteEnabled";
+
+    private static final String AUTOMATION_OVERRIDE = "automationOverrideActive";
+    private static final String RESET_AUTOMATION_OVERRIDES = "resetAutomationOverrides";
 
     /** The wire nests the project groove as groove:{enabled, ...}; one flat key per Groove parameter. */
     private static final String GROOVE = "groove", GROOVE_ENABLED = "grooveEnabled";
@@ -140,6 +144,9 @@ public final class TransportModule implements HostModule {
         observe("clipLauncherOverdubEnabled", transport.isClipLauncherOverdubEnabled());
         observe("arrangerAutomationWriteEnabled", transport.isArrangerAutomationWriteEnabled());
         observe(LAUNCHER_AUTOMATION_WRITE, launcherAutomationWrite());
+        BooleanValue automationOverride = transport.isAutomationOverrideActive();
+        automationOverride.markInterested();
+        observe(AUTOMATION_OVERRIDE, automationOverride);
         observe("automationWriteMode", transport.automationWriteMode());
         observeRanged(GROOVE_ENABLED, groove.getEnabled().value());
         Parameter[] amounts = {
@@ -260,7 +267,7 @@ public final class TransportModule implements HostModule {
         if (p.has("metronomeVolume"))
             ValueInput.parse("metronomeVolume", p.get("metronomeVolume")).normalized("metronomeVolume");
         for (String key : BASE) require(key);
-        for (String key : p.keySet()) require(key);
+        for (String key : p.keySet()) require(sampleKey(key));
         for (String key : p.keySet()) guard(key, p.get(key));
         for (Map.Entry<String, SettableEnumValue> entry : enums.entrySet())
             if (p.has(entry.getKey()))
@@ -343,8 +350,8 @@ public final class TransportModule implements HostModule {
         Map<String, Long> writes = request.writes;
         scheduler.check(op);
         guard(key, p.get(key));
-        Sample before = values.get(key);
-        if (matches(key, before.value, p.get(key))) {
+        Sample before = values.get(sampleKey(key));
+        if (matches(key, before.value, expectedValue(key, p.get(key)))) {
             writes.put(key, -1L);
             return;
         }
@@ -353,6 +360,9 @@ public final class TransportModule implements HostModule {
         op.markDispatched();
         JsonElement value = p.get(key);
         switch (key) {
+            case RESET_AUTOMATION_OVERRIDES:
+                transport.resetAutomationOverrides();
+                break;
             case "playing":
                 if (value.getAsBoolean()) transport.play();
                 else transport.stop();
@@ -437,8 +447,23 @@ public final class TransportModule implements HostModule {
     }
 
     private boolean verified(String key, JsonElement expected, Long before) {
-        Sample actual = values.get(key);
-        return before != null && (before == -1 || actual.sequence > before) && matches(key, actual.value, expected);
+        Sample actual = values.get(sampleKey(key));
+        return before != null
+                && (before == -1 || actual.sequence > before)
+                && matches(key, actual.value, expectedValue(key, expected));
+    }
+
+    private static String sampleKey(String key) {
+        return RESET_AUTOMATION_OVERRIDES.equals(key) ? AUTOMATION_OVERRIDE : key;
+    }
+
+    private static JsonElement expectedValue(String key, JsonElement requested) {
+        return RESET_AUTOMATION_OVERRIDES.equals(key) ? new JsonPrimitive(false) : requested;
+    }
+
+    private static JsonElement observedForField(String key, JsonElement actual) {
+        if (!RESET_AUTOMATION_OVERRIDES.equals(key) || !actual.isJsonPrimitive()) return actual;
+        return new JsonPrimitive(!actual.getAsBoolean());
     }
 
     private void finish(Request request, Reason reason) {
@@ -451,7 +476,7 @@ public final class TransportModule implements HostModule {
         Reason worstReason = null;
         for (String key : p.keySet()) {
             Long before = writes.get(key);
-            Sample actual = values.get(key);
+            Sample actual = values.get(sampleKey(key));
             Outcome outcome;
             Reason why = null;
             if (before == null) {
@@ -466,7 +491,10 @@ public final class TransportModule implements HostModule {
                 outcome = Outcome.UNKNOWN;
                 why = Reason.READBACK_MISMATCH;
             }
-            fields.add(key, Results.field(p.get(key), actual.value, outcome, why, Verification.API_READBACK));
+            fields.add(
+                    key,
+                    Results.field(
+                            p.get(key), observedForField(key, actual.value), outcome, why, Verification.API_READBACK));
             if (outcome.compareTo(worst) > 0 && why != null) worstReason = why;
             worst = worst.worst(outcome);
         }
@@ -511,12 +539,12 @@ public final class TransportModule implements HostModule {
         return value.isJsonPrimitive() ? value.getAsBoolean() : null;
     }
 
-    /** Observed basics for context.get; unobserved values are null instead of not_ready. */
     public JsonObject basics() {
         JsonObject out = new JsonObject();
         out.addProperty("projectName", application.projectName().get());
         out.add("playing", values.get("playing").value);
         out.add("tempo", values.get("tempo").value);
+        out.add(AUTOMATION_OVERRIDE, values.get(AUTOMATION_OVERRIDE).value);
         return out;
     }
 

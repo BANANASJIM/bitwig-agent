@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names with `_` for `.` (`tracks.list` is the tool `tracks_list`), or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 94 of 123 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 88 of 123 common tasks (72%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 94 |
-| ◔ Available, not yet verified | 0 |
+| ● Verified | 88 |
+| ◔ Available, not yet verified | 6 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -26,14 +26,14 @@ Tasks marked † are less common and not counted above.
 
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
-| [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
+| [Concepts and the window](#concepts-and-the-window) | 3 | 1 | 2 | 0 | 0 | `●●●●●●●◔◔◔◔◔◔◔◔◔◔◔◔◔` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 10 | 1 | 2 | 0 | `●●●●●●●●●●●●●●●◔◔◑◑◑` |
 | [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
-| [Arranger clips](#arranger-clips) | 17 | 11 | 0 | 6 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
+| [Arranger clips](#arranger-clips) | 17 | 10 | 1 | 6 | 0 | `●●●●●●●●●●●●◔◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
 | [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
-| [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
+| [Automation](#automation) | 7 | 2 | 2 | 3 | 0 | `●●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Note operators](#note-operators) | 2 | 2 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
@@ -45,8 +45,8 @@ Tasks marked † are less common and not counted above.
 
 | Task | Status | How |
 |---|---|---|
-| Set tempo, time signature, position, metronome, pre-roll and record buttons | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
-| Set the global groove: shuffle and accent | ● 6.1.10 · 6.1.7 | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
+| Set tempo, time signature, position, metronome, pre-roll and record buttons | ◔ not yet | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
+| Set the global groove: shuffle and accent | ◔ not yet | [`transport.get`](../PROTOCOL.md#transportget), [`transport.set`](../PROTOCOL.md#transportset) |
 | Undo and redo | ● 6.1.10 · 6.1.7 | [`actions.invoke`](../PROTOCOL.md#actionsinvoke) |
 | Run any Bitwig command † | ● 6.1.10 | [`actions.list`](../PROTOCOL.md#actionslist), [`actions.invoke`](../PROTOCOL.md#actionsinvoke) |
 
@@ -64,7 +64,7 @@ Tasks marked † are less common and not counted above.
 | Track mute, solo, arm, volume and pan | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.set`](../PROTOCOL.md#tracksset) |
 | Route a track's input or output to another track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.routing.get`](../PROTOCOL.md#tracksroutingget), [`tracks.routing.set`](../PROTOCOL.md#tracksroutingset) |
 | Make a time selection or clip selection | ◑ 6.1.10 — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arrangerselectionget), [`arranger.selection.set`](../PROTOCOL.md#arrangerselectionset) |
-| Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
+| Arranger loop and punch in/out | ◔ not yet | [`transport.set`](../PROTOCOL.md#transportset) |
 | Add, rename, delete and list cue markers | ● 6.1.10 · 6.1.7 · 6.1.4 | [`markers.list`](../PROTOCOL.md#markerslist), [`markers.insert`](../PROTOCOL.md#markersinsert), [`markers.set`](../PROTOCOL.md#markersset), [`markers.delete`](../PROTOCOL.md#markersdelete) |
 | Tempo, time signature, key and scale automation lanes | ● 6.1.10 | [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
 | Insert silence, remove or duplicate time across tracks † | ◑ 6.1.10 — Insert silence, remove time and duplicate time on clip lanes; not cut or paste time, not wrap as automation clip, and clips crossing the range edges are refused. | [`arranger.time`](../PROTOCOL.md#arrangertime) |
@@ -103,7 +103,7 @@ Tasks marked † are less common and not counted above.
 | Quantize a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
 | Quantize audio to beat markers | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Arranger audio clips only; the other Quantize Audio settings stay at their defaults. | [`clips.quantize`](../PROTOCOL.md#clipsquantize) |
 | Transpose a timeline clip | ● 6.1.10 · 6.1.7 · 6.1.4 | [`clips.transpose`](../PROTOCOL.md#clipstranspose) |
-| Record into the arranger, also a launcher performance | ● 6.1.10 | [`transport.set`](../PROTOCOL.md#transportset), [`launcher.stop`](../PROTOCOL.md#launcherstop), [`clips.launch`](../PROTOCOL.md#clipslaunch), [`scenes.launch`](../PROTOCOL.md#sceneslaunch) |
+| Record into the arranger, also a launcher performance | ◔ not yet | [`transport.set`](../PROTOCOL.md#transportset), [`launcher.stop`](../PROTOCOL.md#launcherstop), [`clips.launch`](../PROTOCOL.md#clipslaunch), [`scenes.launch`](../PROTOCOL.md#sceneslaunch) |
 | Make alias clips, make a clip unique | ◑ 6.1.10 — Alias copies (same track only) and make unique on timeline clips; launcher aliases only by duplicating in place; which clips share a pattern is not listed. | [`clips.copy`](../PROTOCOL.md#clipscopy), [`clips.transform`](../PROTOCOL.md#clipstransform) |
 
 ## Clip launcher
@@ -184,8 +184,8 @@ Tasks marked † are less common and not counted above.
 | Draw and replace arranger automation, linear and hold | ● 6.1.10 | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
 | Offset or scale an existing automation lane over a beat range † | ● 6.1.10 | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
 | Automate any device or Remote Controls parameter | ◑ 6.1.10 — Track volume, pan and send levels, device and Grid parameters; not Remote Controls or modulator parameters. | [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
-| Arm automation writing in write, latch or touch mode | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
-| Overdub automation | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
+| Arm automation writing in write, latch or touch mode | ◔ not yet | [`transport.set`](../PROTOCOL.md#transportset) |
+| Overdub automation | ◔ not yet | [`transport.set`](../PROTOCOL.md#transportset) |
 | Create, wrap and flatten automation clips | ◑ 6.1.10 — Create launcher and arranger automation clips and write inside them; not wrap or flatten. | [`automation.clips.insert`](../PROTOCOL.md#automationclipsinsert) |
 | MIDI CC, pitch bend and channel pressure automation lanes † | ◑ 6.1.10 — CC, pitch bend and channel pressure, on the arranger and inside clips; not NRPN. | [`tracks.get`](../PROTOCOL.md#tracksget), [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset) |
 | Automation inside note and audio clips, which moves and copies with the clip | ◑ 6.1.10 — A clip's automation travels with it when copied between launcher and arranger, inside the launcher, or moved, copied or deleted on its own track; deleting a launcher clip deletes it too. A timeline clip moved or copied onto another track leaves its automation behind, and resizing a clip does not adjust it. | [`automation.points.get`](../PROTOCOL.md#automationpointsget), [`automation.points.set`](../PROTOCOL.md#automationpointsset), [`automation.clips.insert`](../PROTOCOL.md#automationclipsinsert) |

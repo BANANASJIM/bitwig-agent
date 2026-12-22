@@ -222,7 +222,8 @@ public final class HostFixture {
                 "isArrangerLoopEnabled",
                 "isArrangerRecordEnabled",
                 "isArrangerAutomationWriteEnabled",
-                "isClipLauncherAutomationWriteEnabled")) transport.child(key).data = false;
+                "isClipLauncherAutomationWriteEnabled",
+                "isAutomationOverrideActive")) transport.child(key).data = false;
         for (String key : List.of(
                 "isPlaying",
                 "isArrangerRecordEnabled",
@@ -260,6 +261,12 @@ public final class HostFixture {
             mutation();
             transport.actions++;
             addMarker.run();
+            return null;
+        });
+        transport.on("resetAutomationOverrides", args -> {
+            mutation();
+            transport.actions++;
+            transport.child("isAutomationOverrideActive").emit(false);
             return null;
         });
         transport.on("setPosition", args -> {

@@ -87,3 +87,10 @@ def test_the_launcher_automation_write_switch_is_an_unknown_field():
     with pytest.raises(ValidationError) as refused:
         validate_call("transport.set", {"clipLauncherAutomationWriteEnabled": False})
     assert [error["type"] for error in refused.value.errors()] == ["extra_forbidden"]
+
+
+def test_reset_automation_overrides_only_accepts_true():
+    assert validate_call("transport.set", {"resetAutomationOverrides": True})[0] == {"resetAutomationOverrides": True}
+    for bad in (False, 1, "true", None):
+        with pytest.raises(ValidationError):
+            validate_call("transport.set", {"resetAutomationOverrides": bad})

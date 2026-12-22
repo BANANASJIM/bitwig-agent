@@ -805,4 +805,101 @@ public final class TransportModuleTest {
         JsonObject loop = f.call(module, "transport.get", new JsonObject()).getAsJsonObject("loop");
         assertTrue(loop.has("start") && loop.has("length") && !loop.has("loopStart"), "read nests the loop");
     }
+
+    @Test
+    void automationOverrideActiveReadsAndResetsWithReadback() {
+        HostFixture f = new HostFixture();
+        TransportModule module = f.services.transportModule();
+        JsonObject initial = f.call(module, "transport.get", new JsonObject());
+        assertFalse(initial.get("automationOverrideActive").getAsBoolean());
+
+        JsonObject already = f.call(module, "transport.set", HostFixture.json("{\"resetAutomationOverrides\":true}"));
+        assertEquals("already_matched", already.get("outcome").getAsString());
+        JsonObject alreadyField = already.getAsJsonObject("fields").getAsJsonObject("resetAutomationOverrides");
+        assertEquals("already_matched", alreadyField.get("outcome").getAsString());
+        assertEquals("api_readback", alreadyField.get("verification").getAsString());
+        assertFalse(alreadyField.has("observed"));
+        assertEquals(0, f.transport.actions);
+
+        f.transport.child("isAutomationOverrideActive").emit(true);
+        assertTrue(f.call(module, "transport.get", new JsonObject())
+                .get("automationOverrideActive")
+                .getAsBoolean());
+
+        JsonObject applied = f.call(module, "transport.set", HostFixture.json("{\"resetAutomationOverrides\":true}"));
+        assertEquals("applied", applied.get("outcome").getAsString());
+        assertEquals("api_readback", applied.get("verification").getAsString());
+        assertFalse(applied.get("automationOverrideActive").getAsBoolean());
+        JsonObject appliedField = applied.getAsJsonObject("fields").getAsJsonObject("resetAutomationOverrides");
+        assertEquals("applied", appliedField.get("outcome").getAsString());
+        assertEquals("api_readback", appliedField.get("verification").getAsString());
+        assertFalse(appliedField.has("observed"));
+        assertEquals(1, f.transport.actions);
+
+        for (String bad : List.of("{\"resetAutomationOverrides\":false}", "{\"resetAutomationOverrides\":1}")) {
+            assertRpcError("invalid_params", f.submit(module, "transport.set", HostFixture.json(bad)));
+            assertTrue(f.tasks.isEmpty());
+        }
+
+        f.transport.child("isAutomationOverrideActive").emit(true);
+        f.transport.child("isArrangerRecordEnabled").emit(true);
+        HostOperation blocked =
+                f.submit(module, "transport.set", HostFixture.json("{\"resetAutomationOverrides\":true}"));
+        f.next();
+        assertRpcError("unsafe_state", blocked);
+        assertEquals(1, f.transport.actions);
+    }
+
+    @Test
+    void automationOverrideResetUnobservedOrMismatchedStaysUnknownAndNeverSent() {
+        HostFixture silent = new HostFixture();
+        TransportModule silentModule = silent.services.transportModule();
+        silent.transport.child("isAutomationOverrideActive").emit(true);
+        silent.transport.on("resetAutomationOverrides", args -> {
+            silent.mutation();
+            silent.transport.actions++;
+            return null;
+        });
+        HostOperation pending = silent.submit(
+                silentModule,
+                "transport.set",
+                HostFixture.json("{\"resetAutomationOverrides\":true}"),
+                silent.tasks.after(300));
+        while (!pending.result.isDone()) silent.next();
+        JsonObject unknown = assertUnknown("not_observed", pending);
+        assertTrue(unknown.get("automationOverrideActive").getAsBoolean());
+        JsonObject field = unknown.getAsJsonObject("fields").getAsJsonObject("resetAutomationOverrides");
+        assertEquals("not_observed", field.get("reason").getAsString());
+        assertFalse(field.get("observed").getAsBoolean());
+        assertEquals(1, silent.transport.actions);
+
+        HostFixture mismatch = new HostFixture();
+        TransportModule mismatchModule = mismatch.services.transportModule();
+        mismatch.transport.child("isAutomationOverrideActive").emit(true);
+        mismatch.transport.on("resetAutomationOverrides", args -> {
+            mismatch.mutation();
+            mismatch.transport.actions++;
+            mismatch.transport.child("isAutomationOverrideActive").emit(true);
+            return null;
+        });
+        HostOperation bad = mismatch.submit(
+                mismatchModule,
+                "transport.set",
+                HostFixture.json("{\"resetAutomationOverrides\":true}"),
+                mismatch.tasks.after(300));
+        while (!bad.result.isDone()) mismatch.next();
+        assertUnknown("readback_mismatch", bad);
+
+        HostFixture unobserved = new HostFixture();
+        unobserved.transport.child("isAutomationOverrideActive").notifyInitial = false;
+        TransportModule unobservedModule = unobserved.services.transportModule();
+        assertTrue(unobserved
+                .call(unobservedModule, "transport.get", new JsonObject())
+                .get("automationOverrideActive")
+                .isJsonNull());
+        HostOperation notReady = unobserved.submit(
+                unobservedModule, "transport.set", HostFixture.json("{\"resetAutomationOverrides\":true}"));
+        unobserved.next();
+        assertRpcError("not_ready", notReady);
+    }
 }

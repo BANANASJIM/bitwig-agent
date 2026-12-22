@@ -140,7 +140,14 @@ async def test_profile_tool_counts_and_compact_budget():
     core = await mcp.list_tools(NO_CONTEXT, None, profile="core")
     core_names = {views.canonical(tool.name) for tool in core.tools}
     assert 70 <= len(core.tools) < 128
-    assert {"tracks.list", "clips.insert", "notes.set", "devices.insert", "automation.points.set"} <= core_names
+    assert {
+        "tracks.list",
+        "clips.insert",
+        "notes.set",
+        "devices.insert",
+        "automation.points.set",
+        "playback.check",
+    } <= core_names
     assert not ({"grid.apply", "devices.sampler.get", "presets.audition", "diagnostics.get"} & core_names)
 
     mix = await mcp.list_tools(NO_CONTEXT, None, profile="mix")
@@ -150,6 +157,7 @@ async def test_profile_tool_counts_and_compact_budget():
         "tracks.routing.set",
         "devices.sidechain.set",
         "meters.get",
+        "playback.check",
         "project.analyzeTree",
         "presets.audition",
     } <= mix_names

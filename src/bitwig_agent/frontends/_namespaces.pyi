@@ -1189,6 +1189,18 @@ class _SyncParametersNamespace:
         timeoutMs: int = ...,
     ) -> dict[str, Any]: ...
 
+class _SyncPlaybackNamespace:
+    def check(
+        self,
+        _params: Mapping[str, Any] | None = None,
+        /,
+        *,
+        compareTo: str = ...,
+        sinceSeconds: int = ...,
+        windowMs: int = ...,
+        timeoutMs: int = ...,
+    ) -> dict[str, Any]: ...
+
 class _SyncPresetsNamespace:
     def audition(
         self,
@@ -1577,6 +1589,7 @@ class _SyncTransportNamespace:
         punchInEnabled: bool = ...,
         punchOutEnabled: bool = ...,
         recordQuantizationGrid: str = ...,
+        resetAutomationOverrides: Literal[True] = ...,
         tempo: float = ...,
         timeSignature: str = ...,
         timeoutMs: int = ...,
@@ -1602,6 +1615,7 @@ class _SyncNamespaces:
     modulators: _SyncModulatorsNamespace
     notes: _SyncNotesNamespace
     parameters: _SyncParametersNamespace
+    playback: _SyncPlaybackNamespace
     presets: _SyncPresetsNamespace
     project: _SyncProjectNamespace
     scenes: _SyncScenesNamespace
@@ -2820,6 +2834,18 @@ class _AsyncParametersNamespace:
         timeoutMs: int = ...,
     ) -> dict[str, Any]: ...
 
+class _AsyncPlaybackNamespace:
+    async def check(
+        self,
+        _params: Mapping[str, Any] | None = None,
+        /,
+        *,
+        compareTo: str = ...,
+        sinceSeconds: int = ...,
+        windowMs: int = ...,
+        timeoutMs: int = ...,
+    ) -> dict[str, Any]: ...
+
 class _AsyncPresetsNamespace:
     async def audition(
         self,
@@ -3208,6 +3234,7 @@ class _AsyncTransportNamespace:
         punchInEnabled: bool = ...,
         punchOutEnabled: bool = ...,
         recordQuantizationGrid: str = ...,
+        resetAutomationOverrides: Literal[True] = ...,
         tempo: float = ...,
         timeSignature: str = ...,
         timeoutMs: int = ...,
@@ -3233,6 +3260,7 @@ class _AsyncNamespaces:
     modulators: _AsyncModulatorsNamespace
     notes: _AsyncNotesNamespace
     parameters: _AsyncParametersNamespace
+    playback: _AsyncPlaybackNamespace
     presets: _AsyncPresetsNamespace
     project: _AsyncProjectNamespace
     scenes: _AsyncScenesNamespace

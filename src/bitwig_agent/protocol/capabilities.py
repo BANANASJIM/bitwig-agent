@@ -227,6 +227,7 @@ CAPABILITIES: dict[str, tuple[str, ...]] = {
     "project.key.get": ("project.key-signature",),
     "project.key.set": ("project.key-signature",),
     "diagnostics.get": NO_CAPABILITY,
+    "playback.check": NO_CAPABILITY,
     "ack": NO_CAPABILITY,
     "jobs.get": NO_CAPABILITY,
     "tracks.list": ("arrange.tracks.list",),
