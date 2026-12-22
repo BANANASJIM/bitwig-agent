@@ -10,29 +10,8 @@ import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.stream.Stream;
 
-/**
- * Exact descriptors for chains and the devices inside them, native-verified on the test host (P2-C spike).
- * Chains: {@code device.innerChains()} is a {@code device.layeredChains} for Instrument/FX Layer, the Selectors and
- * Drum Machine (pads with content only); {@code device.layeredChains.chains()} lists its chains
- * ({@code chain.channel}), whose {@code chain.base.id()} is the controller API channelId. A chain's devices are
- * {@code chain.devices().items()}. Parameters are the direct parameters the public {@code DeviceProxy} reads and
- * writes: {@code device.base.parameter("CONTENTS/<id>")}, {@code parameter.read()}/{@code parameter.write(double)},
- * display {@code parameter.displayed.text()}. Edits use the model operations behind the public insertion points and
- * {@code deleteObject}: a {@code insertion.deviceChain} with a file payload ({@code GRZ.doInsertFile}) or a device
- * payload without the copy modifier ({@code GRZ.doInsertDevices} for a move) or with it (for a copy, as
- * {@code InsertionPoint.copyDevices}), the replacing point {@code Device.replaceDeviceInsertionPoint} builds, and the
- * document's delete transaction
- * ({@code BitwigStudioHost.doDeleteObjects}). Each is one Undo step.
- *
- * <p>Layer mixers, Selectors and new chains ({@link Layers}) use keys added after the 6.1.4 and 6.1.7 entries
- * shipped, so they are bound on first use and their absence fails only the methods that need them. They are the
- * calls Bitwig's own controller proxies make on the same objects: {@code AbstractChannelProxy} reads a channel's
- * mixer ({@code document.channel.mixer}) for volume, pan and mute (direct parameters) and solo, {@code SoloProxy}
- * sets solo, and {@code ChainSelectorProxy} reads and sets a Selector's active chain index on the device's chains
- * ({@code device.chainSelector}). A new chain is the native "Add Nested Device Chain" and "Create empty chain"
- * operations, each in its own document transaction.
- */
 public final class NativeChainAccess implements NativeChains.Access {
     /**
      * The controller API's ids for {@code device_type} ({@code RamonaEnumValueDefinition.RAMONA_ENUM_VALUE_IDS},
@@ -46,8 +25,9 @@ public final class NativeChainAccess implements NativeChains.Access {
 
     private final NativeHost.Access a;
     private final DeviceSources.Native roots;
-    private final Class<?> container, parameterType, displayed, booleanType;
-    private final Method chainsOf, listed, chainList, chainDevices, chainId, chainName, chainIndex, value;
+    private final Class<?> deviceClass, chainChannel, container, parameterType, displayed, booleanType;
+    private final Method chainsOf, listed, descendants, ancestor;
+    private final Method chainList, chainDevices, chainId, chainName, chainIndex, value;
     private final Method deviceName, deviceType, enumId, enabled;
     private final Method read, write, writable, display;
     private final NativeDirectParameters direct;
@@ -64,21 +44,28 @@ public final class NativeChainAccess implements NativeChains.Access {
     public NativeChainAccess(NativeHost.Access a) throws ReflectiveOperationException {
         this.a = a;
         roots = new DeviceSources.Native(new NativeDeviceTargetAccess(a));
-        Class<?> device = a.type("device"), base = a.type("device.base");
-        if (!base.isAssignableFrom(device)) throw new NoSuchMethodException("Inspected device is not a device.base.");
+        deviceClass = a.type("device");
+        Class<?> base = a.type("device.base"), node = a.type("model.node");
+        if (!base.isAssignableFrom(deviceClass) || !node.isAssignableFrom(deviceClass))
+            throw new NoSuchMethodException("Inspected device is not a device.base model.node.");
         container = a.type("device.layeredChains");
         chainsOf = a.exactMethod("device.innerChains", a.type("device.chainSet"), false);
         Class<?> chainType = a.type("chain"), listType = a.type("chain.deviceList");
+        chainChannel = a.type("chain.channel");
         chainList = a.exactMethod("chain.devices", listType, false);
         chainDevices = a.exactMethod("device.list.items", List.class, false);
         listed = a.exactMethod("device.layeredChains.chains", List.class, false);
+        descendants = a.exactMethod("model.tree.descendants", Stream.class, true, node, Class.class, String.class);
+        ancestor = a.exactMethod("model.object.ancestor", Object.class, false, Class.class);
         chainId = a.exactMethod("chain.base.id", UUID.class, false);
         Class<?> channel = a.type("document.channel");
         Class<?> text = a.type("model.objectProperty"), integer = a.type("model.valueProperty");
         chainName = a.exactMethod("document.channel.name", text, false);
         chainIndex = a.exactMethod("document.channel.index", integer, false);
         value = a.exactMethod("model.property.get", Object.class, false);
-        if (!chainType.isAssignableFrom(a.type("chain.channel")) || !channel.isAssignableFrom(a.type("chain.channel")))
+        if (!chainType.isAssignableFrom(chainChannel)
+                || !channel.isAssignableFrom(chainChannel)
+                || !a.type("model.object").isAssignableFrom(chainChannel))
             throw new NoSuchMethodException("Inspected chain.channel is not a channel chain.");
         deviceName = a.exactMethod("device.base.name", text, false);
         Class<?> enumAttribute = a.type("model.enum");
@@ -157,8 +144,15 @@ public final class NativeChainAccess implements NativeChains.Access {
     @Override
     public List<Object> chains(Object device) {
         Object chains = a.invoke(chainsOf, device);
-        if (!container.isInstance(chains)) return null;
-        return copy(a.invoke(listed, chains));
+        if (container.isInstance(chains)) return copy(a.invoke(listed, chains));
+        List<Object> found = new ArrayList<>();
+        try (Stream<?> stream = (Stream<?>) a.invoke(descendants, null, device, chainChannel, null)) {
+            stream.forEach(candidate -> {
+                if (chainChannel.isInstance(candidate) && a.invoke(ancestor, candidate, deviceClass) == device)
+                    found.add(candidate);
+            });
+        }
+        return found.isEmpty() ? null : found;
     }
 
     @Override
