@@ -129,7 +129,7 @@ async def _dispatch_method(
 ) -> CallToolResult:
     arguments = spell_methods(name, arguments)
     if name == views.HELP_NAME:
-        return envelope_result(ask_help(arguments))
+        return envelope_result(ask_help(arguments, include_timeout=False))
     if "timeoutMs" in arguments and views.exists(name):
         return envelope_result(refuse_timeout(name))
     if name == "batch" and (refused := batch.refuse_call_timeouts(arguments)) is not None:

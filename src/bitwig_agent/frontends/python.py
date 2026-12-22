@@ -6,20 +6,20 @@ import keyword
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
-from bitwig_agent.core import views
+from bitwig_agent.core import jobs, views
 from bitwig_agent.core.invoke import (
     BridgeClient,
     BridgeError,
     Envelope,
     Error,
+    FollowOptions,
     NotApplied,
     Outcome,
     Running,
     UnknownOutcome,
     ask_help,
-    follow,
+    follow_running,
     invalid_params_error,
-    is_running,
     make_client,
     stopped,
     wrap,
@@ -81,14 +81,31 @@ _EXPOSED, _CHILDREN = _build_tree()
 
 
 class RunningJob(dict[str, Any]):
+    def __init__(
+        self,
+        mapping: Mapping[str, Any],
+        *,
+        method: str | None = None,
+        params: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(mapping)
+        self._method = method
+        self._params = dict(params) if params is not None else {}
+
     @property
     def id(self) -> str:
         return str(self["job"]["id"])
 
     @property
     def method(self) -> str | None:
+        if self._method is not None:
+            return self._method
         value = self["job"].get("method")
         return str(value) if value is not None else None
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return dict(self._params)
 
     @property
     def progress(self) -> dict[str, Any] | None:
@@ -101,11 +118,16 @@ class RunningJob(dict[str, Any]):
         return str(value) if value is not None else None
 
 
-def _unwrap(envelope: Envelope) -> dict[str, Any]:
+def _unwrap(
+    envelope: Envelope,
+    *,
+    method: str | None = None,
+    params: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
     if isinstance(envelope, Error):
         raise BridgeError(envelope.error)
     if isinstance(envelope, Running):
-        return RunningJob(envelope.result)
+        return RunningJob(envelope.result, method=method, params=params)
     outcome = envelope.result.get("outcome")
     if outcome == Outcome.UNKNOWN:
         raise UnknownOutcome(envelope.result)
@@ -287,7 +309,7 @@ class _ClientBase(_NamespaceOwner):
         client: BridgeClient | None = None,
     ) -> None:
         self._port = port
-        self._read_only = read_only
+        self._read_only = read_only or bool(getattr(client, "read_only", False))
         self._allow_local_files = allow_local_files
         self._response_grace_seconds = response_grace_seconds
         self._client = client
@@ -329,11 +351,25 @@ class _ClientBase(_NamespaceOwner):
         if timeoutMs is not None and (type(timeoutMs) is not int or timeoutMs <= 0):
             raise BridgeError(invalid_params_error("timeoutMs must be a positive integer").error)
         raw = dict(result)
-        if not is_running(raw):
-            return _unwrap(wrap(raw))
+        origin_method = result.method if isinstance(result, RunningJob) else None
+        origin_params = result.params if isinstance(result, RunningJob) else None
+        envelope = wrap(raw)
+        if not isinstance(envelope, Running):
+            return _unwrap(envelope, method=origin_method, params=origin_params)
+        resolved_method = origin_method or jobs.resume_method(raw)
         client = self._get_client()
-        settled = await (follow(client, raw) if timeoutMs is None else follow(client, raw, timeoutMs))
-        return _unwrap(wrap(settled))
+        settled = await follow_running(
+            envelope,
+            FollowOptions(
+                method=origin_method,
+                params=origin_params,
+                client=client,
+                timeout_ms=timeoutMs,
+                read_only=self._read_only,
+                allow_local_files=self._allow_local_files,
+            ),
+        )
+        return _unwrap(settled, method=resolved_method, params=origin_params)
 
     def help(self, topic: str | None = None) -> dict[str, Any]:
         return _unwrap(ask_help({} if topic is None else {"topic": topic}))
@@ -356,7 +392,8 @@ class AsyncBitwig(_AsyncBase, _ClientBase):
         return await self._invoke_async(method, _merge_params(params, kwargs))
 
     async def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
-        return _unwrap(await self.invoke(method, params, **kwargs))
+        merged = _merge_params(params, kwargs)
+        return _unwrap(await self._invoke_async(method, merged), method=method, params=merged)
 
     async def wait(self, result: Mapping[str, Any], *, timeoutMs: int | None = None) -> dict[str, Any]:
         return await self._wait_async(result, timeoutMs=timeoutMs)
@@ -421,7 +458,8 @@ class Bitwig(_SyncBase, _ClientBase):
             raise
 
     def call(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> dict[str, Any]:
-        return _unwrap(self.invoke(method, params, **kwargs))
+        merged = _merge_params(params, kwargs)
+        return _unwrap(self.invoke(method, merged), method=method, params=merged)
 
     def wait(self, result: Mapping[str, Any], *, timeoutMs: int | None = None) -> dict[str, Any]:
         settled: dict[str, Any] = self._run(self._wait_async(result, timeoutMs=timeoutMs))
