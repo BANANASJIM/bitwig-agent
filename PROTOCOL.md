@@ -789,7 +789,7 @@ Client-side read-only live playback and silence diagnosis: reads status, context
 |---|---|---|---|---|---|
 | `windowMs` | integer |  | `500` | ≥ 50, ≤ 59700 | VU meter sampling window in milliseconds (default 500, 50..59700). |
 | `sinceSeconds` | integer |  |  | ≥ 1, ≤ 86400 | Look back this many seconds in Bitwig's log via diagnostics.get (default 300). |
-| `compareTo` | string |  |  | length ≥ 1, length ≤ 4096 | Optional absolute .wav or .flac offline render path to compare against live master metering. |
+| `compareTo` | string |  |  | length ≥ 1, length ≤ 4096 | Optional absolute offline audio file path (.wav, .flac, .ogg, .opus, .aiff, .aif, .mp3) to compare against live master metering. |
 | `timeoutMs` | integer |  | `60000` | ≥ 100, ≤ 60000 |  |
 
 ```json

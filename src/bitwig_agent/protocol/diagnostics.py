@@ -45,7 +45,7 @@ class PlaybackCheckArgs(StatusArgs):
         description="Look back this many seconds in Bitwig's log via diagnostics.get (default 300).",
     )
     compareTo: Nonempty = omitted(
-        description="Optional absolute .wav or .flac offline render path to compare against live master metering."
+        description="Optional absolute offline audio file path (.wav, .flac, .ogg, .opus, .aiff, .aif, .mp3) to compare against live master metering."
     )
     timeoutMs: int = Field(default=LONG_TIMEOUT_MS, ge=MIN_TIMEOUT_MS, le=LONG_TIMEOUT_MS)
 

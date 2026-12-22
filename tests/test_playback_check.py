@@ -132,7 +132,7 @@ def test_playback_check_protocol_validation_and_read_only():
         {"windowMs": 10},
         {"sinceSeconds": 0},
         {"compareTo": "relative.wav"},
-        {"compareTo": "/tmp/mix.mp3"},
+        {"compareTo": "/tmp/mix.txt"},
         {"extra": True},
     ):
         with pytest.raises(ValidationError):
