@@ -259,6 +259,7 @@ async def device(client: Any, row: dict[str, Any], timeout_ms: int) -> Device:
     target = {"target": row["ref"]}
     modulators = await optional(client, "modulators.list", target, timeout_ms, unread)
     sidechains = await optional(client, "devices.sidechain.get", target, timeout_ms, unread)
+    enabled = row["enabled"] if isinstance(row.get("enabled"), bool) else None
     return Device(
         row["ref"],
         row.get("name", ""),
@@ -266,6 +267,7 @@ async def device(client: Any, row: dict[str, Any], timeout_ms: int) -> Device:
         None if modulators is None else tuple(modulators.get("modulators", [])),
         None if sidechains is None else tuple(sidechains.get("components", [])),
         tuple(unread),
+        enabled,
     )
 
 

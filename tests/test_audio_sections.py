@@ -4,6 +4,7 @@ import json
 
 import numpy as np
 import pytest
+import soundfile as sf
 from audio_support import BPM, RATE, run, steps, tone, write
 from pydantic import ValidationError
 from reference_libraries import reference
@@ -241,3 +242,52 @@ def test_a_wholly_silent_file_is_valid_json_in_every_mode(tmp_path, mode):
     z = np.zeros(4 * RATE)
     path = write(tmp_path / "zero.wav", z, z)
     _strict_json(run(path, mode=mode, bpm=BPM))
+
+
+def test_sections_include_whole_span_overall_summary(tmp_path):
+    path = write(tmp_path / "ov.wav", *[steps(-24, -18, -12)] * 2)
+    spans = [
+        {"name": "first", "startSeconds": 0, "endSeconds": 2},
+        {"name": "last", "startSeconds": 4, "endSeconds": 6},
+    ]
+    out = run(path, mode="loudness", bpm=BPM, sections=spans)
+    whole = run(path, mode="loudness", bpm=BPM)
+    assert out["overall"]["integratedLufs"] == whole["integratedLufs"]
+    assert out["overall"]["truePeakDbtp"] == whole["truePeakDbtp"]
+    assert "limits" not in out["overall"]
+    assert "channelLayout" not in out["overall"]
+
+    level_out = run(path, mode="level", sections=spans)
+    level_whole = run(path, mode="level")
+    assert level_out["overall"]["peakDb"] == level_whole["peakDb"]
+    assert level_out["overall"]["rmsDb"] == level_whole["rmsDb"]
+
+    pump_out = run(
+        path,
+        mode="pump",
+        tempoChanges=[[0, 120], [8, 150]],
+        sections=[{"name": "a", "startBeat": 0, "endBeat": 8}, {"name": "b", "startBeat": 8, "endBeat": 16}],
+    )
+    assert len(pump_out["sections"]) == 2
+    assert "unavailable" in pump_out["overall"]
+
+
+def test_audio_analyze_accepts_all_soundfile_extensions_and_decodes_aiff_and_ogg(tmp_path):
+    for ext in (".wav", ".flac", ".ogg", ".opus", ".aiff", ".aif", ".mp3"):
+        validate_call("audio.analyze", {"path": f"/tmp/sample{ext}", "mode": "level"})
+    with pytest.raises(ValidationError):
+        validate_call("audio.analyze", {"path": "/tmp/sample.m4a", "mode": "level"})
+
+    x = tone(1, db=-6)
+    data = np.stack([x, x], axis=1)
+    for name, fmt, subtype in (("clip.aiff", "AIFF", "PCM_16"), ("clip.ogg", "OGG", "VORBIS")):
+        p = tmp_path / name
+        sf.write(p, data, RATE, format=fmt, subtype=subtype)
+        out = run(p, mode="level")
+        assert out["peakDb"] == pytest.approx(-6.0, abs=0.5)
+        assert out["durationSeconds"] == pytest.approx(1.0, abs=0.05)
+
+    corrupt = tmp_path / "broken.mp3"
+    corrupt.write_bytes(b"not valid mp3 bytes")
+    with pytest.raises(BridgeError, match="Cannot decode"):
+        run(corrupt, mode="level")

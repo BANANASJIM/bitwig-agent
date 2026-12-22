@@ -20,7 +20,7 @@ from typing import Any, Literal
 from bitwig_agent.analysis_tree.reference import Stat
 
 Verdict = Literal["in", "low", "high", "unknown"]
-ENVELOPE_KEYS = frozenset({"sections", "units", "resolution", "provenance"})
+ENVELOPE_KEYS = frozenset({"sections", "overall", "units", "resolution", "provenance"})
 """The envelope's own tables and the section rows: read for what they say, never compared."""
 LIST_KEYS = {"stereo.bands": "band", "pump.bands": "band", "hits.pads": "key"}
 """The lists of items that are compared, by the field naming each item: path -> key. A list not here (windows, bars,

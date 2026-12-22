@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names with `_` for `.` (`tracks.list` is the tool `tracks_list`), or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 94 of 123 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 83 of 123 common tasks (67%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 94 |
-| ◔ Available, not yet verified | 0 |
+| ● Verified | 83 |
+| ◔ Available, not yet verified | 11 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -27,12 +27,12 @@ Tasks marked † are less common and not counted above.
 | Chapter | Tasks | ● | ◔ | ◑ | ○ | |
 |---|---:|---:|---:|---:|---:|---|
 | [Concepts and the window](#concepts-and-the-window) | 3 | 3 | 0 | 0 | 0 | `●●●●●●●●●●●●●●●●●●●●` |
-| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 11 | 0 | 2 | 0 | `●●●●●●●●●●●●●●●●●◑◑◑` |
-| [Browser](#browser) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
+| [Arrange view and tracks](#arrange-view-and-tracks) | 13 | 8 | 3 | 2 | 0 | `●●●●●●●●●●●●◔◔◔◔◔◑◑◑` |
+| [Browser](#browser) | 4 | 1 | 1 | 2 | 0 | `●●●●●◔◔◔◔◔◑◑◑◑◑◑◑◑◑◑` |
 | [Arranger clips](#arranger-clips) | 17 | 11 | 0 | 6 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 12 | 7 | 8 | 0 | `●●●●●●●●●◔◔◔◔◔◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -55,13 +55,13 @@ Tasks marked † are less common and not counted above.
 | Task | Status | How |
 |---|---|---|
 | List tracks and the track tree, read track state | ● 6.1.10 · 6.1.7 | [`tracks.list`](../PROTOCOL.md#trackslist), [`tracks.get`](../PROTOCOL.md#tracksget) |
-| Add an instrument, audio or effect track at a position | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
-| Insert a track into a group | ◑ 6.1.10 — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
+| Add an instrument, audio or effect track at a position | ◔ not yet | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
+| Insert a track into a group | ◑ not yet — A new audio, instrument or file track placed beside a track that is in the group; an existing track cannot be moved into a group (Bitwig has no public API for it). | [`tracks.insert`](../PROTOCOL.md#tracksinsert) |
 | Group tracks | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.group`](../PROTOCOL.md#tracksgroup) |
 | Duplicate a track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.duplicate`](../PROTOCOL.md#tracksduplicate) |
 | Delete a track, including groups | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.delete`](../PROTOCOL.md#tracksdelete) |
-| Rename a track | ● 6.1.10 · 6.1.7 | [`tracks.set`](../PROTOCOL.md#tracksset) |
-| Track mute, solo, arm, volume and pan | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.set`](../PROTOCOL.md#tracksset) |
+| Rename a track | ◔ not yet | [`tracks.set`](../PROTOCOL.md#tracksset) |
+| Track mute, solo, arm, volume and pan | ◔ not yet | [`tracks.set`](../PROTOCOL.md#tracksset) |
 | Route a track's input or output to another track | ● 6.1.10 · 6.1.7 · 6.1.4 | [`tracks.routing.get`](../PROTOCOL.md#tracksroutingget), [`tracks.routing.set`](../PROTOCOL.md#tracksroutingset) |
 | Make a time selection or clip selection | ◑ 6.1.10 — Arranger clip and time selections are read and set; in the launcher Bitwig's API selects only a single slot and the launcher selection is not read. | [`arranger.selection.get`](../PROTOCOL.md#arrangerselectionget), [`arranger.selection.set`](../PROTOCOL.md#arrangerselectionset) |
 | Arranger loop and punch in/out | ● 6.1.10 · 6.1.7 | [`transport.set`](../PROTOCOL.md#transportset) |
@@ -80,8 +80,8 @@ Tasks marked † are less common and not counted above.
 | Search preset files by name, folder, creator and category | ◑ 6.1.10 — Searches preset files by name, folder, creator, category and tags; no tag filter, collections or favorites. | [`presets.search`](../PROTOCOL.md#presetssearch) |
 | Browse the device catalog | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
 | List a factory device's parameter names before inserting it † | ● 6.1.10 | [`devices.catalog`](../PROTOCOL.md#devicescatalog) |
-| Insert a device or preset | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
-| Drop a sample on a track to get a Sampler | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. | [`tracks.insert`](../PROTOCOL.md#tracksinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Insert a device or preset | ◔ not yet | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Drop a sample on a track to get a Sampler | ◑ not yet — Makes a plain Sampler, which can then be sliced like a Ctrl-drop; the other drop options (stretched Sampler, and round-robin, tuned or Drum Machine setups from several files) are not available. | [`tracks.insert`](../PROTOCOL.md#tracksinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
 
 ## Arranger clips
 
@@ -146,17 +146,17 @@ Tasks marked † are less common and not counted above.
 | Delete a device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.delete`](../PROTOCOL.md#devicesdelete) |
 | Duplicate or copy a device | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A device inside a chain is copied into a chain, not yet onto a track's own chain. | [`devices.duplicate`](../PROTOCOL.md#devicesduplicate) |
 | Read and set device parameters, including mix knobs | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.list`](../PROTOCOL.md#parameterslist), [`parameters.set`](../PROTOCOL.md#parametersset) |
-| Load a preset onto a new or existing device | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`devices.replace`](../PROTOCOL.md#devicesreplace) |
+| Load a preset onto a new or existing device | ◔ not yet | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`devices.replace`](../PROTOCOL.md#devicesreplace) |
 | Save a device as a preset † | ● 6.1.10 · 6.1.7 · 6.1.4 | [`presets.save`](../PROTOCOL.md#presetssave) |
-| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset), [`devices.sampler.get`](../PROTOCOL.md#devicessamplerget) |
-| Use Drum Machine pads mapped to notes | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.list`](../PROTOCOL.md#chainslist), [`chains.insert`](../PROTOCOL.md#chainsinsert) |
-| Use the effect devices: dynamics, EQ, filters and more | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset) |
-| Insert and edit Grid devices | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`grid.apply`](../PROTOCOL.md#gridapply) |
+| Use the synths: Polysynth, FM-4, Phase-4, Polymer, Sampler | ◔ not yet | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset), [`devices.sampler.get`](../PROTOCOL.md#devicessamplerget) |
+| Use Drum Machine pads mapped to notes | ◔ not yet | [`chains.list`](../PROTOCOL.md#chainslist), [`chains.insert`](../PROTOCOL.md#chainsinsert) |
+| Use the effect devices: dynamics, EQ, filters and more | ◑ not yet — Insert and parameters only; graphic editors outside the parameter list are not available. | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`parameters.set`](../PROTOCOL.md#parametersset) |
+| Insert and edit Grid devices | ◔ not yet | [`devices.insert`](../PROTOCOL.md#devicesinsert), [`grid.apply`](../PROTOCOL.md#gridapply) |
 | Read Layer and Selector chains | ● 6.1.10 · 6.1.7 | [`chains.list`](../PROTOCOL.md#chainslist) |
-| Insert a device into an existing layer | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
-| Create a layer or chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chainsinsert) |
+| Insert a device into an existing layer | ◔ not yet | [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Create a layer or chain | ◔ not yet | [`chains.insert`](../PROTOCOL.md#chainsinsert) |
 | Switch a Selector's active chain | ● 6.1.10 · 6.1.7 | [`chains.set`](../PROTOCOL.md#chainsset) |
-| Put a device or sample on a drum pad | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.insert`](../PROTOCOL.md#chainsinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Put a device or sample on a drum pad | ◔ not yet | [`chains.insert`](../PROTOCOL.md#chainsinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
 | Mute, solo and mix a drum pad's chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.set`](../PROTOCOL.md#chainsset) |
 | Read a device's modulators | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.describe`](../PROTOCOL.md#modulatorsdescribe), [`modulators.get`](../PROTOCOL.md#modulatorsget) |
 | Add and delete modulators, on Grid devices too | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.delete`](../PROTOCOL.md#modulatorsdelete) |
@@ -169,7 +169,7 @@ Tasks marked † are less common and not counted above.
 | Add track and project modulators and map them † | ◑ 6.1.10 · 6.1.7 — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
 | Track and project Remote Controls pages † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine), [`devices.remote.delete`](../PROTOCOL.md#devicesremotedelete) |
 | Choose a device's sidechain source | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.sidechain.get`](../PROTOCOL.md#devicessidechainget), [`devices.sidechain.set`](../PROTOCOL.md#devicessidechainset) |
-| Insert VST2, VST3 and CLAP plug-ins | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Lists Bitwig's last scan only. On Apple Silicon with Bitwig 6.1.10, VST3 and CLAP cache reads were checked. VST2 and plug-in insertion on macOS remain unverified. Windows DPI-aware caches are skipped. | [`devices.catalog`](../PROTOCOL.md#devicescatalog), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
+| Insert VST2, VST3 and CLAP plug-ins | ◑ not yet — Lists Bitwig's last scan only. On Apple Silicon with Bitwig 6.1.10, VST3 and CLAP cache reads were checked. VST2 and plug-in insertion on macOS remain unverified. Windows DPI-aware caches are skipped. | [`devices.catalog`](../PROTOCOL.md#devicescatalog), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
 | Read and set plug-in parameters | ◑ 6.1.10 · 6.1.7 — Values from 0 to 1 only (the displayed value cannot be written), and only on the Bitwig versions listed under Supported Bitwig versions in the README; elsewhere plug-in values are not available. | [`parameters.list`](../PROTOCOL.md#parameterslist), [`parameters.set`](../PROTOCOL.md#parametersset) |
 | Configure a sliced Sampler | ◑ 6.1.10 — Parameters, slicing mode, key tracking, root key and slice trigger, and adding, moving and deleting slices by hand; per-slice settings cannot be changed. | [`parameters.set`](../PROTOCOL.md#parametersset), [`devices.sampler.get`](../PROTOCOL.md#devicessamplerget), [`devices.sampler.slices.insert`](../PROTOCOL.md#devicessamplerslicesinsert), [`devices.sampler.slices.move`](../PROTOCOL.md#devicessamplerslicesmove), [`devices.sampler.slices.delete`](../PROTOCOL.md#devicessamplerslicesdelete), [`devices.sampler.slicing.set`](../PROTOCOL.md#devicessamplerslicingset), [`devices.sampler.set`](../PROTOCOL.md#devicessamplerset) |
 | Load a sample into an existing Sampler † | ● 6.1.10 | [`devices.sampler.load`](../PROTOCOL.md#devicessamplerload) |

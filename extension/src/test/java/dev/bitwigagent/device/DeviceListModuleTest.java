@@ -50,6 +50,7 @@ public final class DeviceListModuleTest {
             HostFixture.REF_SCHEMA.apply(item.getAsJsonObject("ref"));
             assertEquals("Twin", item.get("name").getAsString());
             assertEquals("audio-effect", item.get("type").getAsString());
+            assertTrue(item.get("enabled").getAsBoolean());
             assertEquals(
                     item.getAsJsonObject("ref"),
                     f.services.sources.device(f.twin(i), true).ref());
@@ -119,6 +120,7 @@ public final class DeviceListModuleTest {
             assertEquals(rack[0].deviceRef(0, i), item.getAsJsonObject("ref"));
             HostFixture.REF_SCHEMA.apply(item.getAsJsonObject("ref"));
             assertEquals("audio-effect", item.get("type").getAsString());
+            assertTrue(item.get("enabled").getAsBoolean());
             assertTrue(item.get("available").getAsBoolean());
         }
         JsonObject window = result.getAsJsonObject("window");
@@ -301,5 +303,19 @@ public final class DeviceListModuleTest {
         f.natives.broken = new IllegalStateException("gone");
         HostOperation read = f.submit(f.list(), "devices.list", params("target", f.trackRef, "presetNames", true));
         assertRpcError("native_unavailable", f.finishOrError(read));
+    }
+
+    @Test
+    void devicesListReportsBypassedRootAndChainDevices() {
+        DeviceFixture.Rack[] rack = new DeviceFixture.Rack[1];
+        DeviceFixture f = racks(rack);
+        f.devices[0].child("isEnabled").emit(false);
+        JsonObject root = list(f, f.trackRef);
+        assertFalse(row(root, "devices", 0).get("enabled").getAsBoolean());
+        assertTrue(row(root, "devices", 1).get("enabled").getAsBoolean());
+        rack[0].chains.get(0).devices.get(1).enabled.value = 0;
+        JsonObject chain = list(f, rack[0].chainRef(0));
+        assertTrue(row(chain, "devices", 0).get("enabled").getAsBoolean());
+        assertFalse(row(chain, "devices", 1).get("enabled").getAsBoolean());
     }
 }

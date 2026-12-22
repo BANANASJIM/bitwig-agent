@@ -93,7 +93,9 @@ def param_steps(params: Mapping[str, Any], rows: list[Mapping[str, Any]]) -> lis
 
 async def device_steps(client: Any, created: dict[str, Any], extra: dict[str, Any], timeout_ms: int) -> list[Step]:
     try:
-        listed = await client.call("parameters.list", {"target": created["ref"]}, timeout_ms)
+        listed = await client.call(
+            "parameters.list", {"target": created["ref"]}, TOOLS["parameters.list"].bound(timeout_ms)
+        )
     except BridgeError as exc:
         return refuse_all(extra, not_applied(exc.error["reason"], exc.error["message"], error=exc.error))
     return param_steps(extra["params"], listed["parameters"])
@@ -114,12 +116,11 @@ async def chain_steps(client: Any, created: dict[str, Any], extra: dict[str, Any
 
 
 async def run(client: Any, step: Call, timeout_ms: int) -> dict[str, Any]:
-    """The step's entry: the call's own result, or its error (nothing changed) as not_applied with that reason."""
     try:
-        return {"step": step.name, **await client.call(step.method, step.params, timeout_ms)}
+        return {"step": step.name, **await client.call(step.method, step.params, TOOLS[step.method].bound(timeout_ms))}
     except BridgeError as exc:
         return {"step": step.name, **not_applied(exc.error["reason"], exc.error["message"], error=exc.error)}
-    except ValueError as exc:  # a ref the host returned fails the client's own validation
+    except ValueError as exc:
         return {"step": step.name, **not_applied("invalid_params", str(exc))}
 
 
@@ -243,7 +244,7 @@ async def refuse_unknown_names(client: Any, args: dict[str, Any], timeout_ms: in
     insert = args["insert"]
     if "params" not in args or insert["kind"] != "file" or not insert["path"].endswith(".bwdevice"):
         return
-    status = await client.call("status", {"detail": "full"}, timeout_ms)
+    status = await client.call("status", {"detail": "full"}, TOOLS["status"].bound(timeout_ms))
     file = PurePath(insert["path"]).name
     known = device_parameters(status["grid"].get("hostVersion")).get(file)
     if known is None:

@@ -46,6 +46,7 @@ public final class TrackWindow {
                 device.name().markInterested();
                 device.position().markInterested();
                 device.deviceType().markInterested();
+                device.isEnabled().markInterested();
             }
         }
     }

@@ -7,6 +7,7 @@ from bitwig_agent.presets import search
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.protocol.base import TRACK
 from bitwig_agent.protocol.launcher import SLOT_REF
+from bitwig_agent.protocol.limits import DEFAULT_TIMEOUT_MS, LONG_DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS
 from bitwig_agent.protocol.messages import invalid_params_message
 from bitwig_agent.protocol.positions import DEVICE_POSITION
 
@@ -288,3 +289,37 @@ def test_duplicate_takes_a_device_and_replace_an_insert_object():
             validate_call("devices.duplicate", wrong)
     assert TOOLS["devices.replace"].inspect == "devices.list"
     assert TOOLS["devices.duplicate"].inspect == "devices.list"
+
+
+def test_file_and_configured_inserts_use_long_timeout():
+    clap = {"kind": "clap", "id": "org.example.eq"}
+    assert validate_call("devices.insert", {"to": TRACK_REF, "insert": clap})[1] == DEFAULT_TIMEOUT_MS
+    assert validate_call("devices.insert", {"to": TRACK_REF, "insert": FILE})[1] == LONG_DEFAULT_TIMEOUT_MS
+    assert (
+        validate_call("devices.insert", {"to": TRACK_REF, "insert": clap, "params": {"Gain": 0.5}})[1]
+        == LONG_DEFAULT_TIMEOUT_MS
+    )
+    assert (
+        validate_call("devices.insert", {"to": TRACK_REF, "insert": FILE, "timeoutMs": LONG_TIMEOUT_MS})[1]
+        == LONG_TIMEOUT_MS
+    )
+    assert validate_call("devices.replace", {"target": DEVICE, "insert": clap})[1] == DEFAULT_TIMEOUT_MS
+    assert validate_call("devices.replace", {"target": DEVICE, "insert": FILE})[1] == LONG_DEFAULT_TIMEOUT_MS
+    assert (
+        validate_call("devices.replace", {"target": DEVICE, "insert": FILE, "timeoutMs": LONG_TIMEOUT_MS})[1]
+        == LONG_TIMEOUT_MS
+    )
+    assert validate_call("chains.insert", {"to": DEVICE})[1] == DEFAULT_TIMEOUT_MS
+    assert validate_call("chains.insert", {"to": DEVICE, "insert": clap})[1] == DEFAULT_TIMEOUT_MS
+    assert validate_call("chains.insert", {"to": DEVICE, "insert": FILE})[1] == LONG_DEFAULT_TIMEOUT_MS
+    assert (
+        validate_call("chains.insert", {"to": DEVICE, "insert": FILE, "timeoutMs": LONG_TIMEOUT_MS})[1]
+        == LONG_TIMEOUT_MS
+    )
+    for method, base in (
+        ("devices.insert", {"to": TRACK_REF, "insert": FILE}),
+        ("devices.replace", {"target": DEVICE, "insert": FILE}),
+        ("chains.insert", {"to": DEVICE, "insert": FILE}),
+    ):
+        with pytest.raises(ValidationError):
+            validate_call(method, {**base, "timeoutMs": LONG_TIMEOUT_MS + 1})

@@ -294,8 +294,38 @@ def test_bypass_is_read_and_the_tracks_filter_narrows_the_mix_and_the_reads_are_
     assert [m["track"] for m in out["mix"]] == ["Lead"]
     assert [d["bypass"] for d in out["mix"][0]["devices"]] == [False, True]
     by_method = out["source"]["reads"]["byMethod"]
-    assert by_method["devices.get"] == 5  # every root device: Pad 2, Lead 2, Drums 1
+    assert by_method["devices.get"] == 5
     assert by_method["tracks.get"] == 7
+
+
+def test_devices_list_enabled_avoids_devices_get_and_falls_back_only_when_omitted():
+    class EnabledHost(MixHost):
+        def __init__(self, omit=()):
+            super().__init__()
+            self.omit = set(omit)
+
+        def devices_list(self, target, key):
+            listed = super().devices_list(target, key)
+            for i, row in enumerate(listed["devices"]):
+                if (key, i) not in self.omit:
+                    row["enabled"] = (key, i) not in self.off
+            return listed
+
+    host = EnabledHost()
+    host.off.add(("l", 1))
+    _, out = mixed(host, tracks=["Lead", "Pad"])
+    assert [d["bypass"] for d in mix_of(out, "Lead")["devices"]] == [False, True]
+    assert [d["bypass"] for d in mix_of(out, "Pad")["devices"]] == [False, False]
+    assert "devices.get" not in out["source"]["reads"]["byMethod"]
+    assert "devices.get" not in host.calls
+
+    partial = EnabledHost(omit={("p", 0)})
+    partial.off.add(("p", 0))
+    partial.off.add(("l", 1))
+    _, out_partial = mixed(partial, tracks=["Lead", "Pad"])
+    assert [d["bypass"] for d in mix_of(out_partial, "Pad")["devices"]] == [True, False]
+    assert [d["bypass"] for d in mix_of(out_partial, "Lead")["devices"]] == [False, True]
+    assert out_partial["source"]["reads"]["byMethod"]["devices.get"] == 1
 
 
 def test_levels_below_three_read_no_mix():
