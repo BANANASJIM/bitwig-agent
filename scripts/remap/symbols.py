@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from typing import Any
 
 from .classfile import ACC_ABSTRACT, ACC_FINAL, ACC_INTERFACE, ACC_PUBLIC, ACC_STATIC, Member
-from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member
+from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member, settled
 from .inventory import CLASS_KINDS, Symbol
 from .members import Key, Members, keyed, ordered
 
@@ -30,6 +30,7 @@ def symbol_key(s: Symbol) -> str:
 class Mapper:
     def __init__(self, cm: ClassMap, members: Members) -> None:
         self.cm, self.members = cm, members
+        self.settled: dict[str, int] = {}
 
     def resolve(self, s: Symbol) -> tuple[str | None, Key | None]:
         """The old declaring class and member a lookup of `s` reaches."""
@@ -50,6 +51,7 @@ class Mapper:
             if decl:
                 relevant |= {decl, *(c for c in self.members.old.supers(decl) if c in self.cm.old)}
         self.members.solve(relevant)
+        self.settled = settled(self.cm, {s.owner for s in inventory if s.kind == "TYPE"})
         out = {symbol_key(s): self.member(s, resolved.get(s)) for s in inventory if s.kind not in CLASS_KINDS}
         out |= {symbol_key(s): self.cls(s) for s in inventory if s.kind == "TYPE"}
         return out
@@ -64,8 +66,11 @@ class Mapper:
             shape = self.shape_ratio(o)
             evidence += f"; {aligned}/{total} members align, declaration-shape ratio {shape:.2f}"
             if (total and aligned / total < ALIGNED_MIN) or shape < SHAPE_MIN:
-                status = "uncertain"
                 evidence += " (<50% align or shape<0.9)"
+                if o in self.settled:
+                    evidence += f"; settled by {self.settled[o]} votes of the finished map"
+                else:
+                    status = "uncertain"
         return rec | {"evidence": evidence, "status": status}
 
     def shape_ratio(self, a: str) -> float:

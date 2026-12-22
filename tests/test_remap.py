@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from remap import classfile, inventory, table
-from remap.__main__ import main, run
+from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from tooling import sha256_of
 
@@ -440,3 +440,32 @@ def test_table_shape_and_lookup_kinds(tmp_path):
     assert hidden is not None
     assert hidden.kind == "DECLARED"
     assert table.symbol(names, "gone.x", hierarchy) is None
+
+
+def reshaped(new: bool) -> list[Spec]:
+    """`k` and `j` lose most of their members in the new jar; five host members refer to `k`, one to `j`."""
+    kept = [(0x1, "aa", "(I)V", [RETURN])]
+    dropped = [(0x1, f"b{n}", d, [RETURN]) for n, d in enumerate(("()V", "(J)V", "(F)V", "(D)V", "(Z)V", "(S)V"))]
+    return [
+        Spec(
+            HOST,
+            fields=[(0x2, "fk", "Lk;"), (0x2, "fj", "Lj;")],
+            methods=[(0x1, f"m{n}", d, [RETURN]) for n, d in enumerate(("(Lk;)V", "(Lk;I)V", "(Lk;J)V", "(Lk;F)V"))],
+        ),
+        Spec("k", methods=kept if new else [*kept, *dropped]),
+        Spec("j", methods=[(0x1, "cc", "(C)V", [RETURN]), *([] if new else dropped)]),
+    ]
+
+
+def test_votes_of_the_finished_map_settle_a_class_whose_shape_changed(tmp_path):
+    old = write_jar(tmp_path / "old.jar", reshaped(False))
+    new = write_jar(tmp_path / "new.jar", reshaped(True), lambda n: {"k": "p", "j": "o"}.get(n, n))
+    names: table.Table = {"classes": {"voted": "k", "weak": "j"}, "members": {}}
+    result = run_table(old, new, names)
+    assert result["symbols"]["k"]["new"] == "p"
+    assert result["symbols"]["k"]["status"] == "confident"
+    assert "settled by 10 votes" in result["symbols"]["k"]["evidence"]
+    assert result["symbols"]["j"]["new"] == "o"
+    assert result["symbols"]["j"]["status"] == "uncertain"
+    assert result["table"]["classes"] == {"voted": "p"}
+    assert [e.split(":")[0] for e in result["errors"]] == ["class weak"]

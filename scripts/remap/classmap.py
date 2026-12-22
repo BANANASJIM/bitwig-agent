@@ -3,6 +3,7 @@
 import hashlib
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 
 from .bytecode import Rename, class_refs, rename_desc, types_of
 from .classfile import ACC_STATIC, ClassFile, Member
@@ -46,6 +47,7 @@ LOOSE_LEVEL, STRUCTURE, STRINGS, CODE_SIZES = 0, 1, 2, 3  # each fingerprint lev
 FINGERPRINT_LEVELS = (CODE_SIZES, STRINGS, STRUCTURE)  # LOOSE_LEVEL is weaker evidence, tried once the rest settled
 AGREEMENT = 0.9
 MIN_VOTES = 2
+SETTLING_VOTES = 4
 SUPER_VOTE, INTERFACE_VOTE, DESCRIPTOR_VOTE, CODE_VOTE = 3, 2, 2, 1
 MEMBER_FLAGS = 0x5F
 CLASS_FLAGS, FIELD_FLAGS, METHOD_FLAGS = 0x7631, 0x1F, 0x53F
@@ -146,12 +148,15 @@ def fingerprint_round(cm: ClassMap, levels: tuple[int, ...]) -> int:
     return found
 
 
-def neighbour_votes(cm: ClassMap, a: str, b: str, votes: defaultdict[str, Counter[str]]) -> None:
-    """Votes for unmapped classes that a mapped pair references in the same position."""
+Votes = defaultdict[str, Counter[str]]
+
+
+def neighbour_votes(cm: ClassMap, a: str, b: str, votes: Votes, counted: Callable[[str, str], bool]) -> None:
+    """Votes for the counted class pairs that a mapped pair references in the same position."""
     ca, cb = cm.old[a], cm.new[b]
 
     def vote(x: str, y: str, weight: int) -> None:
-        if x in cm.old and y in cm.new and x not in cm.forward and y not in cm.backward:
+        if x in cm.old and y in cm.new and counted(x, y):
             votes[x][y] += weight
 
     if ca.super and cb.super:
@@ -192,15 +197,42 @@ def unique_member_pairs(cm: ClassMap, old: list[Member], new: list[Member]) -> l
     ]
 
 
-def propagate(cm: ClassMap) -> int:
-    """Accept x -> y when y gets >= 90% of x's votes and x casts >= 90% of y's."""
-    votes: defaultdict[str, Counter[str]] = defaultdict(Counter)
-    for a, b in list(cm.forward.items()):
-        neighbour_votes(cm, a, b, votes)
-    received: defaultdict[str, Counter[str]] = defaultdict(Counter)
+def transposed(votes: Votes) -> Votes:
+    received: Votes = defaultdict(Counter)
     for x, targets in votes.items():
         for y, weight in targets.items():
             received[y][x] += weight
+    return received
+
+
+def settled(cm: ClassMap, classes: set[str]) -> dict[str, int]:
+    """The classes whose pair the other pairs of the finished map confirm, with the votes for it: at least
+    SETTLING_VOTES, >= 90% of the old class's votes, and at most one or 10% of the new class's votes from
+    elsewhere. A pair does not vote for itself."""
+    pairs = {x: cm.forward[x] for x in classes if x in cm.forward}
+    targets = set(pairs.values())
+
+    def from_others(voter: str) -> Callable[[str, str], bool]:
+        return lambda x, y: x != voter and (x in pairs or y in targets)
+
+    votes: Votes = defaultdict(Counter)
+    for a, b in cm.forward.items():
+        neighbour_votes(cm, a, b, votes, from_others(a))
+    received = transposed(votes)
+    return {
+        x: votes[x][y]
+        for x, y in pairs.items()
+        if votes[x][y] >= max(SETTLING_VOTES, AGREEMENT * votes[x].total())
+        and received[y].total() - votes[x][y] <= max(1, (1 - AGREEMENT) * received[y].total())
+    }
+
+
+def propagate(cm: ClassMap) -> int:
+    """Accept x -> y when y gets >= 90% of x's votes and x casts >= 90% of y's."""
+    votes: Votes = defaultdict(Counter)
+    for a, b in list(cm.forward.items()):
+        neighbour_votes(cm, a, b, votes, lambda x, y: x not in cm.forward and y not in cm.backward)
+    received = transposed(votes)
     found = 0
     for x, targets in votes.items():
         y, weight = targets.most_common(1)[0]
