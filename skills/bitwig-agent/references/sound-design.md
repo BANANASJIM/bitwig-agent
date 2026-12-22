@@ -76,7 +76,7 @@ For slices:
 
 ## Grid: build the smallest signal path
 
-Use Poly Grid for an instrument, FX Grid for audio processing, and Note Grid for note processing/generation. Top-level track Polymer is also Grid-backed: its oscillator and filter internals are editable via `grid.export`/`grid.apply` (devices inside nested chains are not supported by `grid.get`/`grid.export`). A practical initial instrument is **oscillator audio → envelope's audio input/output → Audio Out**, with note pitch to oscillator pitch and note gate to the envelope. This is a conceptual patch, not a guaranteed callable recipe; how to apply it is in [grid-and-recipes](grid-and-recipes.md).
+Use Poly Grid for an instrument, FX Grid for audio processing, and Note Grid for note processing/generation. Top-level track Polymer is also Grid-backed: its oscillator and filter internals are editable via `grid.export`/`grid.apply` (devices inside nested chains are not supported by `grid.export`/`grid.apply`). A practical initial instrument is **oscillator audio → envelope's audio input/output → Audio Out**, with note pitch to oscillator pitch and note gate to the envelope. This is a conceptual patch, not a guaranteed callable recipe; how to apply it is in [grid-and-recipes](grid-and-recipes.md).
 
 - **Pitch is not audio or MIDI note number.** The Grid pitch signal uses 0 for C3 and 0.1 per octave. Confirm pitch input attenuation and tracking. Do not apply this signal convention to raw parameter values.
 - **Gate is not pitch.** A gate keeps an envelope held; a trigger is a low-to-high transition. Logic inputs treat values at/above 0.5 as high. Inspect actual gate changes when repeated notes fail to retrigger.
