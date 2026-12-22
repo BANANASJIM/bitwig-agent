@@ -89,7 +89,7 @@ def chord_text(chord: dict[str, Any] | None) -> str:
 
 
 def _grid_label(name: str) -> str:
-    return cells.quoted(name) if "," in name or "|" in name else name
+    return cells.quoted(name) if any(ch in name for ch in ',|"') else name
 
 
 def layer_text(layer: dict[str, Any]) -> str:

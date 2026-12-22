@@ -409,3 +409,25 @@ def test_l1_grid_line_disambiguates_multi_word_tracks_and_quotes_delimiters():
     assert (
         grid_line(delimited) == '5-8 | "Pre | Chorus" | C-major triad (I) | "Keys, Synth", "Lead | FX"[unknown] | 1.50'
     )
+
+    quoted_pair = grid_line(
+        {
+            "from": 9,
+            "to": 9,
+            "section": "outro",
+            "layers": [{"track": '"A'}, {"track": 'B"'}],
+            "perBar": [bar],
+        }
+    )
+    single_comma = grid_line(
+        {
+            "from": 9,
+            "to": 9,
+            "section": "outro",
+            "layers": [{"track": "A, B"}],
+            "perBar": [bar],
+        }
+    )
+    assert quoted_pair == '9 | outro | C-major triad (I) | "\\"A", "B\\"" | 1.50'
+    assert single_comma == '9 | outro | C-major triad (I) | "A, B" | 1.50'
+    assert quoted_pair != single_comma
