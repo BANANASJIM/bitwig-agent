@@ -8,17 +8,19 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
-- `bitwig-agent --version --verbose` (`-v`) and `bitwig-agent version [--verbose|-v]` print client and protocol versions and run a short-timeout best-effort `status` probe to report the loaded extension version/build, host version, support tier and mismatch status (reporting `host: unreachable` non-fatally when Bitwig is not reachable).
-- `project.analyzeTree` now accepts `prerollBeats` (0..256, default 0) to render `max(0, start - prerollBeats)..end + tailBeats` while measuring only `start..end`; when `prerollBeats` is 0 and planned tracks have notes or clips starting before `start` and overlapping the span, `warnings` names those tracks and suggests `prerollBeats`.
+- `clips.set` takes `seed` (nonzero 32-bit signed integer for a deterministic note-operator PRNG seed, or `null` for Random; `0` is refused) on both launcher and arranger clips, read back natively by `clips.get` and `arranger.list` (omitted where the host lacks the seed binding) (#424).
 
 ### Changed
 
-- `meters.get` now defaults `targets` to `"all"` (every track currently in the track window) and `windowMs` to `500`, documents both fields, and declares `records="tracks"` for `--format=jsonl|csv|tsv` and `--fields`.
+- `parameters.set` and `grid.parameters.set` with `{display}` now convert unitless (`none`, bare number such as `"2.00"` on LFO `Rate`) and `seconds` (`s`/`ms`) modulator and Grid floats by their native `numericDomain` (`LINEAR`, `LOG`, `LOG10`, `RECIPROCAL`, `CUBE_ROOT`), which float rows now report alongside `numericUnit`. The row's current raw/display pair must still confirm the scale and the display is read back after the write; other domains or a missing domain remain `unsupported_unit`. Bitwig 6.1.4, 6.1.7, 6.1.10 Linux and 6.1.10 macOS tables bind the domain getter lazily (#422).
 - The flat track bank now uses `TrackBankContentFilter.ALL_CHANNELS`, so `tracks.list`, `arranger.list`, `project.read`, `project.analyze` and `song.view` include tracks, clips and notes inside folded groups in tree pre-order while `groupExpanded` and `tree.collapsedGroups` continue to report UI fold state. `tracks.delete` and `tracks.ungroup` still refuse a collapsed group until it is expanded (#421).
 - `chains.list` now lists direct slot chains on non-layered devices (such as Multiband FX-2/FX-3 band chains, Mid-Side/Stereo Split, Chain, and device FX slots) with `null` mixer fields, so `devices.*` and `parameters.*` can inspect and edit devices inside them; `chains.set` and `chains.insert` continue to return `unsupported_scope` for slot chains (#425).
 - `batch` checks arranger `clips.insert` calls in the same batch against each other before dispatch and reports every overlapping clip (track name, clip name and beat range) in one refusal instead of failing one by one (#423).
 - On Linux, `audio.route mode=restore` unloads the `bwtest` null sink when `mode=silent` created it and nothing else links to it, and reports `sinkRemoved`. A sink that existed before `mode=silent` stays loaded. A sink still linked by another client, or one a `pactl` call could not confirm as removed, keeps its saved module index, and a later restore retries it; `mode=status` reports it as `savedSinkModule` (#419).
 - `automation.lanes.list` now maps direct parameters of devices inside chains (indices 0..15, including nested chains) to parameter refs accepted by `automation.points.get` and `automation.points.set`; chain devices past index 15 remain unmapped with `target: null` (#425).
+- `bitwig-agent --version --verbose` (`-v`) and `bitwig-agent version [--verbose|-v]` print client and protocol versions and run a short-timeout best-effort `status` probe to report the loaded extension version/build, host version, support tier and mismatch status (reporting `host: unreachable` non-fatally when Bitwig is not reachable).
+- `project.analyzeTree` now accepts `prerollBeats` (0..256, default 0) to render `max(0, start - prerollBeats)..end + tailBeats` while measuring only `start..end`; when `prerollBeats` is 0 and planned tracks have notes or clips starting before `start` and overlapping the span, `warnings` names those tracks and suggests `prerollBeats`.
+- `meters.get` now defaults `targets` to `"all"` (every track currently in the track window) and `windowMs` to `500`, documents both fields, and declares `records="tracks"` for `--format=jsonl|csv|tsv` and `--fields`.
 
 ### Fixed
 

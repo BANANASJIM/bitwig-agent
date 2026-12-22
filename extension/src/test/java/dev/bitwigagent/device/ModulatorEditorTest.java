@@ -34,7 +34,7 @@ public final class ModulatorEditorTest {
         final Object owner;
         boolean writable = true, outside;
         List<Object[]> options;
-        String unit;
+        String unit, domain;
 
         Param(String id, String name, String kind, double value, double min, double max, Object owner) {
             this.id = id;
@@ -379,8 +379,13 @@ public final class ModulatorEditorTest {
             }
             if (param.unit != null) {
                 row.addProperty("numericUnit", param.unit);
-                row.addProperty("display", Math.round(param.value * 100) + " %");
+                row.addProperty(
+                        "display",
+                        param.unit.equals("none")
+                                ? String.format(java.util.Locale.ROOT, "%.2f", Math.pow(10, param.value))
+                                : Math.round(param.value * 100) + " %");
             }
+            if (param.domain != null) row.addProperty("numericDomain", param.domain);
             return row;
         }
 
@@ -1421,6 +1426,28 @@ public final class ModulatorEditorTest {
                 "unsupported_unit",
                 noUnit.reason.wire(),
                 "a float without a verified unit cannot be written by display");
+        assertEquals(1, d[0]);
+    }
+
+    @Test
+    void aDisplayWritesAUnitlessFloatByItsNumericDomain() {
+        Env e = new Env();
+        int[] d = {0};
+        Param rate = e.f.param(0, "RATE");
+        rate.unit = "none";
+        rate.domain = "LOG10";
+        JsonObject written = e.set(e.rate, "{\"display\":\"2.00\"}", null, d);
+        assertEquals(Math.log10(2), rate.value, 1e-9);
+        assertEquals("2.00", written.getAsJsonObject("parameter").get("display").getAsString());
+        assertEquals(1, d[0]);
+        RpcException suffix =
+                assertThrows(RpcException.class, () -> e.set(e.rate, "{\"display\":\"0.20 Hz\"}", null, d));
+        assertEquals("invalid_params", suffix.reason.wire());
+        assertTrue(suffix.getMessage().contains("bare number"), suffix.getMessage());
+        rate.domain = "PITCH";
+        RpcException pitch = assertThrows(RpcException.class, () -> e.set(e.rate, "{\"display\":\"2.00\"}", null, d));
+        assertEquals("unsupported_unit", pitch.reason.wire());
+        assertTrue(pitch.getMessage().contains("numeric domain PITCH"), pitch.getMessage());
         assertEquals(1, d[0]);
     }
 

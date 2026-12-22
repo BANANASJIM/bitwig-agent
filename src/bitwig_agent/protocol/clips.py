@@ -570,7 +570,7 @@ LAUNCH = ("launchQuantization", "launchMode", "useLoopStartAsQuantizationReferen
 GROOVE = ("shuffle", "accent")
 LAUNCHER_ONLY = ("color", *NEXT_ACTION, *LAUNCH)
 ARRANGER_ONLY = ("length", "loopEnabled", "muted")
-SETTINGS = ("name", "loop", *GROOVE, *ARRANGER_ONLY, *LAUNCHER_ONLY)
+SETTINGS = ("name", "loop", "seed", *GROOVE, *ARRANGER_ONLY, *LAUNCHER_ONLY)
 
 
 class ClipSetArgs(StatusArgs):
@@ -586,6 +586,11 @@ class ClipSetArgs(StatusArgs):
     loopEnabled: bool = omitted(description="Arranger clip only: loop on or off.")
     muted: bool = omitted(
         description="Arranger clip only: mute or unmute the whole clip, as Bitwig's Mute does; arranger.list reads it."
+    )
+    seed: Annotated[int, Field(ge=-2147483648, le=2147483647)] | None = nullable(
+        description="Deterministic PRNG seed for note operators (Chance, Spread, Repeats): nonzero 32-bit signed "
+        "integer, or null for Random (Bitwig's default; 0 is refused). Native, no selection; needs a stopped "
+        "transport."
     )
     shuffle: bool = omitted(description="The clip follows the project groove's shuffle. Selects the clip.")
     accent: Unit = omitted(
@@ -614,12 +619,20 @@ class ClipSetArgs(StatusArgs):
         supplied = self.model_fields_set
         if not supplied & set(SETTINGS):
             raise ValueError("supply at least one clip setting")
+        if self.seed == 0:
+            raise ValueError(
+                "seed 0 is Bitwig's Random (unset) sentinel; pass null for Random or a nonzero 32-bit integer for a "
+                "fixed seed"
+            )
         expected = self.expect.model_fields_set if self.expect is not None else set()
         if isinstance(self.target, ArrangerClipRef):
             wrong = [key for key in LAUNCHER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {*LAUNCHER_ONLY, "loop"}
             ]
-            hint = "an arranger clip takes name, length, muted, loop {start, length}, loopEnabled, shuffle and accent"
+            hint = (
+                "an arranger clip takes name, length, muted, seed, loop {start, length}, loopEnabled, shuffle and "
+                "accent"
+            )
         else:
             wrong = [key for key in ARRANGER_ONLY if key in supplied] + [
                 f"expect.{key}" for key in expected & {"length"}
@@ -1056,8 +1069,9 @@ class ClipSplitArgs(StatusArgs):
 
 
 CLIPS_GET_DESCRIPTION = (
-    "Read exact launcher clip timing and Next Action settings of one clip: loop {length}, play and loop starts, "
-    "nextAction fields, in the shape clips.set writes. Source-bound native model access; no cursor selection. "
+    "Read exact launcher clip timing, Next Action and seed settings of one clip: loop {length}, play and loop starts, "
+    "nextAction fields and seed (nonzero 32-bit int, or null for Random; omitted where the host lacks the seed "
+    "binding), in the shape clips.set writes. Source-bound native model access; no cursor selection. "
     "launchQuantization, launchMode and useLoopStartAsQuantizationReference are not read back here (they need the clip selected): "
     "the per-field outcomes of clips.set are their evidence. Launcher timing (playStart, playStop, loop start) and "
     "loopEnabled are read-only; clips.set writes the loop length, and playback stop then follows it (loop start plus length). Arranger clips are read with "
@@ -1157,7 +1171,8 @@ CLIPS_SET_DESCRIPTION = (
     "unknown/readback_mismatch), loop {length} (also moves the play stop), Next Action fields "
     "(nextAction: any of Bitwig's 21 Next Action functions, e.g. play_next, play_random, return_to_arrangement, round_robin_in_block; "
     "nextActionEnabled, nextActionLinkToLoop, nextActionLoopCount, nextActionDelay (the Next Action Time when not linked to the loop); "
-    "native, no selection), launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
+    "native, no selection), seed (nonzero 32-bit signed integer for a deterministic note-operator PRNG seed, or null for Random; "
+    "0 is refused; native, no selection; clips.get reads it), launchQuantization, launchMode, useLoopStartAsQuantizationReference (select the clip; "
     "options lists the host's own values) and shuffle, accent (the clip's groove: select the clip); clips.get does not report "
     "the launch and groove fields, the per-field outcomes are the evidence. Release actions and the ALT launch settings are "
     "not available. nextActionLoopCount counts loop passes while linked to the loop; Next Action times are beats. "
@@ -1165,11 +1180,12 @@ CLIPS_SET_DESCRIPTION = (
     "when its new value was reported and read back, else unknown (not_observed/readback_mismatch). A field the clip "
     "kind does not take is invalid_params/unsupported_scope. Arranger clip: name, length (the start stays; overlap is refused), "
     "muted (the whole clip is silent while true, notes untouched; one native Undo step, read back from the clip), "
+    "seed (nonzero 32-bit signed integer for a fixed note-operator PRNG seed, or null for Random; 0 is refused; one native Undo step, read back from the clip; arranger.list reads it), "
     "and loop {start, length}, loopEnabled (arranger.list reads them), shuffle and accent (read back from the cursor clip) "
     "through the arranger cursor clip (play start "
     "and stop are not written: Bitwig's cursor-clip setters do not set them in clip time): "
     + ARRANGER_CURSOR
-    + " Next Action and launch fields need a stopped, non-recording transport. Paths run in the order next action, launch, clip; the first that does "
+    + " Next Action, seed and launch fields need a stopped, non-recording transport. Paths run in the order next action and seed, launch, clip; the first that does "
     "not succeed stops the rest (not_applied, not_reached). An arranger set needs a settled project and a stopped transport. Result: outcome (the worst of the fields), fields {requested, observed?, outcome, reason?} per field, options "
     "(when launch fields ran) and the clip's new ref; an arranger clip is located on its lane by start and name "
     "(no clip starting there: stale/target_not_found; another name: target_changed with current). Never retry unknown."
@@ -1595,6 +1611,8 @@ SPECS: dict[str, ToolSpec] = {
             {"target": CLIP_REF, "launchQuantization": "1/4", "useLoopStartAsQuantizationReference": True},
             {"target": ARRANGER_CLIP_REF, "length": 8},
             {"target": ARRANGER_CLIP_REF, "muted": True},
+            {"target": ARRANGER_CLIP_REF, "seed": 42},
+            {"target": CLIP_REF, "seed": None},
             {"target": ARRANGER_CLIP_REF, "shuffle": True, "accent": 0.7},
             {"target": ARRANGER_CLIP_REF, "loopEnabled": True, "loop": {"start": 0, "length": 4}},
         ),
