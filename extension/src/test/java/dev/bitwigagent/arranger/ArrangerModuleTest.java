@@ -188,6 +188,7 @@ public final class ArrangerModuleTest {
                 JsonObject clip =
                         op.equals("delete") ? null : row(8, 4, ref.get("name").getAsString());
                 if (op.equals("mute")) clip.add("muted", args.get("muted"));
+                if (op.equals("seed")) clip.add("seed", args.get("seed"));
                 JsonObject out = write(clip, check, before);
                 if (!op.equals("delete"))
                     out.add("previous", row(ref.get("start").getAsDouble(), 4, "Verse"));
@@ -558,6 +559,29 @@ public final class ArrangerModuleTest {
         JsonObject muted = set.getAsJsonObject("fields").getAsJsonObject("muted");
         assertEquals("applied", muted.get("outcome").getAsString());
         assertTrue(muted.get("requested").getAsBoolean());
+    }
+
+    @Test
+    void aSeedForwardsOneEditAfterTheNameAndHasItsOwnFieldOutcome() {
+        Fixture x = new Fixture("Instrument");
+        JsonObject ref = arrangerClip(x.f.track(), 8, "Verse");
+        JsonObject set = x.call("clips.set", params("target", ref, "seed", 42, "name", "Chorus"));
+        assertEquals(List.of("rename", "seed"), x.lane.ops);
+        assertEquals(Set.of("seed"), x.lane.argsSeen.get(1).keySet());
+        assertEquals("applied", set.get("outcome").getAsString());
+        JsonObject seed = set.getAsJsonObject("fields").getAsJsonObject("seed");
+        assertEquals("applied", seed.get("outcome").getAsString());
+        assertEquals(42, seed.get("requested").getAsInt());
+
+        JsonObject clear = params("target", ref);
+        clear.add("seed", JsonNull.INSTANCE);
+        JsonObject cleared = x.call("clips.set", clear);
+        assertEquals("seed", x.lane.lastOp);
+        assertTrue(x.lane.lastArgs.get("seed").isJsonNull());
+        assertTrue(cleared.getAsJsonObject("fields")
+                .getAsJsonObject("seed")
+                .get("requested")
+                .isJsonNull());
     }
 
     @Test

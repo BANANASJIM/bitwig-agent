@@ -268,6 +268,22 @@ def test_set_takes_every_next_action_and_the_clip_groove():
     assert validate_call("clips.set", args)[0] == args
 
 
+@pytest.mark.parametrize("target", [CLIP_REF, ARRANGER_CLIP_REF])
+@pytest.mark.parametrize("seed", [1, 42, -1, 2147483647, -2147483648, None])
+def test_set_takes_nonzero_int_or_null_seed_on_both_clip_kinds(target, seed):
+    args = {"target": target, "seed": seed}
+    assert validate_call("clips.set", args)[0] == args
+
+
+@pytest.mark.parametrize("target", [CLIP_REF, ARRANGER_CLIP_REF])
+@pytest.mark.parametrize("bad", [0, -2147483649, 2147483648, 1.0, True, False, "42"])
+def test_set_rejects_zero_out_of_range_or_non_int_seed(target, bad):
+    with pytest.raises(ValidationError) as error:
+        validate_call("clips.set", {"target": target, "seed": bad})
+    if type(bad) is int and bad == 0:
+        assert "Random" in str(error.value)
+
+
 def test_set_requires_a_clip_ref():
     for target in (SLOT, SCENE_REF, TRACK_REF, None):
         with pytest.raises(ValidationError):

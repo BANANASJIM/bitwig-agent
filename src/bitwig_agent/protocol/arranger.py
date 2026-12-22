@@ -20,7 +20,8 @@ class ArrangerListArgs(StatusArgs):
 ARRANGER_LIST_DESCRIPTION = (
     "Read the arranger clips on the main clip lane of one track (target) or, without target, of every "
     "audio/instrument/hybrid track in the track window, in track order and by start within a track: rows {ref, "
-    "start, length, end, bar, name, kind (instrument|audio|other), muted, loopEnabled, loop {start, length}, playStart, "
+    "start, length, end, bar, name, kind (instrument|audio|other), muted, seed (nonzero 32-bit int, or null for "
+    "Random; omitted where the host lacks the seed binding), loopEnabled, loop {start, length}, playStart, "
     "playStop}; the track is ref.track and ref is {kind: clip, track, lane: main, start, name}. The result also has "
     "count, markers [{ref, name, beat}] and markersComplete (the markers.list rows and its observationsComplete), "
     "tempo (bpm), timeSignature and window (the track window). Beats are quarter notes from the arrangement start; bar is 1 + start / bar "

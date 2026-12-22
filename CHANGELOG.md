@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `clips.set` takes `seed` (nonzero 32-bit signed integer for a deterministic note-operator PRNG seed, or `null` for Random; `0` is refused) on both launcher and arranger clips, read back natively by `clips.get` and `arranger.list` (omitted where the host lacks the seed binding) (#424).
+
 ### Changed
 
 - `parameters.set` and `grid.parameters.set` with `{display}` now convert unitless (`none`, bare number such as `"2.00"` on LFO `Rate`) and `seconds` (`s`/`ms`) modulator and Grid floats by their native `numericDomain` (`LINEAR`, `LOG`, `LOG10`, `RECIPROCAL`, `CUBE_ROOT`), which float rows now report alongside `numericUnit`. The row's current raw/display pair must still confirm the scale and the display is read back after the write; other domains or a missing domain remain `unsupported_unit`. Bitwig 6.1.4, 6.1.7, 6.1.10 Linux and 6.1.10 macOS tables bind the domain getter lazily (#422).

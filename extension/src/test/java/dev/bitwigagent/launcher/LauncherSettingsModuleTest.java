@@ -243,4 +243,52 @@ public final class LauncherSettingsModuleTest {
         assertRpcError("host_mismatch", op);
         assertTrue(x.f.services.holds.list().isEmpty());
     }
+
+    @Test
+    void seedWritesAndNullResetMatchNativeSettingsContract() {
+        Fixture x = new Fixture();
+        JsonObject setSeed = new JsonObject();
+        setSeed.addProperty("seed", 123456);
+        JsonObject written = x.call(setSeed, true);
+        assertEquals(123456, written.get("seed").getAsInt());
+        assertEquals(
+                "applied",
+                written.getAsJsonObject("fields")
+                        .getAsJsonObject("seed")
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(1, x.f.settings.writes);
+
+        JsonObject read = x.call(new JsonObject(), false);
+        assertEquals(123456, read.get("seed").getAsInt());
+        assertEquals(1, x.f.settings.writes);
+
+        JsonObject same = x.call(setSeed, true);
+        assertEquals(
+                "already_matched",
+                same.getAsJsonObject("fields")
+                        .getAsJsonObject("seed")
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(1, x.f.settings.writes);
+
+        JsonObject clearSeed = new JsonObject();
+        clearSeed.add("seed", JsonNull.INSTANCE);
+        JsonObject cleared = x.call(clearSeed, true);
+        assertTrue(cleared.get("seed").isJsonNull());
+        assertEquals(
+                "applied",
+                cleared.getAsJsonObject("fields")
+                        .getAsJsonObject("seed")
+                        .get("outcome")
+                        .getAsString());
+        assertEquals(2, x.f.settings.writes);
+
+        assertTrue(LauncherSettingsModule.matches(JsonNull.INSTANCE, JsonNull.INSTANCE));
+        assertFalse(LauncherSettingsModule.matches(JsonNull.INSTANCE, new JsonPrimitive(1)));
+        assertTrue(LauncherSettingsModule.matches(
+                new JsonPrimitive(Integer.MAX_VALUE), new JsonPrimitive(Integer.MAX_VALUE)));
+        assertFalse(LauncherSettingsModule.matches(
+                new JsonPrimitive(Integer.MAX_VALUE), new JsonPrimitive(Integer.MAX_VALUE - 1)));
+    }
 }
