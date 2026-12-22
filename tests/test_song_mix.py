@@ -8,12 +8,13 @@ from copy import deepcopy
 
 import pytest
 from fakes import track_ref
+from pydantic import ValidationError
 from song_support import BACK, IDS, Host, ids, locked, only, seen, valid
 from song_support import diff_run as run
 
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
-from bitwig_agent.song import diff_handler, mix, view
+from bitwig_agent.song import diff_handler, diff_mix, mix, view
 from bitwig_agent.song import intent as song_intent
 from bitwig_agent.song.text import render
 
@@ -367,6 +368,8 @@ def test_the_view_is_deterministic():
 def test_format_intent_locks_devices_the_sidechain_and_the_automation_shape():
     _, doc = locked(3, MixHost())
     assert doc["mix"]["Pad"] == {
+        "volume": {"db": -3.0},
+        "pan": 0.0,
         "devices": [{"name": "Polysynth"}, {"name": "Compressor+"}],
         "sidechain": {"device": "Compressor+", "from": "Drums"},
     }
@@ -378,8 +381,8 @@ def test_format_intent_locks_devices_the_sidechain_and_the_automation_shape():
         "direction": "rise",
         "range": [0.3, 0.85],
     } in lead["automation"]
-    assert all(a["bars"] in {"1-4", "5-8"} for a in lead["automation"])  # only sections a cue marker starts
-    assert "Bass" not in doc["mix"]
+    assert all(a["bars"] in {"1-4", "5-8"} for a in lead["automation"])
+    assert doc["mix"]["Bass"] == {"volume": {"db": -3.0}, "pan": 0.0}
     validate_call("song.diff", {"intent": doc})
 
 
@@ -390,7 +393,7 @@ def test_the_lock_leaves_out_what_is_unknown_or_ambiguous_and_names_duplicate_de
     host.fails_on[("devices.sidechain.get", "p", 1)] = bridge_error("native_unavailable", "x")
     host.fails_on[("automation.lanes.list", "p")] = bridge_error("native_unavailable", "x")
     _, doc = locked(3, host)
-    assert "Drums" not in doc["mix"]
+    assert "devices" not in doc["mix"]["Drums"]
     assert "sidechain" not in doc["mix"]["Pad"]
     assert "automation" not in doc["mix"]["Pad"]
     assert doc["mix"]["Lead"]["automation"][0]["parameter"]["device"] == 0
@@ -834,3 +837,355 @@ def test_a_sidechain_source_without_a_track_is_named_by_the_chooser():
     found = only(diff3(sidechain(), host), "L3.Pad.sidechain")
     assert found["actual"] == [{"device": 1, "sources": ["All ins"]}]
     assert "sidechain" not in song_intent.export(out)["mix"]["Pad"]
+
+
+class RichMixHost(MixHost):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.sends_by_key = {
+            "l": [
+                {
+                    "ref": {"kind": "send", "track": self.tref("l"), "index": 0, "name": "A-Reverb"},
+                    "value": {"value": 0.5, "display": "-12.0 dB"},
+                    "enabled": True,
+                    "preFader": False,
+                    "effectTrack": self.tref("f"),
+                }
+            ]
+        }
+        self.volumes_by_key = {}
+        self.pans_by_key = {}
+        self.track_lane_points = {}
+        self.sidechains_by_device = {}
+
+    def tracks_get(self, target, key):
+        base = super().tracks_get(target, key)
+        if key in self.volumes_by_key:
+            base["volume"] = {**base["volume"], **self.volumes_by_key[key]}
+        if key in self.pans_by_key:
+            base["pan"] = {**base["pan"], **self.pans_by_key[key]}
+        if key in self.sends_by_key:
+            base["sends"] = deepcopy(self.sends_by_key[key])
+        return base
+
+    def sidechain_get(self, target, key):
+        device_name = self.chains[key][target["index"]]
+        if (key, device_name) in self.sidechains_by_device:
+            feeder = self.sidechains_by_device[(key, device_name)]
+            source = {"kind": "post_fader", "track": self.tref(feeder)} if feeder else {"kind": "none"}
+            return {
+                "components": [
+                    {
+                        "ref": {"kind": "sidechain", "device": target, "index": 0, "id": "SC"},
+                        "label": "Sidechain",
+                        "kind": "audio",
+                        "kinds": ["none", "pre_fader", "post_fader"],
+                        "writable": True,
+                        "source": source,
+                    }
+                ]
+            }
+        return super().sidechain_get(target, key)
+
+    def lanes_of(self, key):
+        lanes = super().lanes_of(key)
+        for lane_key, (target, name, pts) in self.track_lane_points.items():
+            if lane_key[0] == key:
+                lanes.append(
+                    {
+                        "target": target,
+                        "name": name,
+                        "count": len(pts),
+                        "pointsHash": self.hash(pts),
+                        "automationClips": 0,
+                    }
+                )
+        return lanes
+
+    def points_get(self, target, key):
+        owner = target.get("owner") or {}
+        track_id = owner.get("id") if owner.get("kind") == "track" else (owner.get("track") or {}).get("id")
+        resolved = key or BACK.get(track_id or "")
+        for (lane_key, pid), (_, _, pts) in self.track_lane_points.items():
+            if lane_key == resolved and target["id"] == pid:
+                return {"lane": {"pointsHash": self.hash(pts)}, "points": deepcopy(pts)}
+        return super().points_get(target, key)
+
+
+def test_volume_and_pan_comparisons_tolerances_and_validated_suggestions():
+    host = RichMixHost()
+    assert diff3({"mix": {"Pad": {"volume": {"db": -3.0}, "pan": 0.0}}}, host)["findings"] == []
+    assert diff3({"mix": {"Pad": {"volume": "-3.0 dB"}}}, host)["findings"] == []
+    assert diff3({"mix": {"Pad": {"volume": -3.0}}}, host)["findings"] == []
+    assert diff3({"mix": {"Pad": {"volume": 0.7}}}, host)["findings"] == []
+    assert diff3({"mix": {"Pad": {"volume": {"value": 0.7}}}}, host)["findings"] == []
+    tol_ok = diff3(
+        {"mix": {"Pad": {"volume": {"db": -3.4}, "pan": 0.04}}, "tolerance": {"levelDb": 0.5, "pan": 0.05}}, host
+    )
+    assert tol_ok["findings"] == []
+
+    diff_res = diff3({"mix": {"Pad": {"volume": {"db": -6.0}, "pan": -0.5, "source": "mix"}}}, host)
+    vol = only(diff_res, "L3.Pad.volume")
+    assert (vol["kind"], vol["actual"], vol["source"]) == ("different", -3.0, "mix")
+    assert vol["suggestion"]["calls"] == [
+        {
+            "method": "tracks.set",
+            "params": {"target": host.tref("p"), "volume": {"display": "-6 dB"}, "expect": {"volume": 0.7}},
+        }
+    ]
+    valid(vol)
+
+    pan = only(diff_res, "L3.Pad.pan")
+    assert (pan["kind"], pan["actual"]) == ("different", 0.0)
+    assert pan["suggestion"]["calls"][0]["params"]["pan"] == 0.25
+    valid(pan)
+
+    norm_diff = only(diff3({"mix": {"Pad": {"volume": 0.5}}}, host), "L3.Pad.volume")
+    assert norm_diff["suggestion"]["calls"][0]["params"]["volume"] == 0.5
+    valid(norm_diff)
+
+
+def test_volume_silent_and_unreadable_mixer_fields_fail_closed():
+    host = RichMixHost()
+    host.volumes_by_key["p"] = {"value": 0.0, "display": "-inf dB"}
+    assert diff3({"mix": {"Pad": {"volume": "-inf dB"}}}, host)["findings"] == []
+    loud_vs_silent = only(diff3({"mix": {"Pad": {"volume": {"db": -6.0}}}}, host), "L3.Pad.volume")
+    assert loud_vs_silent["kind"] == "different"
+    assert loud_vs_silent["actual"] == "-inf dB"
+    valid(loud_vs_silent)
+
+    silent_wanted = only(diff3({"mix": {"Lead": {"volume": "-inf dB"}}}, host), "L3.Lead.volume")
+    assert silent_wanted["kind"] == "different"
+    assert silent_wanted["suggestion"]["calls"][0]["params"]["volume"] == {"display": "-inf dB"}
+    valid(silent_wanted)
+
+    host.volumes_by_key["b"] = {"value": None, "display": None}
+    host.pans_by_key["b"] = {"value": None, "display": None}
+    unknowns = diff3({"mix": {"Bass": {"volume": {"db": -3.0}, "pan": 0.0}}}, host)
+    assert {(f["id"], f["kind"]) for f in unknowns["findings"]} == {
+        ("L3.Bass.volume", "unknown"),
+        ("L3.Bass.pan", "unknown"),
+    }
+
+
+def test_sends_mapping_and_list_forms_diff_suggest_and_export_round_trip():
+    host = RichMixHost()
+    assert diff3({"mix": {"Lead": {"sends": {"A-Reverb": {"db": -12.0}}}}}, host)["findings"] == []
+    assert diff3({"mix": {"Lead": {"sends": {"FX": -12.0}}}}, host)["findings"] == []
+    assert (
+        diff3({"mix": {"Lead": {"sends": [{"target": "FX", "level": 0.5, "enabled": True, "preFader": False}]}}}, host)[
+            "findings"
+        ]
+        == []
+    )
+
+    changed = diff3(
+        {"mix": {"Lead": {"sends": [{"name": "A-Reverb", "level": {"db": -6.0}, "enabled": False, "preFader": True}]}}},
+        host,
+    )
+    found = only(changed, "L3.Lead.sends.A-Reverb")
+    assert found["kind"] == "different"
+    assert set(found["rule"]) == {"level", "enabled", "preFader"}
+    (call,) = found["suggestion"]["calls"]
+    assert call["method"] == "tracks.sends.set"
+    assert call["params"]["value"] == {"display": "-6 dB"}
+    assert call["params"]["enabled"] is False
+    assert call["params"]["mode"] == "PRE"
+    valid(found)
+
+    missing = only(diff3({"mix": {"Lead": {"sends": {"Delay": {"db": -10.0}}}}}, host), "L3.Lead.sends.Delay")
+    assert missing["kind"] == "missing"
+
+    _, doc = locked(3, host)
+    assert doc["mix"]["Lead"]["sends"] == [
+        {"name": "A-Reverb", "level": {"db": -12.0}, "enabled": True, "preFader": False}
+    ]
+    assert run(doc, host)["findings"] == []
+
+
+def test_multiple_sidechains_per_track_diff_and_export():
+    host = RichMixHost()
+    host.chains["p"] = ["Polysynth", "Compressor+", "Gate"]
+    host.sidechains_by_device[("p", "Compressor+")] = "d"
+    host.sidechains_by_device[("p", "Gate")] = "b"
+    want = {
+        "mix": {
+            "Pad": {
+                "sidechains": [
+                    {"device": "Compressor+", "from": "Drums"},
+                    {"device": "Gate", "from": "Bass"},
+                ]
+            }
+        }
+    }
+    assert diff3(want, host)["findings"] == []
+
+    wrong = deepcopy(want)
+    wrong["mix"]["Pad"]["sidechains"][1]["from"] = "Lead"
+    found = only(diff3(wrong, host), "L3.Pad.sidechains[1]")
+    assert found["kind"] == "different"
+    assert found["path"] == "mix.Pad.sidechains[1]"
+    assert found["suggestion"]["calls"][0]["params"]["source"]["track"]["name"] == "Lead"
+    valid(found)
+
+    _, doc = locked(3, host)
+    assert "sidechain" not in doc["mix"]["Pad"]
+    assert doc["mix"]["Pad"]["sidechains"] == [
+        {"device": "Compressor+", "from": "Drums"},
+        {"device": "Gate", "from": "Bass"},
+    ]
+    assert run(doc, host)["findings"] == []
+
+
+def test_track_owned_and_send_owned_automation_diff_suggest_and_export():
+    host = RichMixHost()
+    vol_target = {"kind": "parameter", "owner": host.tref("l"), "id": "volume"}
+    send_target = {"kind": "parameter", "owner": host.sends_by_key["l"][0]["ref"], "id": "level"}
+    host.track_lane_points[("l", "volume")] = (vol_target, "Volume", [point(20, 0.2), point(36, 0.8)])
+    host.track_lane_points[("l", "level")] = (send_target, "A-Reverb", [point(20, 0.1), point(36, 0.6)])
+
+    ok = {
+        "mix": {
+            "Lead": {
+                "automation": [
+                    {"parameter": {"id": "volume"}, "bars": "5-8", "direction": "rise", "range": [0.2, 0.8]},
+                    {"parameter": {"name": "Volume"}, "bars": "5-8", "direction": "rise"},
+                    {"parameter": {"send": "A-Reverb"}, "bars": "5-8", "direction": "rise", "range": [0.1, 0.6]},
+                    {"parameter": {"send": 0, "id": "level"}, "bars": "5-8", "direction": "rise"},
+                ]
+            }
+        }
+    }
+    assert diff3(ok, host)["findings"] == []
+
+    missing_pan = diff3(
+        {
+            "mix": {
+                "Lead": {
+                    "automation": [
+                        {"parameter": {"id": "pan"}, "bars": "5-8", "direction": "rise", "range": [0.2, 0.8]},
+                        {"parameter": {"id": "midi/1/cc/74"}, "bars": "5-8", "direction": "rise", "range": [0.0, 1.0]},
+                    ]
+                }
+            }
+        },
+        host,
+    )
+    assert "lookups" not in missing_pan
+    pan_f = only(missing_pan, "L3.Lead.automation.track.pan.5-8")
+    assert pan_f["kind"] == "missing"
+    assert pan_f["suggestion"]["calls"][0]["params"]["target"]["id"] == "pan"
+    valid(pan_f)
+    midi_f = only(missing_pan, "L3.Lead.automation.track.midi/1/cc/74.5-8")
+    assert midi_f["suggestion"]["calls"][0]["params"]["target"]["id"] == "midi/1/cc/74"
+    valid(midi_f)
+
+    host.fails_on[("devices.list", "l")] = bridge_error("native_unavailable", "x")
+    assert (
+        diff3(
+            {"mix": {"Lead": {"automation": [{"parameter": {"id": "volume"}, "bars": "5-8", "direction": "rise"}]}}},
+            host,
+        )["findings"]
+        == []
+    )
+    host.fails_on.clear()
+
+    host.track_lane_points.pop(("l", "level"))
+    missing_send_lane = only(
+        diff3(
+            {
+                "mix": {
+                    "Lead": {
+                        "automation": [
+                            {"parameter": {"send": "A-Reverb"}, "bars": "5-8", "direction": "rise", "range": [0.1, 0.5]}
+                        ]
+                    }
+                }
+            },
+            host,
+        ),
+        "L3.Lead.automation.send.A-Reverb.level.5-8",
+    )
+    assert missing_send_lane["kind"] == "missing"
+    assert missing_send_lane["suggestion"]["calls"][0]["params"]["target"]["owner"]["kind"] == "send"
+    valid(missing_send_lane)
+
+    host.track_lane_points[("l", "level")] = (send_target, "A-Reverb", [point(20, 0.1), point(36, 0.6)])
+    _, doc = locked(3, host)
+    params = [a["parameter"] for a in doc["mix"]["Lead"]["automation"]]
+    assert {"id": "volume"} in params
+    assert {"send": "A-Reverb", "id": "level"} in params
+    assert run(doc, host)["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"intent": 1, "mix": {"Pad": {"volume": {}}}},
+        {"intent": 1, "mix": {"Pad": {"volume": {"db": -3, "value": 0.5}}}},
+        {"intent": 1, "mix": {"Pad": {"pan": 1.5}}},
+        {"intent": 1, "mix": {"Pad": {"sends": [{"name": "A", "target": "B", "level": -6}]}}},
+        {"intent": 1, "mix": {"Pad": {"sends": [{"name": "A"}]}}},
+        {"intent": 1, "mix": {"Pad": {"automation": [{"parameter": {}, "bars": "1-4"}]}}},
+        {"intent": 1, "mix": {"Pad": {"automation": [{"parameter": {"device": 0, "send": 0}, "bars": "1-4"}]}}},
+        {
+            "intent": 1,
+            "mix": {
+                "Pad": {
+                    "sidechain": {"device": "C", "from": "Drums"},
+                    "sidechains": [{"device": "C", "from": "Drums"}],
+                }
+            },
+        },
+    ],
+)
+def test_expanded_mix_schema_rejects_invalid_inputs(bad):
+    with pytest.raises(ValidationError):
+        validate_call("song.diff", {"intent": bad})
+
+
+def test_case_insensitive_db_disabled_send_unknown_fields_and_ambiguous_send_intent():
+    assert validate_call("song.diff", {"intent": {"intent": 1, "mix": {"Pad": {"volume": "-6 db"}}}})[0]
+    assert validate_call("song.diff", {"intent": {"intent": 1, "mix": {"Pad": {"volume": "-INF db"}}}})[0]
+    assert diff_mix.parse_level("-6 db") == ("db", -6.0)
+    assert diff_mix.parse_level("-INF db") == ("db", None)
+    with pytest.raises(ValueError, match="invalid dB level"):
+        diff_mix.parse_level("not-a-level")
+
+    host = RichMixHost()
+    host.sends_by_key["l"] = [
+        {
+            "ref": {"kind": "send", "track": host.tref("l"), "index": 0, "name": "A-Reverb"},
+            "value": {"value": 0.5, "display": "-6.0 dB"},
+            "enabled": False,
+            "preFader": None,
+            "effectTrack": host.tref("f"),
+        }
+    ]
+    res = diff3(
+        {
+            "mix": {
+                "Lead": {
+                    "sends": [{"name": "A-Reverb", "level": "-12 db", "enabled": False, "preFader": True}],
+                }
+            }
+        },
+        host,
+    )
+    diff_f = only(res, "L3.Lead.sends.A-Reverb")
+    assert diff_f["kind"] == "different"
+    params = diff_f["suggestion"]["calls"][0]["params"]
+    assert params["enabled"] is False
+    assert params["expect"]["enabled"] is False
+    valid(diff_f)
+    unk_f = only(res, "L3.Lead.sends.A-Reverb.unknown")
+    assert unk_f["kind"] == "unknown"
+    assert unk_f["rule"] == ["preFader"]
+
+    colliding = [
+        {"name": "S1", "effectTrack": {"name": "Reverb"}, "value": 0.5, "display": "-6.0 dB"},
+        {"name": "Reverb", "effectTrack": {"name": "Delay"}, "value": 0.4, "display": "-9.0 dB"},
+    ]
+    assert [row["name"] for row in song_intent.sends_intent(colliding)] == ["S1"]
+    assert song_intent.send_ref({"name": "Reverb", "index": 1}, colliding) == 1
+    assert song_intent.send_ref({"name": "S1", "index": 0}, colliding) == "S1"

@@ -13,6 +13,7 @@ import pytest
 import soundfile as sf
 from audio_support import RATE, tone
 from fakes import ARRANGER_FRAME, ProjectReads, RunningRender, project_read, track_ref
+from pydantic import ValidationError
 
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.analysis_tree import cache, classify, execute, findings, noise, plan, reference
@@ -1109,3 +1110,156 @@ def test_since_refuses_another_tail_and_checks_targets_against_the_inherited_mod
             "project.analyzeTree",
             {"since": first["runId"], "modes": ["loudness"], "targets": {"stereo.correlation": {"min": 0, "max": 1}}},
         )
+
+
+REVERB = track_ref(uuid(20), "Reverb")
+MUTED_FX = track_ref(uuid(21), "Muted Delay")
+
+
+class ReturnSectionHost(TreeHost):
+    def __init__(self, folder: Path, markers=None):
+        super().__init__(folder)
+        self.levels[REVERB["id"]] = -22.0
+        self.markers = markers or []
+
+    def tracks_list(self, params):
+        base = super().tracks_list(params)
+        base["tracks"] = [
+            *base["tracks"],
+            {"ref": REVERB, "name": "Reverb", "type": "Effect", "parent": None, "mute": False},
+            {"ref": MUTED_FX, "name": "Muted Delay", "type": "Effect", "parent": None, "mute": True},
+        ]
+        return base
+
+    def arranger_list(self, params):
+        return {**ARRANGER, "markers": self.markers}
+
+    def export_audio(self, params):
+        self.exports.append(params)
+        total_seconds = (params["end"] - params["start"]) * 0.5
+        half = min(2.0, total_seconds / 2)
+        tail = max(0.0, total_seconds - 2 * half)
+        signals = []
+        for source in params["sources"]:
+            key = "master" if source == "master" else source["id"]
+            base_db = self.levels[key]
+            first = tone(half, base_db - 4.0)
+            second = tone(half, base_db + 2.0)
+            parts = [first, second] + ([tone(tail, base_db - 10.0)] if tail > 0 else [])
+            signals.append(np.concatenate(parts, axis=0))
+        return self.rendered(params, signals)
+
+
+def test_include_returns_adds_unmuted_effect_tracks_and_changes_fingerprint(tmp_path):
+    host_default = ReturnSectionHost(tmp_path)
+    _, without_ret = run(tmp_path, host_default, modes=["loudness"])
+    assert "return:Reverb" not in by_id(without_ret)
+
+    host_ret = ReturnSectionHost(tmp_path)
+    _, with_ret = run(tmp_path, host_ret, modes=["loudness"], includeReturns=True)
+    nodes = by_id(with_ret)
+    assert "return:Reverb" in nodes
+    assert nodes["return:Reverb"]["kind"] == "return"
+    assert nodes["return:Reverb"]["parent"] == "mix"
+    assert nodes["return:Reverb"]["role"] == {"role": "fx", "confidence": "high", "source": "type", "group": None}
+    assert nodes["return:Reverb"]["level"] == "track:fx"
+    assert {"node": "return:Muted Delay", "reason": "muted"} in with_ret["skipped"]
+    assert without_ret["fingerprint"] != with_ret["fingerprint"]
+
+    with pytest.raises(BridgeError, match="not comparable"):
+        run(tmp_path, host_ret, since=with_ret["runId"], includeReturns=False)
+
+
+def test_sections_measures_multiple_spans_from_a_single_host_render_and_reports_contrast(tmp_path):
+    host = ReturnSectionHost(tmp_path)
+    sections = [{"name": "verse", "start": 0, "end": 4}, {"name": "chorus", "start": 4, "end": 8}]
+    _, res = run(tmp_path, host, modes=["loudness"], sections=sections)
+    assert len(host.exports) == 1
+    assert res["cost"]["jobs"] == 1
+    assert res["sections"] == sections
+    nodes = by_id(res)
+    mix_secs = nodes["mix"]["sections"]
+    assert set(mix_secs) == {"verse", "chorus"}
+    verse_lufs = mix_secs["verse"]["values"]["loudness.integratedLufs"]
+    chorus_lufs = mix_secs["chorus"]["values"]["loudness.integratedLufs"]
+    assert 5.5 < chorus_lufs - verse_lufs < 6.5
+
+    (contrast,) = res["sectionContrast"]
+    assert (contrast["from"], contrast["to"]) == ("verse", "chorus")
+    assert 5.5 < contrast["mix"]["loudness.integratedLufs"] < 6.5
+    assert "track:Kick" in contrast["nodes"]
+
+    stored = asyncio.run(
+        execute.analyze_tree(
+            host,
+            validate_call(
+                "project.analyzeTree",
+                {"run": res["runId"], "cacheDir": str(tmp_path / "cache")},
+            )[0],
+            5000,
+        )
+    )
+    assert stored["stored"] is True
+    assert stored["sections"] == sections
+    assert stored["sectionContrast"] == res["sectionContrast"]
+    assert len(host.exports) == 1
+
+    _, plain = run(tmp_path, ReturnSectionHost(tmp_path), modes=["loudness"])
+    assert plain["fingerprint"] != res["fingerprint"]
+
+
+def test_sections_markers_uses_project_cue_markers_with_single_render_and_validates_bounds(tmp_path):
+    markers = [
+        {"ref": {"kind": "marker", "index": 0, "name": "Intro", "beat": 0}, "name": "Intro", "beat": 0},
+        {"ref": {"kind": "marker", "index": 1, "name": "Drop", "beat": 4}, "name": "Drop", "beat": 4},
+        {"ref": {"kind": "marker", "index": 2, "name": "Drop", "beat": 6}, "name": "Drop", "beat": 6},
+    ]
+    host = ReturnSectionHost(tmp_path, markers=markers)
+    _, res = run(tmp_path, host, modes=["loudness"], sections="markers")
+    assert len(host.exports) == 1
+    assert [s["name"] for s in res["sections"]] == ["Intro", "Drop", "Drop#2"]
+    assert [c["from"] for c in res["sectionContrast"]] == ["Intro", "Drop"]
+
+    params, _ = validate_call(
+        "project.analyzeTree",
+        {
+            "cacheDir": str(tmp_path / "cache"),
+            "modes": ["loudness"],
+            "sections": [{"name": "past", "start": 4, "end": 120}],
+        },
+    )
+    with pytest.raises(BridgeError, match="lies outside"):
+        asyncio.run(execute.analyze_tree(host, params, 5000))
+
+    for bad in (
+        {"sections": [{"name": "a", "start": 4, "end": 4}]},
+        {"sections": [{"name": "a", "start": 0, "end": 2}, {"name": "a", "start": 2, "end": 4}]},
+        {"start": 4, "end": 8, "sections": [{"name": "early", "start": 0, "end": 6}]},
+        {"start": 0, "end": 8, "sections": [{"name": "late", "start": 4, "end": 10}]},
+    ):
+        with pytest.raises(ValidationError):
+            validate_call("project.analyzeTree", bad)
+
+
+def test_sections_markers_normalizes_empty_long_names_and_rejects_over_cap_before_render(tmp_path):
+    long_name = "L" * 70
+    markers = [
+        {"ref": {"kind": "marker", "index": 0, "name": "   ", "beat": 0}, "name": "   ", "beat": 0},
+        {"ref": {"kind": "marker", "index": 1, "name": long_name, "beat": 2}, "name": long_name, "beat": 2},
+        {"ref": {"kind": "marker", "index": 2, "name": long_name, "beat": 4}, "name": long_name, "beat": 4},
+    ]
+    host = ReturnSectionHost(tmp_path, markers=markers)
+    _, res = run(tmp_path, host, modes=["loudness"], sections="markers")
+    names = [s["name"] for s in res["sections"]]
+    assert names[0] == "section-1"
+    assert all(1 <= len(n) <= 64 for n in names)
+    assert len(set(names)) == 3
+
+    too_many = [
+        {"ref": {"kind": "marker", "index": i, "name": f"M{i}", "beat": i * 0.05}, "name": f"M{i}", "beat": i * 0.05}
+        for i in range(130)
+    ]
+    crowded = ReturnSectionHost(tmp_path, markers=too_many)
+    with pytest.raises(BridgeError, match="at most 128"):
+        run(tmp_path, crowded, modes=["loudness"], sections="markers")
+    assert crowded.exports == []

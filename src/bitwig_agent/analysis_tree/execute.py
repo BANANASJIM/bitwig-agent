@@ -42,7 +42,7 @@ from bitwig_agent.audio import checks, offline
 from bitwig_agent.core import jobs
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
-from bitwig_agent.project_analysis.model import Song
+from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.base import Outcome
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
@@ -53,7 +53,7 @@ FILE_TYPE = "flac"
 BIT_DEPTH = 24
 TREE = "tree.json"
 RESULT = "result.json"
-HEAVY = ("metrics", "thresholds")  # per-node data of tree.json that the paged rows leave out
+HEAVY = ("metrics", "thresholds", "sectionMetrics")
 
 
 def finished_run(run: Path) -> bool:
@@ -310,9 +310,28 @@ async def measure_stems(
 async def measure(
     files: dict[str, Path], modes: list[str], measuring: dict[str, Any], project: Path
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """The envelopes of each file measured the same way in every mode."""
     requests = dict.fromkeys(modes, measuring)
     return await measure_stems({node_id: (path, requests) for node_id, path in files.items()}, project)
+
+
+async def measure_all(
+    files: dict[str, Path],
+    modes: list[str],
+    measuring: dict[str, Any],
+    section_measuring: dict[str, Any] | None,
+    project: Path,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]], int]:
+    if section_measuring is None:
+        envelopes, hits = await measure(files, modes, measuring, project)
+        return envelopes, {}, hits
+    requests = {
+        **dict.fromkeys(modes, measuring),
+        **{f"{mode}:sections": section_measuring for mode in modes},
+    }
+    combined, hits = await measure_stems({node_id: (path, requests) for node_id, path in files.items()}, project)
+    whole = {node_id: {mode: env[mode] for mode in modes} for node_id, env in combined.items()}
+    sectioned = {node_id: {mode: env[f"{mode}:sections"] for mode in modes} for node_id, env in combined.items()}
+    return whole, sectioned, hits
 
 
 def calibration(
@@ -351,6 +370,7 @@ def inherit(args: dict[str, Any], before: dict[str, Any]) -> dict[str, Any]:
         "tap": before["tap"],
         "tailBeats": before["span"]["tailBeats"],
         "prerollBeats": before["span"].get("prerollBeats", 0.0),
+        "includeReturns": before.get("includeReturns", False),
     }
     for key, value in fixed.items():
         if key in args and (sorted(args[key]) if key == "modes" else args[key]) != (
@@ -408,16 +428,20 @@ def comparison(
 
 @dataclass(frozen=True)
 class Stems:
-    """What a run rendered and measured: the file and envelopes of each node and, with calibrate, its noise."""
-
     files: dict[str, Path]
     envelopes: dict[str, dict[str, Any]]
     noise: dict[str, dict[str, Any]]
     thresholds: dict[str, dict[str, float]]
+    section_envelopes: dict[str, dict[str, Any]] | None = None
+    section_values: dict[str, dict[str, compare.Values]] | None = None
 
 
 def tree_rows(
-    nodes: Sequence[Node], stems: Stems, done: dict[str, Any], moved: dict[str, list[dict[str, Any]]]
+    nodes: Sequence[Node],
+    stems: Stems,
+    done: dict[str, Any],
+    moved: dict[str, list[dict[str, Any]]],
+    sections: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     children: dict[str, list[str]] = {}
     for n in nodes:
@@ -453,17 +477,70 @@ def tree_rows(
             row["thresholds"] = stems.thresholds[n.id]
         if "quiet" in done[n.id]:
             row["compare"] = {"quiet": done[n.id]["quiet"], "changed": len(moved[n.id])}
+        if sections is not None and stems.section_values is not None:
+            by_sec = stems.section_values.get(n.id, {})
+            row["sections"] = {
+                str(s["name"]): {"startBeat": s["start"], "endBeat": s["end"], "values": by_sec.get(str(s["name"]), {})}
+                for s in sections
+            }
+        if stems.section_envelopes is not None and n.id in stems.section_envelopes:
+            row["sectionMetrics"] = stems.section_envelopes[n.id]
         rows.append(row)
     return rows
 
 
-def classified(song: Song, args: dict[str, Any]) -> tuple[dict[str, classify.Role], dict[str, Classified]]:
-    members = classify.members(song)
+def classified(
+    song: Song, args: dict[str, Any], *, include_returns: bool = False
+) -> tuple[dict[str, classify.Role], dict[str, Classified]]:
+    members = classify.members(song, include_returns=include_returns)
     overrides = args.get("overrides", ())
     roles = classify.classify(members, {o["track"]["id"]: o["role"] for o in overrides if "role" in o})
     return roles, classify.drum_categories(
         members, roles, {o["track"]["id"]: o["category"] for o in overrides if "category" in o}
     )
+
+
+MAX_SECTION_NAME = 64
+MAX_TREE_SECTIONS = 128
+
+
+def _unique_section_name(raw: Any, index: int, used: set[str]) -> str:
+    base = str(raw).strip() or f"section-{index}"
+    name = base[:MAX_SECTION_NAME]
+    count = 1
+    while name in used:
+        count += 1
+        suffix = f"#{count}"
+        name = f"{base[: MAX_SECTION_NAME - len(suffix)]}{suffix}"
+    used.add(name)
+    return name
+
+
+def resolve_sections(song: Song, start: float, end: float, spec: Any) -> list[dict[str, Any]] | None:
+    if spec is None:
+        return None
+    if spec == "markers":
+        used: set[str] = set()
+        resolved = []
+        for idx, sec in enumerate(marker_sections(crop(song, start, end)), 1):
+            sec_start, sec_end = beats(sec)
+            resolved.append({"name": _unique_section_name(sec.name, idx, used), "start": sec_start, "end": sec_end})
+        if len(resolved) > MAX_TREE_SECTIONS:
+            raise bridge_error(
+                "invalid_params",
+                f'sections="markers" resolved {len(resolved)} sections; at most {MAX_TREE_SECTIONS} are supported.',
+            )
+        return resolved
+    resolved = []
+    for item in spec:
+        sec_start, sec_end = float(item["start"]), float(item["end"])
+        if sec_start < start or sec_end > end:
+            raise bridge_error(
+                "invalid_params",
+                f"section {item['name']!r} ({sec_start:g}..{sec_end:g}) lies outside start..end ({start:g}..{end:g}).",
+            )
+        resolved.append({"name": str(item["name"]), "start": sec_start, "end": sec_end})
+    return resolved
 
 
 def present(run: Path, args: dict[str, Any], stored: bool) -> dict[str, Any]:
@@ -544,7 +621,9 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     tail = float(args.get("tailBeats", song.meter.beat_of(2) - song.meter.beat_of(1)))
     preroll = float(args.get("prerollBeats", 0.0))
     render_start = max(0.0, start - preroll)
-    roles, categories = classified(song, args)
+    include_returns = bool(args.get("includeReturns", False))
+    resolved_sections = resolve_sections(song, start, end, args.get("sections"))
+    roles, categories = classified(song, args, include_returns=include_returns)
     only = frozenset(t["id"] for t in args["tracks"]) if "tracks" in args else None
     planned = plan.plan(song, roles, categories, (start, end), only)
 
@@ -556,7 +635,9 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     }
     name = None if held else (await host.call("status", {}, timeout_ms)).get("projectName") or "project"
     view_hash = (await song_view.handle(host, {}, timeout_ms))["source"]["viewHash"]
-    fingerprint = cache.fingerprint(song, start, end, tail, preroll, args.get("tap"), modes, measuring)
+    fingerprint = cache.fingerprint(
+        song, start, end, tail, preroll, args.get("tap"), modes, measuring, include_returns, resolved_sections
+    )
     if held is None:
         project = cache.project_dir(cache.root(args.get("cacheDir")), name or "project")
         project.mkdir(parents=True, exist_ok=True)
@@ -576,7 +657,18 @@ async def analyze(client: Any, args: dict[str, Any], timeout_ms: int, held: Pend
     job = Job(planned.nodes, (render_start, end + tail), args.get("tap", "post_fader"), timeout_ms)
     files, again = await render_all(host, job, run, held, bool(args.get("calibrate")))
     seen = Seen(
-        args, earlier, reference, song, planned, measuring, view_hash, fingerprint, (start, end, tail, preroll), held
+        args,
+        earlier,
+        reference,
+        song,
+        planned,
+        measuring,
+        view_hash,
+        fingerprint,
+        (start, end, tail, preroll),
+        held,
+        include_returns,
+        resolved_sections,
     )
     return await report(host, seen, job, (files, again), started)
 
@@ -593,6 +685,8 @@ class Seen:
     fingerprint: str
     span: tuple[float, float, float, float]
     held: Pending
+    include_returns: bool = False
+    sections: list[dict[str, Any]] | None = None
 
 
 def boundary_warnings(song: Song, planned: plan.Plan, start: float, preroll: float) -> list[str]:
@@ -621,8 +715,30 @@ async def report(
     files, again = renders
     modes = args.get("modes", DEFAULT_MODES)
     start, end, tail, preroll = seen.span
-    envelopes, hits = await measure(files, modes, measuring, project)
+    section_measuring = (
+        None
+        if seen.sections is None
+        else {
+            **tempo_args(song),
+            "offsetBeats": max(0.0, start - preroll),
+            "sections": [{"name": s["name"], "startBeat": s["start"], "endBeat": s["end"]} for s in seen.sections],
+        }
+    )
+    envelopes, section_envelopes, hits = await measure_all(files, modes, measuring, section_measuring, project)
     measured = {k: compare.measurements(v) for k, v in envelopes.items()}
+    section_values = (
+        {
+            node_id: {k: v for k, v in compare.measurements(env).values.items() if k is not None}
+            for node_id, env in section_envelopes.items()
+        }
+        if section_envelopes
+        else None
+    )
+    contrast = (
+        compare.section_contrast(seen.sections, section_values)
+        if seen.sections is not None and section_values is not None
+        else None
+    )
     noise: dict[str, dict[str, Any]] = {}
     thresholds: dict[str, dict[str, float]] = {}
     if again:
@@ -633,16 +749,19 @@ async def report(
             repeated.append({k: compare.measurements(v) for k, v in repeats.items()})
         noise, thresholds = calibration(files, again, measured, repeated)
     label = reference.source.label if reference is not None else "none"
-    stems = Stems(files, envelopes, noise, thresholds)
+    stems = Stems(files, envelopes, noise, thresholds, section_envelopes or None, section_values)
     sinces, exact = since_runs(earlier, stems, planned.nodes)
     done = {n.id: findings.node_result(n, measured[n.id], reference, label, sinces.get(n.id)) for n in planned.nodes}
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
     moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}
     changes = findings.rank_changes([row for rows in moved.values() for row in rows])
-    rows = tree_rows(planned.nodes, stems, done, moved)
+    rows = tree_rows(planned.nodes, stems, done, moved, seen.sections)
     span = {"start": start, "end": end, "tailBeats": tail, **({"prerollBeats": preroll} if preroll else {})}
     warnings = boundary_warnings(song, planned, start, preroll)
     tap = job.tap
+    section_fields: dict[str, Any] = (
+        {"sections": seen.sections, "sectionContrast": contrast} if seen.sections is not None else {}
+    )
     cache.write_atomic(
         run / TREE,
         json.dumps(
@@ -653,8 +772,10 @@ async def report(
                 "span": span,
                 "modes": modes,
                 "tap": tap,
+                "includeReturns": seen.include_returns,
                 "since": args.get("since"),
                 "reference": label,
+                **section_fields,
                 "nodes": rows,
             }
         ),
@@ -671,6 +792,7 @@ async def report(
                 "fingerprint": fingerprint,
                 "viewHash": view_hash,
                 "span": span,
+                **section_fields,
                 "summary": {
                     "nodes": len(planned.nodes),
                     "compared": sum(1 for n in planned.nodes if n.id in sinces or sum(done[n.id]["summary"].values())),

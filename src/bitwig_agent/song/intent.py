@@ -149,36 +149,102 @@ def device_ref(device: dict[str, Any], chain: list[dict[str, Any]]) -> str | int
     return name
 
 
-def sidechain_intent(chain: list[dict[str, Any]], ambiguous: set[str]) -> dict[str, Any] | None:
-    """The first device with a sidechain fed by a track, as the intent says it (one sidechain per track: the schema's)."""
+def level_intent(control: dict[str, Any]) -> dict[str, float] | float | None:
+    if control.get("db") is not None:
+        return {"db": float(control["db"])}
+    if control.get("value") is not None:
+        return float(control["value"])
+    return None
+
+
+def _send_match_count(sends: list[dict[str, Any]], key: str) -> int:
+    return sum(s.get("name") == key or (s.get("effectTrack") or {}).get("name") == key for s in sends)
+
+
+def sends_intent(sends: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out = []
+    for send in sends:
+        name = send.get("name")
+        if not isinstance(name, str) or not name or _send_match_count(sends, name) != 1:
+            continue
+        item: dict[str, Any] = {"name": name}
+        if (level := level_intent(send)) is not None:
+            item["level"] = level
+        if send.get("enabled") is not None:
+            item["enabled"] = bool(send["enabled"])
+        if send.get("preFader") is not None:
+            item["preFader"] = bool(send["preFader"])
+        if len(item) > 1:
+            out.append(item)
+    return out
+
+
+def sidechains_intent(chain: list[dict[str, Any]], ambiguous: set[str]) -> list[dict[str, Any]]:
+    seen_pairs: set[tuple[str, str]] = set()
+    out: list[dict[str, Any]] = []
     for device in chain:
         if isinstance(device["sidechains"], dict):
             continue
+        dev_name = str(device["name"])
         for component in device["sidechains"]:
             feeder = ((component.get("source") or {}).get("track") or {}).get("name")
-            if feeder is not None and feeder not in ambiguous:
-                return {"device": device["name"], "from": feeder}
+            if isinstance(feeder, str) and feeder not in ambiguous and (dev_name, feeder) not in seen_pairs:
+                seen_pairs.add((dev_name, feeder))
+                out.append({"device": dev_name, "from": feeder})
+    return out
+
+
+def send_ref(owner: dict[str, Any], sends: list[dict[str, Any]]) -> str | int:
+    name = owner.get("name")
+    if isinstance(name, str) and _send_match_count(sends, name) == 1:
+        return name
+    return int(owner["index"])
+
+
+def parameter_intent(
+    lane: dict[str, Any],
+    by_index: dict[int, dict[str, Any]],
+    chain: list[dict[str, Any]] | None,
+    sends: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    target = lane["target"] or {}
+    owner = target.get("owner") or {}
+    kind = owner.get("kind")
+    if kind == "device":
+        if chain is None:
+            return None
+        owner_index = owner.get("index")
+        device = by_index.get(owner_index) if isinstance(owner_index, int) else None
+        if device is None:
+            return None
+        return {"device": device_ref(device, chain), "name": lane["name"] or target["id"]}
+    if kind == "track" and target.get("id"):
+        return {"id": target["id"]}
+    if kind == "send" and target.get("id") and "index" in owner:
+        return {"send": send_ref(owner, sends), "id": target["id"]}
     return None
 
 
 def automation_intents(
-    lanes: list[dict[str, Any]], chain: list[dict[str, Any]], marked: dict[str, dict[str, Any]]
+    lanes: list[dict[str, Any]],
+    chain: list[dict[str, Any]] | None,
+    sends: list[dict[str, Any]],
+    marked: dict[str, dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Each readable lane of a device parameter, per section a cue marker starts: its direction and range."""
-    by_index = {d["index"]: d for d in chain}
+    by_index = {d["index"]: d for d in chain} if chain is not None else {}
     out = []
     for lane in lanes:
-        owner = (lane["target"] or {}).get("owner") or {}
-        device = by_index.get(owner.get("index")) if owner.get("kind") == "device" else None
-        if device is None or "unknown" in lane:
+        if "unknown" in lane:
             continue
-        name = lane["name"] or lane["target"]["id"]
+        param = parameter_intent(lane, by_index, chain, sends)
+        if param is None:
+            continue
         for row in lane["sections"]:
             bars = bar_range(marked[row["section"]]) if row["section"] in marked else None
             if bars is not None:
                 out.append(
                     {
-                        "parameter": {"device": device_ref(device, chain), "name": name},
+                        "parameter": param,
                         "bars": bars,
                         "direction": row["direction"],
                         "range": [row["min"], row["max"]],
@@ -188,8 +254,6 @@ def automation_intents(
 
 
 def mix_intents(view: dict[str, Any], ambiguous: set[str]) -> dict[str, Any]:
-    """The mix of each track the view read whole: its device names in order, the sidechain source and the automation
-    shape per section; a chain, lane or sidechain that is `unknown` is left out (absent means no expectation)."""
     marked = {s["name"]: s for s in view["sections"] if s["marker"] is not None}
     out: dict[str, Any] = {}
     for record in view["mix"]:
@@ -197,15 +261,26 @@ def mix_intents(view: dict[str, Any], ambiguous: set[str]) -> dict[str, Any]:
         if name in ambiguous:
             continue
         entry: dict[str, Any] = {}
-        if not isinstance(chain, dict):
-            if chain:
-                entry["devices"] = [{"name": d["name"]} for d in chain]
-            if sidechain := sidechain_intent(chain, ambiguous):
-                entry["sidechain"] = sidechain
-            if not isinstance(record["automation"], dict) and (
-                lanes := automation_intents(record["automation"], chain, marked)
-            ):
-                entry["automation"] = lanes
+        if isinstance(record.get("volume"), dict) and (vol := level_intent(record["volume"])) is not None:
+            entry["volume"] = vol
+        if isinstance(record.get("pan"), dict) and record["pan"].get("position") is not None:
+            entry["pan"] = record["pan"]["position"]
+        sends_list = record.get("sends") if isinstance(record.get("sends"), list) else []
+        if sends := sends_intent(sends_list):
+            entry["sends"] = sends
+        readable_chain = None if isinstance(chain, dict) else chain
+        if readable_chain is not None:
+            if readable_chain:
+                entry["devices"] = [{"name": d["name"]} for d in readable_chain]
+            sidechains = sidechains_intent(readable_chain, ambiguous)
+            if len(sidechains) == 1:
+                entry["sidechain"] = sidechains[0]
+            elif len(sidechains) > 1:
+                entry["sidechains"] = sidechains
+        if not isinstance(record["automation"], dict) and (
+            lanes := automation_intents(record["automation"], readable_chain, sends_list, marked)
+        ):
+            entry["automation"] = lanes
         if entry:
             out[name] = entry
     return out

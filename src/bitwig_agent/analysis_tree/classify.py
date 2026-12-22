@@ -19,29 +19,30 @@ from bitwig_agent.project_analysis.acquire import DRUM_DEVICE
 from bitwig_agent.project_analysis.metrics.roles import register
 from bitwig_agent.project_analysis.model import Song
 
-Source = Literal["override", "group", "routing", "device", "name", "notes"]
+Source = Literal["override", "group", "routing", "device", "name", "notes", "type"]
 
-BASS_BELOW = 48  # median pitch (MIDI) below which a monophonic track is bass
-LEAD_FROM = 60  # median pitch from which a monophonic track is a lead
-MONOPHONIC = 1.5  # polyphony up to this counts as one voice
-CHORDAL = 2.5  # polyphony from this counts as harmony
-GROUP = "Group"  # tracks.list type of a group
-TREE_TYPES = frozenset({"Instrument", "Audio", "Hybrid", GROUP})  # effect tracks and the master carry no role
+BASS_BELOW = 48
+LEAD_FROM = 60
+MONOPHONIC = 1.5
+CHORDAL = 2.5
+GROUP = "Group"
+EFFECT = "Effect"
+TREE_TYPES = frozenset({"Instrument", "Audio", "Hybrid", GROUP})
+RETURN_TYPES = TREE_TYPES | {EFFECT}
 
 
 @dataclass(frozen=True)
 class Member:
-    """One track or group of the tree, as the classification reads it."""
-
     id: str
     name: str
     group: bool = False
-    parent: str | None = None  # id of the containing group
-    feeds: str | None = None  # id of the track its output goes to
-    drums: bool = False  # a Drum Machine on the track, or drum notes
-    devices: tuple[str, ...] = ()  # root device names
+    parent: str | None = None
+    feeds: str | None = None
+    drums: bool = False
+    devices: tuple[str, ...] = ()
     median_pitch: int | None = None
     polyphony: float | None = None
+    effect: bool = False
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,8 @@ def classify(members: Iterable[Member], overrides: Mapping[str, str] | None = No
             out[m.id] = groups.get(m.id, UNCLASSIFIED)
         elif m.id in overrides:
             out[m.id] = Role(overrides[m.id], "high", "override")
+        elif m.effect:
+            out[m.id] = Role("fx", "high", "type")
         elif m.parent in groups:
             inherited = groups[m.parent]
             out[m.id] = Role(inherited.role, inherited.confidence, "group", inherited.group)
@@ -136,12 +139,12 @@ def drum_category(m: Member, override: str | None = None) -> Classified:
     return taxonomy.combine(evidence)
 
 
-def members(song: Song) -> list[Member]:
-    """The tree's members of a song read with devices (and notes): one per track and group, effects and master left out."""
+def members(song: Song, *, include_returns: bool = False) -> list[Member]:
+    allowed = RETURN_TYPES if include_returns else TREE_TYPES
     notes = {t.id: t for t in song.tracks}
     out = []
     for chain in song.chains or ():
-        if chain.type not in TREE_TYPES:
+        if chain.type not in allowed:
             continue
         track = notes.get(chain.ref["id"])
         entry = (chain.output or {}).get("entry") or {}
@@ -158,6 +161,7 @@ def members(song: Song) -> list[Member]:
                 names,
                 seen["medianPitch"] if seen else None,
                 seen["polyphony"] if seen else None,
+                chain.type == EFFECT,
             )
         )
     return out

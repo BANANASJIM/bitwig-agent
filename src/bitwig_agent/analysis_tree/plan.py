@@ -19,7 +19,7 @@ from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.project_analysis.model import Song
 
 MIX = "mix"
-Kind = Literal["mix", "group", "track"]
+Kind = Literal["mix", "group", "track", "return"]
 
 
 @dataclass(frozen=True)
@@ -80,21 +80,19 @@ def plan(
     span: tuple[float, float],
     only: frozenset[str] | None = None,
 ) -> Plan:
-    """The nodes in track-window order after the mix, for what plays in span (start, end in beats). only limits the
-    track stems to those track ids (groups and the mix are always planned when they play)."""
-    members = {m.id: m for m in classify.members(song)}
+    members = {m.id: m for m in classify.members(song, include_returns=True) if not m.effect or m.id in roles}
     refs = {c.ref["id"]: c.ref for c in song.chains or ()}
-    ids = unique((i, f"{'group' if m.group else 'track'}:{m.name}") for i, m in members.items())
+    ids = unique(
+        (i, f"{'group' if m.group else 'return' if m.effect else 'track'}:{m.name}") for i, m in members.items()
+    )
     muted = {r["ref"]["id"] for r in song.track_rows if r.get("mute")}
 
     def home(i: str) -> str | None:
-        """The group a member belongs to: the group its output feeds (a routed track is a member of that bus whatever
-        its role evidence or physical folder), else its physical parent."""
         fed = members[i].feeds
         return fed if fed in members and members[fed].group else members[i].parent
 
-    sounds = {t.id for t in song.tracks if t.sounding(*span)}
-    for i in list(sounds):  # a group plays when a track inside it (or routed into it) does
+    sounds = {t.id for t in song.tracks if t.sounding(*span)} | {i for i, m in members.items() if m.effect}
+    for i in list(sounds):
         at = home(i) if i in members else None
         while at is not None and at not in sounds:
             sounds.add(at)
@@ -115,7 +113,7 @@ def plan(
     nodes = [Node(MIX, "mix", "mix", None, None, level=MIX)]
     for i in kept:
         m = members[i]
-        kind: Kind = "group" if m.group else "track"
+        kind: Kind = "group" if m.group else "return" if m.effect else "track"
         nodes.append(
             Node(
                 ids[i],

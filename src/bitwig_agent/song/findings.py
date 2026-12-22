@@ -37,10 +37,19 @@ class Scope:
 
 
 @dataclass(frozen=True)
+class EnergyReadings:
+    sections: dict[tuple[str, float], float | None] = field(default_factory=dict)
+    resolution: float = 0.01
+    floor: float | None = None
+    error_reason: str | None = None
+
+
+@dataclass(frozen=True)
 class Reads:
     clips: dict[str, list[Region]] | None = None
     lanes: dict[str, Lane] = field(default_factory=dict)
     lookups: dict[str, Any] = field(default_factory=dict)
+    energy: EnergyReadings | None = None
 
 
 @dataclass

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from bitwig_agent.analysis.pitch import FLAT_NAMES, MODES, parse_key, pitch_class
-from bitwig_agent.song import chords, diff_mix, diff_notes, suggest
+from bitwig_agent.song import chords, diff_energy, diff_mix, diff_notes, suggest
 from bitwig_agent.song.constants import GRID_LEVEL, MIX_LEVEL, NOTES_LEVEL, SONG_LEVEL
 from bitwig_agent.song.findings import Context, Reads, Scope, bars_of, finding, narrowest, within
 
@@ -248,12 +248,15 @@ def levels_of(c: Context) -> None:
         diff_notes.note_findings(c)
     if MIX_LEVEL in c.scope.levels:
         diff_mix.mix_findings(c)
+    if "energy" in c.intent and c.scope.tracks is None and c.reads.energy is not None:
+        diff_energy.energy_findings(c)
 
 
 def summarize(found: list[dict[str, Any]], view: dict[str, Any], skipped: list[str]) -> dict[str, Any]:
     by_level: dict[str, dict[str, int]] = {}
     for f in found:
-        row = by_level.setdefault(f"L{f['level']}", {})
+        label = diff_energy.LABEL if f["level"] == diff_energy.LEVEL else f"L{f['level']}"
+        row = by_level.setdefault(label, {})
         row[f["kind"]] = row.get(f["kind"], 0) + 1
     kinds = Counter(f["kind"] for f in found)
     return {
@@ -270,16 +273,25 @@ def summarize(found: list[dict[str, Any]], view: dict[str, Any], skipped: list[s
 def diff(
     intent: dict[str, Any],
     view: dict[str, Any],
-    scope: Scope = Scope(),  # noqa: B008 - frozen
+    scope: Scope | None = None,
     reads: Reads | None = None,
 ) -> tuple[dict[str, Any], set[str]]:
     """The findings of the intent against the view, in a stable order, with the summary, and the lookups (see
     `Reads.lookups`) the suggestions asked for that `reads` did not hold. Pure."""
-    c = Context(intent, view, scope, reads or Reads())
+    active_scope = scope or Scope()
+    active_reads = reads or Reads()
+    c = Context(intent, view, active_scope, active_reads)
     name_findings(c)
     levels_of(c)
     found = sorted(c.found.values(), key=lambda f: (f["level"], -(2**31) if f["bar"] is None else f["bar"], f["id"]))
     left_out: list[str] = [
-        k for k in ("mix", "energy") if k in intent and (k == "energy" or MIX_LEVEL not in scope.levels)
+        k
+        for k in ("mix", "energy")
+        if k in intent
+        and (
+            (active_scope.tracks is not None or active_reads.energy is None)
+            if k == "energy"
+            else MIX_LEVEL not in active_scope.levels
+        )
     ]
     return {"summary": summarize(found, view, left_out), "findings": found}, c.wanted
