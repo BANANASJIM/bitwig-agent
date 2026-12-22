@@ -77,7 +77,7 @@ When editing, tell apart a clip's playback window, its audio event and the sourc
 
 1. **Which lane?** In 6.0 the flying lane can follow the last touched parameter. Read the device and parameter label before drawing; another visible lane does not mean the first curve vanished.
 2. **What follows a structural edit?** Global Automation Behavior (`0`) switches Follow and Lock. A lane overrides it with Use editor setting, Always follow, Never follow or Arranger lock. Check which lanes a move, duplicate or resize will carry. Free Time lets an automation clip's timing diverge from its parent. These settings govern editing relationships only, not whether automation plays or records.
-3. **Who controls the parameter now?** Moving an automated parameter by hand overrides playback until Restore Automation Control (`R` in 6.0). That is not Undo, and the global button restores every overridden parameter.
+3. **Who controls the parameter now?** Moving an automated parameter by hand overrides playback until Restore Automation Control (`R` in 6.0, or via the API: check `automationOverrideActive` in `transport get` / `context get` and clear with `transport set --resetAutomationOverrides=true`). That is not Undo, and the global reset restores every overridden parameter.
 
 6.0 has one Automation Write control for both sequencers, and recording note or audio clips can capture automation (a preference on by default for both), so check it before a performance or tweak. Launcher automation clips launch with their parent but can also be triggered on their own, and a track stop applies to automation lanes too: the audible note loop does not describe every automation loop.
 
