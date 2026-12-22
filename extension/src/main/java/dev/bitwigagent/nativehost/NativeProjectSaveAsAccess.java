@@ -121,7 +121,7 @@ public final class NativeProjectSaveAsAccess implements ProjectModule.SaveAsAcce
         a.documentThread();
         Object project = windows.resolve(projectProxy).project;
         String path = (String) a.invoke(filePath(), project);
-        return path.isEmpty() ? null : Path.of(path);
+        return path == null || path.isEmpty() ? null : Path.of(path);
     }
 
     /** The project's file path getter, bound on first use. */

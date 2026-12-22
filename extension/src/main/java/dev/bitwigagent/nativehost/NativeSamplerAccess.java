@@ -82,10 +82,9 @@ final class NativeSamplerAccess implements SamplerModule.Access {
             SlicingSettings.Mode.PITCH, "PITCH",
             SlicingSettings.Mode.MANUAL, "MANUAL");
 
-    /** A sliced resource's slicing settings and slices. */
-    private static final class Slices {
+    static final class Slices {
         final Method list, mode, divisions, onsetSensitivity, rangeStart, rangeEnd;
-        final Method start, end, manual;
+        final Method start, end, manual, key;
         final Map<Object, SlicingSettings.Mode> modes = new IdentityHashMap<>();
         final Map<SlicingSettings.Mode, Object> modeConstants = new EnumMap<>(SlicingSettings.Mode.class);
 
@@ -100,6 +99,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
             start = a.exactMethod("sample.slice.start", double.class, false);
             end = a.exactMethod("sample.slice.end", double.class, false);
             manual = a.exactMethod("sample.sliceBase.manual", boolean.class, false);
+            key = a.exactMethod("sample.sliced.sliceKey", int.class, false, a.type("sample.sliceItem"));
             Map<String, Object> constants = NativeHost.constants(modeType, MODES.values());
             for (Map.Entry<SlicingSettings.Mode, String> each : MODES.entrySet()) {
                 modes.put(constants.get(each.getValue()), each.getKey());
@@ -261,7 +261,7 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         }
     }
 
-    private Slices slices() {
+    Slices slices() {
         return slices.get(() -> new Slices(a));
     }
 
@@ -330,6 +330,11 @@ final class NativeSamplerAccess implements SamplerModule.Access {
         Slices b = slices();
         return new SamplerModule.Slice((Double) a.invoke(b.start, slice), (Double) a.invoke(b.end, slice), (Boolean)
                 a.invoke(b.manual, slice));
+    }
+
+    @Override
+    public int sliceKey(Object sliced, Object slice) {
+        return (Integer) a.invoke(slices().key, sliced, slice);
     }
 
     @Override

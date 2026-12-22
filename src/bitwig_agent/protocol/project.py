@@ -145,7 +145,7 @@ class StatusDetailArgs(StatusArgs):
 
 STATUS_DESCRIPTION = (
     "Observe project/transport state, not proof of audio or persistence. projectModified: true = unsaved changes, null = unobserved (treat as unsaved). dialogOpen: true when Bitwig shows a modal dialog, then dialog {title, message, buttons} and projectReady=false (projectReadyReason modal_dialog): project writes are refused dialog_open until it is answered (dialog.answer, or the user); null = this host cannot tell (no native binding). The Dashboard can be open when dialogOpen is false. detail=full adds the implemented methods by domain, windows, units and binding availability. "
-    "Also returns hostVersion, apiVersion, projectName, engineActive, playing, the two window capacities, instance {pid, parentPid, display, waylandDisplay} (which Bitwig process answered), "
+    "Also returns hostVersion, apiVersion, projectName, projectFile (absolute .bwproject path or null), projectBinding (file, untitled, or unknown when native access is unavailable or the project is not yet bound), engineActive, playing, the two window capacities, instance {pid, parentPid, display, waylandDisplay} (which Bitwig process answered), "
     "extension {version, build}, holds [{id, ackable, description}]; a gate-open host adds nativeVersion and nativeJarSha256. "
     "The client adds extensionMismatch when extension and client versions differ (the call still succeeds), supportedBitwig and bitwigSupport {version, tier: maintained|best-effort|untested|none, note, next?}. "
     "projectReady (true/false/null) with projectReadyReason and projectChangedMsAgo is a heuristic, there is no project-loaded event: null = project name not yet observed (blocks nothing); false = project changed within the last 3 s "
