@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 
 - `song.diff` evaluates `intent.energy` section loudness differences when given `audioPath` (with optional `offsetBeats`) or a finished `project.analyzeTree` `analyzeTreeRun` (with optional `cacheDir`), removing `"energy"` from `summary.notCompared` while preserving existing behavior when no audio source is supplied; `IntentMix` and `song.view format=intent` now cover track `volume`, `pan`, `sends`, track-owned and send-owned automation targets in `IntentParameter`, and multiple `sidechains` per track; `project.analyzeTree` adds optional `includeReturns` (to include Effect/Return tracks with role `fx`) and single-render multi-section `sections` (`"markers"` or explicit `[{name, start, end}]` spans) returning per-section stem measurements and `sectionContrast` from one host render (#446).
@@ -419,7 +421,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.10.0
 [0.9.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.9.0
 [0.8.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.8.0
 [0.7.1]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1
