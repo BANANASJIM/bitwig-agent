@@ -188,3 +188,13 @@ def test_members_read_groups_routing_devices_and_register_from_a_song():
     assert got["audio"].feeds is None
     assert got["audio"].median_pitch is None
     assert classify.classify(got.values())["dm"] == Role("drums", "medium", "device")
+
+    with_returns = {m.id: m for m in classify.members(song, include_returns=True)}
+    assert "ret" in with_returns
+    assert with_returns["ret"].effect is True
+    assert "mst" not in with_returns
+    roles_ret = classify.classify(with_returns.values())
+    assert roles_ret["ret"] == Role("fx", "high", "type")
+    assert classify.classify(with_returns.values(), overrides={"ret": "harmony"})["ret"] == Role(
+        "harmony", "high", "override"
+    )

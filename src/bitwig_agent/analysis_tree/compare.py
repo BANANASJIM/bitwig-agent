@@ -10,6 +10,7 @@ knows a genre.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -328,4 +329,21 @@ def evaluate(runs: Runs, ranges: Mapping[str, Stat], where: Where, limit: int = 
             if c["verdict"] not in QUIET and (s, f) not in outside
         ]
         out["quiet"] = {v: sum(c["verdict"] == v for c in moved.values()) for v in QUIET}
+    return out
+
+
+def section_contrast(
+    sections: Sequence[Mapping[str, Any]],
+    per_node: Mapping[str, Mapping[str, Values]],
+) -> list[dict[str, Any]]:
+    out = []
+    for before, after in itertools.pairwise(sections):
+        first_name, second_name = str(before["name"]), str(after["name"])
+        nodes: dict[str, dict[str, float]] = {}
+        for node_id, by_section in per_node.items():
+            va, vb = by_section.get(first_name, {}), by_section.get(second_name, {})
+            deltas = {field: round(vb[field] - va[field], 4) for field in va if field in vb}
+            if deltas:
+                nodes[node_id] = deltas
+        out.append({"from": first_name, "to": second_name, "mix": nodes.get("mix", {}), "nodes": nodes})
     return out

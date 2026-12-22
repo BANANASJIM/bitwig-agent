@@ -10,7 +10,7 @@ from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.protocol.song import DEFAULT_FINDINGS
-from bitwig_agent.song import diff, view
+from bitwig_agent.song import diff, diff_energy, view
 from bitwig_agent.song.chords import ChordError
 from bitwig_agent.song.constants import GRID_LEVEL, LEVELS, MIX_LEVEL, NOTES_LEVEL
 from bitwig_agent.song.findings import Reads, Scope
@@ -121,6 +121,11 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     intent = args["intent"]
     levels = sorted(set(args.get("levels", LEVELS)))
     view_for = view_args(intent, args, levels)
+    audio_source: tuple[str, float, float | None] | None = None
+    if "audioPath" in args:
+        audio_source = (args["audioPath"], float(args.get("offsetBeats", 0.0)), None)
+    elif "analyzeTreeRun" in args:
+        audio_source = diff_energy.resolve_analyze_tree_run(args["analyzeTreeRun"], args.get("cacheDir"))
     if "viewFile" in args:
         seen = await load_view_file(args["viewFile"], view_for)
         reads = Reads()
@@ -144,6 +149,11 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         view.parse_bars(args["bars"]) if "bars" in args else None,
         frozenset(args["tracks"]) if "tracks" in args else None,
     )
+    if audio_source is not None and "energy" in intent and scope.tracks is None:
+        needed = {name for entry in intent["energy"] for name in (entry["section"], entry["vsSection"])}
+        path, offset, floor = audio_source
+        energy_readings = await diff_energy.measure_sections(seen, path, offset, needed, floor)
+        reads = replace(reads, energy=energy_readings)
     lookups: dict[str, Any] = {}
     try:
         done, wanted = diff.diff(intent, seen, scope, reads)

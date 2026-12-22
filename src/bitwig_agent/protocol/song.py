@@ -6,16 +6,19 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 
+from bitwig_agent.protocol.analysis import RUN_ID
 from bitwig_agent.protocol.annotations import READ
-from bitwig_agent.protocol.audio import wav_path
+from bitwig_agent.protocol.audio import audio_path, wav_path
 from bitwig_agent.protocol.base import (
     SNAPSHOT_FILE_DESCRIPTION,
     LocalPath,
+    Nonempty,
     StatusArgs,
     StrictModel,
     ToolSpec,
     long_timeout,
     omitted,
+    validate_local_path,
 )
 from bitwig_agent.protocol.sections import Beat
 
@@ -105,7 +108,7 @@ SONG_VIEW_DESCRIPTION = (
     "edited meanwhile can tear the view, so compare viewHash before and after when it matters. format=text is the "
     "read-only text view; it is never input, write with the refs in the JSON. format=intent is the view as an intent "
     "document (help song.intent), for what the level shows: the song map, at level 1 the layers and chords, at level 2 the exact notes, at level 3 the "
-    "device names, the sidechain source and the automation shape of each device parameter. "
+    "mixer volume, pan and sends, device names, sidechain sources and automation shapes (device, track and send parameters). "
     "Details. Bar 1 starts at originBeat with one meter (the first time signature of the transport lane; changes are listed under source.unknown). "
     "Layers: a track sounds by its notes (instrument track) or its clips; silent bars before bar 1 (a lead-in) are left out; bars past the song are clamped (barRange {from, to, songBars [first, last bar of the song], clamped}) and tracks narrows only the layers, not chords and onsets. "
     "Notes: a note belongs to the bar it starts in, beat 0-based from that bar's start, pitch MIDI with 60 = C4 in text (Bitwig's UI shows C3), contentBeat is the beat inside the clip content that notes.set addresses; a fix in looped content changes every pass and a fix in an aliased clip other clips too; a clip whose notes.get failed is listed in its track's unknown, never as no notes; text view lines are |bar| pitch@beat:duration with !velocity unless 100, ?chance, ~spread, beats counted from 1. "
@@ -139,6 +142,7 @@ INTENT_VERSION = 1
 BAR_KEY = re.compile(r"^-?\d{1,5}(-\d{1,5})?$")
 PITCH_NAME = re.compile(r"^[A-G](#|b)?-?\d$")
 KEY_SPEC = re.compile(r"^[A-G](#|b)?:[a-z_]+$")
+DB_STRING = re.compile(r"^[ \t]*(?:[+-]?\d+(?:\.\d+)?|-[ \t]*(?:inf|∞))[ \t]*dB[ \t]*$", re.IGNORECASE)
 SECTION_BARS = BAR_KEY
 MAX_INTENT_ENTRIES = 4096
 
@@ -245,10 +249,55 @@ class IntentNotes(StrictModel):
     )
 
 
+class IntentLevel(StrictModel):
+    db: float | None = omitted(ge=-120, le=24, description="Target level in dB.")
+    value: float | None = omitted(ge=0, le=1, description="Target normalized level 0..1.")
+
+    @model_validator(mode="after")
+    def validate_unit(self) -> Self:
+        if (self.db is None) == (self.value is None):
+            raise ValueError("give db or value, not both")
+        return self
+
+
+LevelTarget = Annotated[float, Field(ge=-120, le=24)] | Annotated[str, Field(pattern=DB_STRING.pattern)] | IntentLevel
+
+
+class IntentSend(StrictModel):
+    name: Nonempty | None = omitted(description="Send name or destination effect track name.")
+    target: Nonempty | None = omitted(description="Destination effect track name.")
+    level: LevelTarget | None = omitted(
+        description="Send level: normalized 0..1, dB (<0 or >1), '-12 dB'/'-inf dB', or {db|value}."
+    )
+    enabled: bool | None = omitted(description="Whether the send is enabled.")
+    preFader: bool | None = omitted(description="Whether the send is pre-fader.")
+
+    @model_validator(mode="after")
+    def validate_send(self) -> Self:
+        if (self.name is None) == (self.target is None):
+            raise ValueError("give name or target on a send, not both")
+        if self.level is None and self.enabled is None and self.preFader is None:
+            raise ValueError("a send needs level, enabled or preFader")
+        return self
+
+
 class IntentParameter(StrictModel):
-    device: str | int = Field(description="A device by name or chain position.")
+    device: str | int | None = omitted(
+        description="A device by name or chain position; omit for track-owned or send parameters."
+    )
+    send: str | int | None = omitted(
+        description="A send by name, destination effect track name, or index for send-level automation."
+    )
     name: str | None = omitted(max_length=256, description="The parameter name.")
     id: str | None = omitted(max_length=256, description="The parameter id.")
+
+    @model_validator(mode="after")
+    def validate_owner(self) -> Self:
+        if self.device is not None and self.send is not None:
+            raise ValueError("give device or send, not both")
+        if self.device is None and self.send is None and self.name is None and self.id is None:
+            raise ValueError("a track parameter needs name or id")
+        return self
 
 
 class IntentAutomation(IntentModel):
@@ -275,11 +324,31 @@ class IntentSidechain(StrictModel):
 
 
 class IntentMix(IntentModel):
+    volume: LevelTarget | None = omitted(
+        description="Track fader level: normalized 0..1, dB (<0 or >1), '-6 dB'/'-inf dB', or {db|value}."
+    )
+    pan: Annotated[float, Field(ge=-1, le=1)] | None = omitted(
+        description="Track pan position: -1 (left) .. 0 (centre) .. 1 (right)."
+    )
+    sends: dict[TrackName, LevelTarget] | Annotated[list[IntentSend], Field(max_length=MAX_INTENT_ENTRIES)] | None = (
+        omitted(description="Track sends: {name: level} or [{name|target, level?, enabled?, preFader?}].")
+    )
     devices: Annotated[list[IntentDevice], Field(max_length=MAX_INTENT_ENTRIES)] = omitted(
         description="An ordered subsequence of the chain."
     )
     automation: Annotated[list[IntentAutomation], Field(max_length=MAX_INTENT_ENTRIES)] = omitted()
-    sidechain: IntentSidechain | None = omitted()
+    sidechain: IntentSidechain | None = omitted(
+        description="Single sidechain expectation; mutually exclusive with sidechains."
+    )
+    sidechains: Annotated[list[IntentSidechain], Field(min_length=1, max_length=MAX_INTENT_ENTRIES)] = omitted(
+        description="Multiple sidechain expectations on this track; mutually exclusive with sidechain."
+    )
+
+    @model_validator(mode="after")
+    def validate_sidechains(self) -> Self:
+        if self.sidechain is not None and self.sidechains is not None:
+            raise ValueError("give sidechain or sidechains, not both")
+        return self
 
 
 class IntentEnergy(IntentModel):
@@ -298,6 +367,8 @@ class IntentTolerance(StrictModel):
     durationBeats: float | None = omitted(ge=0, le=16)
     velocity: int | None = omitted(ge=0, le=127)
     parameter: float | None = omitted(ge=0, le=1)
+    levelDb: float | None = omitted(ge=0, le=48)
+    pan: float | None = omitted(ge=0, le=2)
 
 
 class IntentTruncated(StrictModel):
@@ -322,7 +393,7 @@ class Intent(StrictModel):
     )
     mix: dict[TrackName, IntentMix] = omitted(max_length=MAX_INTENT_ENTRIES, description="Level 3, by track name.")
     energy: Annotated[list[IntentEnergy], Field(max_length=MAX_INTENT_ENTRIES)] = omitted(
-        description="Needs a render: relative loudness between sections."
+        description="Relative integrated loudness between sections in LU; compared when song.diff receives audioPath or analyzeTreeRun."
     )
     tolerance: IntentTolerance | None = omitted(description="Defaults for this document; the code holds none.")
     truncated: IntentTruncated | None = omitted(
@@ -343,10 +414,10 @@ INTENT_HELP = (
     "records with beat 0-based from the bar start; pitch is a MIDI number or a name where 60 is C4 (Bitwig's UI "
     "shows 60 as C3). An exact bar is the track's complete note list for that bar; rules (scale, range, "
     "onsetsPerBar, grid, operators) say what a generative build must satisfy instead of notes. Any target may "
-    "carry a source, echoed by the diff. mix, by track name: devices (names, an ordered subsequence of the root "
-    "chain), sidechain ({device, from}: the track that feeds it) and automation ({parameter: {device: name or chain "
-    "position, name or id}, bars, direction rise|fall|flat, range [lowest, highest] normalized}: the lane's first and "
-    "last value give the direction, its lowest and highest the range, within tolerance.parameter). song.view format=intent emits the open project as such a document, to "
+    "carry a source, echoed by the diff. mix, by track name: volume (normalized 0..1, dB, '-6 dB' or {db|value}), "
+    "pan (-1..1), sends ({name: level} or [{name|target, level?, enabled?, preFader?}]), devices (names, an ordered subsequence of the root "
+    "chain), sidechain ({device, from}) or sidechains ([{device, from}]), and automation ({parameter: {device or send or track id/name, name or id}, bars, direction rise|fall|flat, range [lowest, highest] normalized}: the lane's first and "
+    "last value give the direction, its lowest and highest the range, within tolerance.parameter). energy ([{section, vsSection, deltaLu: [low, high]}]) compares section integrated LUFS differences when song.diff receives audioPath or analyzeTreeRun. song.view format=intent emits the open project as such a document, to "
     "lock what is good. Example: "
     + json.dumps(INTENT_EXAMPLE, separators=(",", ":"))
     + " JSON schema: "
@@ -364,8 +435,7 @@ class SongDiffArgs(StatusArgs):
     intent: Intent = Field(description="The intent document (help song.intent); the CLI takes --intent @intent.json.")
     levels: Annotated[list[Literal[0, 1, 2, 3]], Field(min_length=1, max_length=4)] = omitted(
         description="Which levels to compare (default [0, 1, 2, 3]): 0 the song map, 1 the bar grid (layers, chords), "
-        "2 the notes, 3 the mix (devices, sidechain, automation). energy is not compared yet and is listed under "
-        "summary.notCompared."
+        "2 the notes, 3 the mix (volume, pan, sends, devices, sidechains, automation). energy is compared when audioPath or analyzeTreeRun is passed and tracks is not set, else listed under summary.notCompared."
     )
     bars: str | BarSpan = omitted(
         description='Only findings in these song bars: "33-48", "7" or {from, to} (bar 1 starts at originBeat).'
@@ -383,16 +453,45 @@ class SongDiffArgs(StatusArgs):
         description="A saved song.view JSON result to compare against instead of the open project: no host is needed. "
         "Mutually exclusive with file."
     )
+    audioPath: Nonempty = omitted(
+        description="Absolute .wav/.flac master render for intent.energy section loudness comparisons. Mutually exclusive with analyzeTreeRun."
+    )
+    offsetBeats: Beat = omitted(
+        description="Project beat at second 0 of audioPath (default 0). Applies only with audioPath."
+    )
+    analyzeTreeRun: Annotated[str, Field(pattern=RUN_ID)] = omitted(
+        description="A finished project.analyzeTree runId whose rendered master stem supplies intent.energy section loudness measurements. Mutually exclusive with audioPath."
+    )
+    cacheDir: Nonempty = omitted(
+        description="Absolute analyze-tree cache directory for analyzeTreeRun (default $XDG_CACHE_HOME/bitwig-agent/analyze-tree)."
+    )
 
     @field_validator("bars")
     @classmethod
     def validate_bars(cls, value: str | BarSpan) -> str | BarSpan:
         return check_bars(value)
 
+    @field_validator("audioPath")
+    @classmethod
+    def validate_audio_path(cls, value: str) -> str:
+        return audio_path(value)
+
+    @field_validator("cacheDir")
+    @classmethod
+    def validate_cache_dir(cls, value: str) -> str:
+        validate_local_path(value)
+        return value
+
     @model_validator(mode="after")
     def validate_sources(self) -> Self:
         if self.file is not None and self.viewFile is not None:
             raise ValueError("file and viewFile are mutually exclusive")
+        if self.audioPath is not None and self.analyzeTreeRun is not None:
+            raise ValueError("audioPath and analyzeTreeRun are mutually exclusive")
+        if self.cacheDir is not None and self.analyzeTreeRun is None:
+            raise ValueError("cacheDir requires analyzeTreeRun")
+        if self.offsetBeats is not None and self.analyzeTreeRun is not None:
+            raise ValueError("offsetBeats applies only to audioPath")
         return self
 
 
@@ -406,10 +505,10 @@ SONG_DIFF_DESCRIPTION = (
     "symbol's tones contained in the bar's chord tones and the same bass, from project.harmony), notes.exact (the "
     "track's complete note list in a bar: a note matches on channel, pitch and an onset within tolerance.onsetBeats, "
     "then duration and, when given, velocity within their tolerances; the rest is missing or extra) and notes.rules "
-    "(scale, range, onsetsPerBar, grid, operators), mix.devices (an ordered subsequence of the root chain by name), "
-    "mix.sidechain (the named device has a sidechain fed by the track) and mix.automation (a device parameter's "
+    "(scale, range, onsetsPerBar, grid, operators), mix.volume (dB or normalized float, within tolerance.levelDb or tolerance.parameter), mix.pan (-1..1, within tolerance.pan), mix.sends (level, enabled, preFader), mix.devices (an ordered subsequence of the root chain by name), "
+    "mix.sidechain / mix.sidechains (the named device has a sidechain fed by the track), mix.automation (a device, track or send parameter's "
     "lane over the bars: direction by its first and last value, range by its lowest and highest, within "
-    "tolerance.parameter; no lane or no points is missing). A document with no tolerance compares exactly: the code holds "
+    "tolerance.parameter; no lane or no points is missing) and energy (relative integrated LUFS between sections when audioPath or analyzeTreeRun is given). A document with no tolerance compares exactly: the code holds "
     "no defaults. Findings: {id, level, kind, path, bar, expected, actual, tolerance, source, refs, suggestion}, "
     "kind one of missing, extra, different, unknown (the actual could not be read: never a pass, never a failure, "
     "never a suggestion, never retried) or ambiguous (two tracks share a name: refs of both, never a guess). A rule "
@@ -422,7 +521,7 @@ SONG_DIFF_DESCRIPTION = (
     "findings (ordered by level, bar, id; paged by limit and offset with truncated {shown, total, nextOffset}) and "
     "the view's source. After applying suggestions, run song.diff again: the loop is closed when it has no findings "
     "left or the rest are intent questions. "
-    "Details. bars and tracks only narrow which findings are reported; energy is not compared yet and a mix left out of levels is not compared (both under summary.notCompared); a mix raises the view to level 3; originBeat defaults to the intent's timeline.originBeat, else 0. "
+    "Details. bars and tracks only narrow which findings are reported; energy is compared when audioPath or analyzeTreeRun is supplied without a tracks filter (else listed under summary.notCompared) and a mix left out of levels is listed under summary.notCompared; a mix raises the view to level 3; originBeat defaults to the intent's timeline.originBeat, else 0. "
     "Comparators: a section after the song's end is unknown (the view lists only sections inside the song); tracks match by name (a name no track has is one missing finding L0.track.<name>, a name two tracks share one ambiguous finding with candidates; neither is compared further); mix.devices: a missing name is missing, one not after the device matched before it is different, extra devices are allowed; mix.sidechain: no device of that name is missing, a source set to another track is different; mix.automation compares the lane's value at the start and end of the bars (rise/fall beyond tolerance.parameter, else flat) and its lowest and highest, at the metric's four decimals; no lane or a lane without points is missing, a lane the view could not shape is unknown; flats are written Bb, Dm/F; note onsets are paired by an optimal assignment per pitch and channel. Where intent entries overlap (exact notes and rules alike) a named track beats \"*\", then the narrower bar key wins. Without a tolerance the comparison is exact to float noise; bpm is the one fixed rule (0.01). "
     "Findings also carry the comparator's fields (missing/extra names for layers, rule for rules, reason for unknown, provenance, suggestionNote, suggestedBy); source echoes the intent target's. A clip that could not be read whole (notes.get incomplete, partialClips, or failed) makes the notes, layers and chords of the bars it overlaps unknown. "
     "Suggestions are built only from refs and values read in this call and nothing is sent: the calls are project.key.set, markers.insert (markers.delete first for a marker at the wrong bar; not at a beat where another section already starts), notes.set (addressed by clip ref and content beat; a range with pitches and no notes deletes an extra note; chance/velocitySpread null clears an operator), clips.insert (one clip for a bar no clip lies under, carried by the first missing note of the bar; the others say suggestedBy) and, at level 3, devices.insert (after the device matched before it or at start, with the one devices.catalog row named exactly so), devices.sidechain.set (the one writable sidechain component, expect the current source, source kind kept when the component accepts it, else the first of post_fader, pre_fader, track_notes it accepts) and automation.points.set (a linear point at the first bar and a hold point a tick before the next bar line, replacing the points in range, expect.pointsHash of the lane; a missing lane is addressed by its parameters.list ref). There is none for a missing track, layer, chord or a rule other than operators, nor for a note whose clip holds no note in that bar. A suggestion is withheld, with suggestionNote, when it cannot be made well-formed, when the edited clip's content equals another clip's (aliasCandidates; fix by clips.transform makeUnique and diff again), when a delete would take another note (another channel, or muted) at the same beat and pitch, when a note or longer duration would cross the end of a loop pass, and at level 3 for a device inserted after one that is missing too or into a full 16-device window, a catalog or parameter list that does not name exactly one row, a lane with automation clips, a missing range, a flat direction over a range spanning values, a sidechain component not writable or ambiguous, and a track that would feed itself. A note is placed through the clip's play start and loop passes, and affects lists every bar that content sounds in. "

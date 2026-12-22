@@ -100,6 +100,18 @@ class TreeOverride(StrictModel):
 RUN_ID = r"^\d{8}T\d{12}Z-[0-9a-f]{8}$"
 
 
+class TreeSection(StrictModel):
+    name: Annotated[str, Field(min_length=1, max_length=64)]
+    start: Beat = Field(description="Section start in beats.")
+    end: Beat = Field(description="Section end in beats.")
+
+    @model_validator(mode="after")
+    def validate_order(self) -> Self:
+        if self.end <= self.start:
+            raise ValueError(f"section {self.name!r}: end must be after start")
+        return self
+
+
 class ProjectAnalyzeTreeArgs(StrictModel):
     timeoutMs: int = long_timeout(RENDER_TIMEOUT_MS, RENDER_TIMEOUT_MS)
     start: Beat = omitted(description="Span start in beats (default: the start of the song).")
@@ -124,6 +136,12 @@ class ProjectAnalyzeTreeArgs(StrictModel):
     )
     overrides: Annotated[list[TreeOverride], Field(min_length=1, max_length=MAX_OVERRIDES)] = omitted(
         description="Roles and drum categories you know, in place of the group, name and note evidence."
+    )
+    includeReturns: bool = omitted(
+        description="Include Effect/Return tracks in the planned tree (role fx, default false)."
+    )
+    sections: Literal["markers"] | Annotated[list[TreeSection], Field(min_length=1, max_length=128)] = omitted(
+        description='Measure multiple sections from the single render pass: "markers" uses project cue markers inside start..end, or pass [{name, start, end}] beat spans within start..end.'
     )
     tap: Literal["post_fader", "pre_fader"] = omitted(description="Export tap (default post_fader).")
     calibrate: bool = omitted(
@@ -162,9 +180,16 @@ class ProjectAnalyzeTreeArgs(StrictModel):
             raise ValueError(f"run pages a stored run; {sorted(extra)} start a new analysis")
         if self.start is not None and self.end is not None and self.end <= self.start:
             raise ValueError("end must be after start")
+        if isinstance(self.sections, list):
+            if len({section.name for section in self.sections}) != len(self.sections):
+                raise ValueError("section names must be unique")
+            if self.start is not None and any(section.start < self.start for section in self.sections):
+                raise ValueError("section start must not be before start")
+            if self.end is not None and any(section.end > self.end for section in self.sections):
+                raise ValueError("section end must not be after end")
         modes = self.modes or ["loudness", "spectrum"]
         targets = self.targets or {}
-        inherits = self.since is not None and self.modes is None  # the modes come from the earlier run
+        inherits = self.since is not None and self.modes is None
         if not inherits and (unmeasured := [name for name in targets if name.split(".")[0] not in modes]):
             raise ValueError(f"targets {unmeasured} are not fields of the measured modes {modes}")
         if any(bounds["min"] > bounds["max"] for bounds in targets.values()):
@@ -206,7 +231,8 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
     "Details. Writes render files (and tree.json) under cacheDir, default $XDG_CACHE_HOME/bitwig-agent/analyze-tree/<project>/<runId>/; "
     "the oldest runs are removed past 4 GiB; metrics/ keeps the envelopes by file sha256, modes, analysis arguments and an analyzer digest, so a changed metric is never served stale. "
     "Roles: a group's role is its override, else a role token in its name; a track's own override wins, else a track inside such a group takes the group's role at high confidence (nearest classified group wins); other tracks, at medium confidence at most: routed into a role group's input (the track is then a child of that group, and the group plays when it does), a Drum Machine, a name token, then register and polyphony (bass: median pitch below 48 and monophonic; harmony: polyphony from 2.5; lead: monophonic from pitch 60; else low). "
-    "A drum track's category (kick, snare_clap, hats, cymbals, toms, perc, or unclassified when nothing matches) comes from the override, then its track and device names; effect tracks and the master have no role. "
+    "A drum track's category (kick, snare_clap, hats, cymbals, toms, perc, or unclassified when nothing matches) comes from the override, then its track and device names; effect tracks are excluded by default and included with role fx and kind return when includeReturns is true; the master has no role. "
+    "Sections: when sections is 'markers' (cue markers inside start..end) or [{name, start, end}] within start..end, the stems render only once over renderStart..end+tailBeats and each requested section is sliced and measured in memory from those stems, adding per-node sections and top-level sections and sectionContrast (adjacent section-vs-section deltas). "
     "Render: master first, then every playing group and track in track order, FLAC 24-bit over max(0, start - prerollBeats)..end+tailBeats (defaults: the song's start and end, prerollBeats 0, tailBeats one bar), tap pre_fader|post_fader; muted tracks and tracks playing nothing in the span are listed under skipped; tracks limits the track stems (the mix and groups always render); only start..end is measured; when prerollBeats is 0 and a planned track has a note or clip starting strictly before start and overlapping start..end, warnings names those tracks and suggests prerollBeats; an unknown export result is returned whole with its job and never retried. "
     "Measure: each file through audio.analyze (modes, default loudness and spectrum; project tempo, offsetBeats = renderStart, startBeat = start when prerolled, endBeat = end); a node whose level the reference lacks is measured only. "
     "Result: outcome applied with verification file_readback; fingerprint is the SHA-256 of the project reads and settings; summary {nodes, compared, fields {in, low, high, unknown} (range verdicts only), skipped}; tree.json node: id (mix, group:<name>, track:<name>; a repeated name gets #2), kind, label, refs, parent, children, role {role, confidence, source, group}, category, level, file, findings, metrics, values. "
