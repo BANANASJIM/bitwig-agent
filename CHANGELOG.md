@@ -8,6 +8,7 @@ The Python package and the Java extension are released as a matched pair: update
 
 ### Added
 
+- `song.view`, `song.diff` and `project.analyze` accept `file` (a saved `project.read` JSON snapshot, one page or a list of pages) to run offline with no Bitwig host; `song.diff` also accepts `viewFile` (a saved `song.view` JSON result, mutually exclusive with `file`), and `project.analyze` refuses `file` together with `midiPath` (#444).
 - Thin public Python API (`bitwig_agent.connect`, `Bitwig`, `AsyncBitwig`, `RunningJob`, `BridgeError`, `NotApplied`, `UnknownOutcome`, `validate_batch`, `find_one`, `ref_of`) with dynamic dotted namespaces over exposed methods, keyword unescaping (`clips.import_`, `from_`, `in_`), offline batch recording (`bw.batcher()`), PEP 561 `py.typed`, and generated typed stubs (`frontends/_namespaces.pyi`, `python -m bitwig_agent.protocol stubs`) (#442).
 - Client-side read-only mode across the Python API (`connect(read_only=True)`), CLI (`bitwig-agent --read-only`), and MCP (`bitwig-agent-mcp --read-only`, filtering write tools from `list_tools`) refusing Bitwig-mutating calls with `refused`/`read_only` before opening TCP, while optionally allowing offline local-file tools (`allow_local_files=True`) and already-finished `project.analyzeTree` runs (#442).
 - Offline batch validation (`bitwig_agent.validate_batch`, `bitwig-agent batch --check`) and optional `expectViewHash` compare-and-set on `batch` (checking `song.view` level 0 before dispatching writes and refusing mismatches with `stale`/`target_changed`) (#442).
