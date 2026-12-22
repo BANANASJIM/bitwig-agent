@@ -757,3 +757,146 @@ def test_core_batch_validate_batch_direct():
     err = core_batch.validate_batch([{"method": "tracks.list"}])
     assert err is not None
     assert err.error["code"] == "invalid_params"
+
+
+def test_audio_analyze_spectrogram_blocked_when_read_only_and_local_files_disabled(monkeypatch):
+    seen_calls: list[dict[str, Any]] = []
+
+    async def fake_analyze(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        seen_calls.append(dict(args))
+        return {"mode": args["mode"], "peak": 0.5}
+
+    monkeypatch.setitem(composed.HANDLERS, "audio.analyze", fake_analyze)
+    fake = FakeClient()
+    spec_args: dict[str, Any] = {"path": "/tmp/a.wav", "mode": "bands", "spectrogramPath": "/tmp/spec.png"}
+    plain_args: dict[str, Any] = {"path": "/tmp/a.wav", "mode": "level"}
+
+    with connect(client=cast(Any, fake), read_only=True, allow_local_files=False) as bw_deny:
+        with pytest.raises(BridgeError) as denied:
+            bw_deny.audio.analyze(path="/tmp/a.wav", mode="bands", spectrogramPath="/tmp/spec.png")
+        assert (denied.value.code, denied.value.reason) == ("refused", "read_only")
+        assert "spectrogramPath" in denied.value.message
+        assert bw_deny.audio.analyze(path="/tmp/a.wav", mode="level") == {"mode": "level", "peak": 0.5}
+
+    with connect(client=cast(Any, fake), read_only=True, allow_local_files=True) as bw_allow:
+        assert bw_allow.audio.analyze(path="/tmp/a.wav", mode="bands", spectrogramPath="/tmp/spec.png") == {
+            "mode": "bands",
+            "peak": 0.5,
+        }
+
+    direct_env = asyncio.run(invoke("audio.analyze", spec_args, read_only=True, allow_local_files=False))
+    assert isinstance(direct_env, Error)
+    assert direct_env.error["reason"] == "read_only"
+
+    mcp_res = asyncio.run(
+        mcp.call_tool(
+            NO_CONTEXT,
+            CallToolRequestParams(name="audio_analyze", arguments=spec_args),
+            read_only=True,
+            allow_local_files=False,
+        )
+    )
+    assert mcp_res.is_error is True
+    assert mcp_res.structured_content is not None
+    assert (mcp_res.structured_content["code"], mcp_res.structured_content["reason"]) == ("refused", "read_only")
+    assert seen_calls == [plain_args, spec_args]
+
+
+def test_python_wait_resumes_composed_runs_and_raw_dicts(monkeypatch, clock):
+    run_id = "20261222T010203000000Z-deadbeef"
+    tree_running: dict[str, Any] = {
+        "job": {"id": "render:1", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/tree",
+    }
+    tree_done: dict[str, Any] = {"runId": run_id, "findings": [], "nodes": []}
+    tree_calls: list[dict[str, Any]] = []
+    tree_replies = iter([tree_running, tree_done, tree_done])
+
+    async def fake_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        tree_calls.append(dict(args))
+        return next(tree_replies)
+
+    audition_running: dict[str, Any] = {
+        "job": {"id": "render:2", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"presets.audition run={run_id} directory=/tmp/aud",
+    }
+    audition_done: dict[str, Any] = {"outcome": "applied", "runId": run_id, "items": []}
+    audition_calls: list[dict[str, Any]] = []
+    audition_replies = iter([audition_running, audition_done, audition_done])
+
+    async def fake_audition(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        audition_calls.append(dict(args))
+        return next(audition_replies)
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", fake_tree)
+    monkeypatch.setitem(composed.HANDLERS, "presets.audition", fake_audition)
+    fake = FakeClient()
+
+    with connect(client=cast(Any, fake)) as bw:
+        started = bw.project.analyzeTree(cacheDir="/tmp/tree", limit=5, start=0)
+        assert isinstance(started, RunningJob)
+        assert started.method == "project.analyzeTree"
+        assert started.params == {"cacheDir": "/tmp/tree", "limit": 5, "start": 0}
+        assert bw.wait(started) == tree_done
+        assert bw.wait(dict(tree_running)) == tree_done
+
+    assert tree_calls == [
+        {"cacheDir": "/tmp/tree", "limit": 5, "start": 0},
+        {"run": run_id, "cacheDir": "/tmp/tree", "limit": 5},
+        {"run": run_id, "cacheDir": "/tmp/tree"},
+    ]
+
+    async def run_async_audition() -> None:
+        async with AsyncBitwig(client=cast(Any, fake)) as abw:
+            started_aud = await abw.presets.audition(
+                directory="/tmp/aud",
+                limit=10,
+                items=[{"insert": {"kind": "file", "path": "/tmp/a.bwpreset"}}],
+            )
+            assert isinstance(started_aud, RunningJob)
+            assert started_aud.method == "presets.audition"
+            assert await abw.wait(started_aud) == audition_done
+            assert await abw.wait(dict(audition_running)) == audition_done
+
+    asyncio.run(run_async_audition())
+    assert audition_calls == [
+        {"directory": "/tmp/aud", "limit": 10, "items": [{"insert": {"kind": "file", "path": "/tmp/a.bwpreset"}}]},
+        {"run": run_id, "directory": "/tmp/aud", "limit": 10},
+        {"run": run_id, "directory": "/tmp/aud"},
+    ]
+
+    still_calls: list[tuple[dict[str, Any], int]] = []
+
+    async def always_running(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        still_calls.append((dict(args), timeout_ms))
+        return tree_running
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", always_running)
+    with connect(client=cast(Any, fake)) as bw:
+        still = bw.wait(dict(tree_running), timeoutMs=500)
+        assert isinstance(still, RunningJob)
+        assert still.method == "project.analyzeTree"
+        assert len(still_calls) == 1
+        assert still_calls[0][1] == 500
+        acked: dict[str, Any] = {**tree_running, "job": {**dict(tree_running["job"]), "acknowledged": True}}
+        assert bw.wait(acked) == acked
+        assert len(still_calls) == 1
+
+
+def test_python_client_read_only_reflects_bridge_client_and_cli_batch_check_validates_expect_view_hash():
+    ro_bridge = make_client(61172, read_only=True)
+    with connect(client=ro_bridge) as bw:
+        assert bw.read_only is True
+    abw = AsyncBitwig(client=ro_bridge)
+    assert abw.read_only is True
+
+    valid_lines = json.dumps({"method": "transport.set", "params": {"tempo": 120.0}}) + "\n"
+    empty_hash = asyncio.run(cli.execute(["batch", "--check", "--expectViewHash="], stdin=lambda: valid_lines))
+    assert empty_hash.code == 2
+    assert json.loads(empty_hash.stderr)["code"] == "invalid_params"
+
+    ok_hash = asyncio.run(cli.execute(["batch", "--check", "--expectViewHash=abc123"], stdin=lambda: valid_lines))
+    assert ok_hash.code == 0
+    assert json.loads(ok_hash.stdout) == {"valid": True, "calls": 1}

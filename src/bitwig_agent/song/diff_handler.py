@@ -17,6 +17,7 @@ from bitwig_agent.song.findings import Reads, Scope
 from bitwig_agent.song.mix import ref_key
 
 ALL_NOTES = 100000
+BAR_BOUNDS = 2
 LEVEL_KEYS = ((GRID_LEVEL, "bars"), (NOTES_LEVEL, "notes"), (MIX_LEVEL, "mix"))
 
 
@@ -72,7 +73,39 @@ def _valid_view(seen: Any) -> bool:
     )
 
 
-async def load_view_file(path: str, view_for: dict[str, Any]) -> dict[str, Any]:
+def _check_bar_range(seen: dict[str, Any], need: int, bars: tuple[int, int] | None) -> None:
+    if need < GRID_LEVEL or "barRange" not in seen:
+        return
+    bar_range = seen["barRange"]
+    if not isinstance(bar_range, dict):
+        raise bridge_error("invalid_file", "viewFile has a malformed barRange.")
+    lo, hi, song_bars = bar_range.get("from"), bar_range.get("to"), bar_range.get("songBars")
+    if (
+        isinstance(lo, bool)
+        or isinstance(hi, bool)
+        or not isinstance(lo, int)
+        or not isinstance(hi, int)
+        or not isinstance(song_bars, list)
+        or len(song_bars) != BAR_BOUNDS
+        or any(isinstance(b, bool) or not isinstance(b, int) for b in song_bars)
+    ):
+        raise bridge_error("invalid_file", "viewFile has a malformed barRange.")
+    s_lo, s_hi = song_bars
+    if (lo, hi) == (s_lo, s_hi):
+        return
+    if bars is not None and lo <= bars[0] and bars[1] <= hi:
+        return
+    raise bridge_error(
+        "invalid_file",
+        f"viewFile covers only bars {lo}-{hi} of {s_lo}-{s_hi}; provide a full-song song.view or a bars scope within {lo}-{hi}.",
+    )
+
+
+async def load_view_file(
+    path: str,
+    view_for: dict[str, Any],
+    bars: tuple[int, int] | None = None,
+) -> dict[str, Any]:
     seen = await acquire.load_json_file(path, "viewFile")
     if not _valid_view(seen):
         raise bridge_error("invalid_file", "viewFile is not a usable song.view result.")
@@ -87,6 +120,7 @@ async def load_view_file(path: str, view_for: dict[str, Any]) -> dict[str, Any]:
             "invalid_params",
             f"viewFile has originBeat {seen['song']['originBeat']}, but originBeat {view_for['originBeat']} was requested.",
         )
+    _check_bar_range(seen, need, bars)
     return cast(dict[str, Any], seen)
 
 
@@ -126,8 +160,9 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         audio_source = (args["audioPath"], float(args.get("offsetBeats", 0.0)), None)
     elif "analyzeTreeRun" in args:
         audio_source = diff_energy.resolve_analyze_tree_run(args["analyzeTreeRun"], args.get("cacheDir"))
+    requested_bars = view.parse_bars(args["bars"]) if "bars" in args else None
     if "viewFile" in args:
-        seen = await load_view_file(args["viewFile"], view_for)
+        seen = await load_view_file(args["viewFile"], view_for, requested_bars)
         reads = Reads()
         lookup_client: Any = acquire.Saved([])
     elif "file" in args:
@@ -146,7 +181,7 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         raise bridge_error("invalid_params", f"No track named {absent}.", tracks=names)
     scope = Scope(
         frozenset(levels),
-        view.parse_bars(args["bars"]) if "bars" in args else None,
+        requested_bars,
         frozenset(args["tracks"]) if "tracks" in args else None,
     )
     if audio_source is not None and "energy" in intent and scope.tracks is None:

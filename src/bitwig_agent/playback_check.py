@@ -31,6 +31,7 @@ class _Snapshot:
     recent_diagnostics: list[dict[str, Any]]
     offline_comparison: dict[str, Any] | None
     meters_error: str | None
+    read_errors: dict[str, str]
 
 
 def _finding(cause: str, severity: str, message: str, next_step: str) -> dict[str, str]:
@@ -42,7 +43,10 @@ def _master_track(tracks: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def _classify_meters(
-    meters: dict[str, Any] | None, master_id: str | None
+    meters: dict[str, Any] | None,
+    master_id: str | None,
+    *,
+    tracks_list_failed: bool = False,
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
     master: dict[str, Any] | None = None
     active: list[dict[str, Any]] = []
@@ -62,6 +66,8 @@ def _classify_meters(
                 "rmsMax": row.get("rmsMax"),
                 "silent": bool(row.get("silent")),
             }
+        elif master_id is None and tracks_list_failed and ref.get("name") == "Master":
+            continue
         elif row.get("silent") is False:
             active.append({"ref": ref, "peakMax": row.get("peakMax"), "rmsMax": row.get("rmsMax")})
         elif row.get("silent") is True:
@@ -213,7 +219,10 @@ def _active_unblocked(snap: _Snapshot) -> bool:
         return False
     soloed_ids = {ref.get("id") for ref in snap.soloed_tracks if isinstance(ref, dict)}
     if soloed_ids:
-        return any(row["ref"].get("id") in soloed_ids for row in snap.active_tracks)
+        return any(
+            row["ref"].get("id") in soloed_ids and row["ref"].get("id") not in snap.effective_muted_ids
+            for row in snap.active_tracks
+        )
     return any(row["ref"].get("id") not in snap.effective_muted_ids for row in snap.active_tracks)
 
 
@@ -325,14 +334,24 @@ def _external_findings(snap: _Snapshot) -> list[dict[str, str]]:
             )
         )
     elif snap.master is None:
-        findings.append(
-            _finding(
-                "meters_unavailable",
-                "warning",
-                "Master VU meter reading was missing from meters.get.",
-                "Re-run playback.check or inspect tracks.list and meters.get once the project is stable.",
+        if "tracks.list" in snap.read_errors:
+            findings.append(
+                _finding(
+                    "tracks_unavailable",
+                    "warning",
+                    f"Track list was unavailable (tracks.list failed: {snap.read_errors['tracks.list']}); Master track could not be identified.",
+                    "Re-run playback.check or inspect tracks.list once the project is stable.",
+                )
             )
-        )
+        else:
+            findings.append(
+                _finding(
+                    "meters_unavailable",
+                    "warning",
+                    "Master VU meter reading was missing from meters.get.",
+                    "Re-run playback.check or inspect tracks.list and meters.get once the project is stable.",
+                )
+            )
     return findings
 
 
@@ -351,10 +370,11 @@ def _diagnose(snap: _Snapshot) -> list[dict[str, str]]:
     return findings
 
 
-async def _safe_call(client: Any, method: str, timeout_ms: int) -> dict[str, Any]:
+async def _safe_call(client: Any, method: str, timeout_ms: int, read_errors: dict[str, str]) -> dict[str, Any]:
     try:
         result = await client.call(method, {}, TOOLS[method].bound(timeout_ms))
-    except BridgeError:
+    except BridgeError as exc:
+        read_errors[method] = str(exc.error.get("message", exc))
         return {}
     return result if isinstance(result, dict) else {}
 
@@ -363,9 +383,10 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
     window_ms = int(args.get("windowMs", METERS_DEFAULT_WINDOW_MS))
     since_seconds = int(args.get("sinceSeconds", 300))
     status = await client.call("status", {}, TOOLS["status"].bound(timeout_ms))
-    context = await _safe_call(client, "context.get", timeout_ms)
-    transport = await _safe_call(client, "transport.get", timeout_ms)
-    listed = await _safe_call(client, "tracks.list", timeout_ms)
+    read_errors: dict[str, str] = {}
+    context = await _safe_call(client, "context.get", timeout_ms, read_errors)
+    transport = await _safe_call(client, "transport.get", timeout_ms, read_errors)
+    listed = await _safe_call(client, "tracks.list", timeout_ms, read_errors)
 
     meters: dict[str, Any] | None = None
     meters_error: str | None = None
@@ -383,7 +404,9 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         master_row["ref"]["id"] if isinstance(master_row, dict) and isinstance(master_row.get("ref"), dict) else None
     )
     master_muted = bool(master_row.get("mute") is True) if isinstance(master_row, dict) else False
-    master, active_tracks, silent_tracks = _classify_meters(meters, master_id)
+    master, active_tracks, silent_tracks = _classify_meters(
+        meters, master_id, tracks_list_failed="tracks.list" in read_errors
+    )
 
     muted_tracks = [row["ref"] for row in tracks if row.get("mute") is True and isinstance(row.get("ref"), dict)]
     soloed_tracks = [row["ref"] for row in tracks if row.get("solo") is True and isinstance(row.get("ref"), dict)]
@@ -426,6 +449,7 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         recent_diagnostics=recent_diagnostics,
         offline_comparison=offline_comparison,
         meters_error=meters_error,
+        read_errors=read_errors,
     )
 
     result: dict[str, Any] = {
@@ -449,4 +473,6 @@ async def check(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str,
         result["offlineComparison"] = offline_comparison
     if meters_error is not None:
         result["metersError"] = meters_error
+    if read_errors:
+        result["readErrors"] = read_errors
     return result

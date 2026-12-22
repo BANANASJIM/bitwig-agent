@@ -26,6 +26,15 @@ The Python package and the Java extension are released as a matched pair: update
 - CLI invocations accept `--wait` to follow a running job handle (`jobs.get` / composed `run=` resume) until a terminal outcome (preserving exit 3 without retries on `unknown`, exit 4 without `--wait` unchanged) (#445).
 - `audio.analyze` (and offline audio tools) accept all `soundfile`-readable audio extensions (`.wav`, `.flac`, `.ogg`, `.opus`, `.aiff`, `.aif`, `.mp3`); `mode=loudness` reports `truePeakAtSeconds` (plus `truePeakAtBeat` / `truePeakAtBar` when tempo is known) and `truePeakOvers` for top exceedances above `-1.0 dBTP`; sectioned `audio.analyze` calls include the whole-span `overall` summary alongside `sections` (#445).
 
+### Fixed
+
+- `audio.analyze` with `spectrogramPath` is now refused with `refused`/`read_only` when `read_only=True` and `allow_local_files=False` across Python `connect()`, `invoke()`, and MCP.
+- `Bitwig.wait()` and `AsyncBitwig.wait()` now share the resumable run follower with CLI `--wait`, resuming `project.analyzeTree` and `presets.audition` runs (carrying `run` and allowed resume parameters from `RunningJob` or plain dicts with `runId` and `next`) instead of polling the inner `export.audio` job directly and leaving temporary audition tracks behind; `Bitwig.read_only` now reflects a read-only `BridgeClient`, and CLI `batch --check` validates `expectViewHash`.
+- MCP `help(topic="<method>")` strips `timeoutMs` from `inputSchema` (matching MCP's advertised tool schemas and dispatch contract), while CLI and Python `help` retain `timeoutMs`.
+- `song.diff(viewFile=...)` now fails closed with `invalid_file` when given a bar-windowed `song.view` file at level 1+ unless the diff's `bars` scope lies within the file's `barRange`.
+- `song.view format=intent` and `song.diff` no longer misattribute chain-device automation lanes (`owner.chain`) to root devices at the same index.
+- `playback.check` no longer emits `master_silent_while_tracks_active` for a track that is both soloed and muted (directly or via a muted parent group), reports failed `context.get`/`transport.get`/`tracks.list` reads under `readErrors`, avoids misclassifying Master into `activeTracks`/`silentTracks` when `tracks.list` fails, and reports `tracks_unavailable` instead of blaming `meters.get`.
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

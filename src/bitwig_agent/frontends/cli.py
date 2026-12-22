@@ -24,9 +24,9 @@ from bitwig_agent.core import batch as core_batch
 from bitwig_agent.core import jobs as core_jobs
 from bitwig_agent.core import shaping, text_views, views
 from bitwig_agent.core.invoke import (
-    BridgeError,
     Envelope,
     Error,
+    FollowOptions,
     Result,
     Running,
     check,
@@ -34,11 +34,11 @@ from bitwig_agent.core.invoke import (
     follow,
     invalid_params,
     invoke,
-    make_client,
     stopped,
     unknown_method,
     wrap,
 )
+from bitwig_agent.core.invoke import follow_running as core_follow_running
 from bitwig_agent.core.serialize import dumps
 from bitwig_agent.core.shaping import Shape
 
@@ -46,10 +46,6 @@ SENTENCE_END = re.compile(r"(?<!e\.g)(?<!i\.e)\.\s")
 WORD = re.compile(r"[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)*")
 OWN_FLAGS = {"format": "string", "fields": "string"}
 START_FLAGS = ("-h", "--help", "--version", "--read-only", "--wait")
-RESUME_FIELDS: dict[str, tuple[str, ...]] = {
-    "project.analyzeTree": ("cacheDir", "limit", "offset", "nodeLimit", "nodeOffset", "timeoutMs"),
-    "presets.audition": ("directory", "limit", "offset", "reveal", "timeoutMs"),
-}
 VERSION_FLAGS = frozenset({"--verbose", "-v"})
 VERSION_PROBE_TIMEOUT_MS = 500
 VERSION_USAGE = "bitwig-agent --version [--verbose|-v]\nbitwig-agent version [--verbose|-v]"
@@ -475,36 +471,25 @@ async def follow_running(method: str, arguments: dict[str, Any], envelope: Runni
         return envelope
     progress.inflight = method
     progress.running = envelope.result
-    if method in RESUME_FIELDS and isinstance(envelope.result.get("runId"), str):
-        until = core_jobs.clock() + core_jobs.FOLLOW_TIMEOUT_SECONDS
-        current: Envelope = envelope
-        while (
-            isinstance(current, Running)
-            and not core_jobs.is_acknowledged(current.result)
-            and isinstance(current.result.get("runId"), str)
-            and core_jobs.clock() < until
-        ):
-            resume_args: dict[str, Any] = {"run": current.result["runId"]}
-            for key in RESUME_FIELDS[method]:
-                if key in arguments:
-                    resume_args[key] = arguments[key]
-            current = await invoke(method, resume_args, read_only=progress.read_only)
-            progress.completed += 1
-            if isinstance(current, Running):
-                progress.running = current.result
-        progress.inflight = None
-        progress.running = None
-        return current
-    client = make_client(read_only=progress.read_only)
-    try:
-        settled = await follow(client, envelope.result)
-    except BridgeError as exc:
-        progress.inflight = None
-        progress.running = None
-        return Error(exc.error)
+
+    def on_step(current: Envelope) -> None:
+        progress.completed += 1
+        if isinstance(current, Running):
+            progress.running = current.result
+
+    settled = await core_follow_running(
+        envelope,
+        FollowOptions(
+            method=method,
+            params=arguments,
+            read_only=progress.read_only,
+            on_step=on_step,
+            follow_job=follow,
+        ),
+    )
     progress.inflight = None
     progress.running = None
-    return wrap(settled)
+    return settled
 
 
 async def call(method: str, rest: list[str], inputs: Inputs, pretty: bool, progress: Progress) -> Output:
@@ -625,7 +610,15 @@ def _batch_refusal(envelope: Error, numbers: list[int]) -> Output:
     return Output(stderr=text_line({**envelope.error, "message": message, "entries": annotated}), code=EXIT_USAGE)
 
 
-def _batch_check(calls: list[dict[str, Any]], numbers: list[int], pretty: bool) -> Output:
+def _batch_check(
+    calls: list[dict[str, Any]],
+    batch_args: dict[str, Any],
+    numbers: list[int],
+    pretty: bool,
+) -> Output:
+    shape = check("batch", batch_args)
+    if shape is not None:
+        return failure(shape)
     error = core_batch.validate_batch(calls)
     if error is not None:
         return _batch_refusal(error, numbers)
@@ -639,15 +632,15 @@ async def batch(rest: list[str], inputs: Inputs, progress: Progress, *, pretty: 
     numbered = parse_batch(inputs.text(source))
     numbers = [number for number, _, _ in numbered]
     calls: list[dict[str, Any]] = [{"method": method, "params": params} for _, method, params in numbered]
-    if check_only:
-        return _batch_check(calls, numbers, pretty)
-    if progress.read_only:
-        refused_ro = await invoke("batch", {"calls": calls}, read_only=True)
-        if isinstance(refused_ro, Error):
-            return failure(refused_ro)
     batch_args: dict[str, Any] = {"calls": calls}
     if expect_view_hash is not None:
         batch_args["expectViewHash"] = expect_view_hash
+    if check_only:
+        return _batch_check(calls, batch_args, numbers, pretty)
+    if progress.read_only:
+        refused_ro = await invoke("batch", batch_args, read_only=True)
+        if isinstance(refused_ro, Error):
+            return failure(refused_ro)
     shape = check("batch", batch_args)
     if shape is not None:
         return failure(shape)

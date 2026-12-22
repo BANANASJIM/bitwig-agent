@@ -309,3 +309,34 @@ async def test_an_explicit_jobs_get_still_reports_an_acknowledged_job(clock):
     envelope = await call("jobs.get", {"id": "render:1"}, client)
     assert isinstance(envelope, Result)
     assert len(client.calls) == 2
+
+
+def test_resume_helpers_identify_composed_runs_and_extract_allowed_args():
+    run_id = "20261222T010203000000Z-deadbeef"
+    tree_running = {
+        "job": {"id": "render:1", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/my cache",
+    }
+    audition_running = {
+        "job": {"id": "render:2", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"presets.audition run={run_id} directory=/tmp/aud",
+    }
+    assert jobs.resume_method(tree_running) == "project.analyzeTree"
+    assert jobs.resume_method(audition_running) == "presets.audition"
+    assert jobs.resume_method(tree_running, "project.analyzeTree") == "project.analyzeTree"
+    assert jobs.resume_method({"job": {"id": "render:1", "state": "running"}}) is None
+    assert jobs.resume_method({"runId": "", "next": "project.analyzeTree run="}) is None
+    assert jobs.resume_method({"runId": run_id, "next": "jobs.get render:1"}) is None
+    assert jobs.resume_args("project.analyzeTree", tree_running) == {"run": run_id, "cacheDir": "/tmp/my cache"}
+    assert jobs.resume_args("project.analyzeTree", tree_running, {"limit": 5, "start": 0}) == {
+        "run": run_id,
+        "limit": 5,
+        "cacheDir": "/tmp/my cache",
+    }
+    assert jobs.resume_args("presets.audition", audition_running, {"reveal": True, "items": []}) == {
+        "run": run_id,
+        "reveal": True,
+        "directory": "/tmp/aud",
+    }
