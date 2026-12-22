@@ -104,6 +104,9 @@ public final class HostOperation {
     public synchronized void markDispatched() {
         if (parent != null) parent.markDispatched();
         if (expired) throw Errors.notApplied(Reason.DEADLINE, "The request expired before dispatch; nothing was sent.");
+        if (terminal)
+            throw Errors.notApplied(
+                    Reason.INTERNAL, "The request already completed before dispatch; nothing was sent.");
         dispatched = true;
     }
 

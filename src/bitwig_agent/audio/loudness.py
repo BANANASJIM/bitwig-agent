@@ -71,6 +71,8 @@ def sub_block_energies(x: Energies, rate: int) -> Energies:
     """Mean square of the K-weighted signal per 100 ms sub-block (full sub-blocks only)."""
     size = max(1, round(SUB_BLOCK_SECONDS * rate))
     count = len(x) // size
+    if count == 0:
+        return np.empty(0, dtype=np.float64)
     sos = _sos(rate)
     weighted = subnormal.filtered(lambda signal: sosfilt(sos, signal), x[: count * size])
     energies: Energies = np.mean((weighted * weighted).reshape(count, size), axis=1)

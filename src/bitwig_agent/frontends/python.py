@@ -386,7 +386,7 @@ class AsyncBitwig(_AsyncBase, _ClientBase):
         return None
 
     async def _dispatch(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> dict[str, Any]:
-        return await self.call(method, params, **kwargs)
+        return await self.call(method, _merge_params(params, kwargs))
 
     async def invoke(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> Envelope:
         return await self._invoke_async(method, _merge_params(params, kwargs))
@@ -434,7 +434,7 @@ class Bitwig(_SyncBase, _ClientBase):
         self.close()
 
     def _dispatch(self, method: str, params: Mapping[str, Any] | None, kwargs: dict[str, Any]) -> dict[str, Any]:
-        return self.call(method, params, **kwargs)
+        return self.call(method, _merge_params(params, kwargs))
 
     def invoke(self, method: str, params: Mapping[str, Any] | None = None, **kwargs: Any) -> Envelope:
         merged = _merge_params(params, kwargs)
