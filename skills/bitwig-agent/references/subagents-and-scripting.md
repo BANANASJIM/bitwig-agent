@@ -12,6 +12,10 @@ Multiple read-only inspectors can run safely alongside one writer when they neve
 
 Read-only mode blocks all Bitwig-mutating calls, `batch`, `notes.get` (which can grab selection on non-native paths), `presets.audition`, `audio.capture`, `audio.route`, `grid.probe`, and live `project.analyzeTree` runs without an already-finished cached `run`. Offline local-file tools (`audio.excerpt`, `audio.ab`, `audio.exportReference`, `grid.render`) remain allowed unless `allow_local_files=False`.
 
+## MCP toolset profiles
+
+For MCP clients with a 128-tool cap or tight context budgets, start the server with `--profile` (or `BITWIG_AGENT_MCP_PROFILE`): `all` (default, 136 tools), `compact` (25 tools, under 40 KB), `core` (88 tools), `mix` (59 tools), or `grid` (50 tools). Every subset profile stays below 128 tools and exposes a generic `call(method, params)` tool that reaches any exposed method while enforcing `--read-only` and rejecting hidden methods. Combine flags freely, e.g. `bitwig-agent-mcp --profile=compact --read-only`.
+
 ## Offline batch validation and viewHash guards
 
 Validate generated batches before touching Bitwig:
