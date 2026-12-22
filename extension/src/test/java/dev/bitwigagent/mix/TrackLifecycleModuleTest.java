@@ -3,6 +3,7 @@ package dev.bitwigagent.mix;
 import static dev.bitwigagent.RpcAssert.*;
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.bitwig.extension.controller.api.TrackBankContentFilter;
 import com.google.gson.*;
 import dev.bitwigagent.FakeHost;
 import dev.bitwigagent.HostFixture;
@@ -1045,6 +1046,40 @@ public final class TrackLifecycleModuleTest {
         assertTrue(
                 !order.complete && "parent_order_inconsistent".equals(order.reason),
                 "a top-level track between a group and its child breaks pre-order");
+    }
+
+    @Test
+    void foldedGroupKeepsChildTracksInTrackTreeAndTrackList() {
+        HostFixture f = new HostFixture();
+        assertEquals(1, f.bank.calls("setContentFilter"));
+        assertEquals(TrackBankContentFilter.ALL_CHANNELS, f.contentFilter);
+        f.tracks[0].child("trackType").emit("Group");
+        f.tracks[0].child("isGroup").data = true;
+        f.tracks[0].child("isGroupExpanded").data = false;
+        f.tracks[1].child("trackType").emit("Instrument");
+        f.addTrack(2, HostFixture.C, "Audio");
+        parent(f, 0, ROOT);
+        parent(f, 1, HostFixture.A);
+        parent(f, 2, ROOT);
+        TrackTree tree = TrackTree.capture(f.services.window);
+        assertTrue(tree.complete && tree.groups && tree.nodes.size() == 3);
+        TrackTree.Node child = tree.byId.get(HostFixture.B);
+        assertEquals(HostFixture.A, child.parentId);
+        assertEquals(1, child.depth);
+        assertFalse(child.topLevel);
+        assertEquals(1, tree.summary().get("collapsedGroups").getAsInt());
+        TrackListModule list = new TrackListModule(f.services.window, f.services.trackRefs, mix(f));
+        JsonObject listed = f.call(list, "tracks.list", new JsonObject());
+        JsonArray rows = listed.getAsJsonArray("tracks");
+        assertEquals(3, rows.size());
+        JsonObject groupRow = rows.get(0).getAsJsonObject();
+        JsonObject childRow = rows.get(1).getAsJsonObject();
+        assertTrue(groupRow.get("isGroup").getAsBoolean());
+        assertFalse(groupRow.get("groupExpanded").getAsBoolean());
+        assertEquals(f.services.trackRefs.ref(0), childRow.getAsJsonObject("parent"));
+        assertEquals(1, childRow.get("depth").getAsInt());
+        assertTrue(listed.getAsJsonObject("tree").get("complete").getAsBoolean());
+        assertEquals(1, listed.getAsJsonObject("tree").get("collapsedGroups").getAsInt());
     }
 
     static final String D = "00000000-0000-0000-0000-000000000005",
