@@ -96,6 +96,52 @@ public final class NativeRemoteValuesTest {
     }
 
     @Test
+    void deviceRefIsCapturedOnControllerThreadNotNativeThread() {
+        DeviceFixture f = DeviceFixture.twins();
+        Object main = new Object();
+        FakeChains.Param mapped = new FakeChains.Param("Gain", .6);
+        boolean[] onNative = {false};
+        boolean[] ranNative = {false};
+        int[] controllerReads = {0};
+        int[] nativeReads = {0};
+        f.track.child("name").reading(() -> {
+            if (onNative[0]) nativeReads[0]++;
+            else controllerReads[0]++;
+            return "Track 0";
+        });
+        NativeChains.Access trackedAccess = (NativeChains.Access) Proxy.newProxyInstance(
+                NativeChains.Access.class.getClassLoader(),
+                new Class<?>[] {NativeChains.Access.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("execute")) {
+                        onNative[0] = true;
+                        ranNative[0] = true;
+                        try {
+                            ((Runnable) args[0]).run();
+                        } finally {
+                            onNative[0] = false;
+                        }
+                        return null;
+                    }
+                    return method.invoke(f.natives, args);
+                });
+        NativeChains chains = new NativeChains(f.services.scheduler, f.services.sources, PortHandle.of(trackedAccess));
+        NativeRemoteValues model =
+                new NativeRemoteValues(PortHandle.of(pages(List.of(main), Map.of(main, "Main"), mapped)), chains);
+        DeviceSources.Source device = f.services.sources.device(f.twin(1), false);
+        controllerReads[0] = 0;
+        nativeReads[0] = 0;
+        List<Double> held = new ArrayList<>();
+        List<RuntimeException> failed = new ArrayList<>();
+        model.read(new HostOperation(Long.MAX_VALUE), device, 0, "Main", 1, 0, held::add, failed::add);
+        assertEquals(List.of(.6), held);
+        assertTrue(failed.isEmpty());
+        assertTrue(ranNative[0]);
+        assertTrue(controllerReads[0] > 0);
+        assertEquals(0, nativeReads[0]);
+    }
+
+    @Test
     void aBindingThatIsUnavailableIsNoAnswerAndAnyOtherFailureIsReported() {
         DeviceFixture f = DeviceFixture.twins();
         DeviceSources.Source device = f.services.sources.device(f.twin(1), false);

@@ -145,7 +145,13 @@ final class RenderPlan {
                 inspected.get(i).addProperty("problem", "target_exists");
             } else {
                 try {
-                    Files.move(staged.get(i), target, StandardCopyOption.ATOMIC_MOVE);
+                    if (overwrite)
+                        Files.move(
+                                staged.get(i),
+                                target,
+                                StandardCopyOption.ATOMIC_MOVE,
+                                StandardCopyOption.REPLACE_EXISTING);
+                    else Files.move(staged.get(i), target, StandardCopyOption.ATOMIC_MOVE);
                     out.moved.add(target.toString());
                     continue;
                 } catch (IOException error) {

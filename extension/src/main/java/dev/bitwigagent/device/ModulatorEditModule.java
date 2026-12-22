@@ -148,14 +148,14 @@ public final class ModulatorEditModule implements HostModule {
                     default:
                         throw Errors.notApplied(Reason.UNKNOWN_METHOD, "Unknown modulator edit.");
                 }
-            } catch (RuntimeException error) {
-                scheduler.fail(op, failure(error));
             } catch (LinkageError error) {
                 scheduler.fail(
                         op,
                         Errors.notApplied(
                                 Reason.NATIVE_UNAVAILABLE,
                                 "Native modulator operation failed; inspect the loaded host binding and current state."));
+            } catch (RuntimeException | Error error) {
+                scheduler.fail(op, failure(error));
             }
         });
     }
@@ -245,14 +245,14 @@ public final class ModulatorEditModule implements HostModule {
                 };
                 JsonObject value = write.run(edits, deviceRef, check, dispatch);
                 deliver(op, ticket, safety, check, value);
-            } catch (RuntimeException error) {
-                scheduler.fail(op, failure(error));
             } catch (LinkageError error) {
                 scheduler.fail(
                         op,
                         Errors.notApplied(
                                 Reason.NATIVE_UNAVAILABLE,
                                 "Native modulator operation failed; inspect the loaded host binding and current state."));
+            } catch (RuntimeException | Error error) {
+                scheduler.fail(op, failure(error));
             }
         });
     }

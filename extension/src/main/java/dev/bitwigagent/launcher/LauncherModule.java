@@ -70,9 +70,11 @@ public final class LauncherModule implements HostModule {
         else track(op, p, target.getAsJsonObject(), stop);
     }
 
-    /** Every track at once: Bitwig's stop-all action, or Transport.returnToArrangement; read back over the window. */
     private void all(HostOperation op, JsonObject p, boolean stop) {
         if (!window.observed()) throw Errors.notApplied(Reason.NOT_READY, "Track bank has not reported its size yet.");
+        for (int t : tracks(-1))
+            if (!state.stopReady[t])
+                throw Errors.notApplied(Reason.NOT_READY, "Track stop state has not been observed");
         Runnable send = stop ? stopAll() : transport::returnToArrangement;
         state.clock.hold(
                 op,
@@ -197,22 +199,17 @@ public final class LauncherModule implements HostModule {
 
     private void list(HostOperation op, JsonObject p) {
         int t = trackRefs.resolve(p.getAsJsonObject("target"), false);
-        if (!window.scenesObserved())
-            throw Errors.notApplied(Reason.NOT_READY, "Scene bank has not reported its size yet.");
-        int total = window.sceneCount(),
-                first = p.has("sceneOffset") ? p.get("sceneOffset").getAsInt() : 0;
-        if (first > 0 && first >= total)
-            throw Errors.notApplied(
-                    Reason.OUT_OF_BOUNDS, "sceneOffset " + first + " is past the " + total + " scene(s).");
+        int first = p.has("sceneOffset") ? p.get("sceneOffset").getAsInt() : 0;
+        state.targets.listOffset(first);
         JsonObject trackRef = trackRefs.ref(t);
         JsonArray rows = new JsonArray();
         long until = scheduler.deadlineUntil(op) - Scheduler.OBSERVE_WINDOW_NANOS;
         state.targets.lease.enter(
                 op,
-                window.sceneWindowFor(first),
+                () -> state.targets.listOffset(first),
                 true,
                 true,
-                () -> page(op, t, trackRef, first, first, total, rows, until));
+                offset -> page(op, t, trackRef, first, first, window.sceneCount(), rows, until));
     }
 
     private void page(

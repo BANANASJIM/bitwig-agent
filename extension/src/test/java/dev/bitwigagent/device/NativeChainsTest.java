@@ -330,4 +330,70 @@ public final class NativeChainsTest {
                 "unsupported_scope",
                 x.f.finishOrError(x.f.submit(chainModule, "chains.insert", params("to", nestedMb))));
     }
+
+    @Test
+    void nonLinkageErrorsOnDocumentThreadFailOperationsInsteadOfHanging() {
+        Fixture x = new Fixture();
+        JsonObject chainRef = x.rack.chainRef(0);
+
+        HostOperation runOp = new HostOperation(x.f.host.tasks.after(5000));
+        x.f.services.scheduler.schedule(
+                runOp,
+                () -> x.f.services.chains.run(runOp, chainRef, walk -> {
+                    throw new AssertionError("run error");
+                }),
+                0);
+        assertRpcError("native_unavailable", x.f.finishOrError(runOp));
+
+        HostOperation editOp = new HostOperation(x.f.host.tasks.after(5000));
+        x.f.services.scheduler.schedule(
+                editOp,
+                () -> x.f.services.chains.edit(editOp, chainRef, walk -> {
+                    throw new AssertionError("edit error");
+                }),
+                0);
+        assertRpcError("native_unavailable", x.f.finishOrError(editOp));
+
+        HostOperation pollOp = new HostOperation(x.f.host.tasks.after(5000));
+        int[] pollCalls = {0};
+        x.f.services.scheduler.schedule(
+                pollOp,
+                () -> x.f.services.chains.edit(pollOp, chainRef, walk -> new NativeChains.Verify() {
+                    @Override
+                    public JsonObject done(NativeChains.Walk w) {
+                        if (++pollCalls[0] == 1) return null;
+                        throw new AssertionError("poll error");
+                    }
+
+                    @Override
+                    public JsonObject timeout(NativeChains.Walk w) {
+                        return new JsonObject();
+                    }
+                }),
+                0);
+        assertRpcError("native_unavailable", x.f.finishOrError(pollOp));
+
+        HostOperation presetOp = new HostOperation(x.f.host.tasks.after(5000));
+        x.f.services.scheduler.schedule(
+                presetOp,
+                () -> x.f.services.chains.presetNames(presetOp, List.of(x.rack.ref()), names -> {
+                    throw new AssertionError("presetNames error");
+                }),
+                0);
+        assertRpcError("native_unavailable", x.f.finishOrError(presetOp));
+
+        HostOperation asyncOp = new HostOperation(x.f.host.tasks.after(5000));
+        List<RuntimeException> asyncFailed = new ArrayList<>();
+        x.f.services.chains.async(
+                asyncOp,
+                chainRef,
+                walk -> {
+                    throw new AssertionError("async error");
+                },
+                asyncFailed::add);
+        x.f.host.drain();
+        assertEquals(1, asyncFailed.size());
+        assertInstanceOf(RpcException.class, asyncFailed.get(0));
+        assertEquals("native_unavailable", ((RpcException) asyncFailed.get(0)).reason.wire());
+    }
 }

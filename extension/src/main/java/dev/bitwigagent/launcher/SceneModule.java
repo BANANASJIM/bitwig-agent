@@ -109,20 +109,15 @@ public final class SceneModule implements HostModule {
     // ---- list ----
 
     private void list(HostOperation op, JsonObject p) {
-        if (!window.scenesObserved())
-            throw Errors.notApplied(Reason.NOT_READY, "Scene bank has not reported its size yet.");
-        int total = window.sceneCount(),
-                first = p.has("sceneOffset") ? p.get("sceneOffset").getAsInt() : 0;
-        if (first > 0 && first >= total)
-            throw Errors.notApplied(
-                    Reason.OUT_OF_BOUNDS, "sceneOffset " + first + " is past the " + total + " scene(s).");
+        int first = p.has("sceneOffset") ? p.get("sceneOffset").getAsInt() : 0;
+        targets.listOffset(first);
         long until = scheduler.deadlineUntil(op) - Scheduler.OBSERVE_WINDOW_NANOS;
         targets.lease.enter(
                 op,
-                window.sceneWindowFor(first),
+                () -> targets.listOffset(first),
                 true,
                 true,
-                () -> page(op, first, first, total, new JsonArray(), until));
+                offset -> page(op, first, first, window.sceneCount(), new JsonArray(), until));
     }
 
     private void page(HostOperation op, int from, int scene, int total, JsonArray rows, long until) {

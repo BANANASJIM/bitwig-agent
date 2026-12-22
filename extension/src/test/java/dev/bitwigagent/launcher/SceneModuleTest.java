@@ -641,4 +641,46 @@ public final class SceneModuleTest {
         holdWindow(f, 16);
         assertRpcError("busy", f.startAndDrain("scenes.list", new JsonObject()));
     }
+
+    @Test
+    void concurrentDeleteWhileQueuedOnSceneWindowLeaseRecomputesOffsetAndCount() {
+        LauncherFake f = world(40);
+        f.clampScrollOnDelete = true;
+        f.clampScroll = true;
+        f.scrollEchoMs = 20;
+        f.sceneNames[33] = "Drop";
+        f.slots[33].content = true;
+        f.slots[33].name = "Hook";
+        f.slots[39].content = true;
+        f.slots[39].name = "Tail";
+
+        HostOperation delete = f.start("scenes.delete", params("target", f.scene(39)));
+        assertFalse(delete.result.isDone());
+        HostOperation list = f.start("scenes.list", params("sceneOffset", 32));
+        HostOperation listDeletedOffset = f.start("scenes.list", params("sceneOffset", 39));
+        HostOperation clipSurvives = f.start("clips.get", params("target", f.clip(33)));
+        HostOperation clipDeleted = f.start("clips.get", params("target", f.clip(39)));
+
+        f.drain(delete);
+        assertEquals("applied", outcome(delete.result.join()));
+        assertEquals(39, f.scenes);
+
+        f.drain(list);
+        JsonObject listed = list.result.join();
+        assertEquals(39, listed.get("sceneCount").getAsInt());
+        assertTrue(listed.get("complete").getAsBoolean());
+        assertEquals(7, listed.getAsJsonArray("scenes").size());
+        assertEquals(32, row(listed, 0).getAsJsonObject("ref").get("index").getAsInt());
+        assertEquals(38, row(listed, 6).getAsJsonObject("ref").get("index").getAsInt());
+        assertEquals(23, f.bankOffset);
+
+        f.drain(listDeletedOffset);
+        assertRpcError("out_of_bounds", listDeletedOffset);
+
+        f.drain(clipSurvives);
+        assertEquals(f.clip(33), clipSurvives.result.join().get("ref"));
+
+        f.drain(clipDeleted);
+        assertRpcError("target_not_found", clipDeleted);
+    }
 }

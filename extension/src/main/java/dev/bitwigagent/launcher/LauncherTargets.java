@@ -94,9 +94,18 @@ public final class LauncherTargets {
         return scene;
     }
 
-    /** The scene window that shows a scene ref. */
     int offsetOf(JsonObject ref) {
         return window.sceneWindowFor(requireScene(ref));
+    }
+
+    int listOffset(int first) {
+        if (!window.scenesObserved())
+            throw Errors.notApplied(Reason.NOT_READY, "Scene bank has not reported its size yet.");
+        int total = window.sceneCount();
+        if (first > 0 && first >= total)
+            throw Errors.notApplied(
+                    Reason.OUT_OF_BOUNDS, "sceneOffset " + first + " is past the " + total + " scene(s).");
+        return window.sceneWindowFor(first);
     }
 
     // ---- resolution inside an entered window ----
@@ -133,22 +142,20 @@ public final class LauncherTargets {
         return at;
     }
 
-    // ---- entering the window, then resolving ----
-
     void enterScene(HostOperation op, JsonObject ref, boolean wait, boolean exclusive, Consumer<Loc> ready) {
-        int offset = offsetOf(ref);
-        lease.enter(op, offset, exclusive, wait, () -> ready.accept(scene(ref, offset)));
+        requireScene(ref);
+        lease.enter(op, () -> offsetOf(ref), exclusive, wait, offset -> ready.accept(scene(ref, offset)));
     }
 
     void enterSlot(HostOperation op, JsonObject ref, boolean wait, Consumer<Loc> ready) {
         trackRefs.resolve(ref.getAsJsonObject("track"), false);
-        int offset = offsetOf(ref);
-        lease.enter(op, offset, false, wait, () -> ready.accept(slot(ref, offset)));
+        requireScene(ref);
+        lease.enter(op, () -> offsetOf(ref), false, wait, offset -> ready.accept(slot(ref, offset)));
     }
 
     public void enterClip(HostOperation op, JsonObject ref, boolean wait, Consumer<Loc> ready) {
         trackRefs.resolve(ref.getAsJsonObject("track"), false);
-        int offset = offsetOf(ref);
-        lease.enter(op, offset, false, wait, () -> ready.accept(clip(ref, offset)));
+        requireScene(ref);
+        lease.enter(op, () -> offsetOf(ref), false, wait, offset -> ready.accept(clip(ref, offset)));
     }
 }

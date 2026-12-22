@@ -401,7 +401,7 @@ public final class NativeChains {
             try {
                 JsonObject result = work.apply(new Walk(op, a, root, null));
                 complete(op, root, result);
-            } catch (RuntimeException | LinkageError error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, translated(error));
             }
         });
@@ -432,7 +432,7 @@ public final class NativeChains {
                 JsonObject done = verify.done(walk);
                 if (done != null) complete(op, root, done);
                 else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | LinkageError error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, translated(error));
             }
         });
@@ -463,7 +463,7 @@ public final class NativeChains {
                             op.result.complete(result);
                         },
                         0);
-            } catch (RuntimeException | LinkageError error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, translated(error));
             }
         });
@@ -485,7 +485,7 @@ public final class NativeChains {
         a.execute(() -> {
             try {
                 work.accept(new Walk(op, a, root, null));
-            } catch (RuntimeException | LinkageError error) {
+            } catch (RuntimeException | Error error) {
                 RuntimeException ex = translated(error);
                 if (!scheduler.post(() -> failed.accept(ex), 0)) failed.accept(ex);
             }
@@ -507,7 +507,7 @@ public final class NativeChains {
                 if (done == null && last) done = verify.timeout(walk);
                 if (done != null) complete(op, root, done);
                 else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | LinkageError error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, translated(error));
             }
         });

@@ -54,4 +54,11 @@ final class SplitReadbackTest {
                         RpcException.class, () -> SplitReadback.tiling(List.of(span(16, 17), span(17, 19)), 16, 20))
                 .unknown);
     }
+
+    @Test
+    void epsilonSliverSlicesTileWithoutReMatching() {
+        assertArrayEquals(new int[] {0, 1}, SplitReadback.tiling(List.of(span(0.0, 5e-7), span(5e-7, 4.0)), 0.0, 4.0));
+        assertArrayEquals(new int[] {1, 0}, SplitReadback.tiling(List.of(span(5e-7, 4.0), span(0.0, 5e-7)), 0.0, 4.0));
+        assertArrayEquals(new int[] {0, 1}, SplitReadback.tiling(List.of(span(0.0, 0.0), span(0.0, 4.0)), 0.0, 4.0));
+    }
 }

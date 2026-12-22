@@ -600,7 +600,7 @@ public final class LauncherFake {
     public boolean cursorSceneUnknown;
 
     boolean applyDuplicate = true, applyRename = true, applySceneLaunch = true, positionalLabels;
-    boolean clampScrollOnDelete, resetScrollOnDelete;
+    boolean clampScrollOnDelete, resetScrollOnDelete, clampScroll;
 
     /** Bitwig labels an unnamed scene by its position, so every default label shifts after a duplicate or delete. */
     private void relabel() {
@@ -608,9 +608,8 @@ public final class LauncherFake {
         for (int i = 0; i < scenes; i++) if (sceneNames[i].startsWith("Scene ")) sceneNames[i] = "Scene " + (i + 1);
     }
 
-    /** The scene bank scrolls: every window proxy now shows other scenes, and its observers say so. */
     public void scroll(int offset) {
-        bankOffset = offset;
+        bankOffset = clampScroll ? Math.min(offset, Math.max(0, scenes - HostLimits.SCENES)) : offset;
         scrolls++;
         publishScenes();
         for (FakeHost node : contentNodes) node.emit(node.data);

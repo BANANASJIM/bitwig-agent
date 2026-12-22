@@ -184,4 +184,113 @@ public final class DialogsTest {
         assertEquals("unknown", result.get("outcome").getAsString());
         assertEquals(FakeDialogs.TEMPO.json(), result.get("dialog"));
     }
+
+    @Test
+    void errorsFromPortOpenExecuteJsonAndSchedulerStillDeliverUnknownOnce() {
+        Dialogs portError = new Dialogs(f.services.scheduler, op -> {
+            throw new AssertionError("binding error");
+        });
+        boolean[] ran = {false};
+        admit(portError, ran);
+        assertTrue(ran[0]);
+        JsonObject unknown = new JsonObject();
+        int[] deliveries = {0};
+        portError.annotate(new HostOperation(f.tasks.after(5000)), unknown, () -> deliveries[0]++);
+        assertEquals(1, deliveries[0]);
+
+        Dialogs openError = f.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                work.run();
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                throw new AssertionError("open error");
+            }
+        });
+        ran[0] = false;
+        admit(openError, ran);
+        assertTrue(ran[0]);
+        HostOperation opOpen = new HostOperation(f.tasks.after(5000));
+        opOpen.witness = openError::annotate;
+        opOpen.markDispatched();
+        opOpen.fail(Errors.of(Reason.NOT_OBSERVED, "not observed", true));
+        f.drain();
+        assertTrue(opOpen.result.isDone());
+        assertEquals("unknown", opOpen.result.join().get("outcome").getAsString());
+
+        Dialogs execError = f.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                throw new AssertionError("execute error");
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                return FakeDialogs.TEMPO;
+            }
+        });
+        ran[0] = false;
+        admit(execError, ran);
+        assertTrue(ran[0]);
+        HostOperation opExec = new HostOperation(f.tasks.after(5000));
+        opExec.witness = execError::annotate;
+        opExec.markDispatched();
+        opExec.fail(Errors.of(Reason.NOT_OBSERVED, "not observed", true));
+        f.drain();
+        assertTrue(opExec.result.isDone());
+        assertEquals("unknown", opExec.result.join().get("outcome").getAsString());
+
+        Dialogs execRunsThenThrows = f.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                work.run();
+                f.drain();
+                throw new AssertionError("post-execute error");
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                return FakeDialogs.TEMPO;
+            }
+        });
+        deliveries[0] = 0;
+        execRunsThenThrows.annotate(new HostOperation(f.tasks.after(5000)), new JsonObject(), () -> deliveries[0]++);
+        assertEquals(1, deliveries[0]);
+
+        Dialogs brokenDialog = f.services.dialogs(new Dialogs.Access() {
+            @Override
+            public void execute(Runnable work) {
+                work.run();
+            }
+
+            @Override
+            public Dialogs.Dialog open() {
+                return new Dialogs.Dialog(new Object(), "Broken", null, null);
+            }
+        });
+        deliveries[0] = 0;
+        JsonObject brokenUnknown = new JsonObject();
+        brokenDialog.annotate(new HostOperation(f.tasks.after(5000)), brokenUnknown, () -> deliveries[0]++);
+        f.drain();
+        assertEquals(1, deliveries[0]);
+        assertEquals(new JsonObject(), brokenUnknown);
+
+        HostFixture tornDown = new HostFixture();
+        FakeDialogs tornDialogsFake = new FakeDialogs();
+        tornDialogsFake.shown = FakeDialogs.TEMPO;
+        Dialogs tornDialogs = tornDown.services.dialogs(tornDialogsFake);
+        tornDown.host.on("scheduleTask", args -> {
+            throw new AssertionError("host schedule error");
+        });
+        HostOperation opPost = new HostOperation(tornDown.tasks.after(5000));
+        opPost.witness = tornDialogs::annotate;
+        opPost.markDispatched();
+        opPost.fail(Errors.of(Reason.NOT_OBSERVED, "not observed", true));
+        assertTrue(opPost.result.isDone());
+        JsonObject postedResult = opPost.result.join();
+        assertEquals("unknown", postedResult.get("outcome").getAsString());
+        assertEquals(FakeDialogs.TEMPO.json(), postedResult.get("dialog"));
+    }
 }

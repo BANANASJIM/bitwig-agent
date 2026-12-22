@@ -87,7 +87,13 @@ public final class ModulatorModule implements HostModule {
                                     JsonParser.parseString(serialized).getAsJsonObject());
                         },
                         0);
-            } catch (RuntimeException error) {
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native modulator read failed; inspect the loaded host binding."));
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(
                         op,
                         error instanceof RpcException
@@ -97,12 +103,6 @@ public final class ModulatorModule implements HostModule {
                                         "Modulator read failed: "
                                                 + error.getClass().getSimpleName()
                                                 + "; inspect the exact host binding."));
-            } catch (LinkageError error) {
-                scheduler.fail(
-                        op,
-                        Errors.notApplied(
-                                Reason.NATIVE_UNAVAILABLE,
-                                "Native modulator read failed; inspect the loaded host binding."));
             }
         });
     }

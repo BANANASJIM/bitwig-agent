@@ -140,13 +140,13 @@ public final class PresetSaveModule implements HostModule {
                                                 bridge.execute(() -> {
                                                     try {
                                                         if (bridge.ended(document)) ended.set(true);
-                                                    } catch (RuntimeException error) {
+                                                    } catch (RuntimeException | Error error) {
                                                         scheduler.fail(op, error);
                                                     } finally {
                                                         checking.set(false);
                                                     }
                                                 });
-                                            } catch (RuntimeException error) {
+                                            } catch (RuntimeException | Error error) {
                                                 checking.set(false);
                                                 throw error;
                                             }

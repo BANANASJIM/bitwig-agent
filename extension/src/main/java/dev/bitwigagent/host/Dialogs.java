@@ -9,6 +9,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import dev.bitwigagent.core.Scheduler;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -74,7 +75,6 @@ public final class Dialogs {
         this.access = access;
     }
 
-    /** Reads the open dialog on the document thread; {@code then} runs on the controller thread. */
     public void read(HostOperation op, Consumer<Seen> then) {
         Access port = port(op);
         if (port == null) {
@@ -83,7 +83,7 @@ public final class Dialogs {
         }
         try {
             scheduler.afterNative(op, port::execute, () -> seen(port), then);
-        } catch (RuntimeException notScheduled) {
+        } catch (RuntimeException | Error notScheduled) {
             then.accept(UNOBSERVED);
         }
     }
@@ -102,17 +102,29 @@ public final class Dialogs {
             deliver.run();
             return;
         }
+        AtomicBoolean delivered = new AtomicBoolean();
+        Runnable once = () -> {
+            if (delivered.compareAndSet(false, true)) deliver.run();
+        };
         try {
             port.execute(() -> {
                 Seen seen = seen(port);
                 Runnable finish = () -> {
-                    if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
-                    deliver.run();
+                    try {
+                        if (seen.dialog != null) unknown.add("dialog", seen.dialog.json());
+                    } catch (RuntimeException | Error ignored) {
+                    } finally {
+                        once.run();
+                    }
                 };
-                if (!scheduler.post(finish, 0)) finish.run();
+                try {
+                    if (!scheduler.post(finish, 0)) finish.run();
+                } catch (RuntimeException | Error notPosted) {
+                    finish.run();
+                }
             });
-        } catch (RuntimeException notScheduled) {
-            deliver.run();
+        } catch (RuntimeException | Error notScheduled) {
+            once.run();
         }
     }
 
@@ -125,20 +137,18 @@ public final class Dialogs {
                         + dialog.title + "\"}}, or ask the user to, then retry.");
     }
 
-    /** The port, or null: a binding that fails for any reason leaves the dialog unobservable, so nothing is refused. */
     private Access port(HostOperation op) {
         try {
             return access.get(op);
-        } catch (RuntimeException unbound) {
+        } catch (RuntimeException | Error unbound) {
             return null;
         }
     }
 
-    /** Any failure of the private read is unobservable: status and public writes never depend on it. */
     private static Seen seen(Access port) {
         try {
             return new Seen(true, port.open());
-        } catch (RuntimeException failed) {
+        } catch (RuntimeException | Error failed) {
             return UNOBSERVED;
         }
     }

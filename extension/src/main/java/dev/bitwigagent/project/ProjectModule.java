@@ -455,6 +455,24 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         }
     }
 
+    private static final class Plan {
+        final ProjectSaveAsPlan save;
+        final JsonObject skipped;
+
+        private Plan(ProjectSaveAsPlan save, JsonObject skipped) {
+            this.save = save;
+            this.skipped = skipped;
+        }
+
+        static Plan of(ProjectSaveAsPlan save) {
+            return new Plan(save, null);
+        }
+
+        static Plan skip(JsonObject result) {
+            return new Plan(null, result);
+        }
+    }
+
     private void saveAs(HostOperation op, JsonObject params) {
         Path path = Path.of(params.get("path").getAsString());
         boolean overwrite = params.has("overwrite") && params.get("overwrite").getAsBoolean();
@@ -466,10 +484,9 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 SAVE_AS,
                 path.toString(),
                 Collect.NONE,
-                bridge -> ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath));
+                bridge -> Plan.of(ProjectSaveAsPlan.resolve(path, bridge.projectsRoot(), home, overwrite, anyPath)));
     }
 
-    /** The open project's own file through the Save Project pipeline, collecting samples. */
     private void saveInPlace(HostOperation op, Collect collect) {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(
@@ -477,13 +494,10 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                 SAVE,
                 "the open project's file",
                 collect,
-                bridge -> ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home, true));
+                bridge -> Plan.of(
+                        ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home, true)));
     }
 
-    /**
-     * Nothing marked modified: the own file through the pipeline, collecting nothing. An untitled project has no file
-     * to write, and without the pipeline on this Bitwig nothing can confirm a write: both stay already_matched.
-     */
     private void saveUnmarked(HostOperation op) {
         try {
             access.get(op);
@@ -497,21 +511,20 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         Path home = Path.of(System.getProperty("user.home"));
         startSave(op, SAVE, "the open project's file", Collect.NONE, bridge -> {
             Path file = bridge.projectFile(project);
-            if (file == null) return null;
+            if (file == null) {
+                JsonObject done = Results.alreadyMatched();
+                done.addProperty("projectModified", false);
+                return Plan.skip(done);
+            }
             try {
-                return ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false);
+                return Plan.of(ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false));
             } catch (RpcException refused) {
-                scheduler.schedule(
-                        op,
-                        () -> op.result.complete(unwritten(
-                                "the pipeline cannot save this file in place (" + refused.getMessage() + ")")),
-                        0);
-                return null;
+                return Plan.skip(
+                        unwritten("the pipeline cannot save this file in place (" + refused.getMessage() + ")"));
             }
         });
     }
 
-    /** already_matched with nothing written, warning that unmarked changes may be unsaved and why. */
     private static JsonObject unwritten(String why) {
         JsonObject done = Results.alreadyMatched();
         done.addProperty("projectModified", false);
@@ -523,11 +536,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
     }
 
     private void startSave(
-            HostOperation op,
-            String method,
-            String target,
-            Collect collect,
-            Function<SaveAsAccess, ProjectSaveAsPlan> planner) {
+            HostOperation op, String method, String target, Collect collect, Function<SaveAsAccess, Plan> planner) {
         SaveAsAccess bridge = access.get(op);
         SaveJob previous = job, next = new SaveJob(method, target, collect);
         job = next;
@@ -542,19 +551,13 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             bridge.execute(() -> {
                 try {
                     scheduler.check(op);
-                    next.plan = planner.apply(bridge);
-                    if (next.plan == null) {
+                    Plan planned = planner.apply(bridge);
+                    if (planned.save == null) {
                         abandon(next, previous);
-                        scheduler.schedule(
-                                op,
-                                () -> {
-                                    JsonObject done = Results.alreadyMatched();
-                                    done.addProperty("projectModified", false);
-                                    op.result.complete(done);
-                                },
-                                0);
+                        scheduler.schedule(op, () -> op.result.complete(planned.skipped), 0);
                         return;
                     }
+                    next.plan = planned.save;
                     bridge.save(
                             project,
                             next.plan.dispatchPath,

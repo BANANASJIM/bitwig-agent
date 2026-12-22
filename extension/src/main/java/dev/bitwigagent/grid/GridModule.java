@@ -415,7 +415,13 @@ public final class GridModule implements HostModule {
                         && !(p.has("detail") && p.get("detail").getAsString().equals("full")))
                     value.remove("editContext");
                 deliver(op, target, safety, writing, check, value);
-            } catch (RuntimeException error) {
+            } catch (LinkageError error) {
+                scheduler.fail(
+                        op,
+                        Errors.notApplied(
+                                Reason.NATIVE_UNAVAILABLE,
+                                "Native Grid operation failed; inspect the loaded host binding and current state."));
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(
                         op,
                         error instanceof RpcException
@@ -425,12 +431,6 @@ public final class GridModule implements HostModule {
                                         "Grid operation failed: "
                                                 + error.getClass().getSimpleName()
                                                 + "; inspect the exact host binding."));
-            } catch (LinkageError error) {
-                scheduler.fail(
-                        op,
-                        Errors.notApplied(
-                                Reason.NATIVE_UNAVAILABLE,
-                                "Native Grid operation failed; inspect the loaded host binding and current state."));
             }
         });
     }
@@ -460,7 +460,7 @@ public final class GridModule implements HostModule {
                                 Reason.UNKNOWN_HOLD,
                                 "No observed Grid device on track " + trackId + " has this topology hold.",
                                 "status lists the holds, including the held devices."));
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | Error error) {
                 scheduler.fail(op, error);
             }
         });

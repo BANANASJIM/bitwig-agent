@@ -448,6 +448,32 @@ public final class GridModuleTest {
         assertTrue(
                 assertUnknown("native_unavailable", op) != null && linkage.adapter.writer.calls == 1,
                 "native Error completes uncertain result instead of escaping the callback");
+        Fixture assertion = new Fixture();
+        assertion.adapter.writer.afterMutation = () -> {
+            throw new AssertionError("late native assertion failure");
+        };
+        op = assertion.startWrite();
+        assertion.adapter.next();
+        assertion.host.next();
+        assertTrue(assertUnknown("native_unavailable", op) != null && assertion.adapter.writer.calls == 1);
+        Fixture ackError = new Fixture();
+        GridAdapter failingAck = (GridAdapter) java.lang.reflect.Proxy.newProxyInstance(
+                GridAdapter.class.getClassLoader(), new Class<?>[] {GridAdapter.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("execute")) {
+                        ackError.adapter.execute((Runnable) args[0]);
+                        return null;
+                    }
+                    if (method.getName().equals("ackTopology")) throw new AssertionError("ack error");
+                    throw new AssertionError(method.getName());
+                });
+        GridModule ackModule = ackError.host.services.grid(failingAck);
+        HostOperation ackOp = new HostOperation(ackError.host.tasks.after(5000));
+        ackError.host.services.scheduler.schedule(
+                ackOp, () -> ackModule.ackTopology(ackOp, HostFixture.A + "/device"), 0);
+        ackError.host.next();
+        ackError.adapter.next();
+        ackError.host.next();
+        assertRpcError("internal", ackOp);
         Fixture serialization = new Fixture();
         serialization.adapter.afterWrite =
                 () -> serialization.adapter.last.addProperty("oversized", "x".repeat(HostLimits.RESPONSE_CHARS));

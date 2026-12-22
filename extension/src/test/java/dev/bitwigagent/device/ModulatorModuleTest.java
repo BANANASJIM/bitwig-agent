@@ -838,6 +838,46 @@ public final class ModulatorModuleTest {
                     removed);
     }
 
+    @Test
+    void documentThreadErrorsInReadAndEditsFailOperationsInsteadOfHanging() {
+        for (Error fault : List.of(new LinkageError("linkage boom"), new AssertionError("assertion boom"))) {
+            Fixture readFix = new Fixture();
+            readFix.adapter.during = () -> {
+                throw fault;
+            };
+            HostOperation readOp = readFix.start("modulators.list", readFix.list());
+            readFix.adapter.next();
+            readFix.host.next();
+            assertRpcError("native_unavailable", readOp);
+
+            Fixture editFix = new Fixture();
+            ModulatorEditModule failingEdits = editFix.host.services.modulatorEdits((ModulatorEditor.Access)
+                    java.lang.reflect.Proxy.newProxyInstance(
+                            ModulatorEditor.Access.class.getClassLoader(),
+                            new Class<?>[] {ModulatorEditor.Access.class},
+                            (proxy, method, args) -> {
+                                if (method.getName().equals("execute")) {
+                                    editFix.model.execute((Runnable) args[0]);
+                                    return null;
+                                }
+                                throw fault;
+                            }));
+            JsonObject del = new JsonObject();
+            del.add("target", editFix.random);
+            HostOperation delOp = editFix.start(failingEdits, "modulators.delete", del);
+            editFix.finish(delOp);
+            assertRpcError("native_unavailable", delOp);
+
+            ParameterModule params = editFix.host.services.parameters(editFix.host.services.remote(), failingEdits);
+            JsonObject set = new JsonObject();
+            set.add("target", Refs.parameter(editFix.random, "RATE", "Rate"));
+            set.addProperty("value", 0.5);
+            HostOperation setOp = editFix.start(params, "parameters.set", set);
+            editFix.finish(setOp);
+            assertRpcError("native_unavailable", setOp);
+        }
+    }
+
     // ------------------------------------------------------------------ fixtures
     private static final class Fixture {
         final HostFixture host = new HostFixture();

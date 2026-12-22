@@ -1105,7 +1105,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                                 ? "native_clear_modulation_undo_transaction_not_verified_grouping"
                                 : "native_modulation_undo_transaction_not_verified_grouping");
                 complete.accept(result);
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | Error error) {
                 fail.accept(error);
             }
         });
@@ -1171,7 +1171,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                 result.addProperty("count", expected.size());
                 written(result, true, "native_delete_modulators_undo_transaction_not_verified_grouping");
                 complete.accept(result);
-            } catch (RuntimeException error) {
+            } catch (RuntimeException | Error error) {
                 fail.accept(error);
             }
         });
@@ -1234,7 +1234,7 @@ public final class ModulatorEditor implements ParameterResolver.ModuleOwners {
                                 "Native insertion reported: " + reason
                                         + "; read modulators.list before another write.");
                     complete.accept(verifyInsert(s, type, x, y, check));
-                } catch (RuntimeException error) {
+                } catch (RuntimeException | Error error) {
                     fail.accept(error);
                 }
             });
