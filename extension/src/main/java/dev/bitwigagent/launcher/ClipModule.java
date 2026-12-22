@@ -997,7 +997,20 @@ public final class ClipModule implements HostModule {
             JsonObject args = new JsonObject();
             args.add(key, p.get(key));
             if (expect != null && fields.size() == 0) args.add("expect", expect);
-            arranger.edit(op, current, ARRANGER_EDITS.get(key), args, result -> {
+            boolean first = fields.size() == 0;
+            HostOperation step = op.child();
+            step.safetyAtEnqueue = op.safetyAtEnqueue;
+            step.transport = op.transport;
+            step.result.whenComplete((result, error) -> {
+                if (error != null && first) {
+                    op.fail(error);
+                    return;
+                }
+                if (error != null) {
+                    fields.add(key, Errors.entryResult(error));
+                    finishSet(op, fields, order, current, null, nativeEvidence(last[0]));
+                    return;
+                }
                 last[0] = result;
                 JsonObject clip = result.getAsJsonObject("clip");
                 fields.add(
@@ -1011,6 +1024,11 @@ public final class ClipModule implements HostModule {
                 if (Results.outcomeOf(result).succeeded()) next[0].run();
                 else finishSet(op, fields, order, result.get("ref"), null, nativeEvidence(result));
             });
+            try {
+                arranger.edit(step, current, ARRANGER_EDITS.get(key), args, step.result::complete);
+            } catch (RuntimeException error) {
+                step.fail(error);
+            }
         };
         next[0].run();
     }

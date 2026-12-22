@@ -110,8 +110,20 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeArrangerAccess) ports.arranger().get(op)).follow(),
                 "the automation clips that follow an arranger clip bind on first use");
-        assertNotNull(((NativeArrangerAccess) ports.arranger().get(op)).seed());
-        assertNotNull(((NativeLauncherSettingsAccess) ports.launcherSettings().get(op)).seed());
+        if (members.has("clip.launch.seed") && members.has("clip.launch.setSeed")) {
+            assertNotNull(((NativeArrangerAccess) ports.arranger().get(op)).seed());
+            assertNotNull(
+                    ((NativeLauncherSettingsAccess) ports.launcherSettings().get(op)).seed());
+        } else {
+            assertThrows(
+                    RpcException.class,
+                    () -> ((NativeArrangerAccess) ports.arranger().get(op)).seed());
+            assertThrows(
+                    RpcException.class,
+                    () -> ((NativeLauncherSettingsAccess)
+                                    ports.launcherSettings().get(op))
+                            .seed());
+        }
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
         assertNotNull(
@@ -128,6 +140,10 @@ public final class NativeTrackResolverTest {
                 "the project's file binds on first use");
         assertNotNull(
                 ((NativeProjectSaveAsAccess) ports.saveAs().get(op)).opener(), "the project open binds on first use");
+        if (members.has("parameter.unitOwner.domain")
+                && !members.get("parameter.unitOwner.domain").isJsonNull())
+            assertNotNull(
+                    ((NativeGridAdapter) ports.grid().get(op)).floatDomain(), "numeric domain binds on first use");
         assertTrue(
                 !compared.isEmpty() && differ.isEmpty(), "the code binds each member with its table desc: " + differ);
         bind(runtime, NativeTrackResolver::new);

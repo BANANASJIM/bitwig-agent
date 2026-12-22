@@ -1339,6 +1339,7 @@ public final class LauncherFake {
         final List<double[]> clips = new ArrayList<>();
         final List<String> names = new ArrayList<>();
         final List<JsonElement> seeds = new ArrayList<>();
+        boolean seedUnavailable;
         int created, copied, edited;
         /** Runs inside the copy, like a Bitwig model change the copy causes or races with. */
         Runnable onCopy = () -> {};
@@ -1424,6 +1425,8 @@ public final class LauncherFake {
                 if (!names.get(i).equals(name))
                     throw Errors.targetChanged(
                             "fixture", Refs.arrangerClip(ref.getAsJsonObject("track"), at, names.get(i)));
+                if ("seed".equals(op) && seedUnavailable)
+                    throw Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "fixture: seed binding unavailable");
                 beforeWrite.run();
                 edited++;
                 switch (op) {

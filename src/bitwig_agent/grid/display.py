@@ -21,20 +21,20 @@ FORMULAS: dict[str, Callable[[float], tuple[Converter, Converter]]] = {
     "identity": lambda _: (lambda d: d, lambda raw: raw),
     "cbrt": lambda _: (lambda s: math.cbrt(s) if s >= 0 else math.nan, lambda raw: raw**3),
     "log10": lambda _: (lambda s: math.log10(s) if s > 0 else math.nan, lambda raw: 10**raw),
+    "log": lambda _: (lambda s: math.log(s) if s > 0 else math.nan, math.exp),
+    "reciprocal": lambda _: (lambda s: 1 / s if s else math.nan, lambda raw: 1 / raw if raw else math.nan),
 }
-# natural = what the display text measures (Hz, percent points, dB); seconds has no uniform raw mapping: SECONDS_PARAMS.
+DOMAINS: dict[str, str] = _DATA["domains"]
 DISPLAY_UNITS: dict[str, tuple[dict[str, float], Converter | None, Converter | None]] = {
     name: (unit["suffixes"], *FORMULAS[unit["formula"]](unit.get("factor", 1.0)))
     for name, unit in _DATA["units"].items()
 }
 DISPLAY_UNITS["seconds"] = (_DATA["seconds"]["suffixes"], None, None)
-# Only (module type, parameter) pairs whose default raw/display pair fits one mapping exactly are writable by display,
-# natively measured on 6.1.4 and re-checked against the bundled schema by a test: (mapping, default raw, default display).
 SECONDS_PARAMS: dict[tuple[str | None, str], tuple[str, float, str]] = {
-    (row["type"], row["parameter"]): (row["formula"], row["raw"], row["display"]) for row in _DATA["seconds"]["params"]
+    (row["type"], row["parameter"]): (row["domain"], row["raw"], row["display"]) for row in _DATA["seconds"]["params"]
 }
 SECONDS_SCALES: dict[str, tuple[Converter, Converter]] = {
-    formula: FORMULAS[formula](1.0) for formula, _, _ in SECONDS_PARAMS.values()
+    domain: FORMULAS[DOMAINS[domain]](1.0) for domain, _, _ in SECONDS_PARAMS.values()
 }
 
 

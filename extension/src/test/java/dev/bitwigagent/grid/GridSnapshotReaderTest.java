@@ -131,6 +131,7 @@ public final class GridSnapshotReaderTest {
                         new Node()
                                 .put(FLOAT_MIN, 0.0)
                                 .put(FLOAT_MAX, 1.0)
+                                .put(FLOAT_DOMAIN, "LINEAR")
                                 .put(FLOAT_UNIT, new Node().put(UNIT_TOKEN, "percent")));
         Node bool = f.parameter(BOOLEAN, f.first).put(BOOLEAN_VALUE, true);
         Node integer = f.parameter(INTEGER, f.first)
@@ -223,6 +224,7 @@ public final class GridSnapshotReaderTest {
                         new Node()
                                 .put(FLOAT_MIN, 0.0)
                                 .put(FLOAT_MAX, 2.0)
+                                .put(FLOAT_DOMAIN, "CUBE_ROOT")
                                 .put(FLOAT_UNIT, new Node().put(UNIT_TOKEN, "seconds")));
         Node integer = f.parameter(INTEGER, f.first)
                 .put(INTEGER_VALUE, 7)
@@ -245,6 +247,7 @@ public final class GridSnapshotReaderTest {
                         && value.get("display").getAsString().equals("350 ms"),
                 "stored unit kind is not parsed from formatted magnitude-dependent suffix");
         assertTrue(value.get("value").getAsDouble() == raw, "unit kind does not convert or relabel raw value");
+        assertEquals("CUBE_ROOT", value.get("numericDomain").getAsString(), "the native numeric domain is read as is");
         assertTrue(
                 result.getAsJsonObject("coverage")
                         .get("numericUnits")
@@ -268,6 +271,20 @@ public final class GridSnapshotReaderTest {
                         && value.get("numericUnit").getAsString().equals("seconds"),
                 "numeric-unit metadata does not depend on formatted display availability");
         f.display = true;
+        f.failures.put(FLOAT_DOMAIN, Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "domain unavailable"));
+        result = f.read(0, 64, true);
+        value = result.getAsJsonArray("modules")
+                .get(0)
+                .getAsJsonObject()
+                .getAsJsonArray("parameters")
+                .get(0)
+                .getAsJsonObject();
+        assertTrue(
+                value.get("numericDomain").isJsonNull()
+                        && value.get("numericUnit").getAsString().equals("seconds")
+                        && has(result, "numeric_domain_read_failed"),
+                "a failed domain read leaves the unit alone");
+        f.failures.remove(FLOAT_DOMAIN);
         f.failures.put(UNIT_TOKEN, Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "unit token unavailable"));
         result = f.read(0, 64, true);
         value = result.getAsJsonArray("modules")
@@ -681,6 +698,37 @@ public final class GridSnapshotReaderTest {
     }
 
     @Test
+    void displayWritesUseTheNumericDomainWhereTheUnitHasNoScale() {
+        WriterFixture rate = domainFixture("none", "LOG10", 0.0, "1.00", -1.7, 1.699);
+        rate.afterMutation = () -> rate.child.put(DISPLAY, "2.00");
+        JsonObject result = rate.set(displayRequest("0", "2.00"));
+        assertEquals(Math.log10(2), (Double) rate.child.values.get(FLOAT_VALUE), 1e-12);
+        assertFalse(result.get("displayMismatch").getAsBoolean());
+        WriterFixture off = domainFixture("none", "LOG10", 0.0, "1.00", -1.7, 1.699);
+        off.afterMutation = () -> off.child.put(DISPLAY, "2.10");
+        assertTrue(off.set(displayRequest("0", "2.00")).get("displayMismatch").getAsBoolean());
+        WriterFixture delay = domainFixture("seconds", "CUBE_ROOT", 0.5, "125 ms", 0.0, 2.0);
+        delay.set(displayRequest("0.5", "1 s"));
+        assertEquals(1.0, (Double) delay.child.values.get(FLOAT_VALUE), 1e-12);
+        WriterFixture exp = domainFixture("none", "LOG", 1.0, "2.72", -2.0, 4.0);
+        exp.set(displayRequest("1", "7.39"));
+        assertEquals(Math.log(7.39), (Double) exp.child.values.get(FLOAT_VALUE), 1e-12);
+        WriterFixture inv = domainFixture("none", "RECIPROCAL", 2.0, "0.50", 0.1, 10.0);
+        inv.set(displayRequest("2", "0.25"));
+        assertEquals(4.0, (Double) inv.child.values.get(FLOAT_VALUE), 1e-12);
+        for (WriterFixture bad : List.of(
+                domainFixture("none", "LOG10", 0.5, "1.00", -1.7, 1.699),
+                domainFixture("none", "PITCH", 0.0, "1.00", -1.7, 1.699),
+                domainFixture("none", "DECIBEL", 0.0, "1.00", -1.7, 1.699))) {
+            RpcException error = assertThrows(
+                    RpcException.class,
+                    () -> bad.set(
+                            displayRequest(bad.child.values.get(FLOAT_VALUE).toString(), "2.00")));
+            assertTrue(error.reason.wire().equals("unsupported_unit") && bad.calls == 0);
+        }
+    }
+
+    @Test
     void displayWritesConvertOnlyVerifiedUnits() {
         WriterFixture f = unitFixture("hertz", 84.0, "1.05 kHz", 0.0, 127.0);
         f.afterMutation = () -> f.child.put(DISPLAY, "1.20 kHz");
@@ -767,6 +815,13 @@ public final class GridSnapshotReaderTest {
                         && !item.get("displayMismatch").getAsBoolean()
                         && item.get("outcome").getAsString().equals("applied"),
                 "batch entry accepts display and reports displayMismatch");
+    }
+
+    private static WriterFixture domainFixture(
+            String token, String domain, double raw, String display, double min, double max) {
+        WriterFixture f = unitFixture(token, raw, display, min, max);
+        ((Node) f.child.values.get(FLOAT_DEFINITION)).put(FLOAT_DOMAIN, domain);
+        return f;
     }
 
     private static WriterFixture unitFixture(String token, double raw, String display, double min, double max) {

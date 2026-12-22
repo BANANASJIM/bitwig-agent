@@ -1078,4 +1078,28 @@ public final class ClipEditTest {
                 f.start("clips.set", params("target", f.clip(3), "name", "x", "expect", obj("{\"length\":4}"))));
         assertEquals(0, f.lane.edited);
     }
+
+    @Test
+    void arrangerSetKeepsCompletedRenameAndRefWhenLaterSeedStepFails() {
+        LauncherFake f = twoWindows();
+        f.lane.clips.add(new double[] {8, 4});
+        f.lane.names.add("Verse");
+        f.lane.seedUnavailable = true;
+        assertRpcError(
+                "native_unavailable",
+                f.startAndDrain("clips.set", params("target", arrangerRef(f, 8, "Verse"), "seed", 42)));
+
+        JsonObject out =
+                f.call("clips.set", params("target", arrangerRef(f, 8, "Verse"), "name", "Chorus", "seed", 42));
+        assertEquals("not_applied", out.get("outcome").getAsString());
+        assertEquals("applied", outcomeOf(out, "name"));
+        assertEquals("not_applied", outcomeOf(out, "seed"));
+        assertEquals(
+                "native_unavailable",
+                out.getAsJsonObject("fields")
+                        .getAsJsonObject("seed")
+                        .get("reason")
+                        .getAsString());
+        assertEquals("Chorus", out.getAsJsonObject("ref").get("name").getAsString());
+    }
 }
