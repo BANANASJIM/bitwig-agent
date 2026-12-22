@@ -6,6 +6,8 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
 
 - `clips.set` accepts `seed` (nonzero 32-bit signed integer for a deterministic note-operator PRNG seed, or `null` for Random; `0` is refused) on both launcher and arranger clips, read back natively by `clips.get` and `arranger.list` (omitted where the host lacks the seed binding) (#424).
@@ -388,7 +390,8 @@ Same host boundary as 0.2.0: Bitwig 6.1.4 (API 25) with the exact loaded-JAR gat
 
 Earlier releases (0.1.0, 0.1.1) are described on the [GitHub releases page](https://github.com/BANANASJIM/bitwig-agent/releases).
 
-[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/BANANASJIM/bitwig-agent/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.9.0
 [0.8.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.8.0
 [0.7.1]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.1
 [0.7.0]: https://github.com/BANANASJIM/bitwig-agent/releases/tag/v0.7.0
