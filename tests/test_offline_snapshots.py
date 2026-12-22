@@ -504,38 +504,74 @@ def test_bad_view_files_fail_cleanly_without_host(tmp_path):
 
 def test_song_diff_view_file_fails_closed_on_windowed_bar_range(tmp_path):
     host = Host()
-    windowed_view = run_ok("song.view", {"level": 2, "originBeat": 4, "bars": "5-8"}, host)
-    windowed_path = write_json(tmp_path / "view-bars-5-8.json", windowed_view)
+    middle_view = run_ok("song.view", {"level": 2, "originBeat": 4, "bars": "3-6"}, host)
+    middle_path = write_json(tmp_path / "view-bars-3-6.json", middle_view)
+    clamped_end_view = run_ok("song.view", {"level": 2, "originBeat": 4, "bars": "5-20"}, host)
+    assert clamped_end_view["barRange"] == {"from": 5, "to": 8, "songBars": [1, 8], "clamped": True}
+    clamped_end_path = write_json(tmp_path / "view-bars-5-20.json", clamped_end_view)
+    start_edge_view = run_ok("song.view", {"level": 2, "originBeat": 4, "bars": "1-4"}, host)
+    start_edge_path = write_json(tmp_path / "view-bars-1-4.json", start_edge_view)
     notes_intent = {
         "intent": 1,
         "bars": {"5-8": {"layers": ["Pad", "Bass", "Lead"]}},
         "notes": {"Lead": {"exact": {"5": [{"beat": 0, "pitch": 69, "duration": 16}]}}},
     }
 
-    omitted = run_err("song.diff", {"intent": notes_intent, "originBeat": 4, "viewFile": windowed_path}, PoisonHost())
+    omitted = run_err("song.diff", {"intent": notes_intent, "originBeat": 4, "viewFile": middle_path}, PoisonHost())
     assert omitted["reason"] == "invalid_file"
-    assert "5-8" in omitted["message"]
+    assert "3-6" in omitted["message"]
     assert "1-8" in omitted["message"]
 
-    for outside in ("1-8", "4-6", "5-9"):
+    for outside in ("1-8", "2-6", "3-7"):
         err = run_err(
             "song.diff",
-            {"intent": notes_intent, "originBeat": 4, "bars": outside, "viewFile": windowed_path},
+            {"intent": notes_intent, "originBeat": 4, "bars": outside, "viewFile": middle_path},
             PoisonHost(),
         )
         assert err["reason"] == "invalid_file", outside
 
-    for inside in ("5-8", "6-7", "5"):
+    for inside in ("3-6", "4-5", "3"):
         ok = run_ok(
             "song.diff",
-            {"intent": notes_intent, "originBeat": 4, "bars": inside, "viewFile": windowed_path},
+            {"intent": notes_intent, "originBeat": 4, "bars": inside, "viewFile": middle_path},
             PoisonHost(),
         )
-        assert ok["summary"]["viewHash"] == windowed_view["source"]["viewHash"]
+        assert ok["summary"]["viewHash"] == middle_view["source"]["viewHash"]
+
+    for edge_ok in ("5-8", "5-9", "5-20"):
+        ok = run_ok(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": edge_ok, "viewFile": clamped_end_path},
+            PoisonHost(),
+        )
+        assert ok["summary"]["viewHash"] == clamped_end_view["source"]["viewHash"]
+    assert (
+        run_err(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": "4-8", "viewFile": clamped_end_path},
+            PoisonHost(),
+        )["reason"]
+        == "invalid_file"
+    )
+
+    start_ok = run_ok(
+        "song.diff",
+        {"intent": notes_intent, "originBeat": 4, "bars": {"from": 0, "to": 4}, "viewFile": start_edge_path},
+        PoisonHost(),
+    )
+    assert start_ok["summary"]["viewHash"] == start_edge_view["source"]["viewHash"]
+    assert (
+        run_err(
+            "song.diff",
+            {"intent": notes_intent, "originBeat": 4, "bars": "1-5", "viewFile": start_edge_path},
+            PoisonHost(),
+        )["reason"]
+        == "invalid_file"
+    )
 
     l0_only = run_ok(
         "song.diff",
-        {"intent": {"intent": 1, "song": {"bpm": 150}}, "originBeat": 4, "viewFile": windowed_path},
+        {"intent": {"intent": 1, "song": {"bpm": 150}}, "originBeat": 4, "viewFile": middle_path},
         PoisonHost(),
     )
     assert l0_only["findings"] == []
@@ -544,8 +580,12 @@ def test_song_diff_view_file_fails_closed_on_windowed_bar_range(tmp_path):
         ("bad-range-type.json", "5-8"),
         ("bad-range-bool.json", {"from": True, "to": 8, "songBars": [1, 8]}),
         ("bad-range-songbars.json", {"from": 5, "to": 8, "songBars": [1]}),
+        ("bad-range-inverted.json", {"from": 6, "to": 5, "songBars": [1, 8]}),
+        ("bad-range-songbars-inverted.json", {"from": 5, "to": 8, "songBars": [8, 1]}),
+        ("bad-range-below-song.json", {"from": 0, "to": 8, "songBars": [1, 8]}),
+        ("bad-range-above-song.json", {"from": 5, "to": 9, "songBars": [1, 8]}),
     ):
-        bad_path = write_json(tmp_path / name, {**windowed_view, "barRange": bad_range})
+        bad_path = write_json(tmp_path / name, {**clamped_end_view, "barRange": bad_range})
         err = run_err(
             "song.diff",
             {"intent": notes_intent, "originBeat": 4, "bars": "5-8", "viewFile": bad_path},

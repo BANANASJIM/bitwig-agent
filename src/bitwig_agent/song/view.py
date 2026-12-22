@@ -18,6 +18,7 @@ from dataclasses import replace
 from typing import Any, NamedTuple
 
 from bitwig_agent.analysis.pitch import key_spec, parse_key
+from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
@@ -81,6 +82,8 @@ async def view_hash_for(
     options = {} if args is None else args
     if options.get("level", 1) >= MIX_LEVEL:
         raise ValueError("view_hash_for supports levels below mix")
+    if song.source.get("kind") != "project" or song.source.get("excluded"):
+        raise ValueError("view_hash_for requires a project Song acquired with include_muted=True")
     reads = _base_reads(song)
     reads["project.key.get"] += 1
     declared, gap = await _read_declared_key(client, timeout_ms)
@@ -339,7 +342,7 @@ def layer_of(track: Track, start: float, end: float, gaps: list[dict[str, Any]])
         refs = [n.origin.clip for n in track.notes if n.start < end and n.end > start and n.origin]
     else:
         refs = [r.ref for r in track.regions if r.start < end and r.end > start and r.ref]
-    clips = sorted({clip_key(r): r for r in refs}.values(), key=lambda r: (float(r["start"]), str(r.get("name"))))
+    clips = sorted({canonical_key(r): r for r in refs}.values(), key=lambda r: (float(r["start"]), str(r.get("name"))))
     layer: dict[str, Any] = {"track": track.name, "ref": track.ref, "clips": clips}
     if track.mute:
         layer["mute"] = True
@@ -348,10 +351,6 @@ def layer_of(track: Track, start: float, end: float, gaps: list[dict[str, Any]])
     if any(g["track"] == track.name and g["startBeat"] < end and g["endBeat"] > start for g in gaps):
         return {**layer, "unknown": "notes"}
     return None
-
-
-def clip_key(ref: dict[str, Any]) -> str:
-    return json.dumps(ref, sort_keys=True)
 
 
 def chord_of(row: dict[str, Any] | None) -> dict[str, Any] | None:

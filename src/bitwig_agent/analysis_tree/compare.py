@@ -15,9 +15,10 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from bitwig_agent.analysis_tree.reference import Stat
+from bitwig_agent.core.serialize import is_number
 
 Verdict = Literal["in", "low", "high", "unknown"]
 ENVELOPE_KEYS = frozenset({"sections", "overall", "units", "resolution", "provenance"})
@@ -34,8 +35,8 @@ Values = dict[str, float]
 ITEM = re.compile(r"\[[^\]]*\]")
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value)
+def _number(value: Any) -> TypeGuard[int | float]:
+    return is_number(value) and math.isfinite(value)
 
 
 def _stated(table: Mapping[str, Any] | None, path: str) -> Any:

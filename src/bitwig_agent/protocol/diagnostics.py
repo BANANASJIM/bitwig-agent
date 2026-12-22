@@ -61,11 +61,11 @@ PLAYBACK_CHECK_DESCRIPTION = (
     "status (audio.route mode=status where supported, else null), and an optional offline render via compareTo "
     "without mutating Bitwig or audio routing. Returns engineActive, playing, automationOverrideActive, dialogOpen, holds, "
     "master {ref, peakMax, rmsMax, silent}, activeTracks, silentTracks, mutedTracks, soloedTracks, armedTracks, "
-    "launcherOverriddenTracks, audioRoute, recentDiagnostics, optional offlineComparison, and diagnosis: an ordered list "
-    "of {cause, severity, message, next} findings pinpointing the first blocking layer (engine_inactive, modal_dialog, "
-    "not_playing, automation_override_active, muted_or_solo_isolation, master_silent_while_tracks_active, "
-    "launcher_overrides_arranger, all_tracks_silent, audio_route_silent, host_diagnostics_errors, offline_live_mismatch, "
-    "meters_unavailable, or healthy)."
+    "launcherOverriddenTracks, audioRoute, recentDiagnostics, optional offlineComparison, metersError, readErrors, and "
+    "diagnosis: an ordered list of {cause, severity, message, next} findings pinpointing the first blocking layer "
+    "(engine_inactive, modal_dialog, not_playing, automation_override_active, muted_or_solo_isolation, "
+    "master_silent_while_tracks_active, launcher_overrides_arranger, all_tracks_silent, audio_route_silent, "
+    "host_diagnostics_errors, offline_live_mismatch, meters_unavailable, tracks_unavailable, or healthy)."
 )
 
 

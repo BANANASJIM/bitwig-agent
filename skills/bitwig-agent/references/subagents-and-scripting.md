@@ -10,7 +10,7 @@ Multiple read-only inspectors can run safely alongside one writer when they neve
 - MCP: launch `bitwig-agent-mcp --read-only` so write tools are hidden from MCP tool listing and refused with `refused`/`read_only`.
 - Python: `bitwig_agent.connect(read_only=True)` (or `bitwig_agent.AsyncBitwig(read_only=True)`).
 
-Read-only mode blocks all Bitwig-mutating calls, `batch`, `notes.get` (which can grab selection on non-native paths), `presets.audition`, `audio.capture`, `audio.route`, `grid.probe`, and live `project.analyzeTree` runs without an already-finished cached `run`. Offline local-file tools (`audio.excerpt`, `audio.ab`, `audio.exportReference`, `grid.render`) remain allowed unless `allow_local_files=False`.
+Read-only mode blocks all Bitwig-mutating calls, `batch`, `notes.get` (which can grab selection on non-native paths), `presets.audition`, `audio.capture`, `audio.route`, `grid.probe`, and live `project.analyzeTree` runs without an already-finished cached `run`. Offline local-file tools (`audio.excerpt`, `audio.ab`, `audio.exportReference`, `grid.render`, and `audio.analyze` with `spectrogramPath`) remain allowed unless `allow_local_files=False`.
 
 ## MCP toolset profiles
 

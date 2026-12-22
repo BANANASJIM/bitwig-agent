@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Any, cast
 
 from bitwig_agent.analysis.paging import page
+from bitwig_agent.core.serialize import canonical_key, is_number
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
@@ -14,7 +15,6 @@ from bitwig_agent.song import diff, diff_energy, view
 from bitwig_agent.song.chords import ChordError
 from bitwig_agent.song.constants import GRID_LEVEL, LEVELS, MIX_LEVEL, NOTES_LEVEL
 from bitwig_agent.song.findings import Reads, Scope
-from bitwig_agent.song.mix import ref_key
 
 ALL_NOTES = 100000
 BAR_BOUNDS = 2
@@ -35,10 +35,6 @@ def view_args(intent: dict[str, Any], args: dict[str, Any], levels: list[int]) -
     return {"level": level, "maxNotes": ALL_NOTES, **({"originBeat": origin} if origin is not None else {})}
 
 
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
 def _valid_view(seen: Any) -> bool:
     if not isinstance(seen, dict):
         return False
@@ -49,9 +45,9 @@ def _valid_view(seen: Any) -> bool:
     if not isinstance(song, dict) or not isinstance(source, dict):
         return False
     if not (
-        _number(song.get("originBeat"))
-        and _number(song.get("beatsPerBar"))
-        and _number(song.get("endBeat"))
+        is_number(song.get("originBeat"))
+        and is_number(song.get("beatsPerBar"))
+        and is_number(song.get("endBeat"))
         and isinstance(song.get("key"), dict)
         and isinstance(song["key"].get("declared"), dict)
     ):
@@ -91,9 +87,11 @@ def _check_bar_range(seen: dict[str, Any], need: int, bars: tuple[int, int] | No
     ):
         raise bridge_error("invalid_file", "viewFile has a malformed barRange.")
     s_lo, s_hi = song_bars
+    if lo > hi or s_lo > s_hi or lo < s_lo or hi > s_hi:
+        raise bridge_error("invalid_file", "viewFile has a malformed barRange.")
     if (lo, hi) == (s_lo, s_hi):
         return
-    if bars is not None and lo <= bars[0] and bars[1] <= hi:
+    if bars is not None and (lo == s_lo or lo <= bars[0]) and (hi == s_hi or bars[1] <= hi):
         return
     raise bridge_error(
         "invalid_file",
@@ -127,7 +125,7 @@ async def load_view_file(
 def _reads_of(song: Song) -> Reads:
     return Reads(
         {t.name: list(t.regions) for t in song.tracks},
-        {ref_key(lane.target): lane for lane in song.lanes or () if lane.target is not None},
+        {canonical_key(lane.target): lane for lane in song.lanes or () if lane.target is not None},
     )
 
 

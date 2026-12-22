@@ -40,6 +40,7 @@ from bitwig_agent.analysis_tree.reference import Reference
 from bitwig_agent.analysis_tree.taxonomy import Classified
 from bitwig_agent.audio import checks, offline
 from bitwig_agent.core import jobs
+from bitwig_agent.core.fs import atomic_write_text
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song, beats, crop, marker_sections
@@ -792,7 +793,7 @@ async def report(
         **section_fields,
         "nodes": rows,
     }
-    cache.write_atomic(run / TREE, json.dumps(tree_doc))
+    atomic_write_text(run / TREE, json.dumps(tree_doc))
     assert song.tempo is not None
     seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
     result_doc = {
@@ -835,7 +836,7 @@ async def report(
             }
         ),
     }
-    cache.write_atomic(run / RESULT, json.dumps(result_doc))
+    atomic_write_text(run / RESULT, json.dumps(result_doc))
     held.close()
     for i in range(1, len(again) + 1):
         shutil.rmtree(run / pending.repeat(i), ignore_errors=True)

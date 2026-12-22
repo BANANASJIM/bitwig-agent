@@ -10,10 +10,10 @@ that maps to no parameter ref has no shape, only the reason.
 
 from __future__ import annotations
 
-import json
 from collections import Counter
 from typing import Any
 
+from bitwig_agent.core.serialize import canonical_key
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.project_analysis.model import Device, Lane, Song, TrackChain
 from bitwig_agent.protocol import TOOLS
@@ -22,24 +22,20 @@ DIRECTIONS = {"up": "rise", "down": "fall", "flat": "flat"}
 """The metric's words for how a lane moves, as the intent writes them."""
 
 
-def ref_key(ref: dict[str, Any]) -> str:
-    return json.dumps(ref, sort_keys=True)
-
-
 async def read_enabled(client: Any, song: Song, timeout_ms: int, reads: Counter[str]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for chain in song.chains or ():
         for device in chain.devices:
             if device.enabled is not None:
-                out[ref_key(device.ref)] = device.enabled
+                out[canonical_key(device.ref)] = device.enabled
                 continue
             reads["devices.get"] += 1
             try:
-                out[ref_key(device.ref)] = (
+                out[canonical_key(device.ref)] = (
                     await client.call("devices.get", {"target": device.ref}, TOOLS["devices.get"].bound(timeout_ms))
                 )["enabled"]
             except BridgeError as exc:
-                out[ref_key(device.ref)] = {"unknown": exc.error["reason"]}
+                out[canonical_key(device.ref)] = {"unknown": exc.error["reason"]}
     return out
 
 
@@ -62,7 +58,7 @@ def sidechain_row(component: dict[str, Any]) -> dict[str, Any]:
 
 
 def device_record(device: Device, enabled: Any, track: str, gaps: list[dict[str, Any]]) -> dict[str, Any]:
-    state = enabled[ref_key(device.ref)]
+    state = enabled[canonical_key(device.ref)]
     if isinstance(state, dict):
         gaps.append(gap("deviceBypass", track, "devices.get", state["unknown"], device=device.name))
     reason = unread_reason(device.unread, "devices.sidechain.get")

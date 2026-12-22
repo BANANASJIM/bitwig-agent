@@ -457,7 +457,12 @@ def method(name: str) -> dict[str, Any]:
     if not exists(name):
         raise ValueError(unknown_method_message(name))
     spec = TOOLS[name]
-    return {"method": name, **spec.describe(), "requires": list(spec.requires)}
+    return {
+        "method": name,
+        **spec.describe(),
+        "examples": _clone_json(list(spec.examples)),
+        "requires": list(spec.requires),
+    }
 
 
 def type_label(prop: dict[str, Any]) -> str:
@@ -636,7 +641,7 @@ def help(topic: str | None = None, *, include_timeout: bool = True) -> dict[str,
     return {
         "tool": topic,
         "description": spec.description,
-        "example": spec.examples[0],
+        "example": _clone_json(spec.examples[0]),
         "requires": list(spec.requires),
         "readOnly": spec.read_only,
         "inputSchema": _full_schema(topic, _raw_schema(topic), include_timeout=include_timeout),

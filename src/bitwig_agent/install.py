@@ -3,10 +3,8 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import sys
-import tempfile
 import time
 from http.client import HTTPException
 from importlib.metadata import version
@@ -14,6 +12,7 @@ from pathlib import Path
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from bitwig_agent.core.fs import atomic_write_bytes
 from bitwig_agent.protocol.limits import DEFAULT_PORT
 
 _EXTENSION = "BitwigAgent.bwextension"
@@ -71,22 +70,6 @@ def _release_extension(package_version: str) -> bytes:
     return data
 
 
-def _atomic_write(target: Path, data: bytes) -> None:
-    staging = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False
-        ) as stream:
-            staging = Path(stream.name)
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        staging.replace(target)
-    finally:
-        if staging is not None:
-            staging.unlink(missing_ok=True)
-
-
 def _install(data: bytes, destination: Path) -> None:
     target = destination / _EXTENSION
     if target.exists():
@@ -94,17 +77,16 @@ def _install(data: bytes, destination: Path) -> None:
         if old == data:
             print(f"Already installed: {target}")
             return
-        # Bitwig scans recursively: backups must live outside Extensions.
         backup = destination.parent / ".bitwig-agent-backups" / hashlib.sha256(old).hexdigest() / _EXTENSION
         if backup.exists():
             if backup.read_bytes() != old:
                 raise ValueError(f"Existing backup has unexpected contents: {backup}")
         else:
             backup.parent.mkdir(parents=True, exist_ok=True)
-            _atomic_write(backup, old)
+            atomic_write_bytes(backup, old, prefix=f".{backup.name}.", fsync=True)
         print(f"Previous build preserved: {backup}")
     destination.mkdir(parents=True, exist_ok=True)
-    _atomic_write(target, data)
+    atomic_write_bytes(target, data, prefix=f".{target.name}.", fsync=True)
     print(f"Installed: {target}")
     print("Enable Bitwig Agent under Bitwig Settings > Controllers; no MIDI ports are required.")
 

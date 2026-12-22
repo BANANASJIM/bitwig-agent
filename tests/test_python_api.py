@@ -27,6 +27,7 @@ from bitwig_agent import (
 from bitwig_agent.client import BridgeClient
 from bitwig_agent.core import batch as core_batch
 from bitwig_agent.core import composed
+from bitwig_agent.core import jobs as core_jobs
 from bitwig_agent.core.invoke import Error, Result, Running, invoke, make_client
 from bitwig_agent.errors import bridge_error
 from bitwig_agent.frontends import cli, mcp
@@ -883,6 +884,77 @@ def test_python_wait_resumes_composed_runs_and_raw_dicts(monkeypatch, clock):
         acked: dict[str, Any] = {**tree_running, "job": {**dict(tree_running["job"]), "acknowledged": True}}
         assert bw.wait(acked) == acked
         assert len(still_calls) == 1
+
+
+def test_python_wait_resolves_running_job_method_and_caps_default_follow_budget(monkeypatch):
+    run_id = "20261222T010203000000Z-deadbeef"
+    tree_running: dict[str, Any] = {
+        "job": {"id": "render:1", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"project.analyzeTree run={run_id} cacheDir=/tmp/tree",
+    }
+    audition_running: dict[str, Any] = {
+        "job": {"id": "render:2", "method": "export.audio", "state": "running"},
+        "runId": run_id,
+        "next": f"presets.audition run={run_id} directory=/tmp/aud",
+    }
+    tree_done: dict[str, Any] = {"runId": run_id, "findings": [], "nodes": []}
+    now = [0.0]
+
+    async def fake_sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    monkeypatch.setattr(core_jobs, "clock", lambda: now[0])
+    monkeypatch.setattr(core_jobs, "sleep", fake_sleep)
+
+    async def always_running_tree(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        return tree_running
+
+    async def always_running_audition(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        return audition_running
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", always_running_tree)
+    monkeypatch.setitem(composed.HANDLERS, "presets.audition", always_running_audition)
+    fake = FakeClient()
+
+    with connect(client=cast(Any, fake)) as bw:
+        still_tree = bw.wait(RunningJob(tree_running), timeoutMs=500)
+        assert isinstance(still_tree, RunningJob)
+        assert still_tree.method == "project.analyzeTree"
+
+        still_aud = bw.wait(RunningJob(audition_running), timeoutMs=500)
+        assert isinstance(still_aud, RunningJob)
+        assert still_aud.method == "presets.audition"
+
+    now[0] = 0.0
+    budget_timeouts: list[int] = []
+
+    async def slow_resume(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        budget_timeouts.append(timeout_ms)
+        if len(budget_timeouts) == 1:
+            now[0] += 590.0
+            return tree_running
+        return tree_done
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", slow_resume)
+    with connect(client=cast(Any, fake)) as bw:
+        assert bw.wait(RunningJob(tree_running)) == tree_done
+    assert budget_timeouts == [600000, 10000]
+
+    now[0] = 0.0
+    param_timeouts: list[int] = []
+
+    async def param_resume(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        param_timeouts.append(timeout_ms)
+        if len(param_timeouts) == 1:
+            now[0] += 595.0
+            return tree_running
+        return tree_done
+
+    monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", param_resume)
+    with connect(client=cast(Any, fake)) as bw:
+        assert bw.wait(RunningJob(tree_running, method="project.analyzeTree", params={"timeoutMs": 30000})) == tree_done
+    assert param_timeouts == [30000, 5000]
 
 
 def test_python_client_read_only_reflects_bridge_client_and_cli_batch_check_validates_expect_view_hash():

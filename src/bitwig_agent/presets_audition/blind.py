@@ -8,7 +8,7 @@ import json
 from pathlib import PurePath
 from typing import Any
 
-from bitwig_agent.analysis_tree import cache
+from bitwig_agent.core.fs import atomic_write_text
 from bitwig_agent.presets_audition.manifest import Manifest
 
 KEY = "key.json"
@@ -63,7 +63,7 @@ def labels(run_id: str, count: int) -> list[int]:
 
 
 def write_key(manifest: Manifest) -> None:
-    cache.write_atomic(
+    atomic_write_text(
         manifest.folder / KEY,
         json.dumps(
             {

@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from bitwig_agent.analysis_tree import cache
+from bitwig_agent.core.fs import atomic_write_text
 
 PENDING = "pending.json"
 WARMUP, STEMS = "warmup", "render"
@@ -61,7 +61,7 @@ class Pending:
         return files
 
     def save(self) -> None:
-        cache.write_atomic(self.run / PENDING, json.dumps(self.data))
+        atomic_write_text(self.run / PENDING, json.dumps(self.data))
 
     def begin(self, phase: str) -> None:
         """Before a render is sent: a stored run that finds the phase begun and no job never sends it again."""

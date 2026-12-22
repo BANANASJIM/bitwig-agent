@@ -14,7 +14,6 @@ import re
 import shutil
 import signal
 import subprocess
-import tempfile
 import uuid
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -23,6 +22,7 @@ from types import ModuleType
 from typing import Any
 
 from bitwig_agent.audio import checks, offline
+from bitwig_agent.core.fs import atomic_write_text
 from bitwig_agent.core.serialize import load_json
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol.base import Outcome, Verification
@@ -128,9 +128,7 @@ def save_state(previous: dict[str, list[str]], sink_module: int | None = None) -
     state: dict[str, Any] = {"previous": previous}
     if sink_module is not None:
         state["sinkModule"] = sink_module
-    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False, encoding="utf-8") as handle:
-        json.dump(state, handle)
-    os.replace(handle.name, path)
+    atomic_write_text(path, json.dumps(state))
 
 
 def all_links(text: str) -> list[tuple[str, str]]:
