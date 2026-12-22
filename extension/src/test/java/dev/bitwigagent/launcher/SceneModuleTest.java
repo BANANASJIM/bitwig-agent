@@ -600,6 +600,16 @@ public final class SceneModuleTest {
         assertEquals(39, mid.get("sceneCount").getAsInt());
         assertEquals("After", middleShifted.sceneNames[35]);
         assertEquals(23, middleShifted.bankOffset);
+
+        LauncherFake resetScroll = world(20);
+        resetScroll.resetScrollOnDelete = true;
+        resetScroll.sceneNames[18] = "Penultimate";
+        resetScroll.sceneNames[19] = "ScrolledLast";
+        JsonObject resetOut = resetScroll.call("scenes.delete", params("target", resetScroll.scene(19)));
+        assertEquals("applied", outcome(resetOut));
+        assertEquals("ScrolledLast", resetOut.get("deletedName").getAsString());
+        assertEquals(19, resetOut.get("sceneCount").getAsInt());
+        assertEquals(0, resetScroll.bankOffset);
     }
 
     @Test

@@ -957,6 +957,12 @@ public final class RemoteModuleTest {
         assertEquals(0, listing.get("pageCount").getAsInt());
         assertEquals(0, listing.getAsJsonArray("pages").size());
         assertFalse(control(listing, 0).has("ref"));
+
+        f.pages[1].child("selectedPageIndex").emit(0);
+        JsonObject zeroSelected = get(f, 1);
+        assertTrue(zeroSelected.get("page").isJsonNull());
+        assertEquals(0, zeroSelected.get("pageCount").getAsInt());
+        assertFalse(control(zeroSelected, 0).has("ref"));
     }
 
     @Test

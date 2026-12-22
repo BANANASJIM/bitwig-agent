@@ -583,7 +583,8 @@ public final class LauncherFake {
                     sceneNames[scenes - 1] = "";
                     slots[scenes - 1] = new SlotData();
                     scenes--;
-                    if (clampScrollOnDelete && bankOffset > 0 && bankOffset + HostLimits.SCENES > scenes)
+                    if (resetScrollOnDelete) bankOffset = 0;
+                    else if (clampScrollOnDelete && bankOffset > 0 && bankOffset + HostLimits.SCENES > scenes)
                         bankOffset = Math.max(0, scenes - HostLimits.SCENES);
                     relabel();
                     publishScenes();
@@ -598,7 +599,8 @@ public final class LauncherFake {
     /** The cursor slot reports no usable scene index of its own. */
     public boolean cursorSceneUnknown;
 
-    boolean applyDuplicate = true, applyRename = true, applySceneLaunch = true, positionalLabels, clampScrollOnDelete;
+    boolean applyDuplicate = true, applyRename = true, applySceneLaunch = true, positionalLabels;
+    boolean clampScrollOnDelete, resetScrollOnDelete;
 
     /** Bitwig labels an unnamed scene by its position, so every default label shifts after a duplicate or delete. */
     private void relabel() {

@@ -257,9 +257,10 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
         result.add("ref", deviceRef);
         result.addProperty("scope", "independent_device_remote_page");
         result.addProperty("followsUiPageSelection", false);
+        int pageCount = source.page.pageCount().get();
         int selected = source.page.selectedPageIndex().get();
         String[] pageNames = source.page.pageNames().get();
-        JsonObject pageRef = selected >= 0
+        JsonObject pageRef = selected >= 0 && selected < pageCount
                 ? Refs.remotePage(
                         deviceRef,
                         selected,
@@ -268,7 +269,7 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
                                 : source.page.getName().get())
                 : null;
         result.add("page", pageRef == null ? JsonNull.INSTANCE : pageRef);
-        result.addProperty("pageCount", source.page.pageCount().get());
+        result.addProperty("pageCount", pageCount);
         JsonArray pages = new JsonArray();
         String[] names = source.page.pageNames().get();
         for (int i = 0; i < Math.min(names.length, 4096); i++) pages.add(Refs.remotePage(deviceRef, i, names[i]));

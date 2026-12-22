@@ -398,8 +398,7 @@ public final class SceneModule implements HostModule {
         int remaining = count - 1;
         if (window.sceneCount() != remaining) return false;
         int nowOffset = window.sceneOffset();
-        int minOffset = Math.min(offset, Math.max(0, remaining - HostLimits.SCENES));
-        if (nowOffset < minOffset || nowOffset > offset) return false;
+        if (nowOffset < 0 || nowOffset > offset) return false;
         int visible = Math.min(HostLimits.SCENES, remaining - nowOffset);
         for (int j = 0; j < visible; j++) if (window.scene(j).sceneIndex().get() != nowOffset + j) return false;
         List<String> now = shown(nowOffset);
