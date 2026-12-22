@@ -14,16 +14,19 @@ keeps its tempo events (a piecewise tempo map) and reports meter changes it does
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
+from bitwig_agent.client import load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
     Channel,
@@ -412,10 +415,116 @@ HOST_READS = frozenset({"mixer", "devices", "automation"})  # the inputs project
 
 
 BACKBONE = ("tracks.list", "arranger.list")
+SNAPSHOT_LISTS = {"tracks.list": "tracks", "arranger.list": "clips", "notes.get": "notes"}
+NOTE_FIELDS = ("beat", "duration", "pitch", "velocity")
 
 
 def _key(method: str, params: dict[str, Any]) -> tuple[str, str]:
     return method, json.dumps(params.get("target"), sort_keys=True)
+
+
+class _NoHost:
+    async def call(self, method: str, _params: dict[str, Any], _timeout_ms: int) -> dict[str, Any]:
+        raise bridge_error("limit_reached", f"{method} was left out of the saved page")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def snapshot_defect(method: str, result: Any) -> str | None:
+    key = SNAPSHOT_LISTS[method]
+    if not isinstance(result, dict) or not isinstance(result.get(key), list):
+        return f"result is not an object with a {key} array"
+    if method != "notes.get":
+        return None
+    if not isinstance(result.get("complete", True), bool):
+        return "complete is not a boolean"
+    if not all(isinstance(n, dict) and all(_number(n.get(f)) for f in NOTE_FIELDS) for n in result[key]):
+        return f"a note lacks a numeric {'/'.join(NOTE_FIELDS)}"
+    return None
+
+
+class Saved:
+    def __init__(self, entries: Iterable[dict[str, Any]], required: Iterable[str] = ()):
+        self.replay = Replay(entries, _NoHost())
+        self.required = frozenset(required)
+        self.missing: list[dict[str, Any]] = []
+
+    @property
+    def served(self) -> Counter[str]:
+        return self.replay.served
+
+    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+        try:
+            result = await self.replay.call(method, params, timeout_ms)
+            if method in SNAPSHOT_LISTS and (why := snapshot_defect(method, result)):
+                error = {"reason": "invalid_result", "message": f"the file's {method} read is unusable: {why}"}
+            else:
+                return result
+        except KeyError:
+            error = {"reason": "not_in_file", "message": f"the file has no {method} read for this target"}
+        except BridgeError as exc:
+            error = exc.error
+        if method in self.required:
+            self.missing.append({"method": method, "target": params.get("target"), "reason": error["reason"]})
+        raise BridgeError(error)
+
+
+def _snapshot_entries(raw: Any) -> list[dict[str, Any]]:
+    pages = raw if isinstance(raw, list) else [raw]
+    if not pages:
+        raise ValueError("snapshot has no pages")
+    entries: list[dict[str, Any]] = []
+    for page in pages:
+        if not isinstance(page, dict) or not isinstance(page.get("reads"), list):
+            raise ValueError("each snapshot page must be an object with a reads array")
+        for entry in page["reads"]:
+            if not isinstance(entry, dict) or not isinstance(entry.get("method"), str):
+                raise ValueError("each read entry must be an object with a string method")
+            if ("result" in entry) == ("error" in entry):
+                raise ValueError("each read entry must have exactly one of result or error")
+            if "error" in entry and (
+                not isinstance(entry["error"], dict) or not isinstance(entry["error"].get("reason"), str)
+            ):
+                raise ValueError("a read error entry must carry a reason string")
+            entries.append(entry)
+    return entries
+
+
+async def load_json_file(path: str, label: str) -> Any:
+    try:
+        return load_json(await asyncio.to_thread(Path(path).read_text, encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise bridge_error("invalid_file", f"{label} could not be read as JSON: {exc!r}.") from exc
+
+
+async def load_snapshot(path: str, required: Iterable[str] = ()) -> Saved:
+    raw = await load_json_file(path, "file")
+    try:
+        return Saved(_snapshot_entries(raw), required=required)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise bridge_error("invalid_file", f"file is not a usable project.read result: {exc!r}.") from exc
+
+
+async def from_file(
+    path: str,
+    timeout_ms: int,
+    *,
+    keep_unreadable: bool = False,
+    inputs: frozenset[str] = frozenset(),
+    required: Iterable[str] = BACKBONE,
+) -> Song:
+    saved = await load_snapshot(path, required=required)
+    try:
+        song = await acquire(saved, timeout_ms, False, keep_unreadable, inputs)
+    except (ValueError, KeyError, TypeError, BridgeError) as exc:
+        raise bridge_error(
+            "invalid_file", f"file is not a usable project.read result: {exc!r}.", missing=saved.missing
+        ) from exc
+    if saved.missing:
+        raise bridge_error("invalid_file", "file lacks required reads.", missing=saved.missing)
+    return song
 
 
 class Replay:

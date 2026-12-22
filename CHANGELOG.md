@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Added
+
+- `song.view`, `song.diff` and `project.analyze` accept `file` (a saved `project.read` JSON snapshot, one page or a list of pages) to run offline with no Bitwig host; `song.diff` also accepts `viewFile` (a saved `song.view` JSON result, mutually exclusive with `file`), and `project.analyze` refuses `file` together with `midiPath` (#444).
+
 ## [0.9.0] - 2026-12-22
 
 ### Added

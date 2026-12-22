@@ -23,7 +23,12 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
         song = acquire.from_midi(args["midiPath"])
     else:
         run, _ = select(args.get("metrics"))
-        song = await acquire.from_host(client, timeout_ms, inputs=frozenset(i for m in run for i in m.inputs))
+        inputs = frozenset(i for m in run for i in m.inputs)
+        if "file" in args:
+            required = (*acquire.BACKBONE, "notes.get", *(("tracks.get",) if "mixer" in inputs else ()))
+            song = await acquire.from_file(args["file"], timeout_ms, inputs=inputs, required=required)
+        else:
+            song = await acquire.from_host(client, timeout_ms, inputs=inputs)
     return analyze(song, args)
 
 

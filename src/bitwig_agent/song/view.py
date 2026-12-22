@@ -45,17 +45,14 @@ class Reading(NamedTuple):
     enabled: dict[str, Any]
 
 
-async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
-    """The one acquisition behind a view; with_mix also reads the mixer, devices and automation (level 3)."""
-    inputs = frozenset(acquire.HOST_READS) if with_mix else frozenset()
-    replay = await acquire.read_project(client, include_muted=True, inputs=inputs)
-    song = await acquire.acquire(replay, timeout_ms, include_muted=True, keep_unreadable=True, inputs=inputs)
-    reads = replay.served  # the reads the acquisition made, which the one host job answered
-    enabled = await mix.read_enabled(client, song, timeout_ms, reads) if with_mix else {}
+async def _read_from(source: Any, extra: Any, timeout_ms: int, with_mix: bool, inputs: frozenset[str]) -> Reading:
+    song = await acquire.acquire(source, timeout_ms, include_muted=True, keep_unreadable=True, inputs=inputs)
+    reads = Counter(source.served)
+    enabled = await mix.read_enabled(extra, song, timeout_ms, reads) if with_mix else {}
     reads["project.key.get"] += 1
     try:
         declared: dict[str, Any] = declared_key(
-            await client.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))
+            await extra.call("project.key.get", {}, TOOLS["project.key.get"].bound(timeout_ms))
         )
         gap = None
     except BridgeError as exc:
@@ -63,8 +60,32 @@ async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
     return Reading(song, declared, gap, summary(reads), enabled)
 
 
+async def read(client: Any, timeout_ms: int, with_mix: bool = False) -> Reading:
+    inputs = frozenset(acquire.HOST_READS) if with_mix else frozenset()
+    replay = await acquire.read_project(client, include_muted=True, inputs=inputs)
+    return await _read_from(replay, client, timeout_ms, with_mix, inputs)
+
+
+async def read_file(path: str, timeout_ms: int, with_mix: bool = False) -> tuple[Reading, acquire.Saved]:
+    inputs = frozenset(acquire.HOST_READS) if with_mix else frozenset()
+    required = (*acquire.BACKBONE, *(("tracks.get",) if with_mix else ()))
+    saved = await acquire.load_snapshot(path, required=required)
+    try:
+        reading = await _read_from(saved, saved, timeout_ms, with_mix, inputs)
+    except (ValueError, KeyError, TypeError, BridgeError) as exc:
+        raise bridge_error(
+            "invalid_file", f"file is not a usable project.read result: {exc!r}.", missing=saved.missing
+        ) from exc
+    return reading, saved
+
+
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    reading = await read(client, timeout_ms, args.get("level", 1) >= MIX_LEVEL)
+    with_mix = args.get("level", 1) >= MIX_LEVEL
+    reading = (
+        (await read_file(args["file"], timeout_ms, with_mix))[0]
+        if "file" in args
+        else await read(client, timeout_ms, with_mix)
+    )
     return build(reading, args)
 
 

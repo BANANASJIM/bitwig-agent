@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import math
-from pathlib import Path
 from typing import Any
 
 from bitwig_agent.analysis.paging import page
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.audio import offline
-from bitwig_agent.client import load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
@@ -18,72 +15,9 @@ from bitwig_agent.protocol import song as spec
 from bitwig_agent.song import relay, view
 
 FILE_NEEDS = ("tracks.list", "arranger.list", "notes.get")
-STEM_MARGIN_SECONDS = 0.25  # onset detection needs audio on both sides of a window edge
-STEM_REFINE_MS = 10.0  # beyond the onset detector's envelope hop: hits mode moves each onset to its first sample
-LISTS = {"tracks.list": "tracks", "arranger.list": "clips", "notes.get": "notes"}  # the array each needed read carries
-NOTE_FIELDS = ("beat", "duration", "pitch", "velocity")
+STEM_MARGIN_SECONDS = 0.25
+STEM_REFINE_MS = 10.0
 MAPPING = ("tempoLane", "timeSignatureLane")
-
-
-class _NoHost:
-    async def call(self, method: str, _params: dict[str, Any], _timeout_ms: int) -> dict[str, Any]:
-        raise BridgeError({"reason": "limit_reached", "message": f"{method} was left out of the saved page"})
-
-
-def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
-
-
-def defect(method: str, result: Any) -> str | None:
-    """Why a saved read's result cannot stand for the host's (None when it can)."""
-    key = LISTS[method]
-    if not isinstance(result, dict) or not isinstance(result.get(key), list):
-        return f"result is not an object with a {key} array"
-    if method != "notes.get":
-        return None
-    if not isinstance(result.get("complete", True), bool):
-        return "complete is not a boolean"
-    if not all(isinstance(n, dict) and all(_number(n.get(f)) for f in NOTE_FIELDS) for n in result[key]):
-        return f"a note lacks a numeric {'/'.join(NOTE_FIELDS)}"
-    return None
-
-
-class Saved:
-    """The reads of a saved project.read; a read the file lacks or holds as an error is recorded in missing."""
-
-    def __init__(self, entries: list[dict[str, Any]]):
-        self.replay = acquire.Replay(entries, _NoHost())
-        self.missing: list[dict[str, Any]] = []
-
-    async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-        try:
-            result = await self.replay.call(method, params, timeout_ms)
-            if method in FILE_NEEDS and (why := defect(method, result)):
-                error = {"reason": "invalid_result", "message": f"the file's {method} read is unusable: {why}"}
-            else:
-                return result
-        except KeyError:
-            error = {"reason": "not_in_file", "message": f"the file has no {method} read for this target"}
-        except BridgeError as exc:
-            error = exc.error
-        if method in FILE_NEEDS:
-            self.missing.append({"method": method, "target": params.get("target"), "reason": error["reason"]})
-        raise BridgeError(error)
-
-
-async def read_file(path: str, timeout_ms: int) -> Song:
-    saved = Saved([])
-    try:
-        pages = load_json(await asyncio.to_thread(Path(path).read_text, encoding="utf-8"))
-        saved = Saved([e for p in (pages if isinstance(pages, list) else [pages]) for e in p["reads"]])
-        song = await acquire.acquire(saved, timeout_ms, keep_unreadable=True)
-    except (OSError, ValueError, KeyError, TypeError, BridgeError) as exc:
-        raise bridge_error(
-            "invalid_file", f"file is not a usable project.read result: {exc!r}.", missing=saved.missing
-        ) from exc
-    if saved.missing:
-        raise bridge_error("invalid_file", "file lacks reads song.beatRelay needs.", missing=saved.missing)
-    return song
 
 
 def pick(song: Song, wanted: list[str]) -> list[Track]:
@@ -197,7 +131,11 @@ def per_bar(song: Song, p: relay.Params, grid: str) -> int:
 
 
 async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
-    song = await read_file(args["file"], timeout_ms) if "file" in args else await acquire.from_host(client, timeout_ms)
+    song = (
+        await acquire.from_file(args["file"], timeout_ms, keep_unreadable=True, required=FILE_NEEDS)
+        if "file" in args
+        else await acquire.from_host(client, timeout_ms)
+    )
     song, _, _ = analyze.view(song, {k: args[k] for k in ("originBeat",) if k in args})
     tracks = pick(song, args["tracks"])
     given = args.get("stems", {})

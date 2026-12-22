@@ -7,6 +7,8 @@ from pydantic import Field, field_validator, model_validator
 from bitwig_agent.protocol.annotations import STEER
 from bitwig_agent.protocol.audio import Range, json_path
 from bitwig_agent.protocol.base import (
+    SNAPSHOT_FILE_DESCRIPTION,
+    LocalPath,
     Nonempty,
     StrictModel,
     ToolSpec,
@@ -51,8 +53,9 @@ class ProjectAnalyzeArgs(SpanArgs):
     timeoutMs: int = long_timeout()
     midiPath: Nonempty = omitted(
         description="Analyze this absolute .mid/.midi file offline instead of the open project (no Bitwig needed); "
-        "its marker events are the cue markers."
+        "its marker events are the cue markers. Mutually exclusive with file."
     )
+    file: LocalPath = omitted(description=f"{SNAPSHOT_FILE_DESCRIPTION} Mutually exclusive with midiPath.")
     metrics: Annotated[list[Literal[PROJECT_METRICS]], Field(min_length=1)] = omitted(  # type: ignore[valid-type]
         description="Metrics to run; default all (harmony is skipped without the analysis extra)."
     )
@@ -74,6 +77,12 @@ class ProjectAnalyzeArgs(SpanArgs):
         if not value.lower().endswith((".mid", ".midi")):
             raise ValueError("midiPath must end in .mid or .midi")
         return value
+
+    @model_validator(mode="after")
+    def validate_sources(self) -> Self:
+        if self.file is not None and self.midiPath is not None:
+            raise ValueError("file and midiPath are mutually exclusive")
+        return self
 
 
 class TreeOverride(StrictModel):
@@ -210,7 +219,7 @@ PROJECT_ANALYZE_TREE_DESCRIPTION = (
 PROJECT_ANALYZE_DESCRIPTION = (
     "Objective metrics from project data, not audio: the arrangement's notes and clips (tracks.list, arranger.list, "
     "notes.get of each arranger instrument clip, devices.list, tracks.get for mixer, tracks.routing.get, modulators.list and devices.sidechain.get for devices, automation.lanes.list and automation.points.get for automation, the transport tempo and "
-    "time-signature lanes; nothing is written or selected), or an absolute MIDI file with midiPath (offline). "
+    "time-signature lanes; nothing is written or selected), a saved project.read JSON snapshot with file (offline, mutually exclusive with midiPath), or an absolute MIDI file with midiPath (offline). "
     "Launcher clips and muted tracks are left out. The transport's tempo lane gives the tempo and its first time "
     "signature the one meter; tempo ramps (held at their start), meter changes and unreadable lanes are listed under "
     "song.source.unknown. "
@@ -244,7 +253,12 @@ SPECS: dict[str, ToolSpec] = {
         ProjectAnalyzeArgs,
         PROJECT_ANALYZE_DESCRIPTION,
         True,
-        examples=({}, {"metrics": ["density", "harmony"], "offsetBeats": 4}, {"midiPath": "/tmp/song.mid"}),
+        examples=(
+            {},
+            {"metrics": ["density", "harmony"], "offsetBeats": 4},
+            {"midiPath": "/tmp/song.mid"},
+            {"file": "/home/me/project-read.json"},
+        ),
         host=False,
     ),
     "project.analyzeTree": ToolSpec(

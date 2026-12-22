@@ -50,10 +50,10 @@ Turn the user's musical goal into an inspectable next step: read in one call, gr
 | --- | --- | --- |
 | Selection, scenes, transport safety | `context.get` (or `status`) | `tracks.list` plus `transport.get` calls |
 | Every track, clip, note, lane in one job (`include` adds mixer, devices, every device's parameters, automation) | `project.read` | per-track `tracks.get`, `notes.get`, `devices.list` and per-device `parameters.list` loops |
-| Bar-anchored song map: sections, layers, chords, onsets per bar | `song.view` (`format=intent` emits an intent document) | reading notes to reconstruct the arrangement |
-| Compare an intent document with the project | `song.diff` | diffing reads by hand |
-| Whether a steady beat (hats, kick, snare) drops out for a stretch, and who kept going | `song.beatRelay` | summing drum groups by hand |
-| Objective metrics of the notes and clips (density, key, melody) | `project.analyze` | none |
+| Bar-anchored song map: sections, layers, chords, onsets per bar | `song.view` (`format=intent` emits an intent document; `file` replays a saved `project.read` offline) | reading notes to reconstruct the arrangement |
+| Compare an intent document with the project | `song.diff` (`file` or `viewFile` runs offline) | diffing reads by hand |
+| Whether a steady beat (hats, kick, snare) drops out for a stretch, and who kept going | `song.beatRelay` (`file` runs offline) | summing drum groups by hand |
+| Objective metrics of the notes and clips (density, key, melody) | `project.analyze` (`file` or `midiPath` runs offline) | none |
 | Render and measure the whole mix, groups and tracks, with ranked findings; one row per node with its values (`format=tsv`); a later run against an earlier one (`since`) | `project.analyzeTree` | one `export.audio` plus `audio.analyze` per stem, or diffing two runs' nodes by hand |
 | Hear several presets from `presets.search`, or your own tuned tracks, on the same phrase (notes or a note clip of the song) and a key sweep, with a file, loudness and sounding keys per item, optionally blind | `presets.audition` | `tracks.insert`, `devices.insert`, `export.audio`, `audio.analyze` and `tracks.delete` per candidate by hand |
 | Measure one existing render or capture | `audio.analyze` | none |

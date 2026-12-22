@@ -6,7 +6,7 @@ from enum import StrEnum
 from pathlib import PurePath, PurePosixPath, PureWindowsPath
 from typing import Annotated, Any, Literal, Self, get_args
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 from pydantic.config import JsonDict
 
 from bitwig_agent.protocol.annotations import Annotations
@@ -222,13 +222,24 @@ def omitted(**kwargs: Any) -> Any:
 
 
 def validate_local_path(value: str) -> PurePath:
-    """The parsed path, in the POSIX or Windows spelling it is a normalized absolute path in."""
     if not value.startswith("//") and not has_control_character(value):
         for flavour in (PurePosixPath, PureWindowsPath):
             path = flavour(value)
             if path.is_absolute() and str(path) == value and ".." not in path.parts:
                 return path
     raise ValueError("path must be an absolute normalized path without control characters")
+
+
+def local_path(value: str) -> str:
+    validate_local_path(value)
+    return value
+
+
+LocalPath = Annotated[str, AfterValidator(local_path)]
+SNAPSHOT_FILE_DESCRIPTION = (
+    "A saved project.read result (one page or a list of pages, JSON) to read instead of the open project: no host is "
+    "needed."
+)
 
 
 def union_metadata(annotation: Any) -> tuple[Any, ...]:
