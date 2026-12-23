@@ -19,7 +19,6 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import javax.sound.midi.InvalidMidiDataException;
 
 /**
  * export.midi: Bitwig's Export MIDI job to an explicit new file, started by the call its file dialog makes with the
@@ -109,7 +108,7 @@ public final class MidiExportModule implements HostModule {
                 result = MidiFileReadback.read(file.toFile());
                 Results.stamp(result, Outcome.APPLIED, Verification.FILE_READBACK);
                 if (result.get("notes").getAsInt() == 0) Results.addWarning(result, NO_NOTES);
-            } catch (IOException | InvalidMidiDataException error) {
+            } catch (IOException error) {
                 result = Errors.unknownResult(Errors.unknown(
                         Reason.READBACK_MISMATCH,
                         "Bitwig wrote " + file + " but it does not read back as MIDI: " + Errors.diagnostic(error),
