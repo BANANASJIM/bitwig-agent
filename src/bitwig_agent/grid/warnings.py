@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 from bitwig_agent.grid import raw_scales
 from bitwig_agent.grid.bundled import measured_notes
 from bitwig_agent.grid.display import enum_context
-from bitwig_agent.grid.read import Graph
+from bitwig_agent.grid.read import Graph, label_of
 from bitwig_agent.grid.spec import Resolved, Spec
 
 IsPoly = Callable[[], Awaitable[bool]]
@@ -200,7 +200,7 @@ def _device_label(target: dict[str, Any]) -> str:
 async def trap_warnings(spec: Spec, existing: Collection[str], graph: Graph, is_poly: IsPoly) -> list[str]:
     rules = measured_notes(spec.host).get("rules", {})
     device = _device_label(spec.target)
-    label = {r["instanceId"]: r["customName"] for r in graph.rows}
+    label = {r["instanceId"]: label_of(r) for r in graph.rows}
     ins = {(e.dst, e.dst_port) for e in spec.edges} | {
         (label.get(c["targetModuleId"]), c["targetPortKey"]) for c in graph.cables
     }
