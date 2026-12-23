@@ -50,7 +50,7 @@ public final class RenderModule implements HostModule, JobsModule.Source {
         public final boolean dither, overwrite;
         public final double start, end;
 
-        Export(
+        public Export(
                 JsonElement fileType,
                 int bitDepth,
                 int sampleRate,

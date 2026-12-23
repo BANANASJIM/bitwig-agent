@@ -12,9 +12,8 @@ import java.util.concurrent.CountDownLatch;
 /**
  * Exact bindings for the two render jobs, entered where Bitwig's own UI enters them:
  * <ul>
- * <li>Export Audio: {@code render.exporter.export(tracks, basePaths, wav, flac, flacDepth, mp3, mp3Q, vorbis, vorbisQ,
- * opus, opusQ, start, end, tap, wavDepth, dither, realtime, sampleRate)}, the call the export dialog makes after
- * building its paths. The flags map to the export_wav/flac/mp3/vorbis/opus, dither and real_time preferences;
+ * <li>Export Audio: {@code render.exporter.export}, the call the export dialog makes after building its paths ({@link
+ * NativeExportCall}). The flags map to the export_wav/flac/mp3/vorbis/opus, dither and real_time preferences;
  * sampleRate 0 = current.</li>
  * <li>Bounce in Place: static {@code render.bouncer.bounce(project, tracks, start, end, tap)}, which builds a
  * bounce job that replaces the range on each track's main lane with the bounced audio in one undoable action.</li>
@@ -36,11 +35,11 @@ public final class NativeRenderAccess implements RenderModule.Access {
     private final Method target, bounceCall, current, engineActive, remote, blocked;
     private final Method missingFiles, missingCount, devices, chains, chainDevices, deviceState, root, latch;
     private final Object pluginMissing;
-    private final Map<String, Object> taps = new HashMap<>(), wavDepths = new HashMap<>(), flacDepths = new HashMap<>();
-    private final Object mp3, vorbis, opus;
+    private final Map<String, Object> taps = new HashMap<>();
     private final LazyBinding<NativeArrangerAccess> arranger =
             new LazyBinding<>("Exact arranger bindings unavailable: ");
-    private final LazyBinding<Method> exportCall = new LazyBinding<>("Exact audio export bindings unavailable: ");
+    private final LazyBinding<NativeExportCall> exportCall =
+            new LazyBinding<>("Exact audio export bindings unavailable: ");
     private final LazyBinding<NewTrack> newTrack =
             new LazyBinding<>("Exact bounce-to-new-track bindings unavailable: ");
 
@@ -72,34 +71,9 @@ public final class NativeRenderAccess implements RenderModule.Access {
         }
     }
 
-    /** Bound on first use, so a host whose export takes other parameters still bounces. */
-    Method exportCall() {
-        return exportCall.get(this::bindExport);
-    }
-
-    private Method bindExport() throws ReflectiveOperationException {
-        return a.exactMethod(
-                "render.exporter.export",
-                void.class,
-                false,
-                List.class,
-                String[].class,
-                boolean.class,
-                boolean.class,
-                a.type("render.flacDepth"),
-                boolean.class,
-                a.type("render.mp3Quality"),
-                boolean.class,
-                a.type("render.vorbisQuality"),
-                boolean.class,
-                a.type("render.opusQuality"),
-                double.class,
-                double.class,
-                a.type("render.tap"),
-                a.type("render.wavDepth"),
-                boolean.class,
-                boolean.class,
-                int.class);
+    /** Bound on first use, so a host whose export does not bind still bounces. */
+    NativeExportCall exportCall() {
+        return exportCall.get(() -> new NativeExportCall(a));
     }
 
     NewTrack newTrack() {
@@ -116,12 +90,7 @@ public final class NativeRenderAccess implements RenderModule.Access {
         exportJob = a.type("render.exportJob");
         bounceJob = a.type("render.bounceJob");
         hostedDevice = a.type("device.hosted");
-        Class<?> tap = a.type("render.tap"),
-                wav = a.type("render.wavDepth"),
-                flac = a.type("render.flacDepth"),
-                mp3Type = a.type("render.mp3Quality"),
-                vorbisType = a.type("render.vorbisQuality"),
-                opusType = a.type("render.opusQuality");
+        Class<?> tap = a.type("render.tap");
         target = a.exactMethod("proxy.controlSurface.target", Object.class, false);
         bounceCall = a.exactMethod(
                 "render.bouncer.bounce",
@@ -152,14 +121,6 @@ public final class NativeRenderAccess implements RenderModule.Access {
         taps.put("pre_fx", constant(tap, "PRE_FX"));
         taps.put("pre_fader", constant(tap, "PRE_FADER"));
         taps.put("post_fader", constant(tap, "POST_FADER"));
-        wavDepths.put("16", constant(wav, "INT16"));
-        wavDepths.put("24", constant(wav, "INT24"));
-        wavDepths.put("32", constant(wav, "FLOAT32"));
-        flacDepths.put("16", constant(flac, "BIT16"));
-        flacDepths.put("24", constant(flac, "BIT24"));
-        mp3 = constant(mp3Type, "HIGH");
-        vorbis = constant(vorbisType, "HIGH");
-        opus = constant(opusType, "HIGH");
     }
 
     private static Object constant(Class<?> type, String name) throws NoSuchFieldException {
@@ -267,33 +228,9 @@ public final class NativeRenderAccess implements RenderModule.Access {
                 throw Errors.notApplied(Reason.INVALID_PARAMS, "Two sources resolve to the same native channel.");
             channels.add(channel);
         }
-        List<String> types = o.fileTypes;
-        Method export = exportCall();
-        Object flacDepth = flacDepths.getOrDefault(String.valueOf(o.bitDepth), flacDepths.get("24"));
-        Object wavDepth = wavDepths.get(
-                String.valueOf(o.bitDepth)); // without wav: the intermediate WAV is rendered at this depth
+        NativeExportCall export = exportCall();
         beforeDispatch.run();
-        a.invoke(
-                export,
-                project,
-                channels,
-                basePaths,
-                types.contains("wav"),
-                types.contains("flac"),
-                flacDepth,
-                types.contains("mp3"),
-                mp3,
-                types.contains("ogg"),
-                vorbis,
-                types.contains("opus"),
-                opus,
-                o.start,
-                o.end,
-                taps.get(o.tap),
-                wavDepth,
-                o.dither,
-                false,
-                o.sampleRate);
+        export.invoke(project, channels, basePaths, o, taps.get(o.tap));
         return started(project, exportJob);
     }
 

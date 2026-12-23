@@ -39,6 +39,12 @@ final class StandInHost {
         return this;
     }
 
+    /** Puts classes in the jar that the table does not name. */
+    StandInHost unnamed(Class<?>... unnamed) {
+        for (Class<?> type : unnamed) add(type);
+        return this;
+    }
+
     private void add(Class<?> type) {
         if (type == null || type.getClassLoader() != StandInHost.class.getClassLoader() || !types.add(type)) return;
         add(type.getSuperclass());
