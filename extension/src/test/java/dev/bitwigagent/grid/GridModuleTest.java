@@ -1802,6 +1802,90 @@ public final class GridModuleTest {
         assertEquals(2, f.adapter.remoteCalls);
     }
 
+    @Test
+    void dispatchTableRoutesCatalogReplaceConnectionBatchVoicingDetailAndParameterBatch() {
+        Fixture f = new Fixture();
+        assertRpcError(
+                "invalid_params", () -> GridModule.validateParams("grid.catalog", HostFixture.json("{\"query\":3}")));
+        JsonObject longQuery = new JsonObject();
+        longQuery.addProperty("query", "a".repeat(129));
+        assertRpcError("invalid_params", () -> GridModule.validateParams("grid.catalog", longQuery));
+        JsonObject extraCable = connectionTarget();
+        extraCable.addProperty("extra", true);
+        assertRpcError("invalid_params", () -> GridModule.validateParams("grid.connections.set", extraCable));
+
+        HostOperation catalog = f.host.submit(
+                f.module, "grid.catalog", HostFixture.json("{\"query\":\"osc\",\"offset\":2,\"limit\":10}"));
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        JsonObject catalogResult = catalog.result.join();
+        assertEquals(2, catalogResult.get("offset").getAsInt());
+        assertEquals(10, catalogResult.get("limit").getAsInt());
+        assertFalse(catalogResult.has("target"));
+        assertFalse(catalog.dispatched());
+
+        JsonObject fullVoicing = target();
+        fullVoicing.addProperty("detail", "full");
+        HostOperation voicingFull = f.host.submit(f.module, "grid.voicing.get", fullVoicing);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        assertTrue(voicingFull.result.join().has("editContext"));
+
+        JsonObject summaryVoicing = target();
+        summaryVoicing.addProperty("detail", "summary");
+        HostOperation voicingSummary = f.host.submit(f.module, "grid.voicing.get", summaryVoicing);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        assertFalse(voicingSummary.result.join().has("editContext"));
+
+        f.adapter.connections.extraInputs();
+        JsonObject cableBatch = target();
+        JsonArray connections = new JsonArray();
+        JsonObject source = new JsonObject();
+        source.addProperty("moduleId", new UUID(1, 1).toString());
+        source.addProperty("portKey", "out");
+        JsonObject first = new JsonObject();
+        first.addProperty("targetModuleId", new UUID(1, 1).toString());
+        first.addProperty("targetPortKey", "in");
+        first.add("expectedSource", JsonNull.INSTANCE);
+        first.add("source", source);
+        connections.add(first);
+        JsonObject second = new JsonObject();
+        second.addProperty("targetModuleId", new UUID(1, 2).toString());
+        second.addProperty("targetPortKey", "in2");
+        second.add("expectedSource", JsonNull.INSTANCE);
+        second.add("source", source.deepCopy());
+        connections.add(second);
+        cableBatch.add("connections", connections);
+        HostOperation cables = f.host.submit(f.module, "grid.connections.set", cableBatch);
+        f.host.next();
+        f.adapter.next();
+        f.adapter.next();
+        f.adapter.next();
+        f.host.next();
+        assertEquals("applied", cables.result.join().get("outcome").getAsString());
+        assertEquals(2, cables.result.join().get("written").getAsInt());
+        assertTrue(cables.dispatched());
+
+        Fixture replaceFixture = new Fixture();
+        JsonObject replace = target();
+        replace.addProperty("moduleId", new UUID(1, 1).toString());
+        replace.addProperty("typeId", GridInsertionWriterTest.TYPE.toString());
+        HostOperation replaced = replaceFixture.host.submit(replaceFixture.module, "grid.modules.replace", replace);
+        replaceFixture.host.next();
+        replaceFixture.adapter.next();
+        replaceFixture.adapter.insertion.deliver();
+        replaceFixture.adapter.next();
+        replaceFixture.host.next();
+        JsonObject replaceResult = replaced.result.join();
+        assertEquals("replace", replaceResult.get("operation").getAsString());
+        assertTrue(replaceResult.has("target"));
+        assertTrue(replaced.dispatched());
+    }
+
     private static JsonObject target() {
         JsonObject result = new JsonObject();
         result.add("target", Refs.device(Refs.track(HostFixture.A, "Track"), 0, "Poly Grid"));
@@ -1916,7 +2000,9 @@ public final class GridModuleTest {
         public JsonObject voicing(DeviceSources.Source source, Runnable check) {
             check.run();
             reads++;
-            return new JsonObject();
+            JsonObject out = new JsonObject();
+            out.addProperty("editContext", "ctx");
+            return out;
         }
 
         @Override
