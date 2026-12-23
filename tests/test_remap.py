@@ -716,20 +716,31 @@ SET_IF_CHANGED = [ILOAD_1, ALOAD_0, RETURN]
 DISPATCH_OLD, DISPATCH_NEW = "(Lmodel;IZ)V", "(IZ)V"
 
 
-def dispatcher(name: str, owner: str, cases: dict[int, str], old: bool, default: tuple | None = None) -> tuple:
+@dataclass
+class Case:
+    """How the cases of a synthetic dispatcher reach their setter."""
+
+    before: bytes = b""
+    call: str = "invokevirtual"
+
+
+STRAIGHT = Case()
+
+
+def dispatcher(name: str, owner: str, cases: dict[int, str], old: bool, form: Case = STRAIGHT) -> tuple:
     """A dispatcher of boolean setters: 6.1.10 hands on the object it is given, 6.2 dispatches on itself."""
     desc = DISPATCH_OLD if old else DISPATCH_NEW
     number, value, target = (ILOAD_2, ILOAD_3, ALOAD_1) if old else (ILOAD_1, ILOAD_2, ALOAD_0)
-    size, case = 11 + 8 * len(cases), 6  # as in `factory`; a case is two loads, a call and a return
+    size, case = 11 + 8 * len(cases), 6 + len(form.before)  # as in `factory`; a case is two loads, a call and a return
     keys = b"".join(struct.pack(">ii", n, size + case * k) for k, n in enumerate(sorted(cases)))
     code: list = [
         number,
         bytes([0xAB, 0, 0]) + struct.pack(">ii", size + case * len(cases), len(cases)) + keys,
     ]
     for n in sorted(cases):
-        code += [target, value, ("invokevirtual", owner, cases[n], "(Z)V"), RETURN]
+        code += [form.before, target, value, (form.call, owner, cases[n], "(Z)V"), RETURN]
     passed = [ALOAD_0, *([ALOAD_1] if old else []), number, value]
-    return (0x1, name, desc, [*code, *passed, default or ("invokespecial", "root", name, desc), RETURN])
+    return (0x1, name, desc, [*code, *passed, ("invokespecial", "root", name, desc), RETURN])
 
 
 def numbered_jars(tmp_path, old_type: list[Spec], new_type: list[Spec]) -> Members:
@@ -827,30 +838,64 @@ def test_a_member_whose_numbers_disagree_pairs_nothing(tmp_path):
     assert numbered_jars(tmp_path, old_type, new_type).align(BASE).pairs == {}
 
 
-def test_numbers_reach_overridden_members_but_not_namesakes(tmp_path):
-    specs = [
-        Spec("root"),
-        Spec("top", methods=[(0x2, "aA", "(Z)V", SET), (0x1, "aB", "(Z)V", SET)], fields=[(0x1, "on", "Z")]),
-        Spec("mid", super="top", methods=setters({"aA": SET, "aB": SET}), fields=[(0x1, "on", "Z")]),
-        Spec(
-            "descriptor",
-            super="root",
-            methods=[
-                dispatcher("s1", "mid", {10: "aA", 11: "aB"}, old=True),
-                dispatcher("s3", "mid", {12: "aB"}, old=True, default=("invokevirtual", "root", "s3", DISPATCH_OLD)),
-                (0x1, "s4", DISPATCH_OLD, [ILOAD_2, IRETURN]),
-                (0x401, "s5", DISPATCH_OLD, None),
-            ],
-        ),
-    ]
-    jar = classfile.read_jar(write_jar(tmp_path / "a.jar", specs))
-    assert propertynumbers.numbers(Hierarchy(jar)) == {
-        "mid": {("m", "aA", "(Z)V"): {10}, ("m", "aB", "(Z)V"): {11}},
-        "top": {("m", "aB", "(Z)V"): {11}},
+def numbers_of(tmp_path, classes: list[Spec], *dispatchers: tuple) -> propertynumbers.Numbers:
+    specs = [Spec("root"), *classes, Spec("descriptor", super="root", methods=list(dispatchers))]
+    return propertynumbers.numbers(Hierarchy(classfile.read_jar(write_jar(tmp_path / "a.jar", specs))))
+
+
+def test_numbers_reach_the_declarations_a_member_overrides(tmp_path):
+    public, protected, package_private, private, static = 0x1, 0x4, 0x0, 0x2, 0x9
+
+    def declares(name: str, access: int, parent: str = OBJECT) -> Spec:
+        return Spec(name, super=parent, methods=[(access, "aA", "(Z)V", SET)])
+
+    def reached(*classes: Spec) -> set[str]:
+        return set(numbers_of(tmp_path, list(classes), dispatcher("s1", classes[-1].name, {10: "aA"}, old=True)))
+
+    assert reached(declares("p/Top", public), declares("q/Low", public, "p/Top")) == {"p/Top", "q/Low"}
+    assert reached(declares("p/Top", protected), declares("q/Low", public, "p/Top")) == {"p/Top", "q/Low"}
+    assert reached(declares("p/Top", private), declares("p/Low", public, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", static), declares("p/Low", public, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", package_private), declares("q/Low", public, "p/Top")) == {"q/Low"}
+    assert reached(declares("p/Top", package_private), declares("p/Low", public, "p/Top")) == {"p/Top", "p/Low"}
+    transitive = declares("p/Top", package_private), declares("p/Mid", public, "p/Top")
+    assert reached(*transitive, declares("q/Low", public, "p/Mid")) == {"p/Top", "p/Mid", "q/Low"}
+    assert reached(declares("p/Top", public), declares("p/Low", private, "p/Top")) == {"p/Low"}
+    assert reached(declares("p/Top", public), Spec("q/Low", super="p/Top")) == {"p/Top"}
+
+
+def test_a_field_is_numbered_in_its_own_class_only(tmp_path):
+    specs = [Spec("top", fields=[(0x1, "on", "Z")]), Spec("mid", super="top", fields=[(0x1, "on", "Z")])]
+    hierarchy = Hierarchy(classfile.read_jar(write_jar(tmp_path / "a.jar", specs)))
+    assert propertynumbers.declarations(hierarchy, ("f", "mid", "on", "Z")) == ["mid"]
+    assert propertynumbers.declarations(hierarchy, ("f", "mid", "gone", "Z")) == []
+
+
+def passing_on(*default: str) -> tuple:
+    """A dispatcher whose default case calls `default`."""
+    *head, code = dispatcher("s1", "model", {10: "aA"}, old=True)
+    return (*head, [*code[:-2], default, RETURN])
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        passing_on("invokevirtual", "root", "s1", DISPATCH_OLD),
+        passing_on("invokespecial", "root", "<init>", DISPATCH_OLD),
+        passing_on("invokespecial", "root", "s1", "(Lmodel;[IZZ)V"),
+        dispatcher("s1", "model", {10: "aA"}, old=True, form=Case(before=bytes([ILOAD_3, 0x99, 0, 3]))),
+        dispatcher("s1", "model", {10: "aA"}, old=True, form=Case(call="invokespecial")),
+        (0x1, "s1", DISPATCH_OLD, [ILOAD_2, IRETURN]),
+        (0x401, "s1", DISPATCH_OLD, None),
+    ],
+    ids=["no superclass call", "constructor", "no number", "case branches", "special call", "no switch", "abstract"],
+)
+def test_only_straight_cases_of_dispatchers_number_members(tmp_path, method):
+    model = Spec("model", methods=setters({"aA": SET}))
+    assert numbers_of(tmp_path, [model], dispatcher("s1", "model", {10: "aA"}, old=True)) == {
+        "model": {("m", "aA", "(Z)V"): {10}}
     }
-    field = ("f", "mid", "on", "Z")
-    assert propertynumbers.declarations(Hierarchy(jar), field) == ["mid"]
-    assert propertynumbers.declarations(Hierarchy(jar), ("f", "mid", "gone", "Z")) == []
+    assert numbers_of(tmp_path, [model], method) == {}
 
 
 def test_first_switch_reads_both_switches():
