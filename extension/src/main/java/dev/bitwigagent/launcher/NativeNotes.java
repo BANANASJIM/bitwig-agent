@@ -4,7 +4,6 @@ import com.google.gson.JsonObject;
 import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.PortHandle;
 import dev.bitwigagent.core.RangeEdit;
-import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.RpcException;
 import java.util.List;
 import java.util.function.Function;
@@ -95,7 +94,7 @@ public final class NativeNotes {
         try {
             return port.get(op);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             return null;
         }
     }

@@ -46,4 +46,8 @@ public final class RpcException extends RuntimeException {
     public boolean is(Reason expected) {
         return reason == expected;
     }
+
+    public boolean isBindingUnavailable() {
+        return is(Reason.NATIVE_UNAVAILABLE) || is(Reason.HOST_MISMATCH);
+    }
 }

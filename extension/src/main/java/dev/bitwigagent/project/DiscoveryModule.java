@@ -117,7 +117,7 @@ public final class DiscoveryModule implements HostModule {
         try {
             scheduler.afterNative(operation, port::execute, () -> observeProjectFile(port), then);
         } catch (RpcException unavailable) {
-            if (!bindingUnavailable(unavailable)) throw unavailable;
+            if (!unavailable.isBindingUnavailable()) throw unavailable;
             then.accept(ProjectFile.UNKNOWN);
         }
     }
@@ -126,7 +126,7 @@ public final class DiscoveryModule implements HostModule {
         try {
             return saveAs.get(operation);
         } catch (RpcException unavailable) {
-            if (!bindingUnavailable(unavailable)) throw unavailable;
+            if (!unavailable.isBindingUnavailable()) throw unavailable;
             return null;
         }
     }
@@ -135,13 +135,9 @@ public final class DiscoveryModule implements HostModule {
         try {
             return ProjectFile.observed(port.projectFile(project));
         } catch (RpcException unavailable) {
-            if (!bindingUnavailable(unavailable) && !unavailable.is(Reason.NOT_READY)) throw unavailable;
+            if (!unavailable.isBindingUnavailable() && !unavailable.is(Reason.NOT_READY)) throw unavailable;
             return ProjectFile.UNKNOWN;
         }
-    }
-
-    private static boolean bindingUnavailable(RpcException error) {
-        return error.is(Reason.NATIVE_UNAVAILABLE) || error.is(Reason.HOST_MISMATCH);
     }
 
     private JsonObject status(HostOperation operation, boolean full, Dialogs.Seen seen, ProjectFile file) {

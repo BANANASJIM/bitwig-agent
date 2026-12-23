@@ -73,27 +73,24 @@ public final class MidiExportModule implements HostModule {
         Path file = Path.of(params.get("path").getAsString());
         Access bridge = access.get(op);
         AtomicBoolean done = new AtomicBoolean();
-        bridge.execute(() -> {
-            try {
-                scheduler.check(op);
-                bridge.export(
-                        project,
-                        file,
-                        () -> {
-                            scheduler.check(op);
-                            FileJobs.refuseUnwritable(file, METHOD, false);
-                            op.markDispatched();
-                        },
-                        () -> done.set(true));
-                scheduler.schedule(
-                        op,
-                        () -> scheduler.poll(
-                                op, scheduler.deadlineUntil(op), done::get, ended -> finish(op, bridge, file, ended)),
-                        0);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, error);
-            }
-        });
+        scheduler.afterNative(
+                op,
+                bridge::execute,
+                () -> {
+                    scheduler.check(op);
+                    bridge.export(
+                            project,
+                            file,
+                            () -> {
+                                scheduler.check(op);
+                                FileJobs.refuseUnwritable(file, METHOD, false);
+                                op.markDispatched();
+                            },
+                            () -> done.set(true));
+                    return null;
+                },
+                ignored -> scheduler.poll(
+                        op, scheduler.deadlineUntil(op), done::get, ended -> finish(op, bridge, file, ended)));
     }
 
     private void finish(HostOperation op, Access bridge, Path file, boolean ended) {

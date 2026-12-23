@@ -397,14 +397,11 @@ public final class NativeChains {
     void run(HostOperation op, JsonObject ref, Function<Walk, JsonObject> work) {
         Access a = access.get(op);
         Root root = root(op, ref);
-        a.execute(() -> {
-            try {
-                JsonObject result = work.apply(new Walk(op, a, root, null));
-                complete(op, root, result);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, translated(error));
-            }
-        });
+        scheduler.runNative(
+                op,
+                a::execute,
+                () -> complete(op, root, work.apply(new Walk(op, a, root, null))),
+                NativeChains::translated);
     }
 
     /**
@@ -425,17 +422,17 @@ public final class NativeChains {
         Root root = root(op, ref);
         Root other = also == null || Refs.matches(rootDevice(also), root.ref, false) ? null : root(op, also);
         long until = scheduler.observeUntil(op);
-        a.execute(() -> {
-            try {
-                Walk walk = new Walk(op, a, root, other);
-                Verify verify = dispatch.apply(walk);
-                JsonObject done = verify.done(walk);
-                if (done != null) complete(op, root, done);
-                else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, translated(error));
-            }
-        });
+        scheduler.runNative(
+                op,
+                a::execute,
+                () -> {
+                    Walk walk = new Walk(op, a, root, other);
+                    Verify verify = dispatch.apply(walk);
+                    JsonObject done = verify.done(walk);
+                    if (done != null) complete(op, root, done);
+                    else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
+                },
+                NativeChains::translated);
     }
 
     /**
@@ -447,26 +444,23 @@ public final class NativeChains {
         Access a = access.get(op);
         List<Root> roots = new ArrayList<>();
         for (JsonObject ref : refs) roots.add(root(op, ref));
-        a.execute(() -> {
-            try {
-                a.documentThread();
-                List<String> names = new ArrayList<>();
-                for (Root root : roots) {
-                    root.check.run();
-                    names.add(a.presetName(a.root(root.source, root.check)));
-                }
-                JsonObject result = finish.apply(names);
-                scheduler.schedule(
-                        op,
-                        () -> {
-                            for (Root root : roots) sources.guardRootRead(root.ticket);
-                            op.result.complete(result);
-                        },
-                        0);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, translated(error));
-            }
-        });
+        scheduler.afterNative(
+                op,
+                a::execute,
+                () -> {
+                    a.documentThread();
+                    List<String> names = new ArrayList<>();
+                    for (Root root : roots) {
+                        root.check.run();
+                        names.add(a.presetName(a.root(root.source, root.check)));
+                    }
+                    return finish.apply(names);
+                },
+                result -> {
+                    for (Root root : roots) sources.guardRootRead(root.ticket);
+                    op.result.complete(result);
+                },
+                NativeChains::translated);
     }
 
     boolean bound(HostOperation op) {
@@ -474,7 +468,7 @@ public final class NativeChains {
             access.get(op);
             return true;
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             return false;
         }
     }
@@ -500,17 +494,17 @@ public final class NativeChains {
 
     private void poll(HostOperation op, Access a, Root root, Verify verify, long until) {
         boolean last = scheduler.expired(until);
-        a.execute(() -> {
-            try {
-                Walk walk = new Walk(op, a, root, null);
-                JsonObject done = verify.done(walk);
-                if (done == null && last) done = verify.timeout(walk);
-                if (done != null) complete(op, root, done);
-                else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, translated(error));
-            }
-        });
+        scheduler.runNative(
+                op,
+                a::execute,
+                () -> {
+                    Walk walk = new Walk(op, a, root, null);
+                    JsonObject done = verify.done(walk);
+                    if (done == null && last) done = verify.timeout(walk);
+                    if (done != null) complete(op, root, done);
+                    else scheduler.schedule(op, () -> poll(op, a, root, verify, until), Scheduler.POLL_MS);
+                },
+                NativeChains::translated);
     }
 
     /** Completes on the controller thread; a read is delivered only while the root device is still the one read. */

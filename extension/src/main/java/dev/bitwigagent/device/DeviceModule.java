@@ -197,7 +197,7 @@ public final class DeviceModule implements HostModule {
         try {
             return selected.get(op);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             return null;
         }
     }

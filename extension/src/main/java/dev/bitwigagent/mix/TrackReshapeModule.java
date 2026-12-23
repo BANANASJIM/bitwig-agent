@@ -125,17 +125,14 @@ public final class TrackReshapeModule implements HostModule {
             transportSafety.recheck(op);
         };
         selection.acquire(op);
-        bound.execute(() -> {
-            try {
-                JsonObject info = command.run(bound, check, () -> {
+        scheduler.afterNative(
+                op,
+                bound::execute,
+                () -> command.run(bound, check, () -> {
                     check.run();
                     op.markDispatched();
-                });
-                scheduler.schedule(op, () -> observe.accept(info), 0);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, error);
-            }
-        });
+                }),
+                observe);
     }
 
     // ---------------------------------------------------------------- convert

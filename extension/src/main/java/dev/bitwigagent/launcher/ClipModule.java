@@ -746,7 +746,7 @@ public final class ClipModule implements HostModule {
         try {
             return imports.get(op);
         } catch (RpcException unavailable) {
-            if (unavailable.is(Reason.NATIVE_UNAVAILABLE) || unavailable.is(Reason.HOST_MISMATCH)) return null;
+            if (unavailable.isBindingUnavailable()) return null;
             throw unavailable;
         }
     }

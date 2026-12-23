@@ -112,52 +112,47 @@ public final class ModulatorEditModule implements HostModule {
         final UUID typeId = p.has("typeId") ? UUID.fromString(p.get("typeId").getAsString()) : null;
         final String typeName = p.has("typeName") ? p.get("typeName").getAsString() : null;
         sources.guard(target);
-        edits.execute(() -> {
-            try {
-                Runnable check = () -> {
-                    scheduler.check(op);
-                    target.check();
-                    safety.run();
-                };
-                check.run();
-                Runnable dispatch = () -> {
+        scheduler.runNative(
+                op,
+                edits::execute,
+                () -> {
+                    Runnable check = () -> {
+                        scheduler.check(op);
+                        target.check();
+                        safety.run();
+                    };
                     check.run();
-                    op.markDispatched();
-                };
-                Consumer<JsonObject> complete = value -> deliver(op, target, safety, check, value);
-                Consumer<Throwable> fail = error -> scheduler.fail(op, failure(error));
-                switch (method) {
-                    case "modulators.map":
-                    case "modulators.unmap":
-                        edits.map(device, deviceRef, reached, request, check, dispatch, complete, fail);
-                        break;
-                    case "modulators.delete":
-                        edits.delete(
-                                device,
-                                deviceRef,
-                                modulatorId,
-                                modulatorRef.get("name").getAsString(),
-                                check,
-                                dispatch,
-                                complete,
-                                fail);
-                        break;
-                    case "modulators.insert":
-                        edits.insert(device, deviceRef, typeId, typeName, check, dispatch, complete, fail);
-                        break;
-                    default:
-                        throw Errors.notApplied(Reason.UNKNOWN_METHOD, "Unknown modulator edit.");
-                }
-            } catch (LinkageError error) {
-                scheduler.fail(
-                        op,
-                        Errors.notApplied(
-                                Reason.NATIVE_UNAVAILABLE,
-                                "Native modulator operation failed; inspect the loaded host binding and current state."));
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, failure(error));
-            }
-        });
+                    Runnable dispatch = () -> {
+                        check.run();
+                        op.markDispatched();
+                    };
+                    Consumer<JsonObject> complete = value -> deliver(op, target, safety, check, value);
+                    Consumer<Throwable> fail =
+                            error -> scheduler.fail(op, Errors.nativeFailure("modulator operation", error));
+                    switch (method) {
+                        case "modulators.map":
+                        case "modulators.unmap":
+                            edits.map(device, deviceRef, reached, request, check, dispatch, complete, fail);
+                            break;
+                        case "modulators.delete":
+                            edits.delete(
+                                    device,
+                                    deviceRef,
+                                    modulatorId,
+                                    modulatorRef.get("name").getAsString(),
+                                    check,
+                                    dispatch,
+                                    complete,
+                                    fail);
+                            break;
+                        case "modulators.insert":
+                            edits.insert(device, deviceRef, typeId, typeName, check, dispatch, complete, fail);
+                            break;
+                        default:
+                            throw Errors.notApplied(Reason.UNKNOWN_METHOD, "Unknown modulator edit.");
+                    }
+                },
+                error -> Errors.nativeFailure("modulator operation", error));
     }
 
     /**
@@ -231,39 +226,24 @@ public final class ModulatorEditModule implements HostModule {
         final DeviceSources.ReadTicket ticket = sources.read(target.device);
         final JsonObject deviceRef = target.device.ref();
         sources.guard(ticket);
-        edits.execute(() -> {
-            try {
-                Runnable check = () -> {
-                    scheduler.check(op);
-                    ticket.check();
-                    safety.run();
-                };
-                check.run();
-                Runnable dispatch = () -> {
+        scheduler.runNative(
+                op,
+                edits::execute,
+                () -> {
+                    Runnable check = () -> {
+                        scheduler.check(op);
+                        ticket.check();
+                        safety.run();
+                    };
                     check.run();
-                    op.markDispatched();
-                };
-                JsonObject value = write.run(edits, deviceRef, check, dispatch);
-                deliver(op, ticket, safety, check, value);
-            } catch (LinkageError error) {
-                scheduler.fail(
-                        op,
-                        Errors.notApplied(
-                                Reason.NATIVE_UNAVAILABLE,
-                                "Native modulator operation failed; inspect the loaded host binding and current state."));
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, failure(error));
-            }
-        });
-    }
-
-    private static Throwable failure(Throwable error) {
-        return error instanceof RpcException
-                ? error
-                : Errors.notApplied(
-                        Reason.NATIVE_UNAVAILABLE,
-                        "Modulator operation failed: " + error.getClass().getSimpleName()
-                                + "; inspect the exact host binding.");
+                    Runnable dispatch = () -> {
+                        check.run();
+                        op.markDispatched();
+                    };
+                    JsonObject value = write.run(edits, deviceRef, check, dispatch);
+                    deliver(op, ticket, safety, check, value);
+                },
+                error -> Errors.nativeFailure("modulator operation", error));
     }
 
     private void deliver(

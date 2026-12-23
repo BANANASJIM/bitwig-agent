@@ -70,6 +70,24 @@ public final class ErrorsTest {
         assertTrue(invalid.is(Reason.INVALID_PARAMS)
                 && !invalid.unknown
                 && invalid.code().equals("invalid_params"));
+        assertTrue(Errors.notApplied(Reason.NATIVE_UNAVAILABLE, "u").isBindingUnavailable());
+        assertTrue(Errors.notApplied(Reason.HOST_MISMATCH, "m").isBindingUnavailable());
+        assertFalse(invalid.isBindingUnavailable());
+    }
+
+    @Test
+    void nativeFailurePreservesRpcAndMapsLinkageAndOtherThrowables() {
+        RpcException existing = Errors.notApplied(Reason.BUSY, "busy");
+        assertSame(existing, Errors.nativeFailure("Grid operation", existing));
+        RpcException linkage = Errors.nativeFailure("Grid operation", new LinkageError("boom"));
+        assertTrue(linkage.is(Reason.NATIVE_UNAVAILABLE) && !linkage.unknown);
+        assertEquals(
+                "Native Grid operation failed; inspect the loaded host binding and current state.",
+                linkage.getMessage());
+        RpcException other = Errors.nativeFailure("modulator read", new IllegalStateException("oops"));
+        assertTrue(other.is(Reason.NATIVE_UNAVAILABLE) && !other.unknown);
+        assertEquals(
+                "Modulator read failed: IllegalStateException; inspect the exact host binding.", other.getMessage());
     }
 
     @Test

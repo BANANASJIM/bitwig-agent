@@ -20,21 +20,18 @@ public final class NativeTask {
             op.result.whenComplete((r, e) -> holds.release(pending, op));
         }
         try {
-            executor.accept(() -> {
-                try {
-                    T value = work.get();
-                    scheduler.schedule(
-                            op,
-                            () -> {
-                                if (pending != null) holds.release(pending, op);
-                                then.accept(value);
-                            },
-                            0);
-                } catch (RuntimeException | Error error) {
-                    if (pending != null) holds.release(pending, op);
-                    scheduler.fail(op, error);
-                }
-            });
+            scheduler.afterNative(
+                    op,
+                    executor,
+                    work,
+                    value -> {
+                        if (pending != null) holds.release(pending, op);
+                        then.accept(value);
+                    },
+                    error -> {
+                        if (pending != null) holds.release(pending, op);
+                        return error;
+                    });
         } catch (RuntimeException | Error error) {
             if (pending != null) holds.release(pending, op);
             throw error;

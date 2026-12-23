@@ -6,6 +6,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 /** Controller-thread task queue, the one clock, request deadlines and polling for observed state. */
 public final class Scheduler implements AutoCloseable {
@@ -77,16 +78,40 @@ public final class Scheduler implements AutoCloseable {
         if (!post(() -> operation.fail(failure), 0)) operation.fail(failure);
     }
 
-    public <T> void afterNative(
-            HostOperation operation, Consumer<Runnable> executor, Supplier<T> work, Consumer<T> then) {
+    public void runNative(HostOperation operation, Consumer<Runnable> executor, Runnable work) {
+        runNative(operation, executor, work, UnaryOperator.identity());
+    }
+
+    public void runNative(
+            HostOperation operation, Consumer<Runnable> executor, Runnable work, UnaryOperator<Throwable> mapFailure) {
         executor.accept(() -> {
             try {
-                T value = work.get();
-                schedule(operation, () -> then.accept(value), 0);
+                work.run();
             } catch (RuntimeException | Error failure) {
-                fail(operation, failure);
+                fail(operation, mapFailure.apply(failure));
             }
         });
+    }
+
+    public <T> void afterNative(
+            HostOperation operation, Consumer<Runnable> executor, Supplier<T> work, Consumer<T> then) {
+        afterNative(operation, executor, work, then, UnaryOperator.identity());
+    }
+
+    public <T> void afterNative(
+            HostOperation operation,
+            Consumer<Runnable> executor,
+            Supplier<T> work,
+            Consumer<T> then,
+            UnaryOperator<Throwable> mapFailure) {
+        runNative(
+                operation,
+                executor,
+                () -> {
+                    T value = work.get();
+                    schedule(operation, () -> then.accept(value), 0);
+                },
+                mapFailure);
     }
 
     public void poll(HostOperation operation, long until, BooleanSupplier done, Runnable onDone, Runnable onTimeout) {

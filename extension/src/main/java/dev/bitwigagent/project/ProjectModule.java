@@ -289,24 +289,25 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             throw Errors.notApplied(Reason.INVALID_TARGET, file + " is not an existing project file.");
         SaveAsAccess bridge = access.get(op);
         Opening opening = new Opening();
-        bridge.execute(() -> {
-            try {
-                scheduler.check(op);
-                if (file.equals(bridge.projectFile(project))) {
-                    scheduler.schedule(
-                            op, () -> op.result.complete(opened(Results.alreadyMatched(), name, file, bridge)), 0);
-                    return;
-                }
-                bridge.open(
-                        file,
-                        () -> {
-                            scheduler.check(op);
-                            op.markDispatched();
-                        },
-                        opening);
-                scheduler.schedule(
-                        op,
-                        () -> scheduler.poll(
+        scheduler.afterNative(
+                op,
+                bridge::execute,
+                () -> {
+                    scheduler.check(op);
+                    if (file.equals(bridge.projectFile(project))) return true;
+                    bridge.open(
+                            file,
+                            () -> {
+                                scheduler.check(op);
+                                op.markDispatched();
+                            },
+                            opening);
+                    return false;
+                },
+                already -> {
+                    if (already) op.result.complete(opened(Results.alreadyMatched(), name, file, bridge));
+                    else
+                        scheduler.poll(
                                 op,
                                 scheduler.deadlineUntil(op),
                                 () -> opening.done
@@ -314,12 +315,8 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                                                 || name.equals(application
                                                         .projectName()
                                                         .get())),
-                                done -> finishOpen(op, opening, name, file, bridge)),
-                        0);
-            } catch (RuntimeException | Error error) {
-                scheduler.fail(op, error);
-            }
-        });
+                                done -> finishOpen(op, opening, name, file, bridge));
+                });
     }
 
     private void finishOpen(HostOperation op, Opening opening, String name, Path file, SaveAsAccess bridge) {
@@ -336,14 +333,11 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             return;
         }
         if (opening.done && name.equals(application.projectName().get())) {
-            bridge.execute(() -> {
-                try {
-                    Path selected = bridge.projectFile(project);
-                    scheduler.schedule(op, () -> completeSelected(op, file, name, selected, bridge), 0);
-                } catch (RuntimeException | Error error) {
-                    scheduler.fail(op, error);
-                }
-            });
+            scheduler.afterNative(
+                    op,
+                    bridge::execute,
+                    () -> bridge.projectFile(project),
+                    selected -> completeSelected(op, file, name, selected, bridge));
             return;
         }
         JsonObject result = Errors.unknownResult(Errors.unknown(
@@ -387,7 +381,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             access.get(op);
             result.addProperty("available", true);
         } catch (RpcException error) {
-            if (!error.is(Reason.NATIVE_UNAVAILABLE) && !error.is(Reason.HOST_MISMATCH)) throw error;
+            if (!error.isBindingUnavailable()) throw error;
             result.addProperty("available", false);
             result.addProperty("reason", error.getMessage());
         }
@@ -497,8 +491,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
         try {
             access.get(op);
         } catch (RpcException unavailable) {
-            if (unavailable.reason != Reason.NATIVE_UNAVAILABLE && unavailable.reason != Reason.HOST_MISMATCH)
-                throw unavailable;
+            if (!unavailable.isBindingUnavailable()) throw unavailable;
             if (unmarked) {
                 op.result.complete(
                         unwritten("its Save Project pipeline is unavailable here (" + unavailable.getMessage() + ")"));
