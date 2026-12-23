@@ -128,13 +128,14 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
         Object before = patterns.of(clip.clip);
         JsonObject out = new JsonObject();
-        if (patterns.clips(before) > 1) {
+        boolean wasShared = patterns.clips(before) > 1;
+        if (wasShared) {
             beforeWrite.run();
             clip.lane.transaction(UNIQUE_LABEL, () -> a.invoke(makeUnique, clip.clip));
             clip.guard();
         }
         Object now = patterns.of(clip.clip);
-        if (patterns.clips(before) > 1 && (now == before || patterns.clips(now) != 1))
+        if (wasShared && (now == before || patterns.clips(now) != 1))
             throw NativeArrangerAccess.mismatch("the clip still shares its pattern");
         out.addProperty("changed", now != before);
         out.add("clip", clip.row());

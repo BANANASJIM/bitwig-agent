@@ -67,6 +67,7 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
     private String connectionError;
     private GridConnectionWriter connectionWriter;
     private String moduleInsertError;
+    private GridTopologyContext topologyContexts;
     private GridInsertionWriter insertionWriter;
     private NativeGridInsertionAccess insertionAccess;
     private String moduleRenameError;
@@ -204,7 +205,6 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 writeError = diagnostic(error);
             }
-        GridTopologyContext topologyContexts = null;
         String topologyContextError = structureError == null ? null : "Required structure binding unavailable.";
         if (topologyContextError == null) {
             try {
@@ -823,8 +823,8 @@ public final class NativeGridAdapter implements GridAdapter, GridSnapshotReader.
         require(gateError, "gate");
         require(identityError, "native owning-track identity");
         require(structureError, "structure");
-        require(moduleInsertError, "module insertion");
-        return insertionWriter.ack(source, device, check);
+        return GridInsertionWriter.ack(
+                snapshots, this, topologyContexts, insertionAccess, TOPOLOGY_QUARANTINE, source, device, check);
     }
 
     @Override

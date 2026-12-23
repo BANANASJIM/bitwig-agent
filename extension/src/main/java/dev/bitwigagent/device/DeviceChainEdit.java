@@ -191,6 +191,8 @@ final class DeviceChainEdit {
         int k = p.index;
         if (n < w && !(v.exists(n) && v.ready(n) && v.nameSequence(n) > b.nameSequences[n])) return Observation.PENDING;
         if (k < w && !(v.exists(k) && v.ready(k))) return Observation.PENDING;
+        if (k < n && k < w && p.copyName == null && same(v, k, b, k) && v.nameSequence(k) <= b.nameSequences[k])
+            return Observation.PENDING;
         if (p.copyName != null
                 && k < w
                 && !(Objects.equals(v.name(k), p.copyName) && Objects.equals(v.type(k), p.copyType)))
