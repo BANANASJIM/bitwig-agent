@@ -684,6 +684,8 @@ def test_type_numbers_pair_the_base_and_model_classes_of_both_forms(tmp_path):
 def test_a_number_or_class_that_is_not_unique_pairs_nothing(tmp_path):
     old, new = type_jars(tmp_path, {636: ("x1", "y1"), 3832: ("x1", "y1")})
     assert typenumbers.pairs(old, new) == {}
+    old, new = type_jars(tmp_path, {636: ("x1", "y1"), 7: ("x1", "y1"), 3832: ("x2", "y2")})
+    assert set(typenumbers.pairs(old, new)) == {"b2", "m2"}, "a number only the new jar has claims its class too"
     twice = {
         **old,
         **classfile.read_jar(write_jar(tmp_path / "more.jar", described_type("d3", "b3", "m3", "other", 636))),
@@ -692,12 +694,15 @@ def test_a_number_or_class_that_is_not_unique_pairs_nothing(tmp_path):
 
 
 def test_int_pushes_and_switches_read_as_numbers():
-    assert [typenumbers.number(t) for t in ("02", "03", "08", "107f", "11ff00", "12 N:00013880", "2a")] == [
+    assert [
+        typenumbers.number(t) for t in ("02", "03", "08", "107f", "11ff00", "12 N:00013880", "13 N:00013880", "2a")
+    ] == [
         None,
         0,
         5,
         127,
         -256,
+        80000,
         80000,
         None,
     ]
