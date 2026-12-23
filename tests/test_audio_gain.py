@@ -8,6 +8,7 @@ import pytest
 import soundfile as sf
 
 from bitwig_agent.audio import gain
+from bitwig_agent.presets_audition import deliver
 
 RATE = 48000
 
@@ -79,3 +80,10 @@ def test_gain_rejects_unsupported_suffix_and_cleans_up_on_atomic_failure(tmp_pat
         gain.attenuate(src, -3.0, target)
     assert target.read_bytes() == b"keep"
     assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_deliver_write_clamps_zero_file_seconds_to_one_frame(tmp_path):
+    src = _write_source(tmp_path / "src.flac")
+    row = {"index": 0, "label": 1, "fileSeconds": 0.0}
+    deliver.write([row], {"0": src}, tmp_path, blind=False)
+    assert sf.info(row["file"]).frames == 1

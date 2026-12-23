@@ -23,7 +23,7 @@ def _format_for(target: Path) -> tuple[str, str]:
 
 
 def _write_atomic(target: Path, samples: NDArray[np.float64], rate: int, fmt: str, subtype: str) -> None:
-    fd, raw_tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=target.suffix)
+    fd, raw_tmp = tempfile.mkstemp(dir=target.parent, prefix=".bwa-gain-", suffix=target.suffix)
     os.close(fd)
     tmp_path = Path(raw_tmp)
     try:

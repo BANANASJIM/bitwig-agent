@@ -105,7 +105,7 @@ async def export_reference(client: Any, args: dict[str, Any], timeout_ms: int) -
     payload = refs.dump(built)
     tmp_path: Path | None = None
     try:
-        fd, raw_tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+        fd, raw_tmp = tempfile.mkstemp(dir=target.parent, prefix=".bwa-ref-", suffix=".tmp")
         tmp_path = Path(raw_tmp)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(payload)

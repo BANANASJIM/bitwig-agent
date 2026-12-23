@@ -1315,3 +1315,17 @@ def test_send_findings_preserves_integer_send_key_and_handler_catches_invalid_le
             )
         )
     assert exc.value.error["reason"] == "invalid_params"
+
+
+def test_lane_of_prefers_exact_name_over_id_alias():
+    lane_id_first = {
+        "name": "Other",
+        "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID1", "name": "Other"},
+    }
+    lane_exact_second = {
+        "name": "CONTENTS/PID1",
+        "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID2", "name": "CONTENTS/PID1"},
+    }
+    record = {"automation": [lane_id_first, lane_exact_second]}
+    assert diff_mix.lane_of(record, {"index": 0}, {"name": "CONTENTS/PID1"}) is lane_exact_second
+    assert diff_mix.lane_of(record, {"index": 0}, {"id": "CONTENTS/PID9"}) is None
