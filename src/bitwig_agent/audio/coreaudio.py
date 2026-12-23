@@ -21,7 +21,6 @@ from bitwig_agent.protocol.base import Outcome, Verification
 MAX_RESPONSE = 128
 PREPARE_TIMEOUT = 120
 TAP_FIELDS = 3
-STEREO = 2
 RESTORE = "Inspect audio.route mode=status on this Bitwig instance before making another change."
 
 
@@ -188,27 +187,9 @@ class Recorder:
             await asyncio.to_thread(_exchange, self.control, b"F", "done")
 
     async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
-        try:
-            stats: dict[str, Any] = await asyncio.to_thread(analysis.capture_levels, self.path)
-        except analysis.WavError as exc:
-            raise bridge_error("readback_mismatch", str(exc)) from exc
-        self.publish(args, stats)
+        stats = await checks.readback_levels(self.path, analysis)
+        checks.publish_capture(self.path, args, stats, rate=self.rate, label="Core Audio")
         return stats
-
-    def publish(self, args: dict[str, Any], stats: dict[str, Any]) -> None:
-        if (
-            stats["sampleRate"] != self.rate
-            or stats["channels"] != STEREO
-            or stats["durationSeconds"] < args["seconds"] * 0.95
-        ):
-            raise bridge_error("readback_mismatch", "The Core Audio file is short or its format changed.")
-        try:
-            if args.get("overwrite"):
-                os.replace(self.path, args["outPath"])
-            else:
-                os.link(self.path, args["outPath"])
-        except OSError as exc:
-            raise bridge_error("job_failed", f"Cannot publish the capture: {exc}") from exc
 
 
 @contextlib.asynccontextmanager

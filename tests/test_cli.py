@@ -1612,3 +1612,64 @@ async def test_wait_interrupt_preserves_unknown_job_and_composed_run(host, monke
     assert "render:s1:8" in tree_payload["message"]
     assert cli._running_handle({"runId": run_id}) == f"run {run_id}"
     assert cli._running_handle({}) is None
+
+
+def test_main_reconfigures_cp1252_streams_for_non_ascii_responses(monkeypatch):
+    async def fake_invoke(_method, _args, *, read_only=False):
+        return Result({"outcome": "applied", "verification": "api_readback", "name": "日本語 🎹"})
+
+    monkeypatch.setattr(cli, "invoke", fake_invoke)
+    out_buf, err_buf = io.BytesIO(), io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(out_buf, encoding="cp1252"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(err_buf, encoding="cp1252"))
+    assert main(["tracks", "set", TARGET_FLAG, "--mute"]) == 0
+    assert json.loads(out_buf.getvalue().decode("utf-8"))["name"] == "日本語 🎹"
+    assert err_buf.getvalue() == b""
+
+    class BadReconfigure(io.StringIO):
+        def reconfigure(self, **_kwargs):
+            raise OSError("cannot reconfigure")
+
+    monkeypatch.setattr(sys, "stdout", BadReconfigure())
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    cli._configure_stdio()
+
+
+async def test_post_dispatch_encoding_and_value_errors_never_exit_usage(host, monkeypatch):
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    reply_with(host, {"outcome": "applied", "verification": "api_readback", "name": "日本語 🎹"})
+
+    def cp1252_emit(line):
+        line.encode("cp1252")
+
+    stdin = lines_of({"method": "tracks.set", "params": {"target": TRACK_REF, "mute": True}})
+    batch_out = await cli.execute(["batch"], stdin=lambda: stdin, progress=cli.Progress(emit=cp1252_emit))
+    assert batch_out.code == cli.EXIT_UNKNOWN
+    assert batch_out.stderr == ""
+    payload = json.loads(batch_out.stdout)
+    assert payload["outcome"] == "unknown"
+    assert payload["reason"] == "internal"
+    assert payload["method"] == "tracks.set"
+
+    monkeypatch.setattr(
+        cli.shaping, "apply", lambda *_args: (_ for _ in ()).throw(ValueError("bad post-dispatch format"))
+    )
+    write_out = await cli.execute(["tracks", "set", TARGET_FLAG, "--mute"])
+    assert write_out.code == cli.EXIT_UNKNOWN
+    write_payload = json.loads(write_out.stdout)
+    assert write_payload["outcome"] == "unknown"
+    assert write_payload["reason"] == "internal"
+    assert write_payload["method"] == "tracks.set"
+
+    read_out = await cli.execute(["tracks", "list"])
+    assert read_out.code == cli.EXIT_USAGE
+    assert json.loads(read_out.stderr)["code"] == "invalid_params"
+
+    monkeypatch.undo()
+    monkeypatch.setenv("BITWIG_AGENT_PORT", str(host.port))
+    reply_with(host, {"tracks": []})
+    monkeypatch.setattr(cli, "respond", lambda *_args: (_ for _ in ()).throw(ValueError("encode failure")))
+    read_internal = await cli.execute(["tracks", "list"])
+    assert read_internal.code == cli.EXIT_ERROR
+    err = json.loads(read_internal.stderr)
+    assert (err["code"], err["reason"]) == ("internal", "internal")

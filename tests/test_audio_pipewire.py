@@ -1,13 +1,16 @@
 """audio.* against synthetic WAVs and a fake PipeWire (no real subprocess, no Bitwig)."""
 
 import asyncio
+import io
 import math
+import os
 import re
 import struct
 import subprocess
 import sys
 import threading
 import wave
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,7 +32,7 @@ from fakes import (
     execute_cli as execute,
 )
 
-from bitwig_agent.audio import analysis, checks, live, offline, pipewire
+from bitwig_agent.audio import analysis, checks, live, offline, pipewire, source
 from bitwig_agent.core import composed
 from bitwig_agent.errors import BridgeError, HostChanged, bridge_error, unknown_result
 from bitwig_agent.protocol import CLIENT_SIDE, TOOLS, validate_call
@@ -509,7 +512,7 @@ def test_capture_from_start_orders_transport_and_reports_levels(tmp_path, monkey
     assert result["peak"] > 0.5
     assert result["clipping"] is False
     assert result["silent"] is False
-    assert result["durationSeconds"] == pytest.approx(0.6, abs=0.01)
+    assert result["durationSeconds"] == pytest.approx(1.0, abs=0.01)
 
 
 def test_capture_overwrite_rules_and_no_transport(tmp_path, monkeypatch, pw):
@@ -1224,3 +1227,175 @@ def test_pipewire_spawn_avoids_stderr_pipe_deadlock_and_closes_stderr(tmp_path, 
     assert stuck.killed is True
     assert stuck.stderr is None
     assert stuck_stderr.closed
+
+
+def test_silent_and_restore_ignore_active_capture_links(pw):
+    original = set(pw.links)
+    capture_links = {
+        ("Bitwig Studio:out1", "bwagent-capture-4321-deadbeef:input_FL"),
+        ("Bitwig Studio:out2", "bwagent-capture-4321-deadbeef:input_FR"),
+    }
+    pw.links |= capture_links
+    assert route("status")["silent"] is False
+    silent = route("silent")
+    assert silent["outcome"] == "applied"
+    assert silent["silent"] is True
+    assert pw.links == SINK_LINKS | capture_links
+    assert silent["savedPrevious"] == {
+        "Bitwig Studio:out1": ["alsa_output.pci:playback_FL"],
+        "Bitwig Studio:out2": ["alsa_output.pci:playback_FR"],
+    }
+    assert route("status")["silent"] is True
+    again = route("silent")
+    assert again["outcome"] == "already_matched"
+    assert again["silent"] is True
+    assert pw.links == SINK_LINKS | capture_links
+    restored = route("restore")
+    assert restored["outcome"] == "applied"
+    assert restored["silent"] is False
+    assert restored["sinkRemoved"] is True
+    assert pw.links == original | capture_links
+    assert pipewire.describe(list(capture_links))["silent"] is False
+
+
+def test_load_state_self_heals_saved_capture_ports(graph):
+    seed(
+        '{"previous":{'
+        '"Bitwig Studio:out1":["alsa_output.pci:playback_FL","bwagent-capture-99-abcdef01:input_FL"],'
+        '"Bitwig Studio:out2":["alsa_output.pci:playback_FR","bwagent-capture-99-abcdef01:input_FR"]}}'
+    )
+    assert pipewire.load_state() == {
+        "Bitwig Studio:out1": ["alsa_output.pci:playback_FL"],
+        "Bitwig Studio:out2": ["alsa_output.pci:playback_FR"],
+    }
+    restored = route("restore")
+    assert restored["outcome"] == "applied"
+    assert graph.links == {
+        ("Bitwig Studio:out1", "alsa_output.pci:playback_FL"),
+        ("Bitwig Studio:out2", "alsa_output.pci:playback_FR"),
+    }
+    assert not pipewire.state_path().exists()
+
+    seed('{"previous":{"Bitwig Studio:out1":["bwagent-capture-99-abcdef01:input_FL"]}}')
+    assert pipewire.load_state() == {}
+
+
+def _spawn_with(monkeypatch, proc_factory):
+    def spawn(args):
+        NODES.append(args[2].split("node.name=")[1].split()[0])
+        return proc_factory(args[-1])
+
+    monkeypatch.setattr(pipewire, "spawn", spawn)
+
+
+def test_capture_streams_past_size_limit_and_tolerates_zero_data_header(tmp_path, monkeypatch, pw):
+    route("silent")
+    monkeypatch.setattr(source, "MAX_BYTES", 100)
+    bridge, _spawned, params, timeout = capture(tmp_path, monkeypatch, fromStart=False)
+
+    class StreamedProc(FakeProc):
+        def send_signal(self, sig):
+            self.signals.append(sig)
+            write_wav(Path(self.path), notes([60, 62], total=1.0), header_zero=True, sampwidth=4)
+            self.returncode = 0
+
+    _spawn_with(monkeypatch, StreamedProc)
+    result = asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert result["outcome"] == "applied"
+    assert result["durationSeconds"] == pytest.approx(1.0, abs=0.01)
+    assert "allZero" not in result
+    assert (tmp_path / "out.wav").stat().st_size > source.MAX_BYTES
+
+    no_data = tmp_path / "nodata.wav"
+    no_data.write_bytes(struct.pack("<4sI4s4sI", b"RIFF", 12, b"WAVE", b"fmt ", 16) + b"\0" * 16)
+    assert source._streamed_data_offset(str(no_data)) is None
+
+    if sys.platform != "win32":
+        long_wav = tmp_path / "long700s.wav"
+        frames = 700 * RATE
+        data_bytes = frames * 2 * 4
+        fmt_chunk = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 2, RATE, RATE * 8, 8, 32)
+        header = struct.pack("<4sI4s", b"RIFF", 0, b"WAVE") + fmt_chunk + struct.pack("<4sI", b"data", 0)
+        with open(long_wav, "wb") as handle:
+            handle.write(header)
+            handle.seek(len(header) + data_bytes - 8)
+            handle.write(struct.pack("<ii", int(0.5 * 2147483647), int(0.5 * 2147483647)))
+        assert long_wav.stat().st_size > 256 * 1024 * 1024
+        stats = analysis.capture_levels(str(long_wav), allow_streamed=True)
+        assert stats["durationSeconds"] == 700.0
+        assert stats["sampleRate"] == RATE
+        assert stats["channels"] == 2
+        assert stats["peak"] == pytest.approx(0.5, abs=0.001)
+
+
+def test_capture_premature_exit_short_and_corrupt_never_clobber_target(tmp_path, monkeypatch, pw):
+    route("silent")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    target = out_dir / "out.wav"
+
+    class MidExitProc(FakeProc):
+        def __init__(self, path):
+            super().__init__(path)
+            self.polls = 0
+            self.stderr = io.BytesIO(b"pipewire disconnected")
+
+        def poll(self):
+            self.polls += 1
+            if self.polls >= 2:
+                self.returncode = 1
+            return self.returncode
+
+    class ShortProc(FakeProc):
+        def send_signal(self, sig):
+            self.signals.append(sig)
+            write_wav(Path(self.path), notes([60], total=0.3), sampwidth=4)
+            self.returncode = 0
+
+    class BadWavProc(FakeProc):
+        def send_signal(self, sig):
+            self.signals.append(sig)
+            Path(self.path).write_bytes(b"not-a-wav")
+            self.returncode = 0
+
+    for proc_cls, pattern, reason, overwrite in (
+        (MidExitProc, "pipewire disconnected", "job_failed", True),
+        (ShortProc, "short", "readback_mismatch", True),
+        (ShortProc, "short", "readback_mismatch", False),
+        (BadWavProc, "decode", "readback_mismatch", True),
+    ):
+        if overwrite:
+            target.write_bytes(b"existing-audio")
+        else:
+            target.unlink(missing_ok=True)
+        bridge, _spawned, params, timeout = capture(out_dir, monkeypatch, overwrite=overwrite, fromStart=False)
+        _spawn_with(monkeypatch, proc_cls)
+        with pytest.raises(BridgeError, match=pattern) as exc:
+            asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+        assert exc.value.error["reason"] == reason
+        if overwrite:
+            assert target.read_bytes() == b"existing-audio"
+            assert list(out_dir.iterdir()) == [target]
+        else:
+            assert list(out_dir.iterdir()) == []
+
+
+def test_capture_publish_and_prepare_os_errors(tmp_path, monkeypatch, pw):
+    route("silent")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    bridge, _spawned, params, timeout = capture(out_dir, monkeypatch, fromStart=False)
+    monkeypatch.setattr(os, "link", lambda *_args: (_ for _ in ()).throw(FileExistsError("exists")))
+    with pytest.raises(BridgeError, match="publish") as exc:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert exc.value.error["reason"] == "job_failed"
+    assert list(out_dir.iterdir()) == []
+
+    monkeypatch.setattr(
+        pipewire.tempfile,
+        "TemporaryDirectory",
+        lambda **_kwargs: (_ for _ in ()).throw(OSError("no space")),
+    )
+    with pytest.raises(BridgeError, match="prepare") as exc:
+        asyncio.run(composed.run("audio.capture", bridge, params, timeout))
+    assert exc.value.error["reason"] == "job_failed"

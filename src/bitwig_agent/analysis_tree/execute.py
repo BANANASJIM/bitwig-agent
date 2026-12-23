@@ -364,6 +364,14 @@ def load_since(args: dict[str, Any]) -> dict[str, Any]:
         raise bridge_error(
             "invalid_params", f"No stored run {args['since']}; its folder was pruned or cacheDir differs."
         )
+    if not finished_run(found) or not (found / TREE).is_file():
+        cache_dir = args.get("cacheDir")
+        follow = f"project.analyzeTree run={args['since']}" + (f" cacheDir={cache_dir}" if cache_dir else "")
+        raise bridge_error(
+            "invalid_params",
+            f"Run {args['since']} has not finished yet; finish it before comparing with since.",
+            follow,
+        )
     tree: dict[str, Any] = json.loads((found / TREE).read_text(encoding="utf-8"))
     return tree
 
