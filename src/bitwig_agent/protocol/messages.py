@@ -47,8 +47,9 @@ def _models_at(method: str, parent: tuple[Any, ...]) -> list[type[BaseModel]]:
                 if part in model.model_fields
                 for m in _models_in(model.model_fields[part].annotation)
             ]
-        else:  # a union member appears in the loc by its class name
-            models = [model for model in models if model.__name__ == part] or models
+        else:  # a union member appears in the loc by its class name, or inside a pydantic wrapper label naming it
+            named = set(re.findall(r"\w+", str(part)))
+            models = [model for model in models if model.__name__ in named] or models
     return models
 
 
@@ -59,10 +60,14 @@ def _fields_at(method: str, parent: tuple[Any, ...]) -> list[str]:
 
 
 def _path(loc: tuple[Any, ...]) -> str:
-    return "".join(f"[{p}]" if isinstance(p, int) else (f".{p}" if i else str(p)) for i, p in enumerate(loc))
+    """The dotted path to a field; pydantic wrapper labels (list[function-after[...]], tagged-union[...]) are dropped."""
+    parts = [p for p in loc if not (isinstance(p, str) and "[" in p)]
+    return "".join(f"[{p}]" if isinstance(p, int) else (f".{p}" if i else str(p)) for i, p in enumerate(parts))
 
 
 def _suggest(key: str, fields: list[str]) -> list[str]:
+    """The closest accepted name, never the failing name itself (it can be accepted by a sibling union branch)."""
+    fields = [name for name in fields if name != key]
     close = difflib.get_close_matches(key, fields, n=1, cutoff=0.5)
     return close or [name for name in fields if key.lower() in name.lower()][:1]
 

@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Fixed
+
+- Validation errors on union-typed fields name the field without pydantic wrapper labels (`function-after[...]`, `tagged-union[...]`), list only the accepted fields of the matching union member, and no longer suggest the failing name itself as a `did you mean` hint (#475).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

@@ -560,6 +560,16 @@ def test_a_bad_range_is_named_without_the_union_internals(range_, message):
     assert invalid_params_message("notes.get", error.value) == message
 
 
+def test_a_union_member_error_names_its_field_without_validator_labels_or_self_suggestion():
+    note = {"beat": 0, "pitch": 60, "velocity": 100, "duration": 1, "start": 0}
+    with pytest.raises(ValidationError) as error:
+        validate_call("presets.audition", {"phrase": [note]})
+    text = invalid_params_message("presets.audition", error.value)
+    assert "phrase[0].start" in text
+    assert "function-after" not in text
+    assert "did you mean start" not in text
+
+
 def test_an_omitted_velocity_or_duration_is_an_update_of_an_existing_note():
     params, _ = validate_call("notes.set", {"target": CLIP_REF, "notes": [{"beat": 0, "pitch": 60, "velocity": 40}]})
     assert params["notes"] == [{"beat": 0, "pitch": 60, "velocity": 40}]
