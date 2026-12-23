@@ -208,6 +208,20 @@ def test_string_list_tags_do_not_break_search(tmp_path):
     assert [(p["name"], p["tags"], p["creator"]) for p in found] == [("Night", ["warm", "dark"], "Ada")]
 
 
+def test_device_name_filter_matches_exact_names_only(tmp_path):
+    user = tmp_path / "Library"
+    for device, preset in [("Delay+", "Tape Slap"), ("Delay-2", "Dotted"), ("Note Delay", "Arp Echo")]:
+        folder = user / "Presets" / device
+        folder.mkdir(parents=True)
+        (folder / f"{preset}.bwpreset").write_bytes(_plain(device, "audio_to_audio", "Delay", "Ada"))
+    roots = [("user", user)]
+    assert names(presets.search({"deviceName": "Delay+"}, roots)) == ["Tape Slap"]
+    assert names(presets.search({"deviceName": "delay+"}, roots)) == ["Tape Slap"]
+    assert names(presets.search({"deviceName": "Delay-2"}, roots)) == ["Dotted"]
+    assert names(presets.search({"deviceName": "Delay"}, roots)) == []
+    assert names(presets.search({"deviceName": "Note Delay"}, roots)) == ["Arp Echo"]
+
+
 def test_presets_search_schema_documents_limit_and_offset():
     props = TOOLS["presets.search"].model.model_json_schema()["properties"]
     assert "description" in props["limit"]

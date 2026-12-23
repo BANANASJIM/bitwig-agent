@@ -180,10 +180,16 @@ def _contains(value: Any, needle: str) -> bool:
     return needle in _norm(" ".join(value) if isinstance(value, list) else str(value or ""))
 
 
+def _is_device(value: Any, name: str) -> bool:
+    # Exact, case-insensitive equality: punctuation is literal, so "Delay+" never matches "Delay-2".
+    values = value if isinstance(value, list) else [value]
+    return any(str(v or "").strip().casefold() == name for v in values)
+
+
 def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) -> dict[str, Any]:
     entries, searched = scan(roots if roots is not None else default_roots())
     words = [_norm(w) for w in args.get("query", "").split() if _norm(w)]
-    device = _norm(args["deviceName"]) if args.get("deviceName") else None
+    device = str(args["deviceName"]).strip().casefold() if args.get("deviceName") else None
     category = _norm(args["category"]) if args.get("category") else None
     kind = args.get("deviceType")
     hits = []
@@ -191,7 +197,7 @@ def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) ->
         if kind and entry.get("deviceType") != kind:
             continue
         # Encrypted package presets carry no device field: their folders are the only hint.
-        if device and not (_contains(entry.get("device"), device) or _contains(entry.get("folders"), device)):
+        if device and not (_is_device(entry.get("device"), device) or _is_device(entry.get("folders"), device)):
             continue
         if category and not any(
             _contains(entry.get(k), category) for k in ("category", "deviceCategory", "folders", "package")
