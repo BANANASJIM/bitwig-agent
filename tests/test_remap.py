@@ -13,7 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 from remap import classfile, inventory, table
-from remap.__main__ import main, run
+from remap.__main__ import main, run, run_table
 from remap.bytecode import tokens
 from tooling import sha256_of
 
@@ -67,6 +67,7 @@ class Spec:
     fields: list[tuple] = field(default_factory=list)  # (access, name, desc)
     interfaces: list[str] = field(default_factory=list)
     access: int = 0x21
+    super: str = OBJECT
 
 
 def assemble(code: list, pool: Pool, cls, member) -> bytes:
@@ -97,7 +98,8 @@ def rename_desc(desc: str, cls) -> str:
 
 def class_bytes(spec: Spec, cls, member, extra_constants: bool = False) -> bytes:
     pool = Pool()
-    this, sup = pool.cls(cls(spec.name)), pool.cls(OBJECT)
+    this = pool.cls(cls(spec.name))
+    sup = pool.cls(OBJECT if spec.super == OBJECT else cls(spec.super))
     interfaces = [pool.cls(cls(i)) for i in spec.interfaces]
     if extra_constants:  # tags the parser must step over
         pool.add(("f",), bytes([4]) + struct.pack(">f", 1.5))
@@ -440,3 +442,108 @@ def test_table_shape_and_lookup_kinds(tmp_path):
     assert hidden is not None
     assert hidden.kind == "DECLARED"
     assert table.symbol(names, "gone.x", hierarchy) is None
+
+
+def test_inherited_member_applies_shape_gate_to_propagated_declaring_superclass(tmp_path, capsys):
+    old_specs = [
+        Spec(
+            "p",
+            methods=[
+                (0x1, "kA", "()V", [RETURN]),
+                (0x1, "m1", "(I)V", [RETURN]),
+                (0x1, "m2", "(J)V", [RETURN]),
+                (0x1, "m3", "(D)V", [RETURN]),
+            ],
+        ),
+        Spec("r", methods=[(0x1, "oK", "()V", [RETURN])]),
+        Spec("t", methods=[(0x1, "oK", "()V", [RETURN])]),
+        Spec("u", methods=[(0x1, "eX", "()V", [("ldc", "exact-super"), RETURN])]),
+        Spec("com/acme/BadSub", super="p"),
+        Spec("com/acme/GoodSub", super="r"),
+        Spec("com/acme/ExactSub", super="u"),
+    ]
+    new_specs = [
+        Spec("q", methods=[(0x1, "zZ", "()V", [RETURN])]),
+        Spec("s", methods=[(0x1, "yY", "()V", [RETURN])]),
+        Spec("w", methods=[(0x1, "yY", "()V", [RETURN])]),
+        Spec("v", methods=[(0x1, "xE", "()V", [("ldc", "exact-super"), RETURN])]),
+        Spec("com/acme/BadSub", super="q"),
+        Spec("com/acme/GoodSub", super="s"),
+        Spec("com/acme/ExactSub", super="v"),
+    ]
+    old_jar = write_jar(tmp_path / "old.jar", old_specs)
+    new_jar = write_jar(tmp_path / "new.jar", new_specs)
+
+    bad_table: table.Table = {
+        "classes": {
+            "bad": "com.acme.BadSub",
+            "good": "com.acme.GoodSub",
+            "exact": "com.acme.ExactSub",
+        },
+        "members": {
+            "bad.keep": {"owner": "bad", "name": "kA", "desc": "()V"},
+            "good.ok": {"owner": "good", "name": "oK", "desc": "()V"},
+            "exact.ex": {"owner": "exact", "name": "eX", "desc": "()V"},
+        },
+    }
+    res = run_table(old_jar, new_jar, bad_table)
+    cm = res["classes"]
+    assert cm.evidence["p"].startswith("propagation")
+    assert cm.status("p") == "confident"
+    assert cm.evidence["r"].startswith("propagation")
+    assert cm.status("r") == "confident"
+    assert cm.status("u") == "exact"
+    assert res["symbols"]["com.acme.BadSub.kA()V"]["status"] == "uncertain"
+    assert res["symbols"]["com.acme.GoodSub.oK()V"]["status"] == "confident"
+    assert res["symbols"]["com.acme.ExactSub.eX()V"]["status"] == "exact"
+    assert len(res["errors"]) == 1
+    assert res["errors"][0].startswith("member bad.keep: uncertain")
+
+    bad_path = tmp_path / "bad.json"
+    bad_out = tmp_path / "bad_out.json"
+    bad_path.write_text(table.render(bad_table), encoding="utf-8")
+    assert main([str(old_jar), str(new_jar), "--from-table", str(bad_path), "--out", str(bad_out)]) == 1
+    err = capsys.readouterr().err
+    assert "member bad.keep: uncertain" in err
+    assert "declaring class uncertain" in err
+    assert "<50% align or shape<0.9" in err
+    assert "good.ok" not in err
+    assert "exact.ex" not in err
+    assert not bad_out.exists()
+
+    good_table: table.Table = {
+        "classes": {"good": "com.acme.GoodSub", "exact": "com.acme.ExactSub"},
+        "members": {
+            "good.ok": {"owner": "good", "name": "oK", "desc": "()V"},
+            "exact.ex": {"owner": "exact", "name": "eX", "desc": "()V"},
+        },
+    }
+    good_path = tmp_path / "good.json"
+    good_out = tmp_path / "good_out.json"
+    good_report = tmp_path / "good_report.md"
+    good_path.write_text(table.render(good_table), encoding="utf-8")
+    assert (
+        main(
+            [
+                str(old_jar),
+                str(new_jar),
+                "--from-table",
+                str(good_path),
+                "--out",
+                str(good_out),
+                "--report",
+                str(good_report),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(good_out.read_text(encoding="utf-8")) == {
+        "classes": {"exact": "com.acme.ExactSub", "good": "com.acme.GoodSub"},
+        "members": {
+            "exact.ex": {"owner": "exact", "name": "xE", "desc": "()V"},
+            "good.ok": {"owner": "good", "name": "yY", "desc": "()V"},
+        },
+    }
+    report_text = good_report.read_text(encoding="utf-8")
+    assert "**confident** `com.acme.GoodSub.oK()V` -> `com.acme.GoodSub.yY()V`" in report_text
+    assert "`com.acme.ExactSub.eX()V`" not in report_text
