@@ -8,6 +8,7 @@ import pytest
 
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.core import fs, serialize, views
+from bitwig_agent.project_analysis import acquire
 from bitwig_agent.project_analysis.model import Song
 from bitwig_agent.protocol import TOOLS
 from bitwig_agent.song import view as song_view
@@ -144,17 +145,17 @@ def test_views_cache_returns_isolated_copies_and_view_hash_for_fails_closed():
     assert "poisoned" not in views.tools(profile="compact")[0].input_schema
 
     with pytest.raises(ValueError, match="below mix"):
-        asyncio.run(song_view.view_hash_for(cast(Any, None), None, 1000, {"level": 3}))
+        asyncio.run(song_view.view_hash_for(cast(Any, None), acquire.Saved([]), 1000, {"level": 3}))
 
     midi_song = Song((), (), ConstantMeter(4.0), None, 0.0, {"kind": "midi"})
     with pytest.raises(ValueError, match="include_muted=True"):
-        asyncio.run(song_view.view_hash_for(midi_song, None, 1000))
+        asyncio.run(song_view.view_hash_for(midi_song, acquire.Saved([]), 1000))
 
     excluded_song = Song(
         (), (), ConstantMeter(4.0), None, 0.0, {"kind": "project", "excluded": [{"track": "Pad", "reason": "muted"}]}
     )
     with pytest.raises(ValueError, match="include_muted=True"):
-        asyncio.run(song_view.view_hash_for(excluded_song, None, 1000))
+        asyncio.run(song_view.view_hash_for(excluded_song, acquire.Saved([]), 1000))
 
 
 def test_core_serialize_and_fs_helpers(tmp_path, monkeypatch):

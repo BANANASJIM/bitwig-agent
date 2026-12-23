@@ -3,6 +3,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.protocol.limits import LONG_TIMEOUT_MS, MIN_TIMEOUT_MS, RENDER_TIMEOUT_MS
 
 POLL_SECONDS = 1.0
@@ -62,22 +63,24 @@ def is_acknowledged(result: dict[str, Any]) -> bool:
     return bool(result["job"].get("acknowledged"))
 
 
-async def _poll(client: Any, job_id: Any, until: float, stop: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+async def _poll(
+    client: HostClient, job_id: Any, until: float, stop: Callable[[dict[str, Any]], bool]
+) -> dict[str, Any]:
     """Read the job until it ends, `stop` accepts a row, or the absolute deadline passes."""
     while True:
         budget_ms = max(MIN_TIMEOUT_MS, min(LONG_TIMEOUT_MS, int((until - clock()) * 1000)))
-        row: dict[str, Any] = await client.call("jobs.get", {"id": job_id}, budget_ms)
+        row = await client.call("jobs.get", {"id": job_id}, budget_ms)
         remaining = until - clock()
         if not is_running(row) or stop(row) or remaining <= 0:
             return row
         await sleep(min(POLL_SECONDS, remaining))
 
 
-async def get(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def get(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     return await _poll(client, args["id"], clock() + timeout_ms / 1000, lambda _: False)
 
 
-async def follow(client: Any, result: dict[str, Any], timeout_ms: int = RENDER_TIMEOUT_MS) -> dict[str, Any]:
+async def follow(client: HostClient, result: dict[str, Any], timeout_ms: int = RENDER_TIMEOUT_MS) -> dict[str, Any]:
     """Follow a running handle until it ends or is acknowledged; an acknowledged job is given up, not waited for."""
     until = clock() + timeout_ms / 1000
     if not is_running(result) or is_acknowledged(result) or until <= clock():

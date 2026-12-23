@@ -9,6 +9,7 @@ from typing import Any
 from bitwig_agent.analysis.paging import page
 from bitwig_agent.analysis.sections import ConstantMeter
 from bitwig_agent.audio import offline
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire, analyze
 from bitwig_agent.project_analysis.model import Song, Track
@@ -165,7 +166,7 @@ def per_bar(song: Song, p: relay.Params, grid: str) -> int:
     return cells
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     song = (
         await acquire.from_file(args["file"], timeout_ms, keep_unreadable=True, required=FILE_NEEDS)
         if "file" in args

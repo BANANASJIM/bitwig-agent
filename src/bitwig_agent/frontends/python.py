@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Any, cast
 
 from bitwig_agent.core import jobs, text_views, views
 from bitwig_agent.core.invoke import (
-    BridgeClient,
     BridgeError,
     Envelope,
     Error,
     FollowOptions,
+    HostClient,
     NotApplied,
     Outcome,
     Running,
@@ -22,6 +22,7 @@ from bitwig_agent.core.invoke import (
     ask_help,
     follow_running,
     invalid_params_error,
+    is_read_only,
     make_client,
     stopped,
     wrap,
@@ -312,10 +313,10 @@ class _ClientBase(_NamespaceOwner):
         read_only: bool = False,
         allow_local_files: bool = True,
         response_grace_seconds: float | None = None,
-        client: BridgeClient | None = None,
+        client: HostClient | None = None,
     ) -> None:
         self._port = port
-        self._read_only = read_only or bool(getattr(client, "read_only", False))
+        self._read_only = is_read_only(client, read_only)
         self._allow_local_files = allow_local_files
         self._response_grace_seconds = response_grace_seconds
         self._client = client
@@ -332,7 +333,7 @@ class _ClientBase(_NamespaceOwner):
     def allow_local_files(self) -> bool:
         return self._allow_local_files
 
-    def _get_client(self) -> BridgeClient:
+    def _get_client(self) -> HostClient:
         if self._client is None:
             self._client = make_client(
                 self._port,
@@ -498,7 +499,7 @@ def connect(
     read_only: bool = False,
     allow_local_files: bool = True,
     response_grace_seconds: float | None = None,
-    client: BridgeClient | None = None,
+    client: HostClient | None = None,
 ) -> Bitwig:
     return Bitwig(
         port,

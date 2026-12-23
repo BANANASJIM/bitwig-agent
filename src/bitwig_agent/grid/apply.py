@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.diagnostics import diagnostics
 from bitwig_agent.errors import BridgeError, bridge_error, unknown_result
 from bitwig_agent.grid.blocks import expand_blocks
@@ -123,7 +124,7 @@ async def _unreachable(channel: Channel, args: dict[str, Any], error: dict[str, 
     return ledger.unreachable_report(error)
 
 
-async def with_marker(client: Any, result: dict[str, Any], wrote: bool, timeout_ms: int) -> dict[str, Any]:
+async def with_marker(client: HostClient, result: dict[str, Any], wrote: bool, timeout_ms: int) -> dict[str, Any]:
     """After a build, attach a diagnostics.get marker: sinceMarker=<it> shows only rejections that happened after the build."""
     if not wrote:
         return result
@@ -134,7 +135,7 @@ async def with_marker(client: Any, result: dict[str, Any], wrote: bool, timeout_
     return result | ({"diagnosticsMarker": marker} if marker else {})
 
 
-async def apply(client: Any, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+async def apply(client: HostClient, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
     """Run a validated grid.apply spec (dict from the protocol's GridApplyArgs) through `client.call(method, params, timeout_ms)`."""
     channel = Channel(client, device_target(args), timeout_ms)
     try:

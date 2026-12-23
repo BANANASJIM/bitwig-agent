@@ -18,7 +18,7 @@ from bitwig_agent.song.text import chord_text, grid_line, key_text, render, song
 
 
 async def call(args, host=None):
-    return await invoke("song.view", args, host or SongHost())  # type: ignore[arg-type]
+    return await invoke("song.view", args, host or SongHost())
 
 
 @pytest.mark.usefixtures("music21")

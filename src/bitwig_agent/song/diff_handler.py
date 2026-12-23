@@ -5,6 +5,7 @@ from dataclasses import replace
 from typing import Any, cast
 
 from bitwig_agent.analysis.paging import page
+from bitwig_agent.client import HostClient
 from bitwig_agent.core.serialize import canonical_key, is_number
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis import acquire
@@ -129,7 +130,7 @@ def _reads_of(song: Song) -> Reads:
     )
 
 
-async def look_up(client: Any, wanted: set[str], timeout_ms: int) -> dict[str, Any]:
+async def look_up(client: HostClient, wanted: set[str], timeout_ms: int) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for key in sorted(wanted):
         kind, _, what = key.partition(":")
@@ -149,7 +150,7 @@ def lookup_reads(lookups: dict[str, Any]) -> list[dict[str, str]]:
     return [{"method": "devices.catalog" if k.startswith("catalog:") else "parameters.list", "for": k} for k in lookups]
 
 
-async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+async def handle(client: HostClient, args: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
     intent = args["intent"]
     levels = sorted(set(args.get("levels", LEVELS)))
     view_for = view_args(intent, args, levels)
@@ -162,7 +163,7 @@ async def handle(client: Any, args: dict[str, Any], timeout_ms: int) -> dict[str
     if "viewFile" in args:
         seen = await load_view_file(args["viewFile"], view_for, requested_bars)
         reads = Reads()
-        lookup_client: Any = acquire.Saved([])
+        lookup_client: HostClient = acquire.Saved([])
     elif "file" in args:
         reading, saved = await view.read_file(args["file"], timeout_ms, view_for["level"] >= MIX_LEVEL)
         seen = view.build(reading, view_for)

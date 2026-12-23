@@ -26,6 +26,7 @@ from typing import Any
 
 from bitwig_agent import midi_file
 from bitwig_agent.analysis.sections import ConstantMeter, ConstantTempo, PiecewiseTempo, TempoMap
+from bitwig_agent.client import HostClient
 from bitwig_agent.core.serialize import canonical_key, is_number, load_json
 from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.project_analysis.model import (
@@ -69,7 +70,7 @@ BPM_DECIMALS = (
 DISPLAY_ROUNDING = 0.5 + 1e-9  # the tempo display may round to whole bpm: a value it disagrees with by more is not read
 
 
-async def _lane(client: Any, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
+async def _lane(client: HostClient, lane: str, timeout_ms: int, unknown: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The points of a transport lane; empty (and listed under unknown with the read's reason) when unreadable or cut."""
     try:
         read = await client.call("automation.points.get", {"target": {**TRANSPORT, "id": lane}}, timeout_ms)
@@ -212,7 +213,7 @@ def control(read: dict[str, Any] | None) -> Control:
     return Control(read.get("ref"), read.get("value"), read.get("display"))
 
 
-async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[Channel, ...]:
+async def channels(client: HostClient, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[Channel, ...]:
     """Every track's mixer strip: tracks.get of each tracks.list row, for the parameter and send refs."""
     out = []
     for row in rows:
@@ -244,7 +245,7 @@ async def channels(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> 
 
 
 async def optional(
-    client: Any, method: str, params: dict[str, Any], timeout_ms: int, unread: list[dict[str, Any]]
+    client: HostClient, method: str, params: dict[str, Any], timeout_ms: int, unread: list[dict[str, Any]]
 ) -> Any:
     """A read whose failure leaves its element unknown (recorded in unread), not the whole call."""
     try:
@@ -254,7 +255,7 @@ async def optional(
         return None
 
 
-async def device(client: Any, row: dict[str, Any], timeout_ms: int) -> Device:
+async def device(client: HostClient, row: dict[str, Any], timeout_ms: int) -> Device:
     unread: list[dict[str, Any]] = []
     target = {"target": row["ref"]}
     modulators = await optional(client, "modulators.list", target, timeout_ms, unread)
@@ -271,7 +272,7 @@ async def device(client: Any, row: dict[str, Any], timeout_ms: int) -> Device:
     )
 
 
-async def chains(client: Any, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[TrackChain, ...]:
+async def chains(client: HostClient, rows: list[dict[str, Any]], timeout_ms: int) -> tuple[TrackChain, ...]:
     """Every track's routing output and root devices with their modulators and sidechain sources."""
     out = []
     for row in rows:
@@ -294,7 +295,7 @@ CHANGED_BETWEEN = "the lane changed between automation.lanes.list and automation
 
 
 async def lanes(
-    client: Any, rows: list[dict[str, Any]], timeout_ms: int
+    client: HostClient, rows: list[dict[str, Any]], timeout_ms: int
 ) -> tuple[tuple[Lane, ...], tuple[dict[str, Any], ...]]:
     """Every track's arranger automation lanes (automation.lanes.list) with the points of each lane that maps to a
     ref (automation.points.get, kept only when its pointsHash is the listed one); per track its lane count, or null
@@ -341,7 +342,7 @@ class _Tally:
     partial: list[dict[str, Any]] = field(default_factory=list)
     excluded: list[dict[str, Any]] = field(default_factory=list)
 
-    async def read(self, client: Any, method: str, params: dict[str, Any], timeout_ms: int, **where: Any) -> Any:
+    async def read(self, client: HostClient, method: str, params: dict[str, Any], timeout_ms: int, **where: Any) -> Any:
         """The read's result, or None when keep_unreadable lists it under unknown (with where, the reason and next)."""
         try:
             return await client.call(method, params, timeout_ms)
@@ -357,7 +358,7 @@ class _Tally:
 
 
 async def _track(
-    client: Any, timeout_ms: int, tally: _Tally, clips: list[dict[str, Any]], row: dict[str, Any]
+    client: HostClient, timeout_ms: int, tally: _Tally, clips: list[dict[str, Any]], row: dict[str, Any]
 ) -> Track:
     ref = clips[0]["ref"]["track"]
     track_id = ref["id"]
@@ -528,7 +529,7 @@ class Replay:
     """The entries of project.read, each answering the read it records: its result, or its error raised as the call's;
     `served` counts the reads answered, by method."""
 
-    def __init__(self, entries: Iterable[dict[str, Any]], client: Any = None):
+    def __init__(self, entries: Iterable[dict[str, Any]], client: HostClient | None = None):
         self._client = client
         self._entries: dict[tuple[str, str], dict[str, Any]] = {}
         self.served: Counter[str] = Counter()
@@ -541,19 +542,17 @@ class Replay:
         if key not in self._entries:
             if self._client is None or isinstance(self._client, _NoHost):
                 raise KeyError(key)
-            fallback: dict[str, Any] = await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
-            return fallback
+            return await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
         entry = self._entries[key]
         if "error" in entry:
-            if entry["error"]["reason"] == "limit_reached":
-                result: dict[str, Any] = await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
-                return result
+            if entry["error"]["reason"] == "limit_reached" and self._client is not None:
+                return await self._client.call(method, params, TOOLS[method].bound(timeout_ms))
             raise BridgeError(entry["error"])
         read: dict[str, Any] = entry["result"]
         return read
 
 
-async def read_project(client: Any, include_muted: bool, inputs: frozenset[str]) -> Replay:
+async def read_project(client: HostClient, include_muted: bool, inputs: frozenset[str]) -> Replay:
     """Every page of one project.read (its per-track reads cover a page of track rows each)."""
     entries: list[dict[str, Any]] = []
     offset = 0
@@ -579,7 +578,7 @@ async def read_project(client: Any, include_muted: bool, inputs: frozenset[str])
 
 
 async def from_host(
-    client: Any,
+    client: HostClient,
     timeout_ms: int,
     include_muted: bool = False,
     keep_unreadable: bool = False,
@@ -592,7 +591,7 @@ async def from_host(
 
 
 async def acquire(
-    client: Any,
+    client: HostClient,
     timeout_ms: int,
     include_muted: bool = False,
     keep_unreadable: bool = False,

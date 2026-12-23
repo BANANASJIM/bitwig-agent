@@ -782,10 +782,10 @@ def test_a_bad_reference_is_invalid_params_and_a_project_without_tempo_is_refuse
 
 def test_the_handler_is_reachable_through_invoke_with_its_arguments_checked(tmp_path):
     host = TreeHost(tmp_path)
-    envelope = asyncio.run(invoke("project.analyzeTree", {"cacheDir": str(tmp_path / "c"), "end": 8, "limit": 3}, host))  # type: ignore[arg-type]
+    envelope = asyncio.run(invoke("project.analyzeTree", {"cacheDir": str(tmp_path / "c"), "end": 8, "limit": 3}, host))
     assert isinstance(envelope, Result)
     assert envelope.result["outcome"] == "applied"
-    refused = asyncio.run(invoke("project.analyzeTree", {"calibrate": "yes"}, host))  # type: ignore[arg-type]
+    refused = asyncio.run(invoke("project.analyzeTree", {"calibrate": "yes"}, host))
     assert refused.failed
 
 

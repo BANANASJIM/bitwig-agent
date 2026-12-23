@@ -495,7 +495,7 @@ def test_the_view_is_read_at_the_level_the_intent_needs_and_from_the_intents_ori
 def test_the_intents_own_origin_anchors_the_bars_and_the_call_goes_through_the_registry():
     doc = {"intent": 1, "timeline": {"originBeat": 4}, "song": {"bpm": 150, "bars": 8}}
     host = Host()
-    envelope = asyncio.run(invoke("song.diff", {"intent": doc}, host))  # type: ignore[arg-type]
+    envelope = asyncio.run(invoke("song.diff", {"intent": doc}, host))
     assert isinstance(envelope, Result)
     assert envelope.result["findings"] == []
 

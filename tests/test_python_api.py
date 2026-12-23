@@ -26,7 +26,7 @@ from bitwig_agent import (
     song_intent,
     validate_batch,
 )
-from bitwig_agent.client import BridgeClient
+from bitwig_agent.client import BridgeClient, HostClient, is_read_only
 from bitwig_agent.core import batch as core_batch
 from bitwig_agent.core import composed, views
 from bitwig_agent.core import jobs as core_jobs
@@ -219,7 +219,7 @@ def test_sync_lifecycle_lazy_enter_runner_reuse_and_close():
         return {"tracks": []}
 
     fake = FakeClient(capture_loop)
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         assert bw._runner is None
         assert bw.read_only is False
         assert bw.allow_local_files is True
@@ -235,7 +235,7 @@ def test_sync_lifecycle_lazy_enter_runner_reuse_and_close():
 
 
 def test_sync_client_gc_closes_runner_and_explicit_close_detaches_finalizer():
-    bw = connect(client=cast(Any, FakeClient(lambda *_: {"tracks": []})))
+    bw = connect(client=FakeClient(lambda *_: {"tracks": []}))
     assert bw.tracks.list() == {"tracks": []}
     runner = bw._runner
     finalizer = bw._runner_finalizer
@@ -250,7 +250,7 @@ def test_sync_client_gc_closes_runner_and_explicit_close_detaches_finalizer():
     assert loop.is_closed()
     assert not finalizer.alive
 
-    bw2 = connect(client=cast(Any, FakeClient(lambda *_: {"tracks": []})))
+    bw2 = connect(client=FakeClient(lambda *_: {"tracks": []}))
     assert bw2.tracks.list() == {"tracks": []}
     runner2 = bw2._runner
     finalizer2 = bw2._runner_finalizer
@@ -266,7 +266,7 @@ def test_sync_client_gc_closes_runner_and_explicit_close_detaches_finalizer():
 @pytest.mark.anyio
 async def test_sync_client_refuses_running_event_loop():
     fake = FakeClient()
-    with connect(client=cast(Any, fake)) as bw, pytest.raises(RuntimeError, match="AsyncBitwig"):
+    with connect(client=fake) as bw, pytest.raises(RuntimeError, match="AsyncBitwig"):
         bw.tracks.list()
     assert fake.calls == []
 
@@ -288,7 +288,7 @@ def test_envelope_mappings_and_disjoint_catching():
         },
     }
     fake = FakeClient(lambda method, params, timeout_ms: answers[method])
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         assert bw.tracks.list()["tracks"][0]["name"] == "Lead"
         assert bw.transport.set(tempo=120.0)["outcome"] == "applied"
         assert isinstance(bw.invoke("tracks.list"), Result)
@@ -346,7 +346,7 @@ def test_keyboard_interrupt_during_write_becomes_unknown_and_reads_reraise():
         raise KeyboardInterrupt
 
     fake = FakeClient(interrupt)
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         with pytest.raises(UnknownOutcome) as caught:
             bw.transport.set(tempo=120.0)
         assert caught.value.reason == "cancelled"
@@ -392,7 +392,7 @@ def test_zero_retries_on_write_transport_timeout():
 
 def test_namespaces_keyword_unescaping_hidden_and_suggestions():
     fake = FakeClient(lambda method, params, timeout_ms: {"outcome": "applied", "verification": "native_readback"})
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         bw.clips.copy(from_=CLIP_REF, to={"track": EXAMPLE_TRACK, "start": 8})
         assert fake.calls[-1][0] == "clips.copy"
         assert fake.calls[-1][1]["from"] == CLIP_REF
@@ -447,7 +447,7 @@ def test_clips_import_keyword_unescaping(monkeypatch):
         return {"outcome": "applied", "verification": "api_readback"}
 
     monkeypatch.setitem(composed.HANDLERS, "clips.import", fake_import)
-    with connect(client=cast(Any, FakeClient())) as bw:
+    with connect(client=FakeClient()) as bw:
         res = bw.clips.import_(path="/tmp/a.mid", to=SLOT_REF)
         assert res["outcome"] == "applied"
     assert seen == [("clips.import", {"path": "/tmp/a.mid", "to": SLOT_REF})]
@@ -455,7 +455,7 @@ def test_clips_import_keyword_unescaping(monkeypatch):
 
 def test_help_and_validate_batch_offline():
     fake = FakeClient()
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         listing = bw.help()
         assert "outcomes" in listing["topics"]
         assert "tracks.list" in listing["tools"]
@@ -491,7 +491,7 @@ def test_sync_and_async_batcher_recording_dispatch_and_abort(monkeypatch):
     )
 
     fake = FakeClient(lambda method, params, timeout_ms: {"outcome": "applied", "verification": "native_readback"})
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         with bw.batcher(expectViewHash="abc123", timeoutMs=5000) as b:
             assert "tracks" in dir(b)
             b.tracks.set(target=EXAMPLE_TRACK, mute=True)
@@ -522,7 +522,7 @@ def test_sync_and_async_batcher_recording_dispatch_and_abort(monkeypatch):
 
     async def check_async() -> None:
         fake.calls.clear()
-        async with AsyncBitwig(client=cast(Any, fake)) as abw:
+        async with AsyncBitwig(client=fake) as abw:
             assert abw.read_only is False
             assert abw.allow_local_files is True
             assert "tracks" in dir(abw)
@@ -565,7 +565,7 @@ def test_batch_expect_view_hash_match_mismatch_and_view_error(monkeypatch):
     monkeypatch.setitem(composed.HANDLERS, "song.view", fake_song_view)
     fake = FakeClient(lambda method, params, timeout_ms: {"outcome": "applied", "verification": "api_readback"})
 
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         ok = bw.batch(calls=[{"method": "transport.set", "params": {"tempo": 120.0}}], expectViewHash="h1")
         assert ok["outcome"] == "applied"
         assert [m for m, _, _ in fake.calls] == ["transport.set"]
@@ -601,7 +601,7 @@ def test_wait_follows_running_job_and_handles_outcomes(clock):
         ]
     )
     fake = FakeClient(lambda method, params, timeout_ms: next(replies))
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         settled = bw.wait(running, timeoutMs=5000)
         assert settled["outcome"] == "applied"
         assert len(fake.calls) == 2
@@ -616,7 +616,7 @@ def test_wait_follows_running_job_and_handles_outcomes(clock):
         assert bad_wait.value.code == "invalid_params"
 
     still_fake = FakeClient(lambda method, params, timeout_ms: running)
-    with connect(client=cast(Any, still_fake)) as bw:
+    with connect(client=still_fake) as bw:
         still = bw.wait(running, timeoutMs=500)
         assert isinstance(still, RunningJob)
         assert still.id == "render:1:1"
@@ -624,7 +624,7 @@ def test_wait_follows_running_job_and_handles_outcomes(clock):
 
 def test_read_only_mode_python_and_bridge_client(tmp_path, monkeypatch):
     fake = FakeClient(lambda method, params, timeout_ms: {"tracks": []})
-    with connect(client=cast(Any, fake), read_only=True) as bw:
+    with connect(client=fake, read_only=True) as bw:
         assert bw.tracks.list() == {"tracks": []}
         for method, params in (
             ("tracks.set", {"target": EXAMPLE_TRACK, "mute": True}),
@@ -654,7 +654,7 @@ def test_read_only_mode_python_and_bridge_client(tmp_path, monkeypatch):
     pending_dir.mkdir(parents=True)
     (pending_dir / "pending.json").write_text(json.dumps({"args": {}}), encoding="utf-8")
 
-    with connect(client=cast(Any, fake), read_only=True) as bw:
+    with connect(client=fake, read_only=True) as bw:
         stored = bw.project.analyzeTree(run=done_id, cacheDir=str(tmp_path / "cache"))
         assert stored["stored"] is True
         with pytest.raises(BridgeError) as pending_err:
@@ -671,11 +671,11 @@ def test_read_only_mode_python_and_bridge_client(tmp_path, monkeypatch):
         return {"outcome": "applied", "verification": "file_readback"}
 
     monkeypatch.setitem(composed.HANDLERS, "grid.render", fake_local)
-    with connect(client=cast(Any, fake), read_only=True, allow_local_files=True) as bw_allow:
+    with connect(client=fake, read_only=True, allow_local_files=True) as bw_allow:
         assert bw_allow.grid.render(target=DEVICE_REF, outPath="/tmp/grid.svg")["outcome"] == "applied"
     assert called_local == ["ok"]
 
-    with connect(client=cast(Any, fake), read_only=True, allow_local_files=False) as bw_deny:
+    with connect(client=fake, read_only=True, allow_local_files=False) as bw_deny:
         for method in ("audio.excerpt", "audio.ab", "audio.exportReference", "grid.render"):
             with pytest.raises(BridgeError) as local_err:
                 bw_deny.call(method, {})
@@ -855,14 +855,14 @@ def test_audio_analyze_spectrogram_blocked_when_read_only_and_local_files_disabl
     spec_args: dict[str, Any] = {"path": "/tmp/a.wav", "mode": "bands", "spectrogramPath": "/tmp/spec.png"}
     plain_args: dict[str, Any] = {"path": "/tmp/a.wav", "mode": "level"}
 
-    with connect(client=cast(Any, fake), read_only=True, allow_local_files=False) as bw_deny:
+    with connect(client=fake, read_only=True, allow_local_files=False) as bw_deny:
         with pytest.raises(BridgeError) as denied:
             bw_deny.audio.analyze(path="/tmp/a.wav", mode="bands", spectrogramPath="/tmp/spec.png")
         assert (denied.value.code, denied.value.reason) == ("refused", "read_only")
         assert "spectrogramPath" in denied.value.message
         assert bw_deny.audio.analyze(path="/tmp/a.wav", mode="level") == {"mode": "level", "peak": 0.5}
 
-    with connect(client=cast(Any, fake), read_only=True, allow_local_files=True) as bw_allow:
+    with connect(client=fake, read_only=True, allow_local_files=True) as bw_allow:
         assert bw_allow.audio.analyze(path="/tmp/a.wav", mode="bands", spectrogramPath="/tmp/spec.png") == {
             "mode": "bands",
             "peak": 0.5,
@@ -918,7 +918,7 @@ def test_python_wait_resumes_composed_runs_and_raw_dicts(monkeypatch, clock):
     monkeypatch.setitem(composed.HANDLERS, "presets.audition", fake_audition)
     fake = FakeClient()
 
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         started = bw.project.analyzeTree(cacheDir="/tmp/tree", limit=5, start=0)
         assert isinstance(started, RunningJob)
         assert started.method == "project.analyzeTree"
@@ -933,7 +933,7 @@ def test_python_wait_resumes_composed_runs_and_raw_dicts(monkeypatch, clock):
     ]
 
     async def run_async_audition() -> None:
-        async with AsyncBitwig(client=cast(Any, fake)) as abw:
+        async with AsyncBitwig(client=fake) as abw:
             started_aud = await abw.presets.audition(
                 directory="/tmp/aud",
                 limit=10,
@@ -958,7 +958,7 @@ def test_python_wait_resumes_composed_runs_and_raw_dicts(monkeypatch, clock):
         return tree_running
 
     monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", always_running)
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         still = bw.wait(dict(tree_running), timeoutMs=500)
         assert isinstance(still, RunningJob)
         assert still.method == "project.analyzeTree"
@@ -1000,7 +1000,7 @@ def test_python_wait_resolves_running_job_method_and_caps_default_follow_budget(
     monkeypatch.setitem(composed.HANDLERS, "presets.audition", always_running_audition)
     fake = FakeClient()
 
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         still_tree = bw.wait(RunningJob(tree_running), timeoutMs=500)
         assert isinstance(still_tree, RunningJob)
         assert still_tree.method == "project.analyzeTree"
@@ -1020,7 +1020,7 @@ def test_python_wait_resolves_running_job_method_and_caps_default_follow_budget(
         return tree_done
 
     monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", slow_resume)
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         assert bw.wait(RunningJob(tree_running)) == tree_done
     assert budget_timeouts == [600000, 10000]
 
@@ -1035,7 +1035,7 @@ def test_python_wait_resolves_running_job_method_and_caps_default_follow_budget(
         return tree_done
 
     monkeypatch.setitem(composed.HANDLERS, "project.analyzeTree", param_resume)
-    with connect(client=cast(Any, fake)) as bw:
+    with connect(client=fake) as bw:
         assert bw.wait(RunningJob(tree_running, method="project.analyzeTree", params={"timeoutMs": 30000})) == tree_done
     assert param_timeouts == [30000, 5000]
 
@@ -1066,7 +1066,7 @@ def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pyte
 
     monkeypatch.setattr(py_frontend, "core_invoke", fake_core_invoke)
 
-    with connect(client=cast(Any, FakeClient())) as bw:
+    with connect(client=FakeClient()) as bw:
         bw.devices.insert(to=EXAMPLE_TRACK, insert={"name": "Polysynth"}, params={"Cutoff": 0.5})
         bw.modulators.insert(to=DEVICE_REF, typeName="LFO", params={"Rate": 0.25})
         bw.audio.analyze(path="/tmp/a.wav", mode="onsets", method="flux")
@@ -1081,7 +1081,7 @@ def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pyte
 
     async def run_async() -> None:
         seen.clear()
-        async with AsyncBitwig(client=cast(Any, FakeClient())) as abw:
+        async with AsyncBitwig(client=FakeClient()) as abw:
             await abw.devices.insert(to=EXAMPLE_TRACK, insert={"name": "Polysynth"}, params={"Cutoff": 0.5})
             await abw.modulators.insert(to=DEVICE_REF, typeName="LFO", params={"Rate": 0.25})
             await abw.audio.analyze(path="/tmp/a.wav", mode="onsets", method="flux")
@@ -1092,7 +1092,7 @@ def test_typed_namespace_kwargs_allow_params_and_method_fields(monkeypatch: pyte
     assert seen[0][1]["params"] == {"Cutoff": 0.5}
     assert seen[2][1]["method"] == "flux"
 
-    with connect(client=cast(Any, FakeClient())) as bw:
+    with connect(client=FakeClient()) as bw:
         for name in views.names():
             spec = views.method(name)
             for example in spec.get("examples", []):
@@ -1117,3 +1117,30 @@ def test_close_runner_safe_inside_active_event_loop():
 
     asyncio.run(inside_other_loop())
     assert loop.is_closed()
+
+
+def test_host_client_protocol_and_is_read_only_resolution():
+    class MinimalHost:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict[str, Any], int]] = []
+
+        async def call(self, method: str, params: dict[str, Any], timeout_ms: int) -> dict[str, Any]:
+            self.calls.append((method, dict(params), timeout_ms))
+            return {"tracks": []}
+
+    minimal: HostClient = MinimalHost()
+    assert is_read_only(None) is False
+    assert is_read_only(None, True) is True
+    assert is_read_only(minimal) is False
+    assert is_read_only(minimal, True) is True
+    assert is_read_only(make_client(61172, read_only=False)) is False
+    assert is_read_only(make_client(61172, read_only=True)) is True
+
+    with connect(client=minimal) as bw:
+        assert bw.read_only is False
+        assert bw.tracks.list() == {"tracks": []}
+    with connect(client=minimal, read_only=True) as ro_bw:
+        assert ro_bw.read_only is True
+        with pytest.raises(BridgeError) as exc:
+            ro_bw.transport.set(tempo=120.0)
+        assert exc.value.reason == "read_only"

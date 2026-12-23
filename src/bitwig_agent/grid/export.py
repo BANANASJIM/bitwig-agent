@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.grid.bundled import bundled_schema
 from bitwig_agent.grid.read import device_target, host_call, module_names, read_graph
@@ -117,7 +118,7 @@ def build(
 
 
 async def read_voicing(
-    client: Any, target: dict[str, Any], timeout_ms: int, warnings: list[str]
+    client: HostClient, target: dict[str, Any], timeout_ms: int, warnings: list[str]
 ) -> dict[str, Any] | None:
     try:
         got = await client.call("grid.voicing.get", target, timeout_ms)
@@ -128,7 +129,7 @@ async def read_voicing(
     return {k: live[k] for k in VOICING_FIELDS if k in live} if isinstance(live, dict) else None
 
 
-async def export(client: Any, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
+async def export(client: HostClient, args: dict[str, Any], timeout_ms: int = 5000) -> dict[str, Any]:
     mode, namespace, target = args.get("includeParams", "changed"), args.get("namespace"), device_target(args)
     rows, cables = await read_graph(host_call(client, target, timeout_ms), params=mode != "none")
     host = (await client.call("status", {}, timeout_ms))["hostVersion"] if mode == "changed" else None

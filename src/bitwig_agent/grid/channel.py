@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any, TypeVar
 
+from bitwig_agent.client import HostClient
 from bitwig_agent.errors import BridgeError
 from bitwig_agent.grid.read import GridCall
 from bitwig_agent.protocol import TOOLS
@@ -33,7 +34,7 @@ def verify(method: str, result: dict[str, Any]) -> None:
 
 
 class Channel:
-    def __init__(self, client: Any, target: dict[str, Any], timeout_ms: int):
+    def __init__(self, client: HostClient, target: dict[str, Any], timeout_ms: int):
         self.client, self.target, self.timeout_ms = client, target, timeout_ms
         self.wrote = False
         self.topo_written = False
@@ -53,7 +54,7 @@ class Channel:
             self.topo_written |= method.startswith(TOPOLOGY_PREFIX)
         try:
             host_params = {**self.target, **params} if "target" in spec.model.model_fields else params
-            result: dict[str, Any] = await self.client.call(method, host_params, timeout)
+            result = await self.client.call(method, host_params, timeout)
         except BridgeError as exc:
             raise Stop(method, {"error": exc.error}) from exc
         if result.get("outcome") == Outcome.APPLIED:
