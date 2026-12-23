@@ -197,7 +197,7 @@ final class NativeChainEdits {
             JsonObject also,
             Runnable safety,
             Function<NativeChains.Walk, Placement> plan) {
-        chains.edit(op, parent, also, walk -> {
+        chains.editUntilDeadline(op, parent, also, walk -> {
             Placement at = plan.apply(walk);
             List<Object> before = at.chain.devices;
             List<Object> kept = at.replaced == null ? before : without(before, at.replaced);

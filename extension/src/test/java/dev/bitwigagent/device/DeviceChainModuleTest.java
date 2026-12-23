@@ -12,11 +12,13 @@ import dev.bitwigagent.core.HostOperation;
 import dev.bitwigagent.core.Params;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.RpcException;
+import dev.bitwigagent.core.Scheduler;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -911,5 +913,140 @@ public final class DeviceChainModuleTest {
         rack.chains.get(1).id = UUID.fromString(LAYER_A);
         assertRpcError("not_ready", f.run(f.chains(), "devices.insert", insert(rack.chainRef(0), "bitwig", NATIVE)));
         assertEquals(List.of("Delay"), rack.names(0));
+    }
+
+    @Test
+    void slowRootInsertReplaceAndDuplicateObserveUntilDeadline() {
+        DeviceFixture inserted = abc();
+        inserted.top.insertMode = "none";
+        HostOperation insertOp = inserted.submit(
+                inserted.chains(),
+                "devices.insert",
+                insert(inserted.trackRef, "bitwig", NATIVE),
+                inserted.host.tasks.after(5000));
+        inserted.host.next();
+        inserted.host.tasks.schedule(
+                () -> inserted.top.render(List.of(
+                        new String[] {"A", "audio-effect"},
+                        new String[] {"B", "audio-effect"},
+                        new String[] {"C", "audio-effect"},
+                        new String[] {"Inserted", "audio-effect"})),
+                1500);
+        JsonObject insertResult = inserted.finish(insertOp);
+        assertEquals("applied", insertResult.get("outcome").getAsString());
+        assertEquals(inserted.device(3, "Inserted"), insertResult.getAsJsonObject("ref"));
+        assertTrue(inserted.host.tasks.now() >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(inserted.host.tasks.now() < TimeUnit.MILLISECONDS.toNanos(5000));
+
+        DeviceFixture replaced = abc();
+        replaced.top.insertMode = "none";
+        HostOperation replaceOp = replaced.submit(
+                replaced.chains(),
+                "devices.replace",
+                replace(replaced.device(1, "B")),
+                replaced.host.tasks.after(5000));
+        replaced.host.next();
+        replaced.host.tasks.schedule(
+                () -> replaced.top.render(List.of(
+                        new String[] {"A", "audio-effect"},
+                        new String[] {"Warm Pad", "instrument"},
+                        new String[] {"C", "audio-effect"})),
+                1500);
+        JsonObject replaceResult = replaced.finish(replaceOp);
+        assertEquals("applied", replaceResult.get("outcome").getAsString());
+        assertEquals(replaced.device(1, "Warm Pad"), replaceResult.getAsJsonObject("ref"));
+        assertTrue(replaced.host.tasks.now() >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(replaced.host.tasks.now() < TimeUnit.MILLISECONDS.toNanos(5000));
+
+        DeviceFixture duplicated = abc();
+        duplicated.top.moveMode = "none";
+        HostOperation duplicateOp = duplicated.submit(
+                duplicated.chains(),
+                "devices.duplicate",
+                delete(duplicated.device(1, "B")),
+                duplicated.host.tasks.after(5000));
+        duplicated.host.next();
+        duplicated.host.tasks.schedule(
+                () -> duplicated.top.render(List.of(
+                        new String[] {"A", "audio-effect"},
+                        new String[] {"B", "audio-effect"},
+                        new String[] {"B", "audio-effect"},
+                        new String[] {"C", "audio-effect"})),
+                1500);
+        JsonObject duplicateResult = duplicated.finish(duplicateOp);
+        assertEquals("applied", duplicateResult.get("outcome").getAsString());
+        assertEquals(duplicated.device(2, "B"), duplicateResult.getAsJsonObject("ref"));
+        assertTrue(duplicated.host.tasks.now() >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(duplicated.host.tasks.now() < TimeUnit.MILLISECONDS.toNanos(5000));
+    }
+
+    @Test
+    void rootDeleteAndMoveKeepTheObserveWindow() {
+        DeviceFixture deleted = abc();
+        deleted.top.deleteMode = "none";
+        HostOperation deleteOp = deleted.submit(
+                deleted.chains(), "devices.delete", delete(deleted.device(1, "B")), deleted.host.tasks.after(5000));
+        assertUnknown("not_observed", deleted.finishOrError(deleteOp));
+        assertTrue(deleted.host.tasks.now() >= Scheduler.OBSERVE_WINDOW_NANOS);
+        assertTrue(deleted.host.tasks.now() < TimeUnit.MILLISECONDS.toNanos(1500));
+
+        DeviceFixture moved = abc();
+        moved.top.moveMode = "none";
+        HostOperation moveOp = moved.submit(
+                moved.chains(),
+                "devices.move",
+                move(moved.device(0, "A"), after(moved.device(1, "B"))),
+                moved.host.tasks.after(5000));
+        assertUnknown("not_observed", moved.finishOrError(moveOp));
+        assertTrue(moved.host.tasks.now() >= Scheduler.OBSERVE_WINDOW_NANOS);
+        assertTrue(moved.host.tasks.now() < TimeUnit.MILLISECONDS.toNanos(1500));
+    }
+
+    @Test
+    void slowNativeChainPlacementsObserveUntilDeadlineWhileDeleteAndMoveKeepObserveWindow() {
+        DeviceFixture.Rack[] out = new DeviceFixture.Rack[1];
+        DeviceFixture f = racks(out, "Delay", "Reverb");
+        DeviceFixture.Rack rack = out[0];
+
+        f.natives.insertDelay = 75;
+        long start = f.host.tasks.now();
+        JsonObject inserted = f.finish(f.submit(
+                f.chains(), "devices.insert", insert(rack.chainRef(0), "bitwig", NATIVE), f.host.tasks.after(5000)));
+        assertEquals("applied", inserted.get("outcome").getAsString());
+        assertTrue(f.host.tasks.now() - start >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(5000));
+
+        start = f.host.tasks.now();
+        JsonObject duplicated = f.finish(
+                f.submit(f.chains(), "devices.duplicate", delete(rack.deviceRef(0, 0)), f.host.tasks.after(5000)));
+        assertEquals("applied", duplicated.get("outcome").getAsString());
+        assertTrue(f.host.tasks.now() - start >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(5000));
+
+        f.natives.insertDelay = 0;
+        f.natives.ignoreEdits = true;
+        start = f.host.tasks.now();
+        HostOperation replaceOp =
+                f.submit(f.chains(), "devices.replace", replace(rack.deviceRef(0, 0)), f.host.tasks.after(5000));
+        f.host.next();
+        f.host.tasks.schedule(() -> rack.chains.get(0).devices.set(0, FakeChains.device("Warm Pad")), 1500);
+        JsonObject replaced = f.finish(replaceOp);
+        assertEquals("applied", replaced.get("outcome").getAsString());
+        assertTrue(f.host.tasks.now() - start >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(5000));
+
+        start = f.host.tasks.now();
+        HostOperation deleteOp =
+                f.submit(f.chains(), "devices.delete", delete(rack.deviceRef(0, 0)), f.host.tasks.after(5000));
+        assertUnknown("not_observed", f.finishOrError(deleteOp));
+        assertTrue(f.host.tasks.now() - start >= Scheduler.OBSERVE_WINDOW_NANOS);
+        assertTrue(f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(1500));
+
+        start = f.host.tasks.now();
+        HostOperation moveOp =
+                f.submit(f.chains(), "devices.move", move(rack.deviceRef(0, 0), "end"), f.host.tasks.after(5000));
+        assertUnknown("not_observed", f.finishOrError(moveOp));
+        assertTrue(f.host.tasks.now() - start >= Scheduler.OBSERVE_WINDOW_NANOS);
+        assertTrue(f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(1500));
     }
 }

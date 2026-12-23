@@ -374,7 +374,7 @@ public final class ChainModule implements HostModule {
         insertion = op;
         JsonObject to = p.getAsJsonObject("to");
         Integer pad = p.has("pad") ? p.get("pad").getAsInt() : null;
-        chains.edit(op, to, walk -> {
+        chains.editUntilDeadline(op, to, walk -> {
             Object owner = walk.owner(to);
             NativeChains.Container container = walk.a.container(owner);
             if (container == NativeChains.Container.NONE)
