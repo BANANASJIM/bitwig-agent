@@ -41,7 +41,12 @@ public final class RpcServer implements AutoCloseable {
     private final MethodSpecs specs;
     private final Handler handler;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
-            4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(8), daemonFactory("bitwig-agent-rpc-worker"));
+            4,
+            4,
+            0,
+            TimeUnit.SECONDS,
+            new ArrayBlockingQueue<Runnable>(MAX_IN_FLIGHT),
+            daemonFactory("bitwig-agent-rpc-worker"));
     private final ThreadPoolExecutor replies = new ThreadPoolExecutor(
             4,
             4,

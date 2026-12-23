@@ -602,7 +602,7 @@ public final class RpcServerTest {
     }
 
     @Test
-    void workerQueueOverloadClosesExcessBeforeDispatch() throws Exception {
+    void burstUpToMaxInFlightAdmittedAndExcessClosed() throws Exception {
         CountDownLatch workersBusy = new CountDownLatch(4);
         CountDownLatch release = new CountDownLatch(1);
         List<Socket> sockets = new ArrayList<>();
@@ -623,7 +623,7 @@ public final class RpcServerTest {
                         .write(request("hold-" + i, "{}", "10000").getBytes(StandardCharsets.UTF_8));
             }
             assertTrue(workersBusy.await(2, TimeUnit.SECONDS), "All four workers occupied");
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < RpcServer.MAX_IN_FLIGHT; i++) {
                 try {
                     Socket socket = connect(server);
                     sockets.add(socket);
@@ -633,15 +633,20 @@ public final class RpcServerTest {
                 }
             }
             release.countDown();
+            int admitted = 0;
             int rejected = 0;
             for (Socket socket : sockets) {
                 try {
-                    read(socket);
+                    assertTrue(read(socket).has("result"));
+                    admitted++;
                 } catch (IOException e) {
                     rejected++;
                 }
             }
-            assertTrue(rejected >= 1, "Excess connections beyond worker queue are rejected");
+            assertTrue(
+                    admitted >= RpcServer.MAX_IN_FLIGHT,
+                    "Full MAX_IN_FLIGHT burst admitted without worker queue drops");
+            assertTrue(rejected >= 1, "Connections beyond MAX_IN_FLIGHT are rejected");
         } finally {
             release.countDown();
             for (Socket socket : sockets) socket.close();
