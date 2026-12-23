@@ -15,6 +15,8 @@ import java.nio.ByteBuffer;
 import java.nio.charset.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** Bounded local transport. The handler enqueues host work; this class never calls host APIs. */
 public final class RpcServer implements AutoCloseable {
@@ -34,13 +36,22 @@ public final class RpcServer implements AutoCloseable {
     private static final Set<String> FIELDS = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList("id", "method", "params", "timeoutMs", "protocol")));
     private static final Gson GSON = new GsonBuilder().serializeNulls().create();
+    static final int MAX_IN_FLIGHT = 16;
     private final int port;
     private final MethodSpecs specs;
     private final Handler handler;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(
             4, 4, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<Runnable>(8), daemonFactory("bitwig-agent-rpc-worker"));
+    private final ThreadPoolExecutor replies = new ThreadPoolExecutor(
+            4,
+            4,
+            0,
+            TimeUnit.SECONDS,
+            new ArrayBlockingQueue<Runnable>(MAX_IN_FLIGHT),
+            daemonFactory("bitwig-agent-rpc-reply"));
     private final ScheduledThreadPoolExecutor timer =
             new ScheduledThreadPoolExecutor(1, daemonFactory("bitwig-agent-rpc-timeout"));
+    private final Semaphore inFlight = new Semaphore(MAX_IN_FLIGHT);
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
     private ServerSocket listener;
@@ -83,59 +94,36 @@ public final class RpcServer implements AutoCloseable {
     private void acceptLoop() {
         while (!closed) {
             Socket socket = null;
+            Connection conn = null;
             try {
                 socket = listener.accept();
                 long acceptedAt = System.nanoTime();
-                if (closed) {
+                if (closed || !inFlight.tryAcquire()) {
                     closeSocket(socket);
-                    break;
+                    if (closed) break;
+                    continue;
                 }
-                socket.setSoTimeout(1000);
+                conn = new Connection(socket, acceptedAt);
                 clients.add(socket);
-                Socket client = socket;
-                // Also bounds blocked writes, queued connections, and peers that never read.
-                java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>> expiry =
-                        new java.util.concurrent.atomic.AtomicReference<>(
-                                timer.schedule(() -> closeSocket(client), SOCKET_EXPIRY_MS, TimeUnit.MILLISECONDS));
-                // A request with a longer deadline keeps its socket until that deadline plus delivery.
-                java.util.function.IntConsumer extend = timeoutMs -> {
-                    if (timeoutMs + SOCKET_GRACE_MS > SOCKET_EXPIRY_MS
-                            && expiry.get().cancel(false))
-                        expiry.set(timer.schedule(
-                                () -> closeSocket(client), timeoutMs + SOCKET_GRACE_MS, TimeUnit.MILLISECONDS));
-                };
-                try {
-                    workers.execute(() -> {
-                        try {
-                            serve(client, acceptedAt, extend);
-                        } finally {
-                            expiry.get().cancel(false);
-                            clients.remove(client);
-                            closeSocket(client);
-                        }
-                    });
-                } catch (RejectedExecutionException e) {
-                    expiry.get().cancel(false);
-                    clients.remove(client);
-                    closeSocket(
-                            client); // Overload closes before dispatch; clients must not retry writes automatically.
-                }
+                socket.setSoTimeout(1000);
+                conn.armExpiry();
+                Connection accepted = conn;
+                workers.execute(() -> serve(accepted));
             } catch (IOException | RejectedExecutionException e) {
-                if (socket != null) {
-                    clients.remove(socket);
-                    closeSocket(socket);
-                }
+                if (conn != null) conn.cleanup();
+                else if (socket != null) closeSocket(socket);
                 if (!closed && listener.isClosed()) break;
             }
         }
     }
 
-    private void serve(Socket socket, long acceptedAt, java.util.function.IntConsumer extendExpiry) {
+    private void serve(Connection conn) {
         String id = null;
         boolean dispatched = false;
+        boolean handedOff = false;
         MethodSpecs.Spec spec = null;
         try {
-            JsonObject request = readRequest(socket);
+            JsonObject request = readRequest(conn.socket);
             String candidateId = string(request, "id");
             if (candidateId.isEmpty() || candidateId.codePointCount(0, candidateId.length()) > 128)
                 throw invalid("id must have 1-128 characters");
@@ -162,40 +150,24 @@ public final class RpcServer implements AutoCloseable {
                     throw invalid(violation.getMessage() + " (" + method + ")");
                 }
             }
-            extendExpiry.accept(timeout);
-            long deadline = acceptedAt + TimeUnit.MILLISECONDS.toNanos(timeout);
+            conn.extendExpiry(timeout);
+            long deadline = conn.acceptedAt + TimeUnit.MILLISECONDS.toNanos(timeout);
             if (deadline - System.nanoTime() <= 0)
                 throw Errors.notApplied(
                         Reason.DEADLINE, "Request expired before dispatch; no host operation was scheduled.");
             dispatched = true;
             CompletableFuture<JsonObject> pending = handler.handle(method, request.getAsJsonObject("params"), deadline);
             if (pending == null) throw new IllegalStateException("Handler returned no future");
-            JsonObject result = answer(pending, deadline);
-            if (result == null) throw new IllegalStateException("Handler returned no result");
-            JsonObject response = envelope(id);
-            response.add("result", Errors.withInspect(result, spec.inspect));
-            send(socket, response);
+            handedOff = true;
+            conn.await(pending, id, spec, deadline);
         } catch (Exception e) {
-            Throwable cause = e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
-            boolean write = dispatched && !spec.readOnly;
-            RpcException error;
-            if (cause instanceof RpcException) error = (RpcException) cause;
-            else if (cause instanceof TimeoutException)
-                error = Errors.of(
-                        Reason.DEADLINE,
-                        "No answer before the deadline; inspect state (status.holds lists any job it started) before another write.",
-                        write);
-            else if (!dispatched) error = invalid("Invalid or incomplete UTF-8 JSON request");
-            else error = Errors.of(Reason.INTERNAL, "Internal failure; inspect state before another write.", write);
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            JsonObject response = envelope(id);
-            if (error.unknown) response.add("result", Errors.unknownResult(error, spec == null ? null : spec.inspect));
-            else response.add("error", Errors.error(error));
-            try {
-                send(socket, response);
-            } catch (IOException | RuntimeException ignored) {
-                /* Peer closed or cannot receive. */
+            if (!handedOff) {
+                boolean write = dispatched && !spec.readOnly;
+                RpcException error = failureFor(e, dispatched, write);
+                sendBounded(conn.socket, id, errorEnvelope(id, error, spec), write, spec);
             }
+        } finally {
+            if (!handedOff) conn.cleanup();
         }
     }
 
@@ -203,19 +175,168 @@ public final class RpcServer implements AutoCloseable {
     /** Half the client's wait past the deadline, so a dispatched operation's own answer still reaches it. */
     static final int ANSWER_GRACE_MS = HostLimits.LIMITS.responseGraceMs / 2;
 
-    /**
-     * The operation's own answer. At the deadline an operation that never dispatched is refused for good (an error,
-     * nothing changed); one that did gets a short grace to answer itself, so its result keeps what it dispatched.
-     */
-    private static JsonObject answer(CompletableFuture<JsonObject> pending, long deadline) throws Exception {
-        try {
-            return pending.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (TimeoutException late) {
-            if (pending instanceof Expiring && ((Expiring) pending).expire())
-                throw Errors.notApplied(
-                        Reason.DEADLINE, "Nothing was dispatched before the deadline; nothing changed.");
-            return pending.get(ANSWER_GRACE_MS, TimeUnit.MILLISECONDS);
+    private final class Connection {
+        final Socket socket;
+        final long acceptedAt;
+        final AtomicBoolean delivered = new AtomicBoolean();
+        final AtomicBoolean cleaned = new AtomicBoolean();
+        final AtomicReference<ScheduledFuture<?>> expiry = new AtomicReference<>();
+        final AtomicReference<ScheduledFuture<?>> deadlineTask = new AtomicReference<>();
+        final AtomicReference<ScheduledFuture<?>> graceTask = new AtomicReference<>();
+
+        Connection(Socket socket, long acceptedAt) {
+            this.socket = socket;
+            this.acceptedAt = acceptedAt;
         }
+
+        void armExpiry() {
+            scheduleExpiry(SOCKET_EXPIRY_MS);
+        }
+
+        void extendExpiry(int timeoutMs) {
+            if (timeoutMs + SOCKET_GRACE_MS > SOCKET_EXPIRY_MS) {
+                ScheduledFuture<?> current = expiry.get();
+                if (current != null && current.cancel(false)) scheduleExpiry((long) timeoutMs + SOCKET_GRACE_MS);
+            }
+        }
+
+        private void scheduleExpiry(long delayMs) {
+            expiry.set(timer.schedule(() -> closeSocket(socket), delayMs, TimeUnit.MILLISECONDS));
+        }
+
+        void await(CompletableFuture<JsonObject> pending, String id, MethodSpecs.Spec spec, long deadline) {
+            pending.whenComplete((result, error) -> onComplete(id, spec, result, error));
+            schedule(
+                    deadlineTask,
+                    () -> onDeadline(pending, id, spec),
+                    Math.max(0L, deadline - System.nanoTime()),
+                    TimeUnit.NANOSECONDS);
+        }
+
+        private void onComplete(String id, MethodSpecs.Spec spec, JsonObject result, Throwable error) {
+            if (!delivered.compareAndSet(false, true)) return;
+            cancel(deadlineTask);
+            cancel(graceTask);
+            submitReply(() -> writeCompleted(id, spec, result, error));
+        }
+
+        private void onDeadline(CompletableFuture<JsonObject> pending, String id, MethodSpecs.Spec spec) {
+            if (delivered.get()) return;
+            if (pending instanceof Expiring && ((Expiring) pending).expire()) {
+                deliverError(
+                        id,
+                        spec,
+                        Errors.notApplied(
+                                Reason.DEADLINE, "Nothing was dispatched before the deadline; nothing changed."));
+                return;
+            }
+            if (delivered.get()) return;
+            schedule(
+                    graceTask,
+                    () -> deliverError(
+                            id,
+                            spec,
+                            Errors.of(
+                                    Reason.DEADLINE,
+                                    "No answer before the deadline; inspect state (status.holds lists any job it started) before another write.",
+                                    !spec.readOnly)),
+                    ANSWER_GRACE_MS,
+                    TimeUnit.MILLISECONDS);
+        }
+
+        private void deliverError(String id, MethodSpecs.Spec spec, RpcException error) {
+            if (!delivered.compareAndSet(false, true)) return;
+            cancel(deadlineTask);
+            cancel(graceTask);
+            submitReply(() -> sendBounded(socket, id, errorEnvelope(id, error, spec), !spec.readOnly, spec));
+        }
+
+        private void writeCompleted(String id, MethodSpecs.Spec spec, JsonObject result, Throwable error) {
+            boolean write = !spec.readOnly;
+            if (error != null) {
+                sendBounded(socket, id, errorEnvelope(id, failureFor(error, true, write), spec), write, spec);
+                return;
+            }
+            if (result == null) {
+                sendBounded(
+                        socket,
+                        id,
+                        errorEnvelope(
+                                id,
+                                failureFor(new IllegalStateException("Handler returned no result"), true, write),
+                                spec),
+                        write,
+                        spec);
+                return;
+            }
+            JsonObject response = envelope(id);
+            response.add("result", Errors.withInspect(result, spec.inspect));
+            sendBounded(socket, id, response, write, spec);
+        }
+
+        private void submitReply(Runnable task) {
+            try {
+                replies.execute(() -> {
+                    try {
+                        task.run();
+                    } finally {
+                        cleanup();
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                cleanup();
+            }
+        }
+
+        private void schedule(AtomicReference<ScheduledFuture<?>> slot, Runnable task, long delay, TimeUnit unit) {
+            if (delivered.get()) return;
+            try {
+                ScheduledFuture<?> future = timer.schedule(task, delay, unit);
+                slot.set(future);
+                if (delivered.get()) future.cancel(false);
+            } catch (RejectedExecutionException e) {
+                if (delivered.compareAndSet(false, true)) cleanup();
+            }
+        }
+
+        void cleanup() {
+            if (!cleaned.compareAndSet(false, true)) return;
+            cancel(expiry);
+            cancel(deadlineTask);
+            cancel(graceTask);
+            clients.remove(socket);
+            closeSocket(socket);
+            inFlight.release();
+        }
+    }
+
+    private static void cancel(AtomicReference<ScheduledFuture<?>> slot) {
+        ScheduledFuture<?> future = slot.getAndSet(null);
+        if (future != null) future.cancel(false);
+    }
+
+    private static RpcException failureFor(Throwable error, boolean dispatched, boolean write) {
+        Throwable cause = (error instanceof CompletionException || error instanceof ExecutionException)
+                        && error.getCause() != null
+                ? error.getCause()
+                : error;
+        if (cause instanceof RpcException) return (RpcException) cause;
+        if (!dispatched) return invalid("Invalid or incomplete UTF-8 JSON request");
+        return Errors.of(Reason.INTERNAL, "Internal failure; inspect state before another write.", write);
+    }
+
+    private static RpcException oversizedError(boolean write) {
+        String message = write
+                ? "Response exceeds " + mebibytes(MAX_MESSAGE_BYTES) + "; inspect state before another write."
+                : "Response exceeds " + mebibytes(MAX_MESSAGE_BYTES) + "; narrow or page the query.";
+        return Errors.of(Reason.OUT_OF_BOUNDS, message, write);
+    }
+
+    private static JsonObject errorEnvelope(String id, RpcException error, MethodSpecs.Spec spec) {
+        JsonObject response = envelope(id);
+        if (error.unknown) response.add("result", Errors.unknownResult(error, spec == null ? null : spec.inspect));
+        else response.add("error", Errors.error(error));
+        return response;
     }
 
     private static JsonObject envelope(String id) {
@@ -302,29 +423,38 @@ public final class RpcServer implements AutoCloseable {
         return (bytes >> 20) + " MiB";
     }
 
-    private static void send(Socket socket, JsonObject response) throws IOException {
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        OutputStream bounded = new FilterOutputStream(bytes) {
-            @Override
-            public void write(int b) throws IOException {
-                if (bytes.size() >= MAX_MESSAGE_BYTES)
-                    throw new IOException("Response exceeds " + mebibytes(MAX_MESSAGE_BYTES));
-                out.write(b);
-            }
+    private static final class ResponseTooLarge extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+    }
 
+    private static void sendBounded(
+            Socket socket, String id, JsonObject response, boolean write, MethodSpecs.Spec spec) {
+        try {
+            ByteArrayOutputStream bytes;
+            try {
+                bytes = encode(response);
+            } catch (ResponseTooLarge oversized) {
+                bytes = encode(errorEnvelope(id, oversizedError(write), spec));
+            }
+            bytes.writeTo(socket.getOutputStream());
+            socket.getOutputStream().flush();
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    private static ByteArrayOutputStream encode(JsonObject response) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream() {
             @Override
-            public void write(byte[] b, int off, int len) throws IOException {
-                if ((long) bytes.size() + len > MAX_MESSAGE_BYTES)
-                    throw new IOException("Response exceeds " + mebibytes(MAX_MESSAGE_BYTES));
-                out.write(b, off, len);
+            public void write(byte[] b, int off, int len) {
+                if ((long) count + len > MAX_MESSAGE_BYTES) throw new ResponseTooLarge();
+                super.write(b, off, len);
             }
         };
-        Writer writer = new OutputStreamWriter(bounded, StandardCharsets.UTF_8);
+        Writer writer = new OutputStreamWriter(bytes, StandardCharsets.UTF_8);
         GSON.toJson(response, writer);
         writer.flush();
         bytes.write('\n');
-        bytes.writeTo(socket.getOutputStream());
-        socket.getOutputStream().flush();
+        return bytes;
     }
 
     private static void closeSocket(Socket socket) {
@@ -355,6 +485,7 @@ public final class RpcServer implements AutoCloseable {
         for (Socket socket : clients) closeSocket(socket);
         clients.clear();
         workers.shutdownNow();
+        replies.shutdownNow();
         timer.shutdownNow();
     }
 }
