@@ -31,16 +31,6 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
-/**
- * project.activateEngine: the native activate-engine action, confirmed only by an observed hasActiveEngine true.
- * project.save: the native Save action, confirmed only by an observed Project.isModified() change to false; with
- * nothing marked modified, the Save Project pipeline to the open project's own file, as project.save {collect}.
- * project.saveAs: the native Save Project pipeline to an explicit path without the dialog, confirmed by its
- * completion callback plus the written file, isModified=false and the new project name.
- * project.save {collect}: Collect and Save, the same pipeline to the open project's own file with its collect flags.
- * project.open: Bitwig's own open of a document by path, confirmed by its completion callback and the controller's
- * project name becoming the file's.
- */
 public final class ProjectModule implements HostModule, JobsModule.Source {
     static final String SAVE = "project.save", SAVE_AS = "project.saveAs", OPEN = "project.open";
     static final String ACTIVATE = "project.activateEngine";
@@ -197,21 +187,7 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
             saveInPlace(op, collect(params));
             return;
         }
-        // Bitwig leaves isModified false after some edits (a track's arm, native run 6.1.10), which its Save action
-        // still writes: with nothing marked modified, the pipeline's callback and the file confirm the save.
-        if (Boolean.FALSE.equals(projectState.modified())) {
-            saveUnmarked(op);
-            return;
-        }
-        Action save = application.getAction(SAVE_ACTION);
-        if (save == null) throw Errors.notApplied(Reason.UNKNOWN_NAME, "Save action is absent from the host catalog.");
-        long before = projectState.modifiedSequence();
-        scheduler.check(op);
-        op.markDispatched();
-        save.invoke();
-        // Full request deadline, not observeUntil's 750 ms window: a real save can take longer. Shared margin keeps the
-        // last poll inside it.
-        awaitSaved(op, before);
+        save(op);
     }
 
     private void activateEngine(HostOperation op) {
@@ -498,31 +474,49 @@ public final class ProjectModule implements HostModule, JobsModule.Source {
                         ProjectSaveAsPlan.current(bridge.projectFile(project), bridge.projectsRoot(), home, true)));
     }
 
-    private void saveUnmarked(HostOperation op) {
+    private void save(HostOperation op) {
+        boolean unmarked = Boolean.FALSE.equals(projectState.modified());
         try {
             access.get(op);
         } catch (RpcException unavailable) {
             if (unavailable.reason != Reason.NATIVE_UNAVAILABLE && unavailable.reason != Reason.HOST_MISMATCH)
                 throw unavailable;
-            op.result.complete(
-                    unwritten("its Save Project pipeline is unavailable here (" + unavailable.getMessage() + ")"));
+            if (unmarked) {
+                op.result.complete(
+                        unwritten("its Save Project pipeline is unavailable here (" + unavailable.getMessage() + ")"));
+                return;
+            }
+            saveAction(op);
             return;
         }
         Path home = Path.of(System.getProperty("user.home"));
         startSave(op, SAVE, "the open project's file", Collect.NONE, bridge -> {
             Path file = bridge.projectFile(project);
-            if (file == null) {
-                JsonObject done = Results.alreadyMatched();
-                done.addProperty("projectModified", false);
-                return Plan.skip(done);
+            if (unmarked) {
+                if (file == null) {
+                    JsonObject done = Results.alreadyMatched();
+                    done.addProperty("projectModified", false);
+                    return Plan.skip(done);
+                }
+                try {
+                    return Plan.of(ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false));
+                } catch (RpcException refused) {
+                    return Plan.skip(
+                            unwritten("the pipeline cannot save this file in place (" + refused.getMessage() + ")"));
+                }
             }
-            try {
-                return Plan.of(ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false));
-            } catch (RpcException refused) {
-                return Plan.skip(
-                        unwritten("the pipeline cannot save this file in place (" + refused.getMessage() + ")"));
-            }
+            return Plan.of(ProjectSaveAsPlan.current(file, bridge.projectsRoot(), home, false));
         });
+    }
+
+    private void saveAction(HostOperation op) {
+        Action save = application.getAction(SAVE_ACTION);
+        if (save == null) throw Errors.notApplied(Reason.UNKNOWN_NAME, "Save action is absent from the host catalog.");
+        long before = projectState.modifiedSequence();
+        scheduler.check(op);
+        op.markDispatched();
+        save.invoke();
+        awaitSaved(op, before);
     }
 
     private static JsonObject unwritten(String why) {
