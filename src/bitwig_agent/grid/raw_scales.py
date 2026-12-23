@@ -23,6 +23,13 @@ def _ident(n: float) -> float:
     return n
 
 
+def _db_to_gain(n: float) -> float:
+    try:
+        return float(10 ** (n / 20))
+    except OverflowError:
+        return math.inf
+
+
 @dataclass(frozen=True)
 class Scale:
     name: str
@@ -85,7 +92,7 @@ SCALES = {
         Scale(
             "cbrt_gain",
             "raw = cbrt(linear gain); 100 % = 0 dB = raw 1",
-            {"%": lambda n: n / 100, "db": lambda n: 10 ** (n / 20)},
+            {"%": lambda n: n / 100, "db": _db_to_gain},
             lambda g: math.cbrt(g) if g >= 0 else math.nan,
             lambda r: r**3,
             example='{"display": "-6 dB"}',

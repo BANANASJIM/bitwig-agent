@@ -52,10 +52,19 @@ MIDI_DRUM_CHANNEL = 9  # General MIDI channel 10, zero-based
 DEFAULT_TIME_SIGNATURE = "4/4"
 
 
+def _parse_meter(signature: str) -> ConstantMeter:
+    base = signature.split(",", 1)[0]
+    numerator, denominator = base.split("/")
+    groups = [int(n) for n in numerator.split("+")]
+    den = int(denominator)
+    if any(n <= 0 for n in groups) or den <= 0:
+        raise ValueError(f"invalid time signature: {signature!r}")
+    return ConstantMeter(sum(groups) * 4 / den)
+
+
 def meter_of(signature: str | None) -> ConstantMeter:
     """A signature "7/8" or "3+3+2/8" (the groups add up to the bar) as a bar of quarter-note beats."""
-    numerator, denominator = (signature or DEFAULT_TIME_SIGNATURE).split("/")
-    return ConstantMeter(sum(int(n) for n in numerator.split("+")) * 4 / int(denominator))
+    return _parse_meter(signature or DEFAULT_TIME_SIGNATURE)
 
 
 TRANSPORT = {"kind": "parameter", "owner": {"kind": "transport"}}
@@ -147,6 +156,19 @@ def signature_of(points: list[dict[str, Any]], unknown: list[dict[str, Any]]) ->
     if not shown:
         return None
     first = shown[0][1]
+    try:
+        _parse_meter(first)
+    except ValueError:
+        unknown.append(
+            {
+                "element": "timeSignatureLane",
+                "method": "automation.points.get",
+                "reason": "unreadable_time_signature",
+                "beat": shown[0][0],
+                "display": first,
+            }
+        )
+        return None
     later = [{"beat": beat, "timeSignature": sig} for beat, sig in shown[1:] if sig != first]
     if later:
         unknown.append(
@@ -691,7 +713,12 @@ def from_midi(path: str) -> Song:
     events = list(song.tempo_changes)
     if not events or events[0][0] > 0:  # the SMF default holds until the first tempo event
         events.insert(0, (0.0, midi_file.DEFAULT_BPM))
-    changes = [(beat, bpm) for i, (beat, bpm) in enumerate(events) if i == 0 or bpm != events[i - 1][1]]
+    changes: list[tuple[float, float]] = []
+    for i, (beat, bpm) in enumerate(events):
+        if i + 1 < len(events) and events[i + 1][0] == beat:
+            continue
+        if not changes or changes[-1][1] != bpm:
+            changes.append((beat, bpm))
     tempo: TempoMap = ConstantTempo(changes[0][1])
     if len(changes) > 1:
         tempo = PiecewiseTempo(tuple(changes))

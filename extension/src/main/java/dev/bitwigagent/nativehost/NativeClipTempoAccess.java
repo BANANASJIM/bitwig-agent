@@ -83,8 +83,8 @@ public final class NativeClipTempoAccess implements ClipTempo.Access {
                 Object event = all.get(i);
                 linear[i] = ((List<?>) a.invoke(warpPoints, clips.warpMap(event))).size() == LINEAR;
                 beats[i] = (Double) a.invoke(length, event);
-                tempo[i] =
-                        60 * beats[i] / ((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
+                double seconds = Math.abs((Double) a.invoke(sampleEnd, event) - (Double) a.invoke(sampleStart, event));
+                tempo[i] = seconds > 0 ? 60 * beats[i] / seconds : Double.NaN;
             }
             return new ClipTempo.Events(tempo, beats, linear);
         }

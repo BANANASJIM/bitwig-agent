@@ -115,6 +115,10 @@ public final class ArrangerSelection implements HostModule {
             for (int i = 0; i < timeTracks.length; i++)
                 timeTracks[i] = track(index, tracks.get(i).getAsJsonObject(), "time.tracks");
         }
+        if (set && refs.isEmpty())
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The window has no audio, instrument or hybrid tracks with a main clip lane.");
         ArrangerModule.Session s = arranger.open(op, refs, false);
         List<Object> proxies = new ArrayList<>(s.tracks);
         Access access = port.get(op);

@@ -18,8 +18,11 @@ def movement(lane: Lane, start: float, end: float) -> dict[str, Any]:
     """How the lane moves over [start, end), sampled at the edges and every point inside (exact for held and linear
     segments)."""
     assert lane.points  # only lanes with points are measured
-    inside = [p.beat for p in lane.points if start < p.beat < end]
-    values = [lane.value(start), *[lane.value(b) for b in inside], lane.value(end, left=True)]
+    values = [lane.value(start)]
+    for beat in sorted({p.beat for p in lane.points if start < p.beat < end}):
+        values.append(lane.value(beat, left=True))
+        values.append(lane.value(beat))
+    values.append(lane.value(end, left=True))
     first, last = values[0], values[-1]
     return {
         "start": round(first, 4),

@@ -6,7 +6,8 @@ import pytest
 from fakes import DEVICE, FakeGrid, apply_grid, assert_display_rejected
 
 from bitwig_agent.errors import BridgeError
-from bitwig_agent.grid import bundled, quantity, raw_scales
+from bitwig_agent.grid import bundled, problems, quantity, raw_scales
+from bitwig_agent.grid import display as grid_display
 from bitwig_agent.grid import docs as grid_docs
 
 SCHEMA = bundled.bundled_schema()["modules"]
@@ -107,10 +108,22 @@ def test_display_writes_convert_to_raw_and_are_idempotent(module, pid, text, raw
         ("Sine", "PITCH", "12 hz"),  # wrong unit
         ("Long Delay", "TIME", "10 s"),  # cbrt 2.15 > 2
         ("Distortion", "DRIVE", "50 dB"),
+        ("Amplify", "VALUE", "10000 dB"),
+        ("Mixer", "LEVEL_1", "10000 dB"),
     ],
 )
 def test_unwritable_display_is_rejected(module, pid, text):
     assert_display_rejected(module, pid, text)
+
+
+def test_overflowing_db_and_invalid_basis_raw_raise_clean_errors():
+    assert raw_scales.parse(raw_scales.SCALES["cbrt_gain"], "10000 dB") == (math.inf, math.inf, math.inf)
+    with pytest.raises(ValueError, match="outside"):
+        raw_scales.convert("Amplify", "VALUE", "10000 dB", (0.0, 2.0))
+    for bad_raw in (None, True, "69", 20000.0):
+        basis = grid_display.DisplayBasis("hertz", bad_raw, "440 Hz", 0.0, 127.0)
+        with pytest.raises(problems.SpecError):
+            grid_display.check_display("FREQ", "880 Hz", basis)
 
 
 def test_lfo_rate_follows_timebase():

@@ -98,8 +98,11 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
             a.invoke(end, project, false);
             // A converted track that the host rebuilt is the model now behind the same bank proxy.
             Object now = resolver.target(proxy);
-            List<Object> restore = new ArrayList<>(previous);
-            restore.replaceAll(item -> item == track ? now : item);
+            List<Object> restore = new ArrayList<>(previous.size());
+            for (Object item : previous) {
+                Object target = item == track ? now : item;
+                if (target != null) restore.add(target);
+            }
             restored = restore(selection, restore);
         }
         JsonObject out = info("track_selection.convert_track", restored, previous.size());

@@ -201,10 +201,10 @@ public final class NativeClipSliceAccess implements ClipSlicer.Access {
         Sampling b = sampling();
         NativeAudioClip.Located at = clips.locate(target, check);
         List<Object> events = at.audio ? clips.events(at.clip) : List.of();
-        Object source = a.construct(target.arrangerRef != null ? arrangerSource : launcherSource, at.clip);
         List<String> before = tracks.ids(at.project);
         at.guard.run();
         admit.admit(at.audio, events.size());
+        Object source = a.construct(target.arrangerRef != null ? arrangerSource : launcherSource, at.clip);
         Object event = events.get(0);
         double sampleStart = (Double) a.invoke(b.sampleStart, event), sampleEnd = (Double) a.invoke(b.sampleEnd, event);
         SamplerNotes.Event played = b.event(event);

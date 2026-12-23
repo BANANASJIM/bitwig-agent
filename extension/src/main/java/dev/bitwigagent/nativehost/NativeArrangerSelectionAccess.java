@@ -4,6 +4,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.bitwigagent.arranger.ArrangerSelection;
+import dev.bitwigagent.core.Errors;
+import dev.bitwigagent.core.Reason;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -70,6 +72,11 @@ public final class NativeArrangerSelectionAccess implements ArrangerSelection.Ac
 
     @Override
     public ArrangerSelection.Selected selection(List<Object> proxies, List<String> ids, Runnable check) {
+        if (proxies.isEmpty()) {
+            a.documentThread();
+            check.run();
+            return new ArrangerSelection.Selected(List.of(), List.of(), List.of(), 0.0, 0.0, 0, 0);
+        }
         return read(lanes(proxies, ids, check));
     }
 
@@ -82,6 +89,13 @@ public final class NativeArrangerSelectionAccess implements ArrangerSelection.Ac
             double start,
             double end,
             Runnable check) {
+        if (proxies.isEmpty()) {
+            a.documentThread();
+            check.run();
+            throw Errors.notApplied(
+                    Reason.UNSUPPORTED_SCOPE,
+                    "The window has no audio, instrument or hybrid tracks with a main clip lane.");
+        }
         List<NativeArrangerAccess.Lane> all = lanes(proxies, ids, check);
         Object[] panels = panels(all);
         if (clipRefs != null) {
