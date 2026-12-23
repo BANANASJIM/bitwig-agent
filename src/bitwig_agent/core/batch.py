@@ -18,8 +18,8 @@ from pydantic import ValidationError
 from bitwig_agent.core import invoke as call_path
 from bitwig_agent.core import views
 from bitwig_agent.errors import NOT_REACHED, BridgeError, bridge_error, not_applied
-from bitwig_agent.protocol import TOOLS
-from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, timeout_default, worst
+from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol.base import REASONS, ErrorCode, Outcome, shared_verification, worst
 from bitwig_agent.protocol.batch import BatchCall
 from bitwig_agent.protocol.clips import plain
 from bitwig_agent.protocol.limits import MIN_TIMEOUT_MS
@@ -221,15 +221,17 @@ class _RunOptions:
     timeout_ms: int | None = None
 
 
-def _bounded_params(call: Mapping[str, Any], deadline: float | None) -> dict[str, Any]:
+def _remaining_ms(deadline: float | None) -> int | None:
+    return None if deadline is None else int((deadline - time.monotonic()) * 1000)
+
+
+def _bounded_params(call: Mapping[str, Any], remaining_ms: int | None) -> dict[str, Any]:
     params: dict[str, Any] = dict(call.get("params") or {})
-    if deadline is None:
+    if remaining_ms is None:
         return params
-    remaining_ms = max(MIN_TIMEOUT_MS, int((deadline - time.monotonic()) * 1000))
-    spec = TOOLS[call["method"]]
-    requested = params.get("timeoutMs", timeout_default(spec.model))
-    if remaining_ms < requested:
-        params["timeoutMs"] = min(remaining_ms, spec.max_timeout_ms)
+    _, effective = validate_call(call["method"], params)
+    if remaining_ms < effective:
+        params["timeoutMs"] = min(remaining_ms, TOOLS[call["method"]].max_timeout_ms)
     return params
 
 
@@ -244,12 +246,13 @@ async def _execute(calls: Sequence[Mapping[str, Any]], client: Any, options: _Ru
             return stale
     envelopes: list[call_path.Envelope] = []
     for call in calls:
-        if (envelopes and envelopes[-1].stops) or (deadline is not None and time.monotonic() >= deadline):
+        remaining_ms = _remaining_ms(deadline)
+        if (envelopes and envelopes[-1].stops) or (remaining_ms is not None and remaining_ms < MIN_TIMEOUT_MS):
             envelope: call_path.Envelope = call_path.Result(dict(NOT_REACHED))
         else:
             if options.start is not None:
                 options.start(len(envelopes))
-            envelope = await call_path.invoke(call["method"], _bounded_params(call, deadline), client)
+            envelope = await call_path.invoke(call["method"], _bounded_params(call, remaining_ms), client)
         envelopes.append(envelope)
         if options.emit is not None:
             options.emit(envelope)

@@ -392,3 +392,20 @@ async def test_batch_enforces_timeout_ms_and_marks_remaining_entries_not_reached
     assert fast.calls == [("transport.set", 1000), ("transport.set", 150)]
     assert completed.result["outcome"] == "applied"
     assert completed.result["entries"] == [ANSWERS["native"], ANSWERS["native"]]
+
+    now[0] = 0.0
+    sub_min: Any = TimedHost(0.15)
+    tight = await invoke("batch", {"calls": [WRITE, WRITE], "timeoutMs": 200}, sub_min)
+    assert not isinstance(tight, Error)
+    assert sub_min.calls == [("transport.set", 200)]
+    assert tight.result["outcome"] == "not_applied"
+    assert tight.result["reason"] == "not_reached"
+    assert tight.result["entries"] == [ANSWERS["native"], NOT_REACHED]
+
+    now[0] = 0.0
+    file_host: Any = TimedHost(0.1)
+    file_insert = {"method": "tracks.insert", "params": {"file": "/samples/lead.wav"}}
+    bounded_file = await invoke("batch", {"calls": [file_insert], "timeoutMs": 10000}, file_host)
+    assert not isinstance(bounded_file, Error)
+    assert file_host.calls == [("tracks.insert", 10000)]
+    assert bounded_file.result["outcome"] == "applied"
