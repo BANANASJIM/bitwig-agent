@@ -29,6 +29,23 @@ def tempo_from_view(song: dict[str, Any], offset: float) -> TempoMap | None:
     return None
 
 
+def _parse_mix_run(tree: Any, run_id: str) -> tuple[str, float, float | None]:
+    if not isinstance(tree, dict):
+        raise TypeError("tree.json root must be an object")
+    nodes = tree.get("nodes", [])
+    mix_node = next((node for node in nodes if isinstance(node, dict) and node.get("id") == "mix"), None)
+    if mix_node is None or not isinstance(mix_node.get("file"), str):
+        raise bridge_error("invalid_file", f"project.analyzeTree run {run_id} has no rendered mix stem.")
+    span = tree["span"]
+    if not isinstance(span, dict):
+        raise TypeError("tree.json span must be an object")
+    offset = max(0.0, float(span["start"]) - float(span.get("prerollBeats", 0.0)))
+    thresholds = mix_node.get("thresholds")
+    raw_floor = thresholds.get("loudness.integratedLufs") if isinstance(thresholds, dict) else None
+    floor = float(raw_floor) if isinstance(raw_floor, int | float) and not isinstance(raw_floor, bool) else None
+    return mix_node["file"], offset, floor
+
+
 def resolve_analyze_tree_run(run_id: str, cache_dir: str | None) -> tuple[str, float, float | None]:
     run_dir = cache.find_run(cache.root(cache_dir), run_id)
     if run_dir is None or not (run_dir / "result.json").is_file() or not (run_dir / "tree.json").is_file():
@@ -36,15 +53,11 @@ def resolve_analyze_tree_run(run_id: str, cache_dir: str | None) -> tuple[str, f
             "invalid_params",
             f"No finished project.analyzeTree run {run_id}; its folder was pruned, still running, or cacheDir differs.",
         )
-    tree = json.loads((run_dir / "tree.json").read_text(encoding="utf-8"))
-    mix_node = next((node for node in tree.get("nodes", []) if node.get("id") == "mix"), None)
-    if mix_node is None or not isinstance(mix_node.get("file"), str):
-        raise bridge_error("invalid_file", f"project.analyzeTree run {run_id} has no rendered mix stem.")
-    span = tree["span"]
-    offset = max(0.0, float(span["start"]) - float(span.get("prerollBeats", 0.0)))
-    raw_floor = (mix_node.get("thresholds") or {}).get("loudness.integratedLufs")
-    floor = float(raw_floor) if isinstance(raw_floor, int | float) else None
-    return mix_node["file"], offset, floor
+    try:
+        tree = json.loads((run_dir / "tree.json").read_text(encoding="utf-8"))
+        return _parse_mix_run(tree, run_id)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise bridge_error("invalid_file", f"project.analyzeTree run {run_id} has an invalid tree.json: {exc}") from exc
 
 
 def in_range_sections(
@@ -151,9 +164,10 @@ def energy_finding(c: Context, want: dict[str, Any]) -> dict[str, Any] | None:
     readings = c.reads.energy
     if readings is None:
         return None
-    if readings.error_reason is not None:
-        return finding(id, LEVEL, "unknown", **base, reason=readings.error_reason)
     first, second = resolved
+    bar = round(first["startBar"])
+    if readings.error_reason is not None:
+        return finding(id, LEVEL, "unknown", **base, bar=bar, reason=readings.error_reason)
     first_val, second_val = section_lufs(readings, first), section_lufs(readings, second)
     if isinstance(first_val, str) or isinstance(second_val, str):
         reason = first_val if isinstance(first_val, str) else str(second_val)
@@ -161,7 +175,7 @@ def energy_finding(c: Context, want: dict[str, Any]) -> dict[str, Any] | None:
             name: None if isinstance(first_val, str) else first_val,
             other: None if isinstance(second_val, str) else second_val,
         }
-        return finding(id, LEVEL, "unknown", **base, reason=reason, actual=actual)
+        return finding(id, LEVEL, "unknown", **base, bar=bar, reason=reason, actual=actual)
     delta = round(first_val - second_val, DECIMALS)
     slack = round(2 * max(readings.resolution, readings.floor or 0.0), DECIMALS)
     stat = Stat(min=low - slack, max=high + slack, median=(low + high) / 2, n=1)
@@ -173,7 +187,7 @@ def energy_finding(c: Context, want: dict[str, Any]) -> dict[str, Any] | None:
         LEVEL,
         "different",
         **base,
-        bar=round(first["startBar"]),
+        bar=bar,
         actual={"deltaLu": delta, "lufs": {name: first_val, other: second_val}},
         tolerance=slack,
         verdict=row.verdict,

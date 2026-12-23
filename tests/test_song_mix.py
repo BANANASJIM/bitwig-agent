@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from song_support import BACK, IDS, Host, ids, locked, only, seen, valid
 from song_support import diff_run as run
 
-from bitwig_agent.errors import bridge_error
+from bitwig_agent.errors import BridgeError, bridge_error
 from bitwig_agent.protocol import TOOLS, validate_call
 from bitwig_agent.song import diff_handler, diff_mix, mix, view
 from bitwig_agent.song import intent as song_intent
@@ -1242,3 +1242,90 @@ def test_chain_device_automation_lane_is_not_misattributed_to_root_device():
     )
     missing = only(res, "L3.Lead.automation.Polymer.Freq.5-8")
     assert missing["kind"] == "missing"
+
+
+def test_unnamed_device_automation_lane_round_trips_through_intent_and_diff():
+    class UnnamedLaneHost(MixHost):
+        def lanes_of(self, key):
+            lanes = super().lanes_of(key)
+            if key == "l":
+                lanes[0]["name"] = None
+                lanes[0]["target"].pop("name", None)
+            return lanes
+
+    _, doc = locked(3, UnnamedLaneHost())
+    lead_auto = doc["mix"]["Lead"]["automation"]
+    assert any(a["parameter"] == {"device": "Polymer", "id": CUTOFF} for a in lead_auto)
+    assert run(doc, UnnamedLaneHost())["findings"] == []
+
+    by_id_in_name = {
+        "mix": {
+            "Lead": {
+                "automation": [
+                    {
+                        "parameter": {"device": "Polymer", "name": CUTOFF},
+                        "bars": "5-8",
+                        "direction": "rise",
+                        "range": [0.3, 0.85],
+                    }
+                ]
+            }
+        }
+    }
+    assert diff3(by_id_in_name, UnnamedLaneHost())["findings"] == []
+
+
+def test_send_findings_preserves_integer_send_key_and_handler_catches_invalid_level():
+    class SendHost(MixHost):
+        def tracks_get(self, target, key):
+            row = super().tracks_get(target, key)
+            if key == "l":
+                row["sends"] = [
+                    {
+                        "ref": {"kind": "send", "track": target, "index": 0, "name": "A-Reverb"},
+                        "value": {"value": 0.5, "display": "-6.0 dB"},
+                        "enabled": True,
+                        "preFader": False,
+                    }
+                ]
+            return row
+
+    res = asyncio.run(
+        diff_handler.handle(
+            SendHost(),
+            {
+                "intent": {
+                    "intent": 1,
+                    "mix": {"Lead": {"sends": [{"name": 0, "level": {"db": -12.0}}, {"target": 0, "enabled": True}]}},
+                }
+            },
+            5000,
+        )
+    )
+    found = only(res, "L3.Lead.sends.0")
+    assert found["kind"] == "different"
+    assert found["actual"] == {"level": -6.0}
+
+    with pytest.raises(BridgeError) as exc:
+        asyncio.run(
+            diff_handler.handle(
+                SendHost(),
+                {"intent": {"intent": 1, "mix": {"Lead": {"volume": "not-a-db"}}}},
+                5000,
+            )
+        )
+    assert exc.value.error["reason"] == "invalid_params"
+
+
+def test_lane_of_prefers_exact_name_over_id_alias():
+    lane_id_first = {
+        "name": "Other",
+        "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID1", "name": "Other"},
+    }
+    lane_exact_second = {
+        "name": "CONTENTS/PID1",
+        "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID2", "name": "CONTENTS/PID1"},
+    }
+    record = {"automation": [lane_id_first, lane_exact_second]}
+    assert diff_mix.lane_of(record, {"index": 0}, {"name": "CONTENTS/PID1"}) is lane_exact_second
+    assert diff_mix.lane_of(record, {"index": 0}, {"id": "CONTENTS/PID9"}) is None

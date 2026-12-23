@@ -80,6 +80,10 @@ def mix_findings(c: Context) -> None:
                 automation_findings(c, at, automation)
 
 
+class LevelError(ValueError):
+    pass
+
+
 def parse_level(spec: Any) -> tuple[str, float | None]:
     if isinstance(spec, dict):
         if "db" in spec:
@@ -90,7 +94,7 @@ def parse_level(spec: Any) -> tuple[str, float | None]:
             return "db", None
         found = DB_CASE.match(spec)
         if found is None:
-            raise ValueError(f"invalid dB level: {spec!r}")
+            raise LevelError(f"invalid dB level: {spec!r}")
         return "db", float(found.group(1))
     numeric = float(spec)
     return ("value", numeric) if 0.0 <= numeric <= 1.0 else ("db", numeric)
@@ -255,7 +259,8 @@ def send_findings(c: Context, at: At, want: dict[str, Any] | list[dict[str, Any]
         return
     entries = [{"name": k, "level": v} for k, v in want.items()] if isinstance(want, dict) else list(want)
     for entry in entries:
-        key = str(entry.get("name") or entry.get("target"))
+        raw_key = entry["name"] if entry.get("name") is not None else entry.get("target")
+        key: str | int = raw_key if isinstance(raw_key, int) and not isinstance(raw_key, bool) else str(raw_key)
         id0 = f"L3.{at.name}.sends.{key}"
         matches = matching_sends(sends, key)
         if not matches:
@@ -561,17 +566,25 @@ def send_of(c: Context, at: At, want: dict[str, Any], id: str, fields: dict[str,
 
 
 def lane_of(record: dict[str, Any], device: dict[str, Any], parameter: dict[str, Any]) -> dict[str, Any] | None:
-    def owned(lane: dict[str, Any]) -> bool:
-        owner = (lane["target"] or {}).get("owner") or {}
-        return owner.get("kind") == "device" and "chain" not in owner and owner.get("index") == device["index"]
-
-    def named(lane: dict[str, Any]) -> bool:
+    owned_lanes: list[dict[str, Any]] = [
+        lane
+        for lane in record["automation"]
+        if ((lane["target"] or {}).get("owner") or {}).get("kind") == "device"
+        and "chain" not in ((lane["target"] or {}).get("owner") or {})
+        and ((lane["target"] or {}).get("owner") or {}).get("index") == device["index"]
+    ]
+    for lane in owned_lanes:
         target = lane["target"] or {}
-        return ("id" in parameter and target.get("id") == parameter["id"]) or (
+        if ("id" in parameter and target.get("id") == parameter["id"]) or (
             "name" in parameter and parameter["name"] in (lane["name"], target.get("name"))
+        ):
+            return lane
+    if "name" in parameter:
+        return next(
+            (lane for lane in owned_lanes if (lane["target"] or {}).get("id") == parameter["name"]),
+            None,
         )
-
-    return next((lane for lane in record["automation"] if owned(lane) and named(lane)), None)
+    return None
 
 
 def track_lane_of(record: dict[str, Any], parameter: dict[str, Any]) -> dict[str, Any] | None:

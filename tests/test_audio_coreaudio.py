@@ -8,6 +8,7 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -95,11 +96,17 @@ class Helper:
 
 
 @pytest.fixture
-def helper(monkeypatch, tmp_path):
+def short_dir():
+    with tempfile.TemporaryDirectory(prefix="bwa-") as folder:
+        yield Path(folder)
+
+
+@pytest.fixture
+def helper(monkeypatch, short_dir):
     state = Helper()
 
     monkeypatch.setattr(coreaudio, "socket", SimpleNamespace(socket=state.socket, AF_UNIX=1))
-    monkeypatch.setattr(mac_app, "_private", lambda _: tmp_path)
+    monkeypatch.setattr(mac_app, "_private", lambda _: short_dir)
     monkeypatch.setattr(mac_app, "launch", state.launch)
     monkeypatch.setattr(live, "platform", "darwin")
     monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(flock=lambda *_: None, LOCK_EX=1, LOCK_NB=2))
@@ -296,7 +303,7 @@ def test_private_storage(monkeypatch):
         mac_app._private(path)
 
 
-def test_compile_and_sign_app_once_for_system_permission(tmp_path, monkeypatch):
+def test_compile_and_sign_app_once_for_system_permission(tmp_path, short_dir, monkeypatch):
     monkeypatch.setattr(mac_app, "_private", lambda _: tmp_path)
     monkeypatch.setattr(mac_app.platform, "mac_ver", lambda: ("15.1",))
     cmds = []
@@ -315,7 +322,7 @@ def test_compile_and_sign_app_once_for_system_permission(tmp_path, monkeypatch):
     assert info["CFBundleIdentifier"] == "dev.bitwigagent.audio"
     assert "NSAudioCaptureUsageDescription" in info
     assert "NSMicrophoneUsageDescription" not in info
-    endpoint = tmp_path / "control.sock"
+    endpoint = short_dir / "control.sock"
     control = MagicMock()
     control.connect.side_effect = [FileNotFoundError, None]
     mac_app.launch(HOST, "silent", endpoint, control)
@@ -324,9 +331,9 @@ def test_compile_and_sign_app_once_for_system_permission(tmp_path, monkeypatch):
     assert cmds[3] == ["/usr/bin/open", "-n", "-g", str(app), "--args", str(HOST), "silent", str(endpoint)]
 
 
-def test_launch_timeout_and_failure_reported(tmp_path, monkeypatch):
+def test_launch_timeout_and_failure_reported(tmp_path, short_dir, monkeypatch):
     monkeypatch.setattr(mac_app, "_helper", lambda: tmp_path / "app")
-    endpoint = tmp_path / "control.sock"
+    endpoint = short_dir / "control.sock"
     control = MagicMock()
     control.connect.side_effect = FileNotFoundError
     monkeypatch.setattr(mac_app, "TIMEOUT", 0)
@@ -452,3 +459,86 @@ def test_release_stale_tap_even_after_engine_inactive(helper):
     helper.active, helper.failure, helper.error = True, b"S", b"target_error\n"
     assert not route("restore")["silent"]
     assert helper.command == [b"S", b"R"]
+
+
+def test_restore_treats_post_target_error_exit_as_released_and_unlinks(helper, short_dir):
+    sock_path = short_dir / f"{HOST}.sock"
+    sock_path.write_text("", encoding="ascii")
+    helper.active, helper.failure, helper.error = True, b"S", b"target_error\n"
+    original_send = helper.send
+
+    def send_and_exit(data):
+        original_send(data)
+        helper.active = False
+
+    helper.send = send_and_exit
+    result = route("restore")
+    assert result["silent"] is False
+    assert result["outcome"] == "applied"
+    assert not sock_path.exists()
+    assert helper.command == [b"S"]
+
+
+def test_restore_after_live_inspect_still_fails_if_route_disappears(helper):
+    helper.active = True
+    original_send = helper.send
+
+    def drop_after_inspect(data):
+        original_send(data)
+        helper.active = False
+
+    helper.send = drop_after_inspect
+    with pytest.raises(BridgeError) as exc:
+        route("restore")
+    assert exc.value.error["reason"] == "not_ready"
+    assert "disappeared" in exc.value.error["message"]
+
+
+def test_socket_path_length_is_validated_before_launching_helper(tmp_path, monkeypatch):
+    monkeypatch.setattr(mac_app, "_helper", MagicMock(side_effect=AssertionError("should not build helper")))
+    run_mock = MagicMock()
+    monkeypatch.setattr(subprocess, "run", run_mock)
+    base = tmp_path / ("a" * 90)
+    ok_len = mac_app.MAX_SOCKET_PATH - 1
+    exact_ok = Path("/" + "x" * (ok_len - 1))
+    assert mac_app.validate_socket_path(exact_ok) == exact_ok
+    too_long = base / "142.sock"
+    assert len(os.fsencode(too_long)) >= mac_app.MAX_SOCKET_PATH
+    with pytest.raises(BridgeError) as exc:
+        mac_app.launch(HOST, "silent", too_long, MagicMock())
+    assert exc.value.error["reason"] == "not_ready"
+    assert not run_mock.called
+    monkeypatch.setattr(mac_app, "_private", lambda _: base)
+    monkeypatch.setitem(sys.modules, "fcntl", SimpleNamespace(flock=lambda *_: None, LOCK_EX=1, LOCK_NB=2))
+    with pytest.raises(BridgeError) as locked_exc, mac_app.locked(HOST):
+        pass
+    assert locked_exc.value.error["reason"] == "not_ready"
+
+
+def test_recorder_stop_is_idempotent_on_success_and_failure(helper, tmp_path):
+    take_path = tmp_path / "take.wav"
+    helper.active = True
+    helper.path = take_path
+    control = helper.socket()
+    recorder = coreaudio.Recorder(control, ENGINE, True, str(take_path), rate=44100, recording=True)
+    asyncio.run(recorder.stop())
+    asyncio.run(recorder.stop())
+    assert recorder.recording is False
+    assert helper.command == [b"F"]
+
+    helper.command.clear()
+    helper.failure, helper.error = b"F", b"capture_error\n"
+    failing = coreaudio.Recorder(helper.socket(), ENGINE, True, str(take_path), rate=44100, recording=True)
+    with pytest.raises(BridgeError):
+        asyncio.run(failing.stop())
+    assert failing.recording is False
+    asyncio.run(failing.stop())
+    assert helper.command == [b"F"]
+
+
+def test_coreaudio_helper_retries_eintr_around_poll():
+    source = (Path(coreaudio.__file__).with_name("coreaudio.m")).read_text(encoding="utf-8")
+    assert "EINTR" in source
+    assert "CLOCK_MONOTONIC" in source
+    assert "pollWait(&item, seconds * 1000)" in source
+    assert "pollWait(&listener, route.tap ? 1000 : 10000)" in source

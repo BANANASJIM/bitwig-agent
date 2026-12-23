@@ -23,5 +23,8 @@ def write(rows: Sequence[dict[str, Any]], rendered: Mapping[str, Path], folder: 
     for row in rows:
         source = rendered[str(row["index"])]
         made = target / name_of(row, source, blind)
-        gain_module().trim(source, row.get("fileSeconds"), made)
+        seconds = row.get("fileSeconds")
+        if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds <= 0:
+            seconds = 1e-6
+        gain_module().trim(source, seconds, made)
         row["file"] = str(made)

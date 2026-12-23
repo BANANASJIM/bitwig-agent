@@ -102,16 +102,19 @@ def _change(control: socket.socket, pid: int, mute: bool) -> None:
 
 
 def _restore(control: socket.socket, pid: int, path: Path) -> None:
+    stale = False
     try:
         _inspect(control, pid, True)
     except BridgeError as exc:
         if exc.error["reason"] != "not_ready":
             raise
+        stale = True
     control.close()
     with _control_socket() as release:
-        if not mac_app.connect(release, path):
+        if mac_app.connect(release, path):
+            _change(release, pid, False)
+        elif not stale:
             raise bridge_error("not_ready", "The Core Audio route disappeared before restore.", RESTORE)
-        _change(release, pid, False)
     with contextlib.suppress(OSError):
         path.unlink(missing_ok=True)
 
@@ -184,7 +187,10 @@ class Recorder:
 
     async def stop(self) -> None:
         if self.recording:
-            await asyncio.to_thread(_exchange, self.control, b"F", "done")
+            try:
+                await asyncio.to_thread(_exchange, self.control, b"F", "done")
+            finally:
+                self.recording = False
 
     async def readback(self, args: dict[str, Any], analysis: ModuleType) -> dict[str, Any]:
         stats = await checks.readback_levels(self.path, analysis)

@@ -3,12 +3,14 @@
 #import <CoreAudio/CoreAudio.h>
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <Foundation/Foundation.h>
+#import <errno.h>
 #import <libproc.h>
 #import <poll.h>
 #import <stdatomic.h>
 #import <sys/socket.h>
 #import <sys/stat.h>
 #import <sys/un.h>
+#import <time.h>
 
 typedef struct {
     pid_t host, engine;
@@ -184,10 +186,39 @@ static bool finish(Take *take) {
     return ok && !take->failed && take->frames > 0;
 }
 
+static int64_t monotonicMs(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int pollWait(struct pollfd *item, int timeoutMs) {
+    int64_t deadline = monotonicMs() + timeoutMs;
+    for (;;) {
+        int remaining = timeoutMs;
+        if (timeoutMs > 0) {
+            int64_t left = deadline - monotonicMs();
+            if (left <= 0)
+                return 0;
+            remaining = left > timeoutMs ? timeoutMs : (int)left;
+        }
+        int ret = poll(item, 1, remaining);
+        if (ret < 0 && errno == EINTR)
+            continue;
+        return ret;
+    }
+}
+
 static char nextCommand(int fd, int seconds) {
     struct pollfd item = {.fd = fd, .events = POLLIN};
     char command;
-    return poll(&item, 1, seconds * 1000) > 0 && read(fd, &command, 1) == 1 ? command : 0;
+    if (pollWait(&item, seconds * 1000) <= 0)
+        return 0;
+    ssize_t got;
+    do {
+        got = read(fd, &command, 1);
+    } while (got < 0 && errno == EINTR);
+    return got == 1 ? command : 0;
 }
 
 static void capture(int fd, Route route) {
@@ -266,11 +297,14 @@ int main(int argc, char **argv) {
         return 1;
     do {
         @autoreleasepool {
-            int available = poll(&listener, 1, route.tap ? 1000 : 10000);
+            int available = pollWait(&listener, route.tap ? 1000 : 10000);
             if (available < 0 || (!available && !route.tap))
                 break;
             if (available > 0) {
-                int fd = accept(listener.fd, NULL, NULL);
+                int fd;
+                do {
+                    fd = accept(listener.fd, NULL, NULL);
+                } while (fd < 0 && errno == EINTR);
                 if (fd < 0)
                     break;
                 bool keep = serve(fd, &route);

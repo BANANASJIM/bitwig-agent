@@ -207,3 +207,31 @@ def test_tracks_sharing_a_name_are_left_out_and_named_with_their_ids_in_a_warnin
 def test_the_intent_of_distinct_track_names_has_no_warning():
     _, out = run()
     assert shaping.apply("song.view", out, shaping.Shape("intent")).warnings == ()
+
+
+def test_sub_half_bar_section_is_omitted_instead_of_emitting_inverted_range():
+    _, out = run(level=0)
+    out["sections"].append(
+        {
+            "name": "tiny",
+            "marker": {"kind": "marker", "id": "m-tiny"},
+            "startBar": 5.0,
+            "bars": 0.25,
+        }
+    )
+    doc = intent.export(out)
+    assert [s["name"] for s in doc["sections"]] == ["verse", "pre"]
+    Intent.model_validate(doc)
+
+
+def test_unnamed_device_automation_lane_exports_id_and_skips_unidentifiable_lanes():
+    chain = [{"index": 0, "name": "Polymer"}]
+    by_index = {0: chain[0]}
+    unnamed = {"name": None, "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID1a"}}
+    assert intent.parameter_intent(unnamed, by_index, chain, []) == {"device": "Polymer", "id": "CONTENTS/PID1a"}
+    empty_name = {"name": "", "target": {"owner": {"kind": "device", "index": 0}, "id": "CONTENTS/PID1a"}}
+    assert intent.parameter_intent(empty_name, by_index, chain, []) == {"device": "Polymer", "id": "CONTENTS/PID1a"}
+    no_id = {"name": None, "target": {"owner": {"kind": "device", "index": 0}}}
+    assert intent.parameter_intent(no_id, by_index, chain, []) is None
+    assert intent.parameter_intent(unnamed, by_index, None, []) is None
+    assert intent.parameter_intent(unnamed, {}, chain, []) is None
