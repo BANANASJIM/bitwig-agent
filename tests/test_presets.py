@@ -213,3 +213,40 @@ def test_presets_search_schema_documents_limit_and_offset():
     assert "description" in props["limit"]
     assert "nextOffset" in props["offset"]["description"]
     assert "nextOffset" in TOOLS["presets.search"].description
+
+
+def test_device_name_preserves_punctuation_and_does_not_leak_sibling_devices(tmp_path, library):
+    user = tmp_path / "Library"
+    packages = tmp_path / "installed-packages" / "5.0" / "Bitwig" / "Essentials" / "Presets"
+    encrypted = b"BtWg0003000400b80000052d0000" + bytes(range(64))
+
+    for device, preset_name in [
+        ("Delay+", "Tape Bloom"),
+        ("Delay-2", "Slap Echo"),
+        ("Note Delay", "Swing Bounce"),
+        ("EQ+", "Air Lift"),
+        ("EQ-2", "Low Cut"),
+        ("EQ-5", "Vocal Scoop"),
+        ("Freq Shifter", "Ring Detune"),
+        ("Filter+", "Drive Sweep"),
+        ("Filter", "Clean Lowpass"),
+    ]:
+        (user / "Presets" / device).mkdir(parents=True, exist_ok=True)
+        (user / "Presets" / device / f"{preset_name}.bwpreset").write_bytes(
+            _plain(device, "audio_to_audio", "FX", "Ada")
+        )
+        (packages / device).mkdir(parents=True, exist_ok=True)
+        (packages / device / f"Factory {preset_name}.bwpreset").write_bytes(encrypted)
+
+    roots = [("user", user), ("package", tmp_path / "installed-packages")]
+
+    assert names(presets.search({"deviceName": "Delay+"}, roots)) == ["Tape Bloom", "Factory Tape Bloom"]
+    assert names(presets.search({"deviceName": "  delay+ "}, roots)) == ["Tape Bloom", "Factory Tape Bloom"]
+    assert names(presets.search({"deviceName": "Delay-2"}, roots)) == ["Slap Echo", "Factory Slap Echo"]
+    assert names(presets.search({"deviceName": "Note Delay"}, roots)) == ["Swing Bounce", "Factory Swing Bounce"]
+    assert names(presets.search({"deviceName": "EQ+"}, roots)) == ["Air Lift", "Factory Air Lift"]
+    assert names(presets.search({"deviceName": "EQ-2"}, roots)) == ["Low Cut", "Factory Low Cut"]
+    assert names(presets.search({"deviceName": "EQ-5"}, roots)) == ["Vocal Scoop", "Factory Vocal Scoop"]
+    assert names(presets.search({"deviceName": "Filter+"}, roots)) == ["Drive Sweep", "Factory Drive Sweep"]
+    assert names(presets.search({"deviceName": "Filter"}, roots)) == ["Clean Lowpass", "Factory Clean Lowpass"]
+    assert names(presets.search({"deviceName": "Reverb"}, library)) == []

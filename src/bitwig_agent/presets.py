@@ -176,6 +176,16 @@ def _haystack(entry: dict[str, Any]) -> tuple[str, str]:
     return _norm(near), _norm(far)
 
 
+def _device_norm(text: str) -> str:
+    return " ".join(text.casefold().split())
+
+
+def _matches_device(entry: dict[str, Any], device: str) -> bool:
+    if entry.get("device"):
+        return _device_norm(str(entry["device"])) == device
+    return any(_device_norm(folder) == device for folder in entry.get("folders", ()))
+
+
 def _contains(value: Any, needle: str) -> bool:
     return needle in _norm(" ".join(value) if isinstance(value, list) else str(value or ""))
 
@@ -183,15 +193,14 @@ def _contains(value: Any, needle: str) -> bool:
 def search(args: dict[str, Any], roots: list[tuple[str, Path]] | None = None) -> dict[str, Any]:
     entries, searched = scan(roots if roots is not None else default_roots())
     words = [_norm(w) for w in args.get("query", "").split() if _norm(w)]
-    device = _norm(args["deviceName"]) if args.get("deviceName") else None
+    device = _device_norm(args["deviceName"]) if args.get("deviceName") else None
     category = _norm(args["category"]) if args.get("category") else None
     kind = args.get("deviceType")
     hits = []
     for entry in entries:
         if kind and entry.get("deviceType") != kind:
             continue
-        # Encrypted package presets carry no device field: their folders are the only hint.
-        if device and not (_contains(entry.get("device"), device) or _contains(entry.get("folders"), device)):
+        if device and not _matches_device(entry, device):
             continue
         if category and not any(
             _contains(entry.get(k), category) for k in ("category", "deviceCategory", "folders", "package")
