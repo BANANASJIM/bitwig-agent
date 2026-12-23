@@ -11,6 +11,7 @@ import dev.bitwigagent.core.Reason;
 import dev.bitwigagent.core.Refs;
 import dev.bitwigagent.core.Results;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /** chains.set and chains.insert, and the mixer strips chains.list reads, on the simulated native document. */
@@ -358,6 +359,17 @@ public final class ChainModuleTest {
         assertRpcError("busy", x.fails("chains.insert", params("to", x.rack.ref())));
         assertEquals("applied", x.f.finish(first).get("outcome").getAsString());
         assertEquals(1, x.f.natives.newChains);
+    }
+
+    @Test
+    void aSlowChainInsertObservesPastTheObserveWindowUntilDeadline() {
+        Fixture x = new Fixture();
+        x.f.natives.insertDelay = 75;
+        long start = x.f.host.tasks.now();
+        JsonObject result = x.call("chains.insert", params("to", x.rack.ref()));
+        assertEquals("applied", result.get("outcome").getAsString());
+        assertTrue(x.f.host.tasks.now() - start >= TimeUnit.MILLISECONDS.toNanos(1500));
+        assertTrue(x.f.host.tasks.now() - start < TimeUnit.MILLISECONDS.toNanos(5000));
     }
 
     @Test

@@ -524,9 +524,12 @@ public final class DeviceChainModule implements HostModule {
 
     private void observeEdit(HostOperation op, Edit edit) {
         BooleanSupplier context = edit.parent.context();
+        long until = edit.plan.kind == DeviceChainEdit.INSERT || edit.plan.kind == DeviceChainEdit.REPLACE
+                ? scheduler.deadlineUntil(op)
+                : scheduler.observeUntil(op);
         scheduler.conclude(
                 op,
-                scheduler.observeUntil(op),
+                until,
                 () -> {
                     if (!context.getAsBoolean()) return () -> uncertain(op, edit.parent.contextLost());
                     DeviceChainEdit.Observation outcome = observedEdit(edit);

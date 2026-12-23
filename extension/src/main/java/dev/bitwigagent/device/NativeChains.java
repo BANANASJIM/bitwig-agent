@@ -410,18 +410,27 @@ public final class NativeChains {
      * window ends.
      */
     void edit(HostOperation op, JsonObject ref, Function<Walk, Verify> dispatch) {
-        edit(op, ref, null, dispatch);
+        edit(op, ref, null, false, dispatch);
+    }
+
+    void editUntilDeadline(HostOperation op, JsonObject ref, Function<Walk, Verify> dispatch) {
+        edit(op, ref, null, true, dispatch);
+    }
+
+    void editUntilDeadline(HostOperation op, JsonObject ref, JsonObject also, Function<Walk, Verify> dispatch) {
+        edit(op, ref, also, true, dispatch);
     }
 
     /**
      * {@link #edit(HostOperation, JsonObject, Function)} whose dispatch also reads below the root device of {@code also}
      * (null: none), through {@link Walk#finder}.
      */
-    void edit(HostOperation op, JsonObject ref, JsonObject also, Function<Walk, Verify> dispatch) {
+    private void edit(
+            HostOperation op, JsonObject ref, JsonObject also, boolean untilDeadline, Function<Walk, Verify> dispatch) {
         Access a = access.get(op);
         Root root = root(op, ref);
         Root other = also == null || Refs.matches(rootDevice(also), root.ref, false) ? null : root(op, also);
-        long until = scheduler.observeUntil(op);
+        long until = untilDeadline ? scheduler.deadlineUntil(op) : scheduler.observeUntil(op);
         scheduler.runNative(
                 op,
                 a::execute,
