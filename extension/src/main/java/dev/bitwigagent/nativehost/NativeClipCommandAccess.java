@@ -71,22 +71,22 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
     }
 
     /**
-     * What clip commands read back: an audio event's sample range ({@code audio.event.sampleStart}, {@code
-     * audio.event.sampleEnd}, swapped by Reverse) and the values of its gain curve ({@code audio.event.expressions},
+     * What clip commands read back: an audio event's sample range ({@link NativeSampleRange}, swapped by
+     * Reverse) and the values of its gain curve ({@code audio.event.expressions},
      * then {@code audio.eventExpressions.gain}, an expression curve whose points carry the values the gain commands
      * scale), and the clip's pattern.
      */
     final class Readback {
         final NativeAudioClip audio;
         final NativePatterns patterns;
-        final Method sampleStart, sampleEnd, expressions, gain, points, value;
+        final NativeSampleRange sampleRange;
+        final Method expressions, gain, points, value;
 
         Readback() throws ReflectiveOperationException {
             audio = new NativeAudioClip(a);
             audio.model();
             patterns = new NativePatterns(a);
-            sampleStart = a.exactMethod("audio.event.sampleStart", double.class, false);
-            sampleEnd = a.exactMethod("audio.event.sampleEnd", double.class, false);
+            sampleRange = new NativeSampleRange(a);
             expressions = a.exactMethod("audio.event.expressions", a.type("audio.eventExpressions"), false);
             gain = a.exactMethod("audio.eventExpressions.gain", a.type("audio.gainCurve"), false);
             points = a.exactMethod("note.expressionCurve.points", List.class, false);
@@ -94,7 +94,7 @@ public final class NativeClipCommandAccess implements ClipCommands.Access {
         }
 
         double[] range(Object event) {
-            return new double[] {(Double) a.invoke(sampleStart, event), (Double) a.invoke(sampleEnd, event)};
+            return sampleRange.of(event);
         }
 
         double[] gain(Object event) {

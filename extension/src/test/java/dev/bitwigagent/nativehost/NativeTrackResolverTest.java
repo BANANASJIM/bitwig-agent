@@ -101,6 +101,10 @@ public final class NativeTrackResolverTest {
         assertNotNull(
                 ((NativeArrangerEditAccess) ports.arrangerEdits().get(op)).quantizing(),
                 "Quantize Audio binds on first use");
+        assertNotNull(
+                ((NativeArrangerCopyAccess) ports.arrangerCopies().get(op)).reversing(),
+                "the arranger clip reverse binds on first use");
+        assertNotNull(((NativeClipPitchAccess) ports.clipPitch().get(op)).bindings(), "audio pitch binds on first use");
         assertTrue(
                 automation.arranged() != null && automation.placing() != null,
                 "arranger automation clips and their creation bind on first use");
@@ -126,6 +130,7 @@ public final class NativeTrackResolverTest {
         }
         assertNotNull(new NativeDeviceTargetAccess(runtime.access()).controls(), "Track Controls binds on first use");
         assertNotNull(new NativeTrackParameters(runtime.access()).chains(), "track parameters bind on first use");
+        assertNotNull(((NativeRenderAccess) ports.render().get(op)).exportCall(), "audio export binds on first use");
         assertNotNull(
                 ((NativeRenderAccess) ports.render().get(op)).newTrack(), "bounce to a new track binds on first use");
         NativeClipTempoAccess tempo = (NativeClipTempoAccess) ports.clipTempo().get(op);

@@ -26,6 +26,11 @@ public final class GridTopologyContext {
         Object read(Field field, Object object);
 
         boolean defaultContext(Object context);
+
+        /** False on hosts whose device lock has no owner; the lock is then not part of the context. */
+        default boolean lockHasOwner() {
+            return true;
+        }
     }
 
     private final Access a;
@@ -62,9 +67,10 @@ public final class GridTopologyContext {
         Object undo = required(a.read(Field.UNDO, graph), "Ancestor undo manager");
         if (bool(Field.UNDO_EXECUTING, undo) || bool(Field.UNDO_ACTIVE, undo) || bool(Field.UNDO_ICL, undo))
             throw Errors.notApplied(Reason.UNSAFE_STATE, "Native undo manager is outside the bounded idle state.");
-        Object lock = required(a.read(Field.LOCK, device), "Device lock");
-        Object owner = required(a.read(Field.LOCK_OWNER, lock), "Device lock owner");
-        if (owner != current || a.read(NativeReadContext.Field.DT_CONTEXT, owner) != context)
+        boolean owned = a.lockHasOwner();
+        Object lock = owned ? required(a.read(Field.LOCK, device), "Device lock") : null;
+        Object owner = owned ? required(a.read(Field.LOCK_OWNER, lock), "Device lock owner") : null;
+        if (owned && (owner != current || a.read(NativeReadContext.Field.DT_CONTEXT, owner) != context))
             throw Errors.notApplied(
                     Reason.UNSAFE_STATE, "Native device lock owner differs from the current/default context.");
         Capture captured = new Capture(new Object[] {project, context, root, current, defaultDt, undo, lock, owner});

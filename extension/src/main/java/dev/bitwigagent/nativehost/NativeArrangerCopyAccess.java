@@ -25,9 +25,10 @@ import java.util.function.Consumer;
  *
  * <p>Reverse: Bitwig's Reverse on an arranger clip selection runs, in a "Reverse" transaction, the clip event's own
  * reverse ({@code clip.event.reverse}) on each selected clip with a pattern not already reversed, passing the
- * selection's editor; it mirrors the clip's pattern, notes or audio events (each audio event's sample start and end
- * swap). Here it runs on the clip a ref names, given the project's arranger editor, with no selection read or changed
- * (6.1.10 static analysis). Bound on first use.
+ * selection's editor, or from 6.2 its context ({@link NativeEditorContext}); it mirrors the clip's pattern, notes or
+ * audio events (each audio event's sample start and end swap). Here it runs on the clip a ref names, given the
+ * project's arranger editor, with no selection read or changed (6.1.10 and 6.2 Beta 3 static analysis). Bound on first
+ * use.
  */
 public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     static final String COPY_LABEL = "Copy Arranger Clip",
@@ -145,37 +146,39 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
     }
 
     /** The clip reverse, and an audio clip's events with their sample start and end. */
-    private final class Reversing {
+    final class Reversing {
         final NativeAudioClip audio = new NativeAudioClip(a);
+        final NativeEditorContext context = new NativeEditorContext(a);
         final Class<?> audioClip = a.type("clip.audio");
-        final Method reverse, start, end;
+        final NativeSampleRange range = new NativeSampleRange(a);
+        final Method reverse;
 
         Reversing() throws ReflectiveOperationException {
             audio.model();
-            reverse = a.exactMethod("clip.event.reverse", void.class, false, a.type("selection.editor"));
-            start = a.exactMethod("audio.event.sampleStart", double.class, false);
-            end = a.exactMethod("audio.event.sampleEnd", double.class, false);
+            reverse = a.exactMethod("clip.event.reverse", void.class, false, context.type);
         }
 
         List<double[]> ranges(Object clip) {
             List<double[]> out = new ArrayList<>();
-            if (audioClip.isInstance(clip))
-                for (Object event : audio.events(clip))
-                    out.add(new double[] {(Double) a.invoke(start, event), (Double) a.invoke(end, event)});
+            if (audioClip.isInstance(clip)) for (Object event : audio.events(clip)) out.add(range.of(event));
             return out;
         }
+    }
+
+    Reversing reversing() {
+        return reversing.get(Reversing::new);
     }
 
     @Override
     public ArrangerCopies.Reversed reverse(
             Object trackProxy, JsonObject ref, Runnable check, Consumer<JsonObject> admit) {
-        Reversing b = reversing.get(Reversing::new);
+        Reversing b = reversing();
         NativeArrangerAccess.Located clip = lanes.locate(trackProxy, ref, check);
         List<double[]> before = b.ranges(clip.clip);
-        Object editor = b.audio.arrangerEditor(clip.lane.project);
+        Object context = b.context.of(b.audio.arrangerEditor(clip.lane.project));
         clip.guard();
         admit.accept(clip.row());
-        clip.lane.transaction(REVERSE_LABEL, () -> a.invoke(b.reverse, clip.clip, editor));
+        clip.lane.transaction(REVERSE_LABEL, () -> a.invoke(b.reverse, clip.clip, context));
         clip.guard();
         return new ArrangerCopies.Reversed(before, b.ranges(clip.clip));
     }

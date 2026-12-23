@@ -147,19 +147,10 @@ public final class NativeModulatorEditAccess implements ModulatorEditor.Access {
         accepts = bindings.exactMethod(
                 "modulation.source.accepts", boolean.class, false, bindings.type("parameter.target"));
         skipped = bindings.exactMethod("model.element.skipped", boolean.class, false);
-        // Public final wrappers: map opens a named model undo transaction around the source's mapping write; unmap is
-        // "Clear modulation".
-        map = bindings.exactMethod(
-                "modulation.sourceBase.map",
-                void.class,
-                false,
-                targetType,
-                double.class,
-                boolean.class,
-                transferType,
-                sourceType);
+        map = NativeModulationMap.bind(bindings, sourceClasses);
+        // A public final wrapper: "Clear modulation".
         unmap = bindings.exactMethod("modulation.sourceBase.unmap", void.class, false, targetType);
-        if (!Modifier.isFinal(map.getModifiers()) || !Modifier.isFinal(unmap.getModifiers()))
+        if (!Modifier.isFinal(unmap.getModifiers()))
             throw new NoSuchMethodException("Inspected public final modulation wrappers changed.");
         // A transaction "auxiliary_device_grid.operations.delete_modulators", shared with Grid module delete.
         delete = bindings.exactMethod("device.componentList.delete", void.class, false, List.class);

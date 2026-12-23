@@ -27,8 +27,7 @@ final class NativeGridParameterContext extends NativeContextReaders<GridParamete
         this.steps = steps;
         this.voicing = voicing;
         Class<?> model = bindings.type("model.object");
-        Class<?> dt = bindings.type("model.thread"), undo = bindings.type("document.undo");
-        Class<?> lock = bindings.type("model.lock");
+        Class<?> undo = bindings.type("document.undo");
         bind(PARAMETER_PROJECT, "model.element.project", bindings.type("project"));
         bind(LICENSED, "parameter.controller.licensed", boolean.class);
         bind(GUI_FLOAT, "parameter.float.guiProperty", bindings.type("model.floatProperty"));
@@ -42,8 +41,7 @@ final class NativeGridParameterContext extends NativeContextReaders<GridParamete
         bind(UNDO_EXECUTING, "document.undo.executing", boolean.class);
         bind(UNDO_ACTIVE, "document.undo.active", boolean.class);
         bind(UNDO_ICL, "document.undo.recording", boolean.class);
-        bind(LOCK, "device.element.lock", lock);
-        bind(LOCK_OWNER, "model.lock.owner", dt);
+        bindLock(LOCK, LOCK_OWNER);
     }
 
     @Override

@@ -11,8 +11,7 @@ final class NativeGridTopologyContext extends NativeContextReaders<GridTopologyC
     NativeGridTopologyContext(NativeHost.Access bindings) throws ReflectiveOperationException {
         super(GridTopologyContext.Field.class, bindings);
         Class<?> model = bindings.type("model.object");
-        Class<?> dt = bindings.type("model.thread"), undo = bindings.type("document.undo");
-        Class<?> lock = bindings.type("model.lock");
+        Class<?> undo = bindings.type("document.undo");
         bind(GRAPH_PROJECT, "model.element.project", bindings.type("project"));
         bind(CIU, "model.element.skipped", boolean.class);
         bind(PROJECT_ADM, "project.state.closing", boolean.class); // is_being_closed (4701)
@@ -21,8 +20,7 @@ final class NativeGridTopologyContext extends NativeContextReaders<GridTopologyC
         bind(UNDO_EXECUTING, "document.undo.executing", boolean.class);
         bind(UNDO_ACTIVE, "document.undo.active", boolean.class);
         bind(UNDO_ICL, "document.undo.recording", boolean.class);
-        bind(LOCK, "device.element.lock", lock);
-        bind(LOCK_OWNER, "model.lock.owner", dt);
+        bindLock(LOCK, LOCK_OWNER);
     }
 
     @Override

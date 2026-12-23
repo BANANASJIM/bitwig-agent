@@ -43,6 +43,11 @@ public final class GridParameterContext {
         Object read(Field field, Object object);
 
         boolean defaultContext(Object context);
+
+        /** False on hosts whose device lock has no owner; the lock is then not part of the context. */
+        default boolean lockHasOwner() {
+            return true;
+        }
     }
 
     private final Access a;
@@ -124,7 +129,8 @@ public final class GridParameterContext {
         // These getters construct fresh wrappers; wrapper identity is not native model identity.
         Object wrapper = serialize || writing ? required(a.read(wrapperField, parameter), "Native GUI property") : null;
         Object undo = a.read(Field.UNDO, parameter);
-        Object lock = a.read(Field.LOCK, device);
+        boolean owned = a.lockHasOwner();
+        Object lock = owned ? a.read(Field.LOCK, device) : null;
         Object lockOwner = lock == null ? null : a.read(Field.LOCK_OWNER, lock);
         Object lockContext = lockOwner == null ? null : a.read(NativeReadContext.Field.DT_CONTEXT, lockOwner);
         check.run();
@@ -162,9 +168,11 @@ public final class GridParameterContext {
             required(undo, "Ancestor undo manager");
             if (bool(Field.UNDO_EXECUTING, undo) || bool(Field.UNDO_ACTIVE, undo) || bool(Field.UNDO_ICL, undo))
                 throw Errors.notApplied(Reason.UNSAFE_STATE, "Native undo manager is outside the bounded idle state.");
-            required(lock, "Device lock");
-            required(lockOwner, "Device lock owner");
-            if (lockOwner != current || lockOwner != defaultDt || lockContext != context)
+            if (owned) {
+                required(lock, "Device lock");
+                required(lockOwner, "Device lock owner");
+            }
+            if (owned && (lockOwner != current || lockOwner != defaultDt || lockContext != context))
                 throw Errors.notApplied(
                         Reason.UNSAFE_STATE, "Native device lock owner differs from the current/default context.");
             check.run();
@@ -200,7 +208,7 @@ public final class GridParameterContext {
         nullable(undoState, "nativeICL", undo == null ? null : bool(Field.UNDO_ICL, undo));
         result.add("ancestorUndoManager", undoState);
         JsonObject lockState = new JsonObject();
-        lockState.addProperty("present", lock != null);
+        nullable(lockState, "present", owned ? lock != null : null);
         nullable(lockState, "ownerPresent", lock == null ? null : lockOwner != null);
         nullable(lockState, "ownerIsCurrentDt", lockOwner == null || current == null ? null : lockOwner == current);
         nullable(lockState, "ownerIsDefaultDt", lockOwner == null || defaultDt == null ? null : lockOwner == defaultDt);
@@ -258,7 +266,8 @@ public final class GridParameterContext {
         NativeReadContext.Capture common =
                 readContexts.capture(project, new Object[] {device, host, pages}, REMOTE_LABELS, check, false);
         Object undo = a.read(Field.UNDO, device);
-        Object lock = a.read(Field.LOCK, device);
+        boolean owned = a.lockHasOwner();
+        Object lock = owned ? a.read(Field.LOCK, device) : null;
         Object lockOwner = lock == null ? null : a.read(Field.LOCK_OWNER, lock);
         Object lockContext = lockOwner == null ? null : a.read(NativeReadContext.Field.DT_CONTEXT, lockOwner);
         check.run();
@@ -278,9 +287,12 @@ public final class GridParameterContext {
             required(undo, "Ancestor undo manager");
             if (bool(Field.UNDO_EXECUTING, undo) || bool(Field.UNDO_ACTIVE, undo) || bool(Field.UNDO_ICL, undo))
                 throw Errors.notApplied(Reason.UNSAFE_STATE, "Native undo manager is outside the bounded idle state.");
-            required(lock, "Device lock");
-            required(lockOwner, "Device lock owner");
-            if (lockOwner != common.current || lockOwner != common.defaultDt || lockContext != common.context)
+            if (owned) {
+                required(lock, "Device lock");
+                required(lockOwner, "Device lock owner");
+            }
+            if (owned
+                    && (lockOwner != common.current || lockOwner != common.defaultDt || lockContext != common.context))
                 throw Errors.notApplied(
                         Reason.UNSAFE_STATE, "Native device lock owner differs from the current/default context.");
             check.run();

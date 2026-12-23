@@ -52,16 +52,7 @@ public final class NativeHostTest {
 
     @Test
     void accessResolvesSemanticKeysThroughTheSelectedVersionTable() throws Exception {
-        Path jar = Files.createTempFile("bwa-host", ".jar");
-        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
-            for (Class<?> type : new Class<?>[] {App.class, Executor.class}) {
-                String entry = type.getName().replace('.', '/') + ".class";
-                out.putNextEntry(new JarEntry(entry));
-                try (InputStream in = NativeHostTest.class.getResourceAsStream("/" + entry)) {
-                    in.transferTo(out);
-                }
-            }
-        }
+        Path jar = hostJar(App.class, Executor.class);
         String hash = NativeHost.hash(jar.toRealPath(), () -> {});
         JsonArray hosts = JsonParser.parseString("[{\"version\":\"0.0.1\",\"jarSha256\":\"0\",\"names\":\"none\"},"
                         + "{\"version\":\"9.9.9\",\"jarSha256\":\"" + hash + "\",\"names\":\"names_9_9_9\"}]")
@@ -72,6 +63,7 @@ public final class NativeHostTest {
                         + "\"app.singleton\":{\"owner\":\"app\",\"name\":\"q1\"},"
                         + "\"app.asyncExec\":{\"owner\":\"app\",\"name\":\"q2\"},"
                         + "\"app.isDocumentThread\":{\"owner\":\"app\",\"name\":\"q3\",\"desc\":\"()Z\"},"
+                        + "\"app.retired\":null,"
                         + "\"app.otherDescriptor\":{\"owner\":\"app\",\"name\":\"q3\",\"desc\":\"()I\"},"
                         + "\"app.none\":{\"owner\":\"app\",\"name\":\"q4\",\"desc\":\"L"
                         + app.replace('.', '/') + ";\"},"
@@ -125,6 +117,9 @@ public final class NativeHostTest {
                 assertEquals(
                         "native_unavailable",
                         assertThrows(RpcException.class, missing).reason.wire());
+            assertTrue(access.decidedAbsent("app.retired"), "an explicit null is a decided absence");
+            assertFalse(access.decidedAbsent("app.missing"), "a key the table lacks is not decided");
+            assertFalse(access.decidedAbsent("app.none"));
             NativeHost relabelled =
                     new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, hosts, name -> {
                         assertEquals("names_9_9_9", name);
@@ -161,6 +156,21 @@ public final class NativeHostTest {
         } finally {
             Files.delete(jar);
         }
+    }
+
+    /** A temporary host jar with these classes; the caller deletes it. */
+    static Path hostJar(Class<?>... types) throws Exception {
+        Path jar = Files.createTempFile("bwa-host", ".jar");
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            for (Class<?> type : types) {
+                String entry = type.getName().replace('.', '/') + ".class";
+                out.putNextEntry(new JarEntry(entry));
+                try (InputStream in = NativeHostTest.class.getResourceAsStream("/" + entry)) {
+                    in.transferTo(out);
+                }
+            }
+        }
+        return jar;
     }
 
     private static Object executor(ClassLoader loader) throws Exception {
