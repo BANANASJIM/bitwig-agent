@@ -149,6 +149,13 @@ public final class NativeHost {
             return entry != null && entry.isJsonNull();
         }
 
+        /** Whether the table has a binding for {@code key}, for a member only some hosts have. */
+        boolean lists(String key) {
+            requireAvailable();
+            JsonElement entry = members.get(key);
+            return entry != null && !entry.isJsonNull();
+        }
+
         private Class<?> owner(String key) throws ClassNotFoundException {
             // Before entry(): a closed gate may never have loaded the members table.
             requireAvailable();

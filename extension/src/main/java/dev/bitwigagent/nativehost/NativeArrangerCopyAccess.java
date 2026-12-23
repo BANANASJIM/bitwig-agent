@@ -150,20 +150,17 @@ public final class NativeArrangerCopyAccess implements ArrangerCopies.Access {
         final NativeAudioClip audio = new NativeAudioClip(a);
         final NativeEditorContext context = new NativeEditorContext(a);
         final Class<?> audioClip = a.type("clip.audio");
-        final Method reverse, start, end;
+        final NativeSampleRange range = new NativeSampleRange(a);
+        final Method reverse;
 
         Reversing() throws ReflectiveOperationException {
             audio.model();
             reverse = a.exactMethod("clip.event.reverse", void.class, false, context.type);
-            start = a.exactMethod("audio.event.sampleStart", double.class, false);
-            end = a.exactMethod("audio.event.sampleEnd", double.class, false);
         }
 
         List<double[]> ranges(Object clip) {
             List<double[]> out = new ArrayList<>();
-            if (audioClip.isInstance(clip))
-                for (Object event : audio.events(clip))
-                    out.add(new double[] {(Double) a.invoke(start, event), (Double) a.invoke(end, event)});
+            if (audioClip.isInstance(clip)) for (Object event : audio.events(clip)) out.add(range.of(event));
             return out;
         }
     }
