@@ -7,11 +7,10 @@ both give (generated base class, model class) per number.
 """
 
 import re
-import struct
 from collections import Counter, defaultdict
 
 from .bytecode import tokens
-from .classfile import LOOKUPSWITCH, TABLESWITCH, ClassFile, Member, code_body, instructions
+from .classfile import ClassFile, Member, code_body, first_switch
 
 Jar = dict[str, ClassFile]
 Pair = tuple[str | None, str | None]
@@ -84,20 +83,8 @@ def described(jar: Jar) -> list[tuple[int, Pair]]:
 
 def switched(c: ClassFile, m: Member) -> dict[int, str]:
     """The first instruction of every case of the method's first switch, by key."""
-    code = code_body(m.code or b"")
-    rows = list(instructions(code))
-    text, index = body(c, m), {row[0]: k for k, row in enumerate(rows)}
-    start, op = next(((row[0], row[2]) for row in rows if row[2] in (TABLESWITCH, LOOKUPSWITCH)), (0, None))
-    if op is None:
-        return {}
-    at = (start + 4) & ~3
-    if op == LOOKUPSWITCH:
-        (count,) = struct.unpack_from(">i", code, at + 4)
-        targets = dict(struct.unpack_from(">ii", code, at + 8 + 8 * k) for k in range(count))
-    else:
-        low, high = struct.unpack_from(">ii", code, at + 4)
-        targets = {low + k: struct.unpack_from(">i", code, at + 12 + 4 * k)[0] for k in range(high - low + 1)}
-    return {key: text[index[start + offset]] for key, offset in targets.items()}
+    cases, text = first_switch(code_body(m.code or b"")), body(c, m)
+    return {key: text[at] for key, at in cases[1].items()} if cases else {}
 
 
 def manufactured(jar: Jar) -> list[tuple[int, Pair]]:

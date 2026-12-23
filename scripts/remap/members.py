@@ -1,8 +1,9 @@
 """Member alignment inside mapped class pairs, and method-body comparison.
 
 Obfuscated member names are not consistent across classes, so every member is matched inside its own declaring
-class: unique (flags, plain name, translated descriptor), then to a fixpoint bytecode-reference votes, unique
-canonical-body equality among same-descriptor overloads, override families and declaration-order anchoring.
+class: the number of the property or operation it serves, unique (flags, plain name, translated descriptor), then to a
+fixpoint bytecode-reference votes, unique canonical-body equality among same-descriptor overloads, override families
+and declaration-order anchoring.
 """
 
 import bisect
@@ -13,12 +14,13 @@ import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from .bytecode import constant_indexes, member_ref, rename_desc, tokens
+from . import propertynumbers
+from .bytecode import Rename, constant_indexes, member_ref, rename_desc, tokens
 from .classfile import ClassFile, Member
 from .classmap import MEMBER_FLAGS, ClassMap, is_obfuscated_member, mask_member
 from .hierarchy import Hierarchy
+from .propertynumbers import Key
 
-Key = tuple[str, str, str]  # ('f' | 'm', name, descriptor)
 MAX_ITERATIONS = 40
 ORDER_CONSISTENT = 0.9
 MIN_ANCHORS = 3
@@ -67,6 +69,7 @@ class Members:
     def __init__(self, cm: ClassMap, use_order: bool = True) -> None:
         self.cm, self.use_order = cm, use_order
         self.old, self.new = Hierarchy(cm.old), Hierarchy(cm.new)
+        self.old_numbers, self.new_numbers = propertynumbers.numbers(self.old), propertynumbers.numbers(self.new)
         self.alignments: dict[str, Alignment] = {}
         self.masked_cache: dict[tuple[str, int], tuple[str, ...] | None] = {}
 
@@ -75,13 +78,15 @@ class Members:
         return m.access & MEMBER_FLAGS, mask_member(m.name), desc
 
     def align(self, a: str) -> Alignment:
-        """The alignment of old class `a`, seeded with members unique by (flags, plain name, descriptor)."""
+        """The alignment of old class `a`, seeded with members paired by number, then those unique by shape."""
         if a in self.alignments:
             return self.alignments[a]
         al = self.alignments[a] = Alignment()
         if a not in self.cm.forward or self.cm.forward[a] not in self.cm.new:
             return al
         ca, cb = self.cm.old[a], self.cm.new[self.cm.forward[a]]
+        for ka, (kb, number) in self.numbered_pairs(a).items():
+            self.put(a, ka, kb, f"property-number({number})")
         for kind, k in (("fields", "f"), ("methods", "m")):
             old: defaultdict[tuple[int, str, str], list[Key]] = defaultdict(list)
             new: defaultdict[tuple[int, str, str], list[Key]] = defaultdict(list)
@@ -96,6 +101,33 @@ class Members:
                 elif olds and news:
                     al.groups.append((olds, news))
         return al
+
+    def numbered_pairs(self, a: str) -> dict[Key, tuple[Key, int]]:
+        """Members of `a` whose number, shape and opcodes one member of the new class shares, with the number."""
+        b = self.cm.forward[a]
+        old = self.by_number(self.cm.old[a], self.old_numbers.get(a, {}), self.cm.translate)
+        new = self.by_number(self.cm.new[b], self.new_numbers.get(b, {}), lambda desc: desc)
+        targets: defaultdict[Key, dict[Key, int]] = defaultdict(dict)
+        for form, olds in old.items():
+            if len(olds) == 1 and len(news := new.get(form, [])) == 1:
+                targets[olds[0]].setdefault(news[0], form[0])
+        sources = Counter(kb for found in targets.values() for kb in found)
+        return {
+            ka: next(iter(found.items()))
+            for ka, found in targets.items()
+            if len(found) == 1 and sources[next(iter(found))] == 1
+        }
+
+    def by_number(self, c: ClassFile, numbers: dict[Key, set[int]], translate: Rename) -> dict[tuple, list[Key]]:
+        """The numbered members of `c` by (number, kind, shape, opcodes)."""
+        out: defaultdict[tuple, list[Key]] = defaultdict(list)
+        declared = keyed(c, "f") | keyed(c, "m")
+        for key, served in numbers.items():
+            m = declared[key]
+            opcodes = tuple(op for op, _ in constant_indexes(m.code)) if m.code else None
+            for number in sorted(served):
+                out[number, key[0], *self.shape(m, translate(m.desc)), opcodes].append(key)
+        return out
 
     def put(self, a: str, ka: Key, kb: Key, evidence: str) -> bool:
         al = self.alignments[a]
