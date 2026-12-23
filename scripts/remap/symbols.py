@@ -30,6 +30,7 @@ def symbol_key(s: Symbol) -> str:
 class Mapper:
     def __init__(self, cm: ClassMap, members: Members) -> None:
         self.cm, self.members = cm, members
+        self._class_states: dict[str, tuple[str, str]] = {}
 
     def resolve(self, s: Symbol) -> tuple[str | None, Key | None]:
         """The old declaring class and member a lookup of `s` reaches."""
@@ -54,11 +55,12 @@ class Mapper:
         out |= {symbol_key(s): self.cls(s) for s in inventory if s.kind == "TYPE"}
         return out
 
-    def cls(self, s: Symbol) -> Record:
-        o, cm = s.owner, self.cm
+    def class_state(self, o: str) -> tuple[str, str]:
+        if o in self._class_states:
+            return self._class_states[o]
+        cm = self.cm
         status = cm.status(o) if o in cm.old else "unmapped"
         evidence = cm.evidence.get(o, "no fingerprint/propagation match") if o in cm.old else "not in old jar"
-        rec: Record = {"kind": "class", "new": java(cm.forward[o]) if o in cm.forward else None, "src": s.src}
         if o in cm.forward and status != "exact":
             aligned, total = len(self.members.align(o).pairs), len(cm.old[o].methods) + len(cm.old[o].fields)
             shape = self.shape_ratio(o)
@@ -66,6 +68,14 @@ class Mapper:
             if (total and aligned / total < ALIGNED_MIN) or shape < SHAPE_MIN:
                 status = "uncertain"
                 evidence += " (<50% align or shape<0.9)"
+        state = status, evidence
+        self._class_states[o] = state
+        return state
+
+    def cls(self, s: Symbol) -> Record:
+        o, cm = s.owner, self.cm
+        status, evidence = self.class_state(o)
+        rec: Record = {"kind": "class", "new": java(cm.forward[o]) if o in cm.forward else None, "src": s.src}
         return rec | {"evidence": evidence, "status": status}
 
     def shape_ratio(self, a: str) -> float:
@@ -131,7 +141,7 @@ class Mapper:
             if hit != bd:
                 how += f"; RESOLUTION via {java(new_owner)} hits {hit}"
                 flags_ok = False
-        class_status = self.cm.status(decl)
+        class_status, class_evidence = self.class_state(decl)
         sound = rec.get("body", "no-body") in SOUND_BODIES and "masked" not in rec.get("body_note", "")
         if how.startswith("unique-descriptor") and flags_ok and class_status == "exact" and sound:
             status = "exact"
@@ -152,7 +162,11 @@ class Mapper:
         if ka[0] == "m" and ma.code and rivals:
             equal = sum(1 for m in rivals if self.members.strict_equal(decl, ma, m))
             rec["rivals"] = f"{len(rivals)} same-descriptor rivals, {equal} also body-equal"
-        suffix = "" if class_status == "exact" else f"; declaring class {class_status}"
+        suffix = (
+            ""
+            if class_status == "exact"
+            else f"; declaring class {class_status}" + (f": {class_evidence}" if class_status == "uncertain" else "")
+        )
         return rec | {"status": status, "evidence": rec["evidence"] + how + suffix}
 
     def order(self, decl: str, ka: Key, kb: Key) -> tuple[bool, str]:
