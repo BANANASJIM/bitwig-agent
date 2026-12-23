@@ -7,20 +7,20 @@ import dev.bitwigagent.mix.TrackReshapeModule;
 import java.lang.reflect.Method;
 import java.util.*;
 import java.util.function.BiPredicate;
+import java.util.function.IntConsumer;
 
 /**
  * Exact bindings for the two track commands Bitwig only offers on the track selection: Convert to
  * Hybrid/Audio/Instrument Track and Ungroup.
  *
  * <p>Convert: the project's selection state ({@code project.state.selections}) holds the track selection, whose
- * selection descriptor dispatches a command id to the matching selection method ({@code
- * selection.descriptor.invoke(selection, id, [])}; ids 6917 instrument, 6918 audio, 6919 hybrid are the same on every
- * supported host). The command acts on the selected tracks, so the target is selected natively with {@code
- * selection.editable.set}, the command is dispatched, and the previous selection is set back. Bitwig disables a
- * conversion that would drop content. Its menu state is a cached selection property that lags behind selection and
- * clip changes, so the content is read from the track itself instead: {@code track.player.hasAudioClips()} and
- * {@code hasNoteClips()} are the live predicates Bitwig's own rule uses (any audio or note clip among the track's
- * clips). When the caller's rule refuses, nothing is selected or dispatched.
+ * commands dispatch an id to the matching selection method ({@link NativeSelectionCommands}); ids 6917 instrument, 6918
+ * audio, 6919 hybrid are the same on every supported host. The command acts on the selected tracks, so the target is
+ * selected natively with {@code selection.editable.set}, the command is dispatched, and the previous selection is set
+ * back. Bitwig disables a conversion that would drop content. Its menu state is a cached selection property that lags
+ * behind selection and clip changes, so the content is read from the track itself instead: {@code
+ * track.player.hasAudioClips()} and {@code hasNoteClips()} are the live predicates Bitwig's own rule uses (any audio or
+ * note clip among the track's clips). When the caller's rule refuses, nothing is selected or dispatched.
  *
  * <p>Ungroup: {@code track.groupNode.ungroup()} on the group itself (no selection needed), which moves the children up
  * and then selects the last moved child; the previous selection is set back afterwards.
@@ -35,7 +35,8 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
     private final NativeTrackResolver resolver;
     private final Class<?> projectType;
     private final NativeTrackSelectionAccess tracks;
-    private final Method set, descriptor, dispatch, audioClips, noteClips, ungroup;
+    private final Method set, audioClips, noteClips, ungroup;
+    private final NativeSelectionCommands commands;
     private final Method begin, end;
     private final Class<?> playerType;
 
@@ -45,14 +46,7 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
         projectType = a.type("project");
         tracks = new NativeTrackSelectionAccess(a);
         set = a.exactMethod("selection.editable.set", void.class, false, Collection.class);
-        descriptor = a.exactMethod("selection.objects.descriptor", a.type("selection.descriptor"), false);
-        dispatch = a.exactMethod(
-                "selection.descriptor.invoke",
-                Object.class,
-                false,
-                a.type("selection.channels"),
-                int.class,
-                List.class);
+        commands = new NativeSelectionCommands(a);
         playerType = a.type("track.player");
         audioClips = a.exactMethod("track.player.hasAudioClips", boolean.class, false);
         noteClips = a.exactMethod("track.player.hasNoteClips", boolean.class, false);
@@ -80,7 +74,7 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
         Object project = resolver.owner(track, projectType);
         Object selection = tracks.of(project);
         List<Object> previous = tracks.selected(selection);
-        Object commands = a.invoke(descriptor, selection);
+        IntConsumer dispatch = commands.of(selection);
         if (!playerType.isInstance(track))
             throw Errors.notApplied(
                     Reason.UNSUPPORTED_SCOPE, "Track " + trackId + " is not an audio/instrument/hybrid track.");
@@ -99,7 +93,7 @@ public final class NativeTrackReshapeAccess implements TrackReshapeModule.Access
         boolean restored;
         try {
             a.invoke(set, selection, List.of(track));
-            a.invoke(dispatch, commands, selection, command, new ArrayList<>());
+            dispatch.accept(command);
         } finally {
             a.invoke(end, project, false);
             // A converted track that the host rebuilt is the model now behind the same bank proxy.

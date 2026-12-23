@@ -3,6 +3,7 @@ package dev.bitwigagent.nativehost;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.net.URL;
@@ -56,6 +57,12 @@ final class StandInHost {
         member.addProperty("owner", owner);
         member.addProperty("name", name);
         members.add(key, member);
+        return this;
+    }
+
+    /** The explicit null of a member the host is known not to have. */
+    StandInHost absent(String key) {
+        members.add(key, JsonNull.INSTANCE);
         return this;
     }
 
