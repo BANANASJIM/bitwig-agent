@@ -84,16 +84,33 @@ def changed_fields(node: str, done: Mapping[str, Any], units: Mapping[str, str],
 
 
 def rank_changes(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Most times over the noise first, then by id: deterministic. A change with no noise at all ranks first when the
-    node's renders were identical (any change is real) and after every measured ratio when they were not (one pair
-    that agreed says little)."""
-
     def score(r: Mapping[str, Any]) -> float:
         if r["overNoise"] is None:
             return math.inf if r["noiseExact"] else -1.0
         return float(r["overNoise"])
 
     return sorted(rows, key=lambda r: (-score(r), r["id"]))
+
+
+def raw_changes(node: str, done: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": f"{node}.{row['field']}",
+            "node": node,
+            "field": row["field"],
+            "units": row["units"],
+            "before": row["before"],
+            "after": row["after"],
+            "change": row["delta"],
+            "noise": None,
+            "verdict": row["verdict"],
+        }
+        for row in done.get("rawDeltas", ())
+    ]
+
+
+def rank_raw_changes(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda r: (-abs(float(r["change"])), r["id"]))
 
 
 def verdict_counts(per_node: Mapping[str, Mapping[str, Any]], moved: Sequence[Mapping[str, Any]]) -> dict[str, int]:

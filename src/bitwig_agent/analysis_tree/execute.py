@@ -482,7 +482,10 @@ def tree_rows(
             row["noise"] = stems.noise[n.id]
             row["thresholds"] = stems.thresholds[n.id]
         if "quiet" in done[n.id]:
-            row["compare"] = {"quiet": done[n.id]["quiet"], "changed": len(moved[n.id])}
+            node_compare: dict[str, Any] = {"quiet": done[n.id]["quiet"], "changed": len(moved[n.id])}
+            if raw_deltas := done[n.id].get("rawDeltas"):
+                node_compare["rawChanges"] = {d["field"]: d["delta"] for d in raw_deltas}
+            row["compare"] = node_compare
         if sections is not None and stems.section_values is not None:
             by_sec = stems.section_values.get(n.id, {})
             row["sections"] = {
@@ -563,11 +566,19 @@ def present_data(
         changes, changes_cut = paging.page(
             comp["changes"], args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
         )
-        result["compare"] = {
-            **{k: v for k, v in comp.items() if k != "changes"},
+        paged_comp = {
+            **{k: v for k, v in comp.items() if k not in {"changes", "rawChanges"}},
             "changes": changes,
             **({"truncated": changes_cut} if changes_cut else {}),
         }
+        if "rawChanges" in comp:
+            raw_page, raw_cut = paging.page(
+                comp["rawChanges"], args.get("offset", 0), args.get("limit", compare.DEFAULT_LIMIT)
+            )
+            paged_comp["rawChanges"] = raw_page
+            if raw_cut:
+                paged_comp["rawChangesTruncated"] = raw_cut
+        result["compare"] = paged_comp
     listed, listed_cut = paging.page(
         [{k: v for k, v in r.items() if k not in HEAVY} for r in rows],
         args.get("nodeOffset", 0),
@@ -773,6 +784,8 @@ async def report(
     ranked = compare.rank([f for n in planned.nodes for f in done[n.id]["findings"]])
     moved = {n: findings.changed_fields(n, done[n], measured[n].units, exact[n]) for n in sinces}
     changes = findings.rank_changes([row for rows in moved.values() for row in rows])
+    raw_moved = {n: findings.raw_changes(n, done[n]) for n in sinces}
+    raw_changes = findings.rank_raw_changes([row for rows in raw_moved.values() for row in rows])
     rows = tree_rows(planned.nodes, stems, done, moved, seen.sections)
     span = {"start": start, "end": end, "tailBeats": tail, **({"prerollBeats": preroll} if preroll else {})}
     warnings = boundary_warnings(song, planned, start, preroll)
@@ -796,6 +809,22 @@ async def report(
     atomic_write_text(run / TREE, json.dumps(tree_doc))
     assert song.tempo is not None
     seconds = song.tempo.seconds(job.span[1]) - song.tempo.seconds(job.span[0])
+    compare_doc: dict[str, Any] = {}
+    if earlier is not None:
+        comp_meta = comparison(earlier, view_hash, planned.nodes, sinces, bool(noise))
+        raw_fields: dict[str, Any] = (
+            {"noiseModel": None if comp_meta["noise"] == "none" else "partial", "rawChanges": raw_changes}
+            if comp_meta["noise"] == "none" or raw_changes
+            else {}
+        )
+        compare_doc = {
+            "compare": {
+                **comp_meta,
+                "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
+                "changes": changes,
+                **raw_fields,
+            }
+        }
     result_doc = {
         "outcome": "applied",
         "verification": "file_readback",
@@ -824,17 +853,7 @@ async def report(
         "skipped": list(planned.skipped),
         **({"warnings": warnings} if warnings else {}),
         **({"noise": noise} if noise else {}),
-        **(
-            {}
-            if earlier is None
-            else {
-                "compare": {
-                    **comparison(earlier, view_hash, planned.nodes, sinces, bool(noise)),
-                    "summary": findings.verdict_counts({n: done[n] for n in sinces}, changes),
-                    "changes": changes,
-                }
-            }
-        ),
+        **compare_doc,
     }
     atomic_write_text(run / RESULT, json.dumps(result_doc))
     held.close()

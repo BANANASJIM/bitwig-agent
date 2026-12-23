@@ -208,9 +208,33 @@ public final class RoutingModuleTest {
         JsonObject result = f.call("devices.sidechain.set", p);
         assertTrue(f.adapter.writes == 1, "sidechain set reaches the adapter");
         assertEquals(p.getAsJsonObject("target"), result.getAsJsonObject("ref"), "the written component's ref");
+        JsonObject expectedSource = json("{\"kind\":\"pre_fader\",\"track\":" + HostFixture.track(B) + "}");
+        assertEquals(expectedSource, result.getAsJsonObject("source"), "applied echoes top-level source");
+        JsonObject sidechainGet = f.call("devices.sidechain.get", get);
+        assertEquals(
+                sidechainGet
+                        .getAsJsonArray("components")
+                        .get(0)
+                        .getAsJsonObject()
+                        .getAsJsonObject("source"),
+                result.getAsJsonObject("source"),
+                "top-level source matches devices.sidechain.get");
+        JsonObject matchedReq = sidechain();
+        matchedReq.remove("expect");
+        JsonObject matched = f.call("devices.sidechain.set", matchedReq);
+        assertEquals("already_matched", matched.get("outcome").getAsString());
+        assertEquals(expectedSource, matched.getAsJsonObject("source"), "already_matched echoes top-level source");
+        f.adapter.unknown = true;
+        JsonObject unknownReq = sidechain();
+        unknownReq.remove("expect");
+        unknownReq.add("source", json("{\"kind\":\"none\"}"));
+        JsonObject unknown = f.call("devices.sidechain.set", unknownReq);
+        assertEquals("unknown", unknown.get("outcome").getAsString());
+        assertFalse(unknown.has("source"), "unknown does not echo top-level source");
+        f.adapter.unknown = false;
         f.host.tracks[0].child("name").emit("Lead");
         f.call("devices.sidechain.get", get);
-        assertEquals(3, f.adapter.reads, "a device ref survives its track's rename");
+        assertEquals(4, f.adapter.reads, "a device ref survives its track's rename");
         Fixture missing = new Fixture();
         assertRpcError("target_not_found", missing.start("devices.sidechain.get", get));
         assertTrue(missing.adapter.calls == 0, "an unobserved device is refused before native access");

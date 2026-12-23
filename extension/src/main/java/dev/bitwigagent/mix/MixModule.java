@@ -1058,17 +1058,21 @@ public final class MixModule implements HostModule {
         return out;
     }
 
-    /** The tracks.list mix columns of a bank slot; null while unobserved. */
     void columns(int slot, JsonObject row) {
         State state = states[slot];
         for (int i : new int[] {VOLUME, PAN})
             row.add(FIELDS[i], Results.unit(value(state, i), text(state.meta(FIELDS[i] + "Display")), null));
         for (int i = 3; i <= 5; i++) row.add(FIELDS[i], value(state, i));
+        JsonElement offset = state.meta("sendOffset");
+        JsonObject ref = trackRefs.ref(slot);
         JsonArray sends = new JsonArray();
         for (int i = 0; i < HostLimits.SENDS; i++) {
             String prefix = "send" + i + ".";
             if (!state.meta(prefix + "exists").equals(new JsonPrimitive(true))) continue;
             JsonObject send = new JsonObject();
+            JsonElement name = state.meta(prefix + "name");
+            if (!offset.isJsonNull() && !name.isJsonNull())
+                send.add("ref", Refs.send(ref, offset.getAsInt() + i, name.getAsString()));
             for (String key : List.of("name", "display", "enabled")) send.add(key, state.meta(prefix + key));
             sends.add(send);
         }
@@ -1118,6 +1122,7 @@ public final class MixModule implements HostModule {
             if (!offset.isJsonNull() && !name.isJsonNull())
                 item.add("ref", Refs.send(ref, offset.getAsInt() + i, name.getAsString()));
             else sendsComplete = false;
+            item.add("name", name);
             item.add("value", Results.unit(state.send(prefix, "value"), text(state.meta(prefix + "display")), null));
             for (String key : List.of("enabled", "preFader")) item.add(key, state.meta(prefix + key));
             Send send = (Send) state.track.sendBank().getItemAt(i);

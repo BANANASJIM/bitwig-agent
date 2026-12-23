@@ -1352,3 +1352,63 @@ def test_cache_fingerprint_is_order_independent_and_prune_tracks_running_size(tm
     assert removed == ["20261222T000001000000Z-old1"]
     assert not (project / "20261222T000001000000Z-old1").exists()
     assert (project / "20261222T000002000000Z-old2").exists()
+
+
+def test_since_without_noise_surfaces_raw_changes_pages_them_and_skips_series_bins(tmp_path):
+    host = TreeHost(tmp_path)
+    first = run(tmp_path, host)[1]
+    second = since(tmp_path, host, first, levels={KICK["id"]: -23.0, BASS["id"]: -12.0}, limit=2)
+    compared = second["compare"]
+    assert compared["noise"] == "none"
+    assert compared["noiseModel"] is None
+    assert compared["changes"] == []
+    raw = compared["rawChanges"]
+    assert len(raw) == 2
+    assert compared["rawChangesTruncated"]["nextOffset"] == 2
+    assert all(row["noise"] is None and row["verdict"] == "unknown_noise" for row in raw)
+    assert all(not row["field"].startswith("spectrum.ltasDb") for row in raw)
+    assert abs(raw[0]["change"]) >= abs(raw[1]["change"])
+
+    full = follow(tmp_path, TreeHost(tmp_path), second["runId"], limit=200)
+    all_raw = full["compare"]["rawChanges"]
+    assert "rawChangesTruncated" not in full["compare"]
+    assert all(not row["field"].startswith("spectrum.ltasDb") for row in all_raw)
+    assert all(row["node"] != "mix" for row in all_raw)
+    kick_lufs = next(r for r in all_raw if r["node"] == "track:Kick" and r["field"] == "loudness.integratedLufs")
+    bass_lufs = next(r for r in all_raw if r["node"] == "track:Bass" and r["field"] == "loudness.integratedLufs")
+    assert kick_lufs["change"] == pytest.approx(-3.0, abs=0.1)
+    assert bass_lufs["change"] == pytest.approx(6.0, abs=0.1)
+    assert all_raw.index(bass_lufs) < all_raw.index(kick_lufs)
+
+    nodes = by_id(second)
+    assert nodes["track:Kick"]["compare"]["rawChanges"]["loudness.integratedLufs"] == pytest.approx(-3.0, abs=0.1)
+    assert "rawChanges" not in nodes["mix"]["compare"]
+
+    calibrated = run(tmp_path, host, calibrate=True)[1]
+    cal_since = since(tmp_path, host, calibrated, levels={KICK["id"]: -26.0})
+    assert "rawChanges" not in cal_since["compare"]
+    assert "noiseModel" not in cal_since["compare"]
+
+
+def test_section_contrast_excludes_ltas_bins_and_keeps_core_metrics(tmp_path):
+    _, res = run(
+        tmp_path,
+        ReturnSectionHost(tmp_path),
+        modes=["loudness", "spectrum", "stereo", "dynamics"],
+        sections=[{"name": "intro", "start": 0, "end": 4}, {"name": "drop", "start": 4, "end": 8}],
+    )
+    mix_intro = by_id(res)["mix"]["sections"]["intro"]["values"]
+    assert any(k.startswith("spectrum.ltasDb[") for k in mix_intro)
+    (contrast,) = res["sectionContrast"]
+    for node_deltas in (contrast["mix"], *contrast["nodes"].values()):
+        assert not any("ltasDb" in k or "thirdOctaveDb" in k for k in node_deltas)
+    for expected in (
+        "loudness.integratedLufs",
+        "loudness.truePeakDbtp",
+        "dynamics.crestFactorDb",
+        "spectrum.tiltDbPerOctave",
+        "stereo.sideFraction",
+        "stereo.correlation",
+        "stereo.bands[0-120].correlation",
+    ):
+        assert expected in contrast["mix"]

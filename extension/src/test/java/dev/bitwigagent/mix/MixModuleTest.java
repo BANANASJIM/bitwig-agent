@@ -51,6 +51,7 @@ public final class MixModuleTest {
         assertFalse(result.has("units") || result.has("volumeNormalized") || result.has("volumeDisplay"));
         JsonObject send = result.getAsJsonArray("sends").get(0).getAsJsonObject();
         assertEquals(Refs.send(HostFixture.track(HostFixture.A), 0, "Reverb"), send.getAsJsonObject("ref"));
+        assertEquals("Reverb", send.get("name").getAsString());
         assertEquals(.25, send.getAsJsonObject("value").get("value").getAsDouble());
         assertEquals("-18 dB", send.getAsJsonObject("value").get("display").getAsString());
         assertTrue(send.get("enabled").getAsBoolean() && !send.get("preFader").getAsBoolean());
