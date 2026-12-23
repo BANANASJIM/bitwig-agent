@@ -142,6 +142,13 @@ public final class NativeHost {
             return entry(members, key).getAsJsonObject().get("name").getAsString();
         }
 
+        /** The table's explicit null: this host is known to have no such member. A key the table lacks is not decided. */
+        boolean decidedAbsent(String key) {
+            requireAvailable();
+            JsonElement entry = members.get(key);
+            return entry != null && entry.isJsonNull();
+        }
+
         private Class<?> owner(String key) throws ClassNotFoundException {
             // Before entry(): a closed gate may never have loaded the members table.
             requireAvailable();

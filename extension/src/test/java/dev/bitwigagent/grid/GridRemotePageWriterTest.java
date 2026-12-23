@@ -883,6 +883,11 @@ public final class GridRemotePageWriterTest {
         assertTrue(
                 lock.defineFailure(TWO).reason.wire().equals("unsafe_state") && lock.calls.isEmpty(),
                 "a foreign device lock owner gates the write");
+        RemoteFixture ownerless = new RemoteFixture();
+        ownerless.context.lockHasOwner = false;
+        ownerless.context.values.put(GridParameterContext.Field.LOCK_OWNER, new Object());
+        ownerless.define(TWO);
+        assertTrue(!ownerless.calls.isEmpty(), "a host without lock owners is not gated by the lock");
         RemoteFixture uninitialized = new RemoteFixture();
         uninitialized.context.values.put(NativeReadContext.Field.INITIALIZED, false);
         assertRpcError("unsafe_state", () -> uninitialized.define(TWO));

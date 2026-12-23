@@ -72,6 +72,7 @@ public final class NativeHostTest {
                         + "\"app.singleton\":{\"owner\":\"app\",\"name\":\"q1\"},"
                         + "\"app.asyncExec\":{\"owner\":\"app\",\"name\":\"q2\"},"
                         + "\"app.isDocumentThread\":{\"owner\":\"app\",\"name\":\"q3\",\"desc\":\"()Z\"},"
+                        + "\"app.retired\":null,"
                         + "\"app.otherDescriptor\":{\"owner\":\"app\",\"name\":\"q3\",\"desc\":\"()I\"},"
                         + "\"app.none\":{\"owner\":\"app\",\"name\":\"q4\",\"desc\":\"L"
                         + app.replace('.', '/') + ";\"},"
@@ -125,6 +126,9 @@ public final class NativeHostTest {
                 assertEquals(
                         "native_unavailable",
                         assertThrows(RpcException.class, missing).reason.wire());
+            assertTrue(access.decidedAbsent("app.retired"), "an explicit null is a decided absence");
+            assertFalse(access.decidedAbsent("app.missing"), "a key the table lacks is not decided");
+            assertFalse(access.decidedAbsent("app.none"));
             NativeHost relabelled =
                     new NativeHost(host.getConstructor().newInstance(), "0.0.1", () -> {}, hosts, name -> {
                         assertEquals("names_9_9_9", name);
