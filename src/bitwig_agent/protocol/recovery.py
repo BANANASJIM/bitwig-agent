@@ -32,7 +32,7 @@ ACK_DESCRIPTION = (
     'Result {outcome:"applied", id, released}; a Grid device hold returns {outcome:"applied", recorded?, found {moduleCount, modulesBefore?, connectionCount, module?}, next, target} instead, and an inconsistent graph is readback_mismatch with the hold kept; an unknown id is stale/unknown_hold. Holds live in the extension\'s memory: reloading it clears them without settling the pending native work, except Grid device holds, which survive a reload until acked.'
 )
 JOBS_GET_DESCRIPTION = (
-    "Follow a long job (export.audio, tracks.bounce, project.saveAs) that outlived its wait: that call returned "
+    "Follow a long job (export.audio, tracks.bounce, project.save, project.saveAs) that outlived its wait: that call returned "
     '{job:{id, method, state:"running", progress}, next}, which is not an error and not unknown. jobs.get waits up to '
     "timeoutMs (default "
     + str(RENDER_DEFAULT_TIMEOUT_MS)

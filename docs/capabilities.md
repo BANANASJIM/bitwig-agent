@@ -4,12 +4,12 @@
 
 Each row is a task from the [Bitwig User Guide](https://www.bitwig.com/userguide/latest/) and the methods that do it. Call the methods as MCP tools by these names with `_` for `.` (`tracks.list` is the tool `tracks_list`), or from the shell as `bitwig-agent <group> <verb>` (`tracks.duplicate` is `bitwig-agent tracks duplicate`); each links to its reference in PROTOCOL.md.
 
-**Verified on Bitwig 6.1.10 (Linux): 93 of 123 common tasks (76%).**
+**Verified on Bitwig 6.1.10 (Linux): 94 of 123 common tasks (76%).**
 
 | Status | Common tasks |
 |---|---:|
-| ● Verified | 93 |
-| ◔ Available, not yet verified | 1 |
+| ● Verified | 94 |
+| ◔ Available, not yet verified | 0 |
 | ◑ Partial | 29 |
 | ○ Not supported | 0 |
 
@@ -32,7 +32,7 @@ Tasks marked † are less common and not counted above.
 | [Arranger clips](#arranger-clips) | 17 | 11 | 0 | 6 | 0 | `●●●●●●●●●●●●●◑◑◑◑◑◑◑` |
 | [Clip launcher](#clip-launcher) | 12 | 11 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
 | [Mix view](#mix-view) | 4 | 3 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●◑◑◑◑◑` |
-| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 18 | 1 | 8 | 0 | `●●●●●●●●●●●●●◔◑◑◑◑◑◑` |
+| [Devices, containers, modulators and plug-ins](#devices-containers-modulators-and-plug-ins) | 27 | 19 | 0 | 8 | 0 | `●●●●●●●●●●●●●●◑◑◑◑◑◑` |
 | [Automation](#automation) | 7 | 4 | 0 | 3 | 0 | `●●●●●●●●●●●◑◑◑◑◑◑◑◑◑` |
 | [Audio events](#audio-events) | 4 | 2 | 0 | 2 | 0 | `●●●●●●●●●●◑◑◑◑◑◑◑◑◑◑` |
 | [Notes](#notes) | 8 | 7 | 0 | 1 | 0 | `●●●●●●●●●●●●●●●●●●◑◑` |
@@ -159,14 +159,14 @@ Tasks marked † are less common and not counted above.
 | Put a device or sample on a drum pad | ● 6.1.10 | [`chains.insert`](../PROTOCOL.md#chainsinsert), [`devices.insert`](../PROTOCOL.md#devicesinsert) |
 | Mute, solo and mix a drum pad's chain | ● 6.1.10 · 6.1.7 · 6.1.4 | [`chains.set`](../PROTOCOL.md#chainsset) |
 | Read a device's modulators | ● 6.1.10 · 6.1.7 · 6.1.4 | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.describe`](../PROTOCOL.md#modulatorsdescribe), [`modulators.get`](../PROTOCOL.md#modulatorsget) |
-| Add and delete modulators, on Grid devices too | ◔ not yet | [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.delete`](../PROTOCOL.md#modulatorsdelete) |
+| Add and delete modulators, on Grid devices too | ● 6.1.10 | [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.delete`](../PROTOCOL.md#modulatorsdelete) |
 | Set modulator parameters | ● 6.1.10 · 6.1.7 · 6.1.4 | [`parameters.set`](../PROTOCOL.md#parametersset) |
 | Read and write a Steps modulator's step values † | ● 6.1.10 | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.get`](../PROTOCOL.md#modulatorsget), [`modulators.steps.set`](../PROTOCOL.md#modulatorsstepsset) |
 | Map a modulator to a Grid control or another modulator | ● 6.1.10 · 6.1.7 | [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
 | Map a modulator to a device parameter | ◑ 6.1.10 · 6.1.7 — The device's own parameters and those of devices inside its chains, or what one of its Remote Controls drives; Bitwig refuses other top-level devices. | [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
 | Read and set Remote Controls pages | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`parameters.set`](../PROTOCOL.md#parametersset) |
 | Create a Remote Controls page and assign its controls | ◑ 6.1.10 · 6.1.7 · 6.1.4 — A Grid device inside a chain takes only its own parameters, not its modules' parameters. | [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine), [`devices.remote.delete`](../PROTOCOL.md#devicesremotedelete) |
-| Add track and project modulators and map them † | ◑ not yet — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
+| Add track and project modulators and map them † | ◑ 6.1.10 — Map to device parameters (also inside chains), track volume and pan and the track's own modulators; not to Grid module controls or other devices' modulators. | [`modulators.list`](../PROTOCOL.md#modulatorslist), [`modulators.insert`](../PROTOCOL.md#modulatorsinsert), [`modulators.map`](../PROTOCOL.md#modulatorsmap), [`modulators.unmap`](../PROTOCOL.md#modulatorsunmap) |
 | Track and project Remote Controls pages † | ◑ 6.1.10 · 6.1.7 · 6.1.4 — Slots take device parameters and track volume or pan; Grid module controls and modulator controls cannot be slots. | [`devices.remote.get`](../PROTOCOL.md#devicesremoteget), [`devices.remote.define`](../PROTOCOL.md#devicesremotedefine), [`devices.remote.delete`](../PROTOCOL.md#devicesremotedelete) |
 | Choose a device's sidechain source | ● 6.1.10 · 6.1.7 · 6.1.4 | [`devices.sidechain.get`](../PROTOCOL.md#devicessidechainget), [`devices.sidechain.set`](../PROTOCOL.md#devicessidechainset) |
 | Insert VST2, VST3 and CLAP plug-ins | ◑ 6.1.10 — Lists Bitwig's last scan only. On Apple Silicon with Bitwig 6.1.10, VST3 and CLAP cache reads were checked. VST2 and plug-in insertion on macOS remain unverified. Windows DPI-aware caches are skipped. | [`devices.catalog`](../PROTOCOL.md#devicescatalog), [`devices.insert`](../PROTOCOL.md#devicesinsert) |

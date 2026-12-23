@@ -11,7 +11,7 @@ What each method does and refuses is in its `bitwig-agent help <method>`; what i
 | [Export in real time](#export-in-real-time) | none | `export.audio` (offline) | Hardware audio paths are not rendered | The files exist and measure as expected (`audio.analyze`) |
 | [Move a timeline clip's start](#move-a-timeline-clips-start) | none (`clips.set` `length` moves the end) | `clips.split` at the new start, then `clips.delete` the first part (transport stopped) | Later only; the part before the cut is deleted | The timeline shows the clip starting at the cut, ending where it did |
 | [Wrap automation as a clip](#wrap-automation-as-a-clip) | none | `automation.clips.insert` `{automationClip: {start, length}}` per lane | One parameter per call | The new clip's points, and the lane playing as before around it |
-| [Add zones to a multisample](#add-zones-to-a-multisample) | none (`devices.sampler.zones.set` edits existing zones) | `clips.slice` `to:"multisample"`, then `devices.sampler.zones.set` | A new track and Sampler; zones cannot be removed; not yet natively verified | The new Sampler lists one zone per slice |
+| [Add zones to a multisample](#add-zones-to-a-multisample) | none (`devices.sampler.zones.set` edits existing zones) | `clips.slice` `to:"multisample"`, then `devices.sampler.zones.set` | A new track and Sampler; zones cannot be removed; `clips.slice` `to:"multisample"` is not yet in a verification record (`devices.sampler.zones.set` is verified on 6.1.10) | The new Sampler lists one zone per slice |
 | [Read a dynamics device's gain reduction](#read-a-dynamics-devices-gain-reduction) | none (no device meter is readable) | `export.audio` of the track with the device on, `devices.set` `enabled:false`, the same export again, `devices.set` `enabled:true`, then `audio.analyze` `mode:"level"` with `reference` | Two renders; an estimate of the gain change, not the device's own meter; random note operators add noise | `deltaDb` per window, negative where the device reduces |
 | [Group tracks while the tree is incomplete](#group-tracks-while-the-tree-is-incomplete) | `tracks.group` | `tracks.routing.get`, then `tracks.routing.set` each layer's output to an existing bus track | Layers share a bus, not a folder; transport stopped | `fields.output` read back, and `tracks.routing.get` showing the bus |
 
@@ -39,7 +39,7 @@ Bitwig's Wrap as Automation Clip is not offered. `automation.clips.insert` with 
 
 ## Add zones to a multisample
 
-Zones cannot be added to or removed from an existing Sampler. `clips.slice` with `to: "multisample"` turns one audio clip into a new track with a Sampler holding one zone per slice and a note clip that plays them. Edit each zone with `devices.sampler.zones.set`; its zones do not key-track until `keyTracking: true`. `devices.sampler.get` lists the zones. This path has been used on a real Bitwig 6.1.10 but is not yet in a verification record.
+Zones cannot be added to or removed from an existing Sampler. `clips.slice` with `to: "multisample"` turns one audio clip into a new track with a Sampler holding one zone per slice and a note clip that plays them. Edit each zone with `devices.sampler.zones.set`; its zones do not key-track until `keyTracking: true`. `devices.sampler.get` lists the zones. `devices.sampler.zones.set` is verified on 6.1.10 (`docs/capabilities.md`), while `clips.slice` `to: "multisample"` has been used on a real Bitwig 6.1.10 and is not yet in a verification record.
 
 ## Read a dynamics device's gain reduction
 
