@@ -39,7 +39,7 @@ public final class ClipImport {
          * Drops the file at {@code path} into the empty slot behind {@code slot} (track UUID checked) as Bitwig's own
          * insertion with {@code stretch}'s modifier; Bitwig reads the file and fills the slot later.
          */
-        void insert(Object slot, String trackId, String path, Stretch stretch, Runnable check);
+        void insert(Object slot, String trackId, String path, Stretch stretch, Runnable check, Runnable beforeWrite);
 
         /** The audio events of the slot's clip (track UUID and clip name checked); null when it is not audio. */
         List<Event> events(Object slot, String trackId, String name, Runnable check);

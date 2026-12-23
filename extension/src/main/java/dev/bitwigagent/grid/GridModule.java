@@ -460,7 +460,7 @@ public final class GridModule implements HostModule {
                 }
                 if (canOrphan) {
                     Runnable check = () -> scheduler.check(op);
-                    JsonObject value = adapter.ackOrphanedTopology(device, check);
+                    JsonObject value = adapter.ackOrphanedTopology(device, sources.projectName(), check);
                     if (value != null) {
                         deliver(op, null, () -> {}, false, check, value);
                         return;

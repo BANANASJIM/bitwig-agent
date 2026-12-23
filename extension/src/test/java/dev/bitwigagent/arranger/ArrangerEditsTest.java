@@ -308,6 +308,29 @@ final class ArrangerEditsTest {
     }
 
     @Test
+    void cursorShiftAwayDoesNotFalselyConfirmGrooveFields() {
+        ArrangerTimeline.Clip other = timeline.add(20, 8, "Other");
+        other.shuffle = true;
+        other.accent = 0.75;
+        timeline.applyCursor = false;
+        timeline.onLocate = () -> {
+            if (timeline.cursorWrites > 0) timeline.select(List.of(other));
+        };
+        JsonObject out = f.call("clips.set", params("target", verse(), "shuffle", true, "accent", 0.75));
+        assertEquals("unknown", out.get("outcome").getAsString());
+        assertEquals("readback_mismatch", out.get("reason").getAsString());
+        JsonObject fields = out.getAsJsonObject("fields");
+        for (String key : List.of("shuffle", "accent")) {
+            JsonObject field = fields.getAsJsonObject(key);
+            assertEquals("unknown", field.get("outcome").getAsString());
+            assertFalse(field.has("observed"));
+        }
+        assertFalse(verse.shuffle);
+        assertEquals(0.5, verse.accent);
+        assertFalse(f.services.holds.list().isEmpty());
+    }
+
+    @Test
     void anExpectOnTheTimingAloneIsComparedBeforeAnythingIsSelected() {
         assertRpcError(
                 "target_changed",

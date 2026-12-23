@@ -525,7 +525,7 @@ public final class GridInsertionWriter {
     private final class Lifetime implements GridInsertionBridge.Callback {
         final String owner;
         final DeviceSources.Source source;
-        final String device;
+        final String device, project;
         final Request request;
         final GridSnapshotReader.NativeTarget target;
         final Layout before;
@@ -552,6 +552,7 @@ public final class GridInsertionWriter {
             this.owner = owner;
             this.source = source;
             this.device = GridTopologyQuarantine.device(target.ownership.trackId, target.graph);
+            this.project = source.projectName();
             this.request = request;
             this.target = target;
             this.before = before;
@@ -701,6 +702,7 @@ public final class GridInsertionWriter {
         private JsonObject detail(Throwable error) {
             JsonObject d = new JsonObject();
             d.addProperty("operation", request.operation());
+            if (project != null) d.addProperty(GridTopologyQuarantine.PROJECT, project);
             d.addProperty("typeId", request.typeId.toString());
             if (request.file != null) d.addProperty("file", request.file);
             if (request.replacing != null) d.addProperty("replacedModuleId", request.replacing.toString());

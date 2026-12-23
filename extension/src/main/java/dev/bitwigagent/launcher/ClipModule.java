@@ -717,10 +717,10 @@ public final class ClipModule implements HostModule {
             if (target.slot.api.hasContent().get())
                 throw Errors.notApplied(Reason.TARGET_EXISTS, "Import only accepts an observed empty slot.");
             long before = target.slot.contentVersion;
-            op.markDispatched();
-            state.beginMutation(target, "clips.import");
             Runnable observe = () -> observeImport(op, target, before, access, stretch != null);
             if (stretch == null) {
+                op.markDispatched();
+                state.beginMutation(target, "clips.import");
                 insertion.insertFile(path.toString());
                 observe.run();
             } else {
@@ -729,7 +729,11 @@ public final class ClipModule implements HostModule {
                         op,
                         access::execute,
                         () -> {
-                            access.insert(target.slot.api, target.id(), path.toString(), stretch, check);
+                            access.insert(target.slot.api, target.id(), path.toString(), stretch, check, () -> {
+                                check.run();
+                                op.markDispatched();
+                                state.beginMutation(target, "clips.import");
+                            });
                             return null;
                         },
                         ignored -> observe.run());
@@ -823,6 +827,7 @@ public final class ClipModule implements HostModule {
         state.targets.enterSlot(op, ref, false, at -> {
             LauncherState.Target target = state.target(at);
             LauncherState.ready(target.slot);
+            state.requireResolved(target.id(), target.scene());
             state.guard(op, target);
             transportSafety.requireObserved();
             if (!target.track.arm().get())
@@ -1537,6 +1542,7 @@ public final class ClipModule implements HostModule {
         JsonObject ref = refs.get(i).getAsJsonObject();
         HostOperation child = new HostOperation(op.deadline);
         child.result.whenComplete((result, error) -> {
+            state.selection.handOff(op);
             if (child.dispatched()) op.markDispatched();
             JsonObject entry = error == null ? result : Errors.entryResult(error);
             if (batch.record(entry)) transformNext(op, refs, i + 1, batch, command, restore);

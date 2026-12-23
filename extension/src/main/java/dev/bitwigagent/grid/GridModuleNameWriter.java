@@ -79,7 +79,7 @@ public final class GridModuleNameWriter {
         quarantine.requireAvailable(device);
         if (changed) {
             dispatch.run();
-            quarantine.invoke(device, mutation);
+            quarantine.invoke(device, source.projectName(), mutation);
         }
         // Native setter return is not an acknowledged edit, UI Undo group, or DSP commit.
         nativeWriter.execute(() -> {

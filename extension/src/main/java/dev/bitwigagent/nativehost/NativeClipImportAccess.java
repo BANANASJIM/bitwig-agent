@@ -61,11 +61,18 @@ final class NativeClipImportAccess implements ClipImport.Access {
     }
 
     @Override
-    public void insert(Object slot, String trackId, String path, ClipImport.Stretch stretch, Runnable check) {
+    public void insert(
+            Object slot,
+            String trackId,
+            String path,
+            ClipImport.Stretch stretch,
+            Runnable check,
+            Runnable beforeWrite) {
         NativeLauncherClip.Bound bound = clips.launcher().empty(slot, trackId, check);
         Object target = a.construct(point, bound.slot, null);
         Object chosen = a.invoke(with, a.invoke(with, none, copy, true), modifiers.get(stretch), true);
         bound.guard();
+        beforeWrite.run();
         // false: no native task; the caller's readback of the slot still decides.
         a.invoke(insertFile, target, new File(path), chosen, null);
     }

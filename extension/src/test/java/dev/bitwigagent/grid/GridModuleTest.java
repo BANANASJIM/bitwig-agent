@@ -1323,7 +1323,7 @@ public final class GridModuleTest {
         String orphanKey = HostFixture.A + "/abc";
         malformed.setProperty(GridTopologyQuarantine.DEVICE_PREFIX + orphanKey, "not-json");
         GridTopologyQuarantine malformedGuard = new GridTopologyQuarantine(malformed);
-        JsonObject clearedMalformed = malformedGuard.ackOrphaned(orphanKey);
+        JsonObject clearedMalformed = malformedGuard.ackOrphaned(orphanKey, "Fixture");
         assertEquals("orphaned", clearedMalformed.get("released").getAsString());
         assertFalse(clearedMalformed.has("recorded"));
 
@@ -1335,7 +1335,38 @@ public final class GridModuleTest {
         };
         throwing.setProperty(GridTopologyQuarantine.DEVICE_PREFIX + orphanKey, "{}");
         GridTopologyQuarantine throwingGuard = new GridTopologyQuarantine(throwing);
-        assertRpcError("native_unavailable", () -> throwingGuard.ackOrphaned(orphanKey));
+        assertRpcError("native_unavailable", () -> throwingGuard.ackOrphaned(orphanKey, "Fixture"));
+    }
+
+    @Test
+    void ackOrphanedRefusesWhenCurrentProjectDiffersFromQuarantinedProject() {
+        Fixture f = new Fixture();
+        quarantineSettlementMismatch(f);
+        String holdId = GridTopologyQuarantine.holdId(HostFixture.A + "/" + graphKey(f));
+        f.host.application.child("projectName").emit("Other Project");
+        f.host.removeTrack(0, 1);
+        AckModule ack = f.host.services.ack(f.module);
+        JsonObject id = new JsonObject();
+        id.addProperty("id", holdId);
+        HostOperation wrongProject = f.host.submit(ack, "ack", id);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        RpcException refused = assertRpcError("unknown_hold", wrongProject);
+        assertTrue(refused.next.contains("Fixture"));
+        assertTrue(f.adapter.insertion.guard.quarantined());
+        assertRpcError(
+                "unknown_hold",
+                () -> f.adapter.insertion.guard.ackOrphaned(GridInsertionWriterTest.device(f.adapter.insertion), null));
+        f.host.application.child("projectName").emit("Fixture");
+        HostOperation rightProject = f.host.submit(ack, "ack", id);
+        f.host.next();
+        f.adapter.next();
+        f.host.next();
+        JsonObject cleared = rightProject.result.join();
+        assertEquals("applied", cleared.get("outcome").getAsString());
+        assertEquals("orphaned", cleared.get("released").getAsString());
+        assertFalse(f.adapter.insertion.guard.quarantined());
     }
 
     private static void quarantineSettlementMismatch(Fixture f) {
@@ -2017,10 +2048,10 @@ public final class GridModuleTest {
         }
 
         @Override
-        public JsonObject ackOrphanedTopology(String device, Runnable check) {
+        public JsonObject ackOrphanedTopology(String device, String projectName, Runnable check) {
             check.run();
             String nativeDevice = GridInsertionWriterTest.TRACK + device.substring(device.indexOf('/'));
-            return insertion.guard.ackOrphaned(nativeDevice);
+            return insertion.guard.ackOrphaned(nativeDevice, projectName);
         }
 
         @Override

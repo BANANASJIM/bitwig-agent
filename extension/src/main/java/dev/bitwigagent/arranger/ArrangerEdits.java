@@ -512,7 +512,7 @@ public final class ArrangerEdits {
             Function<JsonObject, JsonObject> matched) {
         long until = scheduler.deadlineUntil(step) - RESTORE_NANOS;
         scheduler.afterNative(step, access::execute, () -> access.locate(s.track, ref, s.check), located -> {
-            JsonObject now = grooved(located);
+            JsonObject now = follows(s.id, located) ? grooved(located) : located;
             if (matches(p, now)) step.result.complete(matched.apply(now));
             else if (scheduler.expired(until)) step.result.complete(unmatched(s, p, now));
             else scheduler.schedule(step, () -> awaitRow(step, s, ref, access, p, matched), Scheduler.POLL_MS);
@@ -576,6 +576,7 @@ public final class ArrangerEdits {
     }
 
     private static boolean matches(String key, JsonElement requested, JsonObject row) {
+        if (!row.has(key)) return false;
         if (key.equals("loopEnabled") || key.equals("shuffle"))
             return requested.getAsBoolean() == row.get(key).getAsBoolean();
         if (key.equals("accent")) return ValueMatch.NORMALIZED.matches(requested, row.get(key));

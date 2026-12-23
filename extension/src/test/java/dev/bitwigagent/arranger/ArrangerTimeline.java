@@ -89,6 +89,8 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public Double quantizeSensitivity;
     /** Runs as a clip is selected alone, with that clip. */
     public java.util.function.Consumer<Clip> onSelect = clip -> {};
+
+    public Runnable onLocate = () -> {};
     /** Runs at each cut of a split, with its beat. */
     public java.util.function.DoubleConsumer onCut = at -> {};
     /** Whether Bitwig's Reverse lands, and how often it ran. */
@@ -358,6 +360,7 @@ public final class ArrangerTimeline implements ArrangerEdits.Access {
     public JsonObject locate(Object trackProxy, JsonObject ref, Runnable check) {
         check.run();
         reads++;
+        onLocate.run();
         return row(find(ref));
     }
 
