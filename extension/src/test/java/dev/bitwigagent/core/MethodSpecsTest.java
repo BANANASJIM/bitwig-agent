@@ -36,8 +36,14 @@ public final class MethodSpecsTest {
     }
 
     public static JsonObject method(boolean host, boolean readOnly, String requires, int def, int max) {
-        return JsonParser.parseString("{\"host\":" + host + ",\"readOnly\":" + readOnly + ",\"requires\":[" + requires
-                        + "],\"defaultTimeoutMs\":" + def + ",\"maxTimeoutMs\":" + max
+        return method(host, readOnly, false, requires, def, max);
+    }
+
+    public static JsonObject method(
+            boolean host, boolean readOnly, boolean trackParents, String requires, int def, int max) {
+        return JsonParser.parseString("{\"host\":" + host + ",\"readOnly\":" + readOnly + ",\"trackParents\":"
+                        + trackParents + ",\"requires\":[" + requires + "],\"defaultTimeoutMs\":" + def
+                        + ",\"maxTimeoutMs\":" + max
                         + ",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"timeoutMs\":{\"type\":\"integer\",\"minimum\":100,\"maximum\":"
                         + max + ",\"default\":" + def + "}},\"additionalProperties\":false}}")
                 .getAsJsonObject();
@@ -93,6 +99,16 @@ public final class MethodSpecsTest {
                         && specs.get("project.saveAs").defaultTimeoutMs == 30000
                         && specs.get("status").defaultTimeoutMs == 5000,
                 "defaults come from the spec");
+        assertEquals(
+                Set.of(
+                        "tracks.list",
+                        "tracks.insert",
+                        "tracks.group",
+                        "tracks.delete",
+                        "tracks.duplicate",
+                        "tracks.ungroup"),
+                where(specs, s -> s.trackParents),
+                "track tree methods declare trackParents");
         assertTrue(
                 !specs.contains("grid.apply") && !specs.contains("audio.capture"), "client-side methods are not host");
         assertThrows(IllegalArgumentException.class, () -> specs.get("unknown.method"));
@@ -111,6 +127,12 @@ public final class MethodSpecsTest {
         JsonObject text = one("a", method(true, true, "", 5000, 10000));
         text.getAsJsonObject("methods").getAsJsonObject("a").addProperty("readOnly", "true");
         malformed(text.toString(), "string flag");
+        JsonObject noTrackParents = one("a", method(true, true, "", 5000, 10000));
+        noTrackParents.getAsJsonObject("methods").getAsJsonObject("a").remove("trackParents");
+        malformed(noTrackParents.toString(), "missing trackParents");
+        JsonObject badTrackParents = one("a", method(true, true, "", 5000, 10000));
+        badTrackParents.getAsJsonObject("methods").getAsJsonObject("a").addProperty("trackParents", "true");
+        malformed(badTrackParents.toString(), "string trackParents");
         JsonObject fraction = one("a", method(true, true, "", 5000, 10000));
         fraction.getAsJsonObject("methods").getAsJsonObject("a").addProperty("maxTimeoutMs", 10000.5);
         malformed(fraction.toString(), "fractional timeout");
@@ -129,9 +151,9 @@ public final class MethodSpecsTest {
         JsonObject emptyWindow = one("a", method(true, true, "", 5000, 10000));
         emptyWindow.getAsJsonObject("limits").addProperty("trackWindow", 0);
         malformed(emptyWindow.toString(), "empty track window");
-        assertTrue(
-                parse(one("a", method(true, true, "\"engine\"", 5000, 10000))).get("a").engineRequired,
-                "minimal bundle");
+        MethodSpecs.Spec minimal = parse(one("a", method(true, true, true, "\"engine\"", 5000, 10000)))
+                .get("a");
+        assertTrue(minimal.engineRequired && minimal.trackParents, "minimal bundle");
     }
 
     @Test

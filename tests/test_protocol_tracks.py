@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from bitwig_agent.protocol import TOOLS, validate_call
+from bitwig_agent.protocol import TOOLS, export_bundle, validate_call
 from bitwig_agent.protocol.annotations import ADD, resolve
 from bitwig_agent.protocol.limits import DEFAULT_TIMEOUT_MS, LONG_DEFAULT_TIMEOUT_MS, LONG_TIMEOUT_MS
 from bitwig_agent.protocol.tracks import METERS_DEFAULT_WINDOW_MS, MetersGetArgs
@@ -230,3 +230,21 @@ def test_group_expanded_and_file_track_insert_timeout():
     )
     with pytest.raises(ValidationError):
         validate_call("tracks.insert", {"file": "/samples/Kick.wav", "timeoutMs": LONG_TIMEOUT_MS + 1})
+
+
+def test_track_tree_methods_declare_and_export_track_parents():
+    expected = {
+        "tracks.list",
+        "tracks.insert",
+        "tracks.group",
+        "tracks.delete",
+        "tracks.duplicate",
+        "tracks.ungroup",
+    }
+    methods = export_bundle()["methods"]
+    assert {name for name, spec in TOOLS.items() if spec.track_parents} == expected
+    assert {name for name, entry in methods.items() if entry["trackParents"]} == expected
+    for name, spec in TOOLS.items():
+        assert methods[name]["trackParents"] is spec.track_parents
+        if spec.track_parents:
+            assert spec.host

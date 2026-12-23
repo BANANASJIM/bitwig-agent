@@ -329,7 +329,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
                                 dialogs.admit(operation, () -> module.dispatch(operation, method, copy));
                             else module.dispatch(operation, method, copy);
                         };
-                        if (TrackParents.reads(method)) trackParents.refresh(operation, run);
+                        if (spec.trackParents) trackParents.refresh(operation, run);
                         else run.run();
                     },
                     0);
@@ -350,7 +350,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
             step.safetyAtEnqueue = transportSafety.observation();
             preflight(method, step);
             Runnable run = () -> modules.get(method).dispatch(step, method, copy);
-            if (TrackParents.reads(method)) trackParents.refresh(step, run);
+            if (specs.get(method).trackParents) trackParents.refresh(step, run);
             else run.run();
         } catch (RuntimeException | Error error) {
             step.fail(error);

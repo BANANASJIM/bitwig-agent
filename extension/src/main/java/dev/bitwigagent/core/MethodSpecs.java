@@ -30,7 +30,7 @@ public final class MethodSpecs {
     }
 
     public static final class Spec {
-        public final boolean readOnly, projectWrite, engineRequired;
+        public final boolean readOnly, trackParents, projectWrite, engineRequired;
         public final Transport transport;
         public final int defaultTimeoutMs, maxTimeoutMs;
         public final SchemaValidator params, timeout;
@@ -39,6 +39,7 @@ public final class MethodSpecs {
 
         private Spec(
                 boolean readOnly,
+                boolean trackParents,
                 Set<String> requires,
                 int defaultTimeoutMs,
                 int maxTimeoutMs,
@@ -47,6 +48,7 @@ public final class MethodSpecs {
                 String inspect) {
             this.inspect = inspect;
             this.readOnly = readOnly;
+            this.trackParents = trackParents;
             this.projectWrite = requires.contains("projectReady");
             this.engineRequired = requires.contains("engine");
             this.transport = requires.contains("stopped")
@@ -276,6 +278,7 @@ public final class MethodSpecs {
         JsonElement inspect = method.get("inspect");
         return new Spec(
                 flag(method, "readOnly"),
+                flag(method, "trackParents"),
                 requires,
                 def,
                 max,
