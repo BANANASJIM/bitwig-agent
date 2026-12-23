@@ -428,13 +428,18 @@ public final class RpcServerTest {
     @Test
     void queuedDeadline() throws Exception {
         CountDownLatch entered = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
         AtomicInteger calls = new AtomicInteger();
-        CompletableFuture<JsonObject> hold = new CompletableFuture<>();
         List<Socket> occupying = new ArrayList<>();
         try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
             calls.incrementAndGet();
             entered.countDown();
-            return hold;
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return CompletableFuture.completedFuture(ok());
         })) {
             server.start();
             for (int i = 0; i < 4; i++) {
@@ -448,13 +453,14 @@ public final class RpcServerTest {
                 queued.getOutputStream()
                         .write(request("expired-in-queue", "{}", "100").getBytes(StandardCharsets.UTF_8));
                 queued.getOutputStream().flush();
-                Thread.sleep(250); // Deliberately exceed the queued request's declared budget.
-                hold.complete(ok());
+                Thread.sleep(250);
+                release.countDown();
                 error(read(queued), "deadline");
                 assertTrue(calls.get() == 4, "Expired queued request never invokes handler");
             }
             for (Socket socket : occupying) assertTrue(read(socket).has("result"), "Occupying request completes");
         } finally {
+            release.countDown();
             for (Socket socket : occupying) socket.close();
         }
     }
@@ -467,25 +473,104 @@ public final class RpcServerTest {
             return CompletableFuture.completedFuture(result);
         })) {
             server.start();
-            error(call(server, request("large", "{}", null)), "internal");
-            unknown(call(server, request("large-write", "{}", null).replace("status", "ack")), "internal");
+            JsonObject readResponse = call(server, request("large", "{}", null));
+            error(readResponse, "out_of_bounds");
+            String readMessage =
+                    readResponse.getAsJsonObject("error").get("message").getAsString();
+            assertFalse(
+                    readMessage.toLowerCase(Locale.ROOT).contains("write"),
+                    "Read error must not emit write warning: " + readMessage);
+            JsonObject writeResponse =
+                    call(server, request("large-write", "{}", null).replace("status", "ack"));
+            unknown(writeResponse, "out_of_bounds");
+            assertEquals(
+                    "status",
+                    writeResponse.getAsJsonObject("result").get("next").getAsString());
+        }
+    }
+
+    @Test
+    void internalFailuresStayFailClosed() throws Exception {
+        try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
+            if (method.equals("jobs.get")) return CompletableFuture.completedFuture(null);
+            if (method.equals("transport.get")) return null;
+            if (method.equals("tracks.list"))
+                return CompletableFuture.completedFuture(ok()).thenApply(result -> {
+                    throw Errors.notApplied(Reason.TARGET_CHANGED, "Wrapped");
+                });
+            CompletableFuture<JsonObject> failure = new CompletableFuture<>();
+            failure.completeExceptionally(new RuntimeException("boom"));
+            return failure;
+        })) {
+            server.start();
+            error(call(server, request("boom-read", "{}", null)), "internal");
+            unknown(call(server, request("boom-write", "{}", null).replace("status", "ack")), "internal");
+            error(call(server, request("null-result", "{}", null).replace("status", "jobs.get")), "internal");
+            error(call(server, request("null-future", "{}", null).replace("status", "transport.get")), "internal");
+            error(call(server, request("wrapped", "{}", null).replace("status", "tracks.list")), "target_changed");
+        }
+    }
+
+    @Test
+    void slowRequestsDoNotStallFastReads() throws Exception {
+        int slowCount = 6;
+        CountDownLatch slowEntered = new CountDownLatch(slowCount);
+        List<CompletableFuture<JsonObject>> slowFutures = new CopyOnWriteArrayList<>();
+        List<Socket> slowSockets = new ArrayList<>();
+        try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
+            if (method.equals("export.audio")) {
+                CompletableFuture<JsonObject> pending = new CompletableFuture<>();
+                slowFutures.add(pending);
+                slowEntered.countDown();
+                return pending;
+            }
+            return CompletableFuture.completedFuture(ok());
+        })) {
+            server.start();
+            for (int i = 0; i < slowCount; i++) {
+                Socket socket = connect(server);
+                slowSockets.add(socket);
+                socket.getOutputStream()
+                        .write(request("slow-" + i, "{}", "10000")
+                                .replace("status", "export.audio")
+                                .getBytes(StandardCharsets.UTF_8));
+                socket.getOutputStream().flush();
+            }
+            assertTrue(slowEntered.await(2, TimeUnit.SECONDS), "All slow requests dispatched concurrently");
+            long start = System.nanoTime();
+            JsonObject fastStatus = call(server, request("fast-status", "{}", "1000"));
+            JsonObject fastJobs =
+                    call(server, request("fast-jobs", "{}", "1000").replace("status", "jobs.get"));
+            JsonObject fastAck = call(server, request("fast-ack", "{}", "1000").replace("status", "ack"));
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2), "Fast requests did not stall");
+            assertTrue(fastStatus.has("result") && fastJobs.has("result") && fastAck.has("result"));
+            for (CompletableFuture<JsonObject> pending : slowFutures) pending.complete(ok());
+            for (Socket socket : slowSockets) {
+                assertTrue(read(socket).has("result"), "Slow request receives its response");
+                assertEquals(-1, socket.getInputStream().read(), "Connection closes after async reply");
+            }
+        } finally {
+            for (Socket socket : slowSockets) socket.close();
         }
     }
 
     @Test
     void overloadAndClose() throws Exception {
         AtomicInteger calls = new AtomicInteger();
-        CountDownLatch four = new CountDownLatch(4);
+        CountDownLatch admitted = new CountDownLatch(RpcServer.MAX_IN_FLIGHT);
+        List<CompletableFuture<JsonObject>> held = new CopyOnWriteArrayList<>();
         RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
             calls.incrementAndGet();
-            four.countDown();
-            return new CompletableFuture<>();
+            CompletableFuture<JsonObject> pending = new CompletableFuture<>();
+            held.add(pending);
+            admitted.countDown();
+            return pending;
         });
         List<Socket> sockets = new ArrayList<>();
         server.start();
         int port = server.getPort();
         try {
-            for (int i = 0; i < 20; i++) {
+            for (int i = 0; i < RpcServer.MAX_IN_FLIGHT + 8; i++) {
                 try {
                     Socket socket = connect(server);
                     sockets.add(socket);
@@ -494,25 +579,71 @@ public final class RpcServerTest {
                 } catch (IOException ignored) {
                 }
             }
-            assertTrue(four.await(2, TimeUnit.SECONDS), "Four workers dispatched");
-            assertTrue(calls.get() == 4, "Network dispatch concurrency bounded to four");
+            assertTrue(admitted.await(2, TimeUnit.SECONDS), "In-flight capacity admitted");
+            assertEquals(RpcServer.MAX_IN_FLIGHT, calls.get(), "In-flight concurrency bounded");
             server.close();
             server.close();
+            for (CompletableFuture<JsonObject> pending : held) pending.complete(ok());
             for (Socket socket : sockets) {
                 try {
                     assertTrue(socket.getInputStream().read() == -1, "Close releases active/queued peers");
                 } catch (SocketException ignored) {
-                    // a reset also proves the peer was released
                 }
             }
             try {
                 new Socket("127.0.0.1", port).close();
                 throw new AssertionError("Listener remained open");
             } catch (ConnectException expected) {
-                // the listener is closed
             }
         } finally {
             server.close();
+            for (Socket socket : sockets) socket.close();
+        }
+    }
+
+    @Test
+    void workerQueueOverloadClosesExcessBeforeDispatch() throws Exception {
+        CountDownLatch workersBusy = new CountDownLatch(4);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Socket> sockets = new ArrayList<>();
+        try (RpcServer server = new RpcServer(0, SPECS, (method, params, until) -> {
+            workersBusy.countDown();
+            try {
+                release.await(2, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return CompletableFuture.completedFuture(ok());
+        })) {
+            server.start();
+            for (int i = 0; i < 4; i++) {
+                Socket socket = connect(server);
+                sockets.add(socket);
+                socket.getOutputStream()
+                        .write(request("hold-" + i, "{}", "10000").getBytes(StandardCharsets.UTF_8));
+            }
+            assertTrue(workersBusy.await(2, TimeUnit.SECONDS), "All four workers occupied");
+            for (int i = 0; i < 12; i++) {
+                try {
+                    Socket socket = connect(server);
+                    sockets.add(socket);
+                    socket.getOutputStream()
+                            .write(request("burst-" + i, "{}", "10000").getBytes(StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                }
+            }
+            release.countDown();
+            int rejected = 0;
+            for (Socket socket : sockets) {
+                try {
+                    read(socket);
+                } catch (IOException e) {
+                    rejected++;
+                }
+            }
+            assertTrue(rejected >= 1, "Excess connections beyond worker queue are rejected");
+        } finally {
+            release.countDown();
             for (Socket socket : sockets) socket.close();
         }
     }
