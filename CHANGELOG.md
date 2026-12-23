@@ -6,6 +6,10 @@ The Python package and the Java extension are released as a matched pair: update
 
 ## [Unreleased]
 
+### Fixed
+
+- The extension loads on a Java runtime without the `java.desktop` module, which Bitwig Studio 6.2 bundles (Beta 3 checked); before, the controller crashed on start with `NoClassDefFoundError: javax/sound/midi/InvalidMidiDataException`.
+
 ## [0.10.0] - 2026-12-22
 
 ### Added

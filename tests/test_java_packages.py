@@ -47,6 +47,14 @@ def test_root_package_is_composition_and_each_host_has_only_its_loader_class():
         assert [path.name for path in version.iterdir()] == [loader + ".java"]
 
 
+def test_the_extension_needs_no_java_desktop():
+    """Bitwig 6.2 bundles a Java runtime without java.desktop; one class from it keeps the whole extension from loading."""
+    desktop = re.compile(r"\b(?:java\.(?:awt|beans|applet)|javax\.(?:sound|swing|imageio|print|accessibility))\.")
+    assert not [
+        name(path) for path in sources() if re.search(rf"^import (?:static )?{desktop.pattern}", text(path), re.M)
+    ]
+
+
 def test_only_nativehost_reflects_into_the_host():
     binding = [name(path) for path in sources() if package(path) != "nativehost" and NATIVE.search(text(path))]
     assert not binding
