@@ -117,14 +117,21 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         SelectionLease selection = new SelectionLease();
         Holds holds = new Holds();
         LauncherStructureLock lock = new LauncherStructureLock(selection, holds);
-        RemoteModule remotes = new RemoteModule(host, scheduler, window, sources, transportSafety);
+        GridModule grid = new GridModule(scheduler, sources, transportSafety, natives.grid());
+        RemoteModule remotes = new RemoteModule(
+                host,
+                scheduler,
+                window,
+                sources,
+                transportSafety,
+                new NativeRemoteValues(natives.remotePages(), chains),
+                grid);
         ModulatorEditModule modulatorEdits =
                 new ModulatorEditModule(scheduler, sources, transportSafety, natives.modulatorEdits());
         ParameterModule parameters = new ParameterModule(
                 scheduler, sources, chains, trackRefs, window, transportSafety, remotes, modulatorEdits);
         register(parameters);
         ParameterResolver parameterResolver = new ParameterResolver(sources, trackRefs, window, parameters, remotes);
-        remotes.nativeValues = new NativeRemoteValues(natives.remotePages(), chains);
         register(remotes);
         String jobSession = JobsModule.newSession();
         ProjectModule projectModule =
@@ -265,9 +272,7 @@ public final class HostBridge implements RpcServer.Handler, AutoCloseable {
         register(render);
         register(new ProjectReadModule(scheduler, this::read, notes::readArranger));
         register(new ContextModule(scheduler, window, projectState, transportSafety, transportModule, mix, launcher));
-        GridModule grid = new GridModule(scheduler, sources, transportSafety, natives.grid());
         register(grid);
-        remotes.nativePages = grid;
         register(new ModulatorModule(scheduler, sources, natives.modulators(), modulatorEdits));
         register(modulatorEdits);
         register(new AckModule(holds, grid));

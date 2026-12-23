@@ -313,6 +313,10 @@ public final class TestServices {
         return new RemoteModule(host, scheduler, window, sources, transportSafety);
     }
 
+    public RemoteModule remote(RemoteModule.NativeValues nativeValues, HostModule nativePages) {
+        return new RemoteModule(host, scheduler, window, sources, transportSafety, nativeValues, nativePages);
+    }
+
     public AckModule ack(GridModule grid) {
         return new AckModule(holds, grid);
     }

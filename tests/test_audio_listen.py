@@ -1,6 +1,9 @@
 """audio.excerpt and audio.ab on synthetic signals with known bars and gains (no Bitwig)."""
 
+import errno
 import json
+import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -407,3 +410,66 @@ def test_ab_unlinks_staged_wav_when_manifest_staging_fails(tmp_path, monkeypatch
     assert not out.exists()
     assert not out.with_suffix(".json").exists()
     assert [p.name for p in tmp_path.iterdir() if p.name.endswith(".part")] == []
+
+
+def _fail_link(monkeypatch, code, message):
+    def broken(src, dst):
+        raise OSError(code, message, src, None, dst)
+
+    monkeypatch.setattr(os, "link", broken)
+
+
+def test_place_falls_back_to_exclusive_copy_when_hard_links_are_unsupported(tmp_path, monkeypatch):
+    _fail_link(monkeypatch, errno.ENOTSUP, "Operation not supported")
+    staged, target = tmp_path / ".out.wav.part", tmp_path / "out.wav"
+    staged.write_bytes(b"RIFFdata")
+    listen._place(staged, target, overwrite=False)
+    assert target.read_bytes() == b"RIFFdata"
+    assert not staged.exists()
+
+    result = call(
+        "audio.excerpt",
+        path=burst_file(tmp_path / "in.wav"),
+        startSeconds=4,
+        endSeconds=6,
+        outPath=str(tmp_path / "ex.wav"),
+    )
+    assert listen.check_wav(Path(result["path"]), BAR, 2, RATE) is None
+
+
+def test_place_fallback_refuses_existing_target_and_keeps_it_intact(tmp_path, monkeypatch):
+    _fail_link(monkeypatch, errno.ENOTSUP, "Operation not supported")
+    staged, target = tmp_path / ".out.wav.part", tmp_path / "out.wav"
+    staged.write_bytes(b"new-bytes")
+    target.write_bytes(b"existing-bytes")
+    with pytest.raises(BridgeError) as error:
+        listen._place(staged, target, overwrite=False)
+    assert error.value.error["reason"] == "target_exists"
+    assert target.read_bytes() == b"existing-bytes"
+    assert not staged.exists()
+
+
+def test_place_fallback_unlinks_partial_target_and_staged_on_copy_failure(tmp_path, monkeypatch):
+    _fail_link(monkeypatch, errno.ENOTSUP, "Operation not supported")
+
+    def fail_copy(src, dst):
+        dst.write(b"partial")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copyfileobj", fail_copy)
+    staged, target = tmp_path / ".out.wav.part", tmp_path / "out.wav"
+    staged.write_bytes(b"full-bytes")
+    with pytest.raises(OSError, match="No space left on device"):
+        listen._place(staged, target, overwrite=False)
+    assert not target.exists()
+    assert not staged.exists()
+
+
+def test_place_propagates_unrelated_link_oserror(tmp_path, monkeypatch):
+    _fail_link(monkeypatch, errno.EACCES, "Permission denied")
+    staged, target = tmp_path / ".out.wav.part", tmp_path / "out.wav"
+    staged.write_bytes(b"bytes")
+    with pytest.raises(OSError, match="Permission denied"):
+        listen._place(staged, target, overwrite=False)
+    assert not target.exists()
+    assert not staged.exists()

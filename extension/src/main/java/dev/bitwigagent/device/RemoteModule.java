@@ -38,13 +38,10 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
     private final TransportSafety transportSafety;
     private final Remote[][] sources = new Remote[HostLimits.TRACKS][HostLimits.DEVICES];
     private final Map<DeviceSources.Source, Remote> remoteSources = new IdentityHashMap<>();
-    /** How a write that finds its cache not fresh learns what the control holds; null when there is no native model. */
-    public NativeValues nativeValues;
-    /** Where a Track Controls target or a device inside a chain goes: its pages are read natively, with the page edits. */
-    public HostModule nativePages;
+    private final NativeValues nativeValues;
+    private final HostModule nativePages;
 
-    /** Reads a control's value from the native model on the document thread. */
-    interface NativeValues {
+    public interface NativeValues {
         /**
          * The value the control of {@code slot} on the page now shown at {@code page} (named {@code pageName} of
          * {@code pageCount} pages) holds, or null when the model cannot say; a binding that is unavailable is also
@@ -67,11 +64,24 @@ public final class RemoteModule implements HostModule, ParameterResolver.RemoteP
             TrackWindow window,
             DeviceSources deviceSources,
             TransportSafety transportSafety) {
+        this(host, scheduler, window, deviceSources, transportSafety, null, null);
+    }
+
+    public RemoteModule(
+            ControllerHost host,
+            Scheduler scheduler,
+            TrackWindow window,
+            DeviceSources deviceSources,
+            TransportSafety transportSafety,
+            NativeValues nativeValues,
+            HostModule nativePages) {
         this.host = host;
         this.scheduler = scheduler;
         this.window = window;
         this.deviceSources = deviceSources;
         this.transportSafety = transportSafety;
+        this.nativeValues = nativeValues;
+        this.nativePages = nativePages;
         for (int t = 0; t < HostLimits.TRACKS; t++) {
             for (int d = 0; d < HostLimits.DEVICES; d++) {
                 Remote source = new Remote(deviceSources.roots[t][d]);

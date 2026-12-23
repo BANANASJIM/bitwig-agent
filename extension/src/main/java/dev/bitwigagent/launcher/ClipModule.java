@@ -1591,10 +1591,10 @@ public final class ClipModule implements HostModule {
      * Onset cells of the window, every channel, as (channel*steps+x)*128+pitch -> {velocity, duration}; the same
      * bounded read as notes.get. Bitwig's transpose, quantize and duplicate content act on every channel.
      */
-    private Map<Integer, double[]> onsets(NoteGrid.Window w) {
+    private Map<Integer, double[]> onsets(NoteGrid.Window w, int steps) {
         Map<Integer, double[]> cells = new TreeMap<>();
         for (int c = 0; c < 16; c++)
-            for (int x = 0; x < w.steps; x++)
+            for (int x = 0; x < steps; x++)
                 for (int pitch = w.pitch; pitch < w.pitch + w.pitches; pitch++) {
                     NoteStep note = state.clip.getStep(c, x, pitch);
                     if (note == null || note.state() == null)
@@ -1605,6 +1605,11 @@ public final class ClipModule implements HostModule {
                                 new double[] {Note.midi(note.velocity()), note.duration()});
                 }
         return cells;
+    }
+
+    private static int insideLoopSteps(NoteGrid.Window w, double loopEnd) {
+        int full = (int) Math.floor(loopEnd / w.size + 1e-9) - w.start;
+        return Math.max(0, Math.min(w.steps, full));
     }
 
     private static List<Integer> pitches(Map<Integer, double[]> cells) {
@@ -1644,9 +1649,10 @@ public final class ClipModule implements HostModule {
         double loopStart = state.clip.getLoopStart().get(),
                 loop = state.clip.getLoopLength().get();
         boolean covers = (w.start + w.steps) * w.size >= loopStart + loop - 1e-9;
-        Map<Integer, double[]> before = onsets(w);
-        List<Integer> beforePitches = pitches(before);
         boolean doubling = kind.equals("transform");
+        int steps = doubling ? insideLoopSteps(w, loopStart + loop) : w.steps;
+        Map<Integer, double[]> before = onsets(w, steps);
+        List<Integer> beforePitches = pitches(before);
         if (!doubling) {
             if (!covers)
                 throw Errors.notApplied(
@@ -1674,7 +1680,7 @@ public final class ClipModule implements HostModule {
             summary.addProperty("pitchMaxBefore", beforePitches.get(beforePitches.size() - 1));
         }
         Runnable complete = () -> {
-            Map<Integer, double[]> after = onsets(w);
+            Map<Integer, double[]> after = onsets(w, steps);
             List<Integer> afterPitches = pitches(after);
             JsonObject out = clipResult(target, kind, Outcome.APPLIED);
             summary.addProperty("notesAfter", after.size());
@@ -1707,7 +1713,7 @@ public final class ClipModule implements HostModule {
                     op,
                     () -> state.cursorGuard(op, target),
                     end,
-                    () -> state.clip.getLoopLength().get() == loop && sameCells(expect, onsets(w)),
+                    () -> state.clip.getLoopLength().get() == loop && sameCells(expect, onsets(w, steps)),
                     complete,
                     timeout);
         } else if (doubling) {
@@ -1716,14 +1722,14 @@ public final class ClipModule implements HostModule {
                     op,
                     () -> state.cursorGuard(op, target),
                     end,
-                    () -> state.clip.getLoopLength().get() == loop * 2 && sameCells(before, onsets(w)),
+                    () -> state.clip.getLoopLength().get() == loop * 2 && sameCells(before, onsets(w, steps)),
                     complete,
                     timeout);
         } else {
             double amount = p.get("amount").getAsDouble();
             List<Map<Integer, double[]>> last = new ArrayList<>(List.of(before));
             BooleanSupplier settled = () -> {
-                Map<Integer, double[]> now = onsets(w);
+                Map<Integer, double[]> now = onsets(w, steps);
                 boolean stable = sameCells(now, last.get(0)), moved = !sameCells(now, before);
                 last.set(0, now);
                 boolean invariants = now.size() == before.size()
@@ -1737,7 +1743,7 @@ public final class ClipModule implements HostModule {
             // amount 1 snaps to the host grid and is idempotent: no visible movement is reported, not latched.
             Runnable unmoved = () -> {
                 if (amount == 1
-                        && sameCells(onsets(w), before)
+                        && sameCells(onsets(w, steps), before)
                         && state.clip.getLoopLength().get() == loop) {
                     JsonObject out = clipResult(target, kind, Outcome.UNKNOWN);
                     out.addProperty("reason", Reason.NOT_OBSERVED.wire());
